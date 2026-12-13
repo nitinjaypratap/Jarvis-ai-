@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  advanceWorkflowStep,
+  formatAlarmTime,
+  parseAlarmTime,
+  parseLocalCommand,
+  stripWakeWord,
+} from './jarvisCommands';
+import type { JarvisWorkflow } from '../types/jarvis';
+
+const baseContext = {
+  tasks: [
+    {
+      id: 't1',
+      text: 'Review Q4 architecture plan',
+      completed: false,
+      priority: 'high' as const,
+      dueLabel: 'Today',
+      createdAt: '2026-12-13T08:00:00Z',
+    },
+    {
+      id: 't2',
+      text: 'Send weekly engineering summary',
+      completed: false,
+      priority: 'medium' as const,
+      dueLabel: 'Today',
+      createdAt: '2026-12-13T09:00:00Z',
+    },
+  ],
+  notes: [
+    {
+      id: 'n1',
+      title: 'Server Config',
+      text: 'Port 3000 is the primary dev port',
+      category: 'Work',
+      createdAt: '2026-12-13T08:30:00Z',
+    },
+  ],
+  alarms: [],
+  notifications: [
+    {
+      id: 'notif-1',
+      app: 'WhatsApp',
+      sender: 'Aarav',
+      preview: 'Are we still on for the 5 PM review?',
+      timeLabel: '10m ago',
+      unread: true,
+    },
+  ],
+  now: new Date('2026-12-13T09:15:00'),
+};
+
+test('stripWakeWord removes Jarvis prefix cleanly', () => {
+  assert.deepEqual(stripWakeWord('Jarvis, set an alarm for 6 AM'), {
+    hadWakeWord: true,
+    cleaned: 'set an alarm for 6 AM',
+  });
+  assert.deepEqual(stripWakeWord('Hey Jarvis open WhatsApp'), {
+    hadWakeWord: true,
+    cleaned: 'open WhatsApp',
+  });
+  assert.deepEqual(stripWakeWord('what are my tasks'), {
+    hadWakeWord: false,
+    cleaned: 'what are my tasks',
+  });
+});
+
+test('parseAlarmTime parses 12h and 24h formats and rejects invalid values', () => {
+  assert.deepEqual(parseAlarmTime('set an alarm for 6 AM'), { hour: 6, minute: 0 });
+  assert.deepEqual(parseAlarmTime('set alarm 6:30 pm'), { hour: 18, minute: 30 });
+  assert.deepEqual(parseAlarmTime('alarm for 12:15 am'), { hour: 0, minute: 15 });
+  assert.deepEqual(parseAlarmTime('alarm at 21:45'), { hour: 21, minute: 45 });
+  assert.equal(parseAlarmTime('alarm at 25:00'), null);
+  assert.equal(parseAlarmTime('alarm at 13:00 pm'), null);
+  assert.equal(formatAlarmTime(6, 0), '6:00 AM');
+  assert.equal(formatAlarmTime(18, 30), '6:30 PM');
+});
+
+test('parseLocalCommand handles tasks, notes, alarms, and apps', () => {
+  const alarmPlan = parseLocalCommand('Jarvis, set an alarm for 6 AM.', baseContext);
+  assert.equal(alarmPlan?.actionType, 'SET_ALARM');
+  assert.equal(alarmPlan?.payload?.alarmHour, 6);
+  assert.equal(alarmPlan?.payload?.alarmMinute, 0);
+
+  const taskPlan = parseLocalCommand('Jarvis, add task Prepare presentation', baseContext);
+  assert.equal(taskPlan?.actionType, 'ADD_TASK');
+  assert.equal(taskPlan?.payload?.taskText, 'Prepare presentation');
+
+  const completePlan = parseLocalCommand('complete task 2', baseContext);
+  assert.equal(completePlan?.actionType, 'COMPLETE_TASK');
+  assert.equal(completePlan?.payload?.taskNumber, 2);
+
+  const openPlan = parseLocalCommand('Jarvis, open WhatsApp', baseContext);
+  assert.equal(openPlan?.actionType, 'OPEN_APP');
+  assert.equal(openPlan?.payload?.url, 'https://web.whatsapp.com');
+});
+
+test('parseLocalCommand requires confirmation for destructive commands', () => {
+  const shutdownPlan = parseLocalCommand('Jarvis, shutdown computer', baseContext);
+  assert.equal(shutdownPlan?.actionType, 'CONFIRM_SHUTDOWN');
+  assert.equal(shutdownPlan?.requiresConfirmation, true);
+
+  const clearTasksPlan = parseLocalCommand('clear all tasks', baseContext);
+  assert.equal(clearTasksPlan?.actionType, 'CONFIRM_CLEAR_TASKS');
+  assert.equal(clearTasksPlan?.requiresConfirmation, true);
+});
+
+test('parseLocalCommand delegates open-ended AI questions to Gemini (returns null)', () => {
+  const openQuestion = parseLocalCommand('Explain quantum entanglement simply', baseContext);
+  assert.equal(openQuestion, null);
+});
+
+test('advanceWorkflowStep progresses steps sequentially to completion', () => {
+  let workflow: JarvisWorkflow = {
+    id: 'wf-1',
+    title: 'Morning Briefing',
+    goal: 'Start day productively',
+    status: 'running',
+    createdAt: '2026-12-13T08:00:00Z',
+    steps: [
+      { id: 's1', title: 'Check calendar', detail: 'Load meetings', status: 'running' },
+      { id: 's2', title: 'Review tasks', detail: 'Sort priorities', status: 'pending' },
+    ],
+  };
+
+  workflow = advanceWorkflowStep(workflow);
+  assert.equal(workflow.steps[0].status, 'completed');
+  assert.equal(workflow.steps[1].status, 'running');
+  assert.equal(workflow.status, 'running');
+
+  workflow = advanceWorkflowStep(workflow);
+  assert.equal(workflow.steps[1].status, 'completed');
+  assert.equal(workflow.status, 'completed');
+});

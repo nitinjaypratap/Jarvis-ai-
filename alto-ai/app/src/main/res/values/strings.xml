@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Alto AI</string>
+    <string name="accessibility_description">ALTO AI Autonomous Live Terminal Operator reads active UI trees and dispatches touch gestures on Vivo T3x 5G.</string>
+</resources>

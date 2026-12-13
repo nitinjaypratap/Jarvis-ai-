@@ -1,0 +1,892 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
+import { auth, logOut, signInWithGoogle } from './lib/firebase';
+import {
+  deleteCloudItem,
+  loadCloudWorkspace,
+  saveCloudItem,
+  upsertJarvisUserProfile,
+} from './lib/jarvisStore';
+import { INITIAL_WORKSPACE_STATE } from './data/jarvisSeed';
+import type {
+  ChatMessage,
+  JarvisActionPlan,
+  JarvisAlarm,
+  JarvisWorkspaceState,
+  PendingConfirmation,
+  TaskPriority,
+  WorkspaceTab,
+} from './types/jarvis';
+import {
+  advanceWorkflowStep,
+  formatAlarmTime,
+  formatJarvisResponse,
+  parseLocalCommand,
+} from './utils/jarvisCommands';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { TopBar } from './components/TopBar';
+import { CommandCenterView } from './components/CommandCenterView';
+import { ProductivityView } from './components/ProductivityView';
+import { CommsView } from './components/CommsView';
+import { AutomationView } from './components/AutomationView';
+import { DesktopCodeView } from './components/DesktopCodeView';
+import { ConfirmationDialog } from './components/ConfirmationDialog';
+
+const STORAGE_KEY = 'jarvis_workspace_state_v1';
+
+function loadLocalWorkspace(): JarvisWorkspaceState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return INITIAL_WORKSPACE_STATE;
+    const parsed = JSON.parse(raw) as Partial<JarvisWorkspaceState>;
+    return {
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : INITIAL_WORKSPACE_STATE.tasks,
+      notes: Array.isArray(parsed.notes) ? parsed.notes : INITIAL_WORKSPACE_STATE.notes,
+      alarms: Array.isArray(parsed.alarms) ? parsed.alarms : INITIAL_WORKSPACE_STATE.alarms,
+      events: Array.isArray(parsed.events) ? parsed.events : INITIAL_WORKSPACE_STATE.events,
+      preferences: Array.isArray(parsed.preferences)
+        ? parsed.preferences
+        : INITIAL_WORKSPACE_STATE.preferences,
+      workflows: Array.isArray(parsed.workflows)
+        ? parsed.workflows
+        : INITIAL_WORKSPACE_STATE.workflows,
+      notifications: Array.isArray(parsed.notifications)
+        ? parsed.notifications
+        : INITIAL_WORKSPACE_STATE.notifications,
+      messages:
+        Array.isArray(parsed.messages) && parsed.messages.length > 0
+          ? parsed.messages
+          : INITIAL_WORKSPACE_STATE.messages,
+    };
+  } catch {
+    return INITIAL_WORKSPACE_STATE;
+  }
+}
+
+function nowTimeLabel(): string {
+  return new Date().toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function playGentleChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.6);
+  } catch {
+    // Audio playback blocked or unavailable
+  }
+}
+
+export function AppContent() {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
+  const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [launchAction, setLaunchAction] = useState<{ label: string; url: string } | null>(null);
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  const [ringingAlarm, setRingingAlarm] = useState<JarvisAlarm | null>(null);
+
+  const lastTriggeredMinuteRef = useRef<string>('');
+
+  // Persist locally on every workspace change
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
+    } catch {
+      // Storage quota error ignored
+    }
+  }, [workspace]);
+
+  // Auth listener + Cloud Sync
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        try {
+          await upsertJarvisUserProfile(nextUser);
+          const cloud = await loadCloudWorkspace(nextUser.uid);
+          if (
+            cloud.tasks.length > 0 ||
+            cloud.notes.length > 0 ||
+            cloud.alarms.length > 0 ||
+            cloud.events.length > 0 ||
+            cloud.preferences.length > 0
+          ) {
+            setWorkspace((prev) => ({
+              ...prev,
+              tasks: cloud.tasks.length > 0 ? cloud.tasks : prev.tasks,
+              notes: cloud.notes.length > 0 ? cloud.notes : prev.notes,
+              alarms: cloud.alarms.length > 0 ? cloud.alarms : prev.alarms,
+              events: cloud.events.length > 0 ? cloud.events : prev.events,
+              preferences: cloud.preferences.length > 0 ? cloud.preferences : prev.preferences,
+            }));
+          }
+        } catch (err: unknown) {
+          setBannerError(err instanceof Error ? err.message : 'Failed to sync cloud workspace.');
+        }
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const speakText = useCallback(
+    (text: string) => {
+      if (!voiceOutputEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.rate = 1.02;
+        utterance.pitch = 0.95;
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Speech synthesis unavailable
+      }
+    },
+    [voiceOutputEnabled],
+  );
+
+  // Live Alarm checker
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const now = new Date();
+      const key = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}:${now.getMinutes()}`;
+      if (lastTriggeredMinuteRef.current === key) return;
+
+      const match = workspace.alarms.find(
+        (a) => a.enabled && a.hour === now.getHours() && a.minute === now.getMinutes(),
+      );
+      if (match) {
+        lastTriggeredMinuteRef.current = key;
+        setRingingAlarm(match);
+        playGentleChime();
+        speakText(`Alarm. ${match.label}. It is ${formatAlarmTime(match.hour, match.minute)}.`);
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [workspace.alarms, speakText]);
+
+  const appendMessage = useCallback((msg: Omit<ChatMessage, 'id' | 'timestamp'>) => {
+    const fullMsg: ChatMessage = {
+      ...msg,
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: nowTimeLabel(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      messages: [...prev.messages, fullMsg],
+    }));
+  }, []);
+
+  const syncItemIfSignedIn = useCallback(
+    async (
+      id: string,
+      kind: 'task' | 'note' | 'alarm' | 'event' | 'preference',
+      fields: Parameters<typeof saveCloudItem>[3],
+    ) => {
+      if (!user) return;
+      try {
+        await saveCloudItem(user.uid, id, kind, fields);
+      } catch (err: unknown) {
+        setBannerError(err instanceof Error ? err.message : 'Cloud sync error.');
+      }
+    },
+    [user],
+  );
+
+  const deleteItemIfSignedIn = useCallback(
+    async (id: string) => {
+      if (!user) return;
+      try {
+        await deleteCloudItem(id);
+      } catch (err: unknown) {
+        setBannerError(err instanceof Error ? err.message : 'Cloud delete error.');
+      }
+    },
+    [user],
+  );
+
+  // Direct CRUD handlers
+  const handleAddTask = useCallback(
+    (text: string, priority: TaskPriority = 'medium', dueLabel = 'Today') => {
+      const id = `task_${Date.now()}`;
+      const newTask = {
+        id,
+        text,
+        completed: false,
+        priority,
+        dueLabel,
+        createdAt: new Date().toISOString(),
+      };
+      setWorkspace((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
+      void syncItemIfSignedIn(id, 'task', {
+        title: text,
+        completed: false,
+        priority,
+        scheduleLabel: dueLabel,
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleToggleTask = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => {
+        const updated = prev.tasks.map((t) =>
+          t.id === id ? { ...t, completed: !t.completed } : t,
+        );
+        const target = updated.find((t) => t.id === id);
+        if (target) {
+          void syncItemIfSignedIn(id, 'task', {
+            title: target.text,
+            completed: target.completed,
+            priority: target.priority,
+            scheduleLabel: target.dueLabel,
+          });
+        }
+        return { ...prev, tasks: updated };
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleDeleteTask = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        tasks: prev.tasks.filter((t) => t.id !== id),
+      }));
+      void deleteItemIfSignedIn(id);
+    },
+    [deleteItemIfSignedIn],
+  );
+
+  const handleAddNote = useCallback(
+    (title: string, text: string, category = 'General') => {
+      const id = `note_${Date.now()}`;
+      const newNote = {
+        id,
+        title,
+        text,
+        category,
+        createdAt: new Date().toISOString(),
+      };
+      setWorkspace((prev) => ({ ...prev, notes: [newNote, ...prev.notes] }));
+      void syncItemIfSignedIn(id, 'note', {
+        title,
+        body: text,
+        category,
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleDeleteNote = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        notes: prev.notes.filter((n) => n.id !== id),
+      }));
+      void deleteItemIfSignedIn(id);
+    },
+    [deleteItemIfSignedIn],
+  );
+
+  const handleAddAlarm = useCallback(
+    (label: string, hour: number, minute: number, daysLabel = 'Daily') => {
+      const id = `alarm_${Date.now()}`;
+      const newAlarm = {
+        id,
+        label,
+        hour,
+        minute,
+        enabled: true,
+        daysLabel,
+        createdAt: new Date().toISOString(),
+      };
+      setWorkspace((prev) => ({ ...prev, alarms: [newAlarm, ...prev.alarms] }));
+      void syncItemIfSignedIn(id, 'alarm', {
+        title: label,
+        hour,
+        minute,
+        completed: true,
+        scheduleLabel: daysLabel,
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleToggleAlarm = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => {
+        const updated = prev.alarms.map((a) =>
+          a.id === id ? { ...a, enabled: !a.enabled } : a,
+        );
+        const target = updated.find((a) => a.id === id);
+        if (target) {
+          void syncItemIfSignedIn(id, 'alarm', {
+            title: target.label,
+            hour: target.hour,
+            minute: target.minute,
+            completed: target.enabled,
+            scheduleLabel: target.daysLabel,
+          });
+        }
+        return { ...prev, alarms: updated };
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleDeleteAlarm = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        alarms: prev.alarms.filter((a) => a.id !== id),
+      }));
+      void deleteItemIfSignedIn(id);
+    },
+    [deleteItemIfSignedIn],
+  );
+
+  const handleAddEvent = useCallback(
+    (title: string, timeRange: string, dateLabel: string, location: string, notes: string) => {
+      const id = `event_${Date.now()}`;
+      setWorkspace((prev) => ({
+        ...prev,
+        events: [{ id, title, timeRange, dateLabel, location, notes }, ...prev.events],
+      }));
+      void syncItemIfSignedIn(id, 'event', {
+        title,
+        body: notes,
+        category: dateLabel,
+        scheduleLabel: timeRange,
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleDeleteEvent = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        events: prev.events.filter((e) => e.id !== id),
+      }));
+      void deleteItemIfSignedIn(id);
+    },
+    [deleteItemIfSignedIn],
+  );
+
+  const handleAddPreference = useCallback(
+    (key: string, value: string) => {
+      const id = `pref_${Date.now()}`;
+      setWorkspace((prev) => ({
+        ...prev,
+        preferences: [{ id, key, value, createdAt: new Date().toISOString() }, ...prev.preferences],
+      }));
+      void syncItemIfSignedIn(id, 'preference', {
+        title: key,
+        body: value,
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleDeletePreference = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        preferences: prev.preferences.filter((p) => p.id !== id),
+      }));
+      void deleteItemIfSignedIn(id);
+    },
+    [deleteItemIfSignedIn],
+  );
+
+  const handleCreateWorkflow = useCallback(
+    (title: string, goal: string, steps: Array<{ title: string; detail: string }>) => {
+      const newWorkflow = {
+        id: `wf_${Date.now()}`,
+        title,
+        goal,
+        status: 'idle' as const,
+        createdAt: new Date().toISOString(),
+        steps: steps.map((s, idx) => ({
+          id: `step_${Date.now()}_${idx}`,
+          title: s.title,
+          detail: s.detail,
+          status: (idx === 0 ? 'running' : 'pending') as 'running' | 'pending',
+        })),
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        workflows: [newWorkflow, ...prev.workflows],
+      }));
+    },
+    [],
+  );
+
+  const executePlan = useCallback(
+    (plan: JarvisActionPlan, source: 'local' | 'gemini') => {
+      const spoken = formatJarvisResponse(plan);
+      const p = plan.payload;
+
+      if (plan.requiresConfirmation) {
+        if (plan.actionType === 'CONFIRM_SHUTDOWN') {
+          setPendingConfirmation({
+            id: `conf_${Date.now()}`,
+            title: 'Confirm System Shutdown',
+            description:
+              plan.confirmationPrompt ||
+              'Shutting down will close the active session. Confirm to continue or cancel.',
+            actionType: 'CONFIRM_SHUTDOWN',
+          });
+        } else if (plan.actionType === 'CONFIRM_CLEAR_TASKS') {
+          setPendingConfirmation({
+            id: `conf_${Date.now()}`,
+            title: 'Clear All Tasks',
+            description:
+              plan.confirmationPrompt ||
+              'This will permanently delete all tasks in your list. Confirm to continue.',
+            actionType: 'CONFIRM_CLEAR_TASKS',
+          });
+        } else if (plan.actionType === 'CONFIRM_CLEAR_NOTES') {
+          setPendingConfirmation({
+            id: `conf_${Date.now()}`,
+            title: 'Clear All Notes',
+            description:
+              plan.confirmationPrompt ||
+              'This will permanently delete all saved notes. Confirm to continue.',
+            actionType: 'CONFIRM_CLEAR_NOTES',
+          });
+        }
+      } else {
+        switch (plan.actionType) {
+          case 'ADD_TASK':
+            if (p?.taskText) handleAddTask(p.taskText);
+            break;
+          case 'COMPLETE_TASK':
+            if (typeof p?.taskNumber === 'number') {
+              const pending = workspace.tasks.filter((t) => !t.completed);
+              const target = pending[p.taskNumber - 1];
+              if (target) handleToggleTask(target.id);
+            }
+            break;
+          case 'ADD_NOTE':
+            if (p?.noteText) handleAddNote(p.noteTitle || p.noteText.slice(0, 36), p.noteText);
+            break;
+          case 'SET_ALARM':
+            if (typeof p?.alarmHour === 'number' && typeof p?.alarmMinute === 'number') {
+              handleAddAlarm(
+                p.alarmLabel || `Alarm · ${formatAlarmTime(p.alarmHour, p.alarmMinute)}`,
+                p.alarmHour,
+                p.alarmMinute,
+              );
+            }
+            break;
+          case 'ADD_EVENT':
+            if (p?.eventTitle) {
+              handleAddEvent(p.eventTitle, p.eventTime || 'Today', 'Today', 'Workspace', '');
+            }
+            break;
+          case 'SAVE_PREFERENCE':
+            if (p?.preferenceKey && p?.preferenceValue) {
+              handleAddPreference(p.preferenceKey, p.preferenceValue);
+            }
+            break;
+          case 'CREATE_WORKFLOW':
+            if (Array.isArray(p?.workflowSteps) && p.workflowSteps.length > 0) {
+              handleCreateWorkflow(
+                (p.workflowGoal || 'Custom Automation').slice(0, 52),
+                p.workflowGoal || 'AI-generated multi-step workflow',
+                p.workflowSteps,
+              );
+            }
+            break;
+          case 'OPEN_APP':
+          case 'SEARCH_WEB':
+          case 'PLAY_MUSIC':
+            if (p?.url) {
+              setLaunchAction({
+                label: p.appName
+                  ? `Launch ${p.appName}`
+                  : p.searchQuery
+                    ? `Open "${p.searchQuery}"`
+                    : 'Open Link',
+                url: p.url,
+              });
+            }
+            break;
+          default:
+            break;
+        }
+      }
+
+      appendMessage({
+        role: 'jarvis',
+        text: spoken,
+        actionSummary: plan.actionType !== 'SPEAK_ONLY' && plan.actionType !== 'NONE'
+          ? plan.actionType.replace(/_/g, ' ').toLowerCase()
+          : undefined,
+        source,
+      });
+      speakText(spoken);
+    },
+    [
+      appendMessage,
+      handleAddAlarm,
+      handleAddEvent,
+      handleAddNote,
+      handleAddPreference,
+      handleAddTask,
+      handleCreateWorkflow,
+      handleToggleTask,
+      speakText,
+      workspace.tasks,
+    ],
+  );
+
+  const handleSendCommand = useCallback(
+    async (rawCommand: string) => {
+      setBannerError(null);
+      setLaunchAction(null);
+      appendMessage({
+        role: 'user',
+        text: rawCommand,
+        source: 'local',
+      });
+
+      const localPlan = parseLocalCommand(rawCommand, {
+        tasks: workspace.tasks,
+        notes: workspace.notes,
+        alarms: workspace.alarms,
+        notifications: workspace.notifications,
+      });
+
+      if (localPlan) {
+        executePlan(localPlan, 'local');
+        return;
+      }
+
+      setIsProcessing(true);
+      try {
+        const res = await fetch('/api/jarvis/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command: rawCommand,
+            history: workspace.messages.slice(-8).map((m) => ({
+              role: m.role,
+              text: m.text,
+            })),
+            context: {
+              pendingTasks: workspace.tasks.filter((t) => !t.completed).map((t) => t.text),
+              notesCount: workspace.notes.length,
+              alarms: workspace.alarms.map((a) => ({
+                label: a.label,
+                time: formatAlarmTime(a.hour, a.minute),
+                enabled: a.enabled,
+              })),
+              events: workspace.events.map((e) => `${e.title} (${e.timeRange})`),
+              preferences: workspace.preferences.map((p) => `${p.key}: ${p.value}`),
+            },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'JARVIS AI brain failed to respond.');
+        }
+        executePlan(data.plan as JarvisActionPlan, 'gemini');
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Unable to reach JARVIS AI brain.';
+        setBannerError(msg);
+        appendMessage({
+          role: 'jarvis',
+          text: `I encountered an issue reaching my reasoning service: ${msg}`,
+          source: 'system',
+        });
+      } finally {
+        setIsProcessing(false);
+      }
+    },
+    [appendMessage, executePlan, workspace],
+  );
+
+  const handleConfirmPending = () => {
+    if (!pendingConfirmation) return;
+    if (pendingConfirmation.actionType === 'CONFIRM_CLEAR_TASKS') {
+      const ids = workspace.tasks.map((t) => t.id);
+      setWorkspace((prev) => ({ ...prev, tasks: [] }));
+      ids.forEach((id) => void deleteItemIfSignedIn(id));
+      appendMessage({
+        role: 'jarvis',
+        text: 'Confirmed. All tasks have been cleared from your workspace.',
+        source: 'system',
+      });
+    } else if (pendingConfirmation.actionType === 'CONFIRM_CLEAR_NOTES') {
+      const ids = workspace.notes.map((n) => n.id);
+      setWorkspace((prev) => ({ ...prev, notes: [] }));
+      ids.forEach((id) => void deleteItemIfSignedIn(id));
+      appendMessage({
+        role: 'jarvis',
+        text: 'Confirmed. All saved notes have been removed.',
+        source: 'system',
+      });
+    } else if (pendingConfirmation.actionType === 'CONFIRM_SHUTDOWN') {
+      appendMessage({
+        role: 'jarvis',
+        text: 'Confirmed. Browser sandboxes restrict OS power-off; use the Desktop Python Companion on your local machine for hardware shutdown.',
+        source: 'system',
+      });
+    } else if (pendingConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE') {
+      if (pendingConfirmation.metadata?.url) {
+        setLaunchAction({
+          label: pendingConfirmation.metadata.label || 'Open Messaging App',
+          url: pendingConfirmation.metadata.url,
+        });
+      }
+    }
+    setPendingConfirmation(null);
+  };
+
+  const handleCancelPending = () => {
+    setPendingConfirmation(null);
+    appendMessage({
+      role: 'jarvis',
+      text: 'Action cancelled. No changes were made.',
+      source: 'system',
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        user={user}
+        authReady={authReady}
+        onSignIn={() => void signInWithGoogle().catch((e) => setBannerError(e.message))}
+        onSignOut={() => void logOut().catch((e) => setBannerError(e.message))}
+      />
+
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-4">
+        {/* Active Ringing Alarm Banner */}
+        {ringingAlarm && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-4 p-4 bg-sky-50 border border-sky-200 rounded-xl"
+          >
+            <div className="flex items-center gap-3">
+              <BellRing className="w-5 h-5 text-sky-700 shrink-0" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Alarm: {ringingAlarm.label}
+                </p>
+                <p className="text-xs text-slate-600 font-mono tabular-nums">
+                  {formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRingingAlarm(null)}
+              className="px-4 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
+            >
+              Dismiss Alarm
+            </button>
+          </div>
+        )}
+
+        {/* Quick External Launch Banner (safe inside iframes) */}
+        {launchAction && (
+          <div className="flex items-center justify-between gap-4 p-3.5 bg-white border border-sky-200 rounded-xl">
+            <p className="text-sm text-slate-700">
+              Ready to open external destination: <span className="font-medium text-slate-900">{launchAction.label}</span>
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={launchAction.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors"
+              >
+                {launchAction.label}
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setLaunchAction(null)}
+                aria-label="Dismiss launch bar"
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {bannerError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{bannerError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBannerError(null)}
+              aria-label="Dismiss error banner"
+              className="p-0.5 text-red-600 hover:text-red-800 cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'command' && (
+          <CommandCenterView
+            messages={workspace.messages}
+            tasks={workspace.tasks}
+            alarms={workspace.alarms}
+            preferences={workspace.preferences}
+            isProcessing={isProcessing}
+            voiceOutputEnabled={voiceOutputEnabled}
+            onToggleVoiceOutput={() => setVoiceOutputEnabled((v) => !v)}
+            onSendCommand={handleSendCommand}
+            onAddPreference={handleAddPreference}
+            onDeletePreference={handleDeletePreference}
+          />
+        )}
+
+        {activeTab === 'productivity' && (
+          <ProductivityView
+            tasks={workspace.tasks}
+            notes={workspace.notes}
+            alarms={workspace.alarms}
+            events={workspace.events}
+            onAddTask={handleAddTask}
+            onToggleTask={handleToggleTask}
+            onDeleteTask={handleDeleteTask}
+            onRequestClearTasks={() =>
+              setPendingConfirmation({
+                id: `conf_${Date.now()}`,
+                title: 'Clear All Tasks',
+                description:
+                  'This will permanently remove every task from your list. Confirm to proceed.',
+                actionType: 'CONFIRM_CLEAR_TASKS',
+              })
+            }
+            onAddNote={handleAddNote}
+            onDeleteNote={handleDeleteNote}
+            onAddAlarm={handleAddAlarm}
+            onToggleAlarm={handleToggleAlarm}
+            onDeleteAlarm={handleDeleteAlarm}
+            onAddEvent={handleAddEvent}
+            onDeleteEvent={handleDeleteEvent}
+          />
+        )}
+
+        {activeTab === 'comms' && (
+          <CommsView
+            notifications={workspace.notifications}
+            onMarkNotificationRead={(id) =>
+              setWorkspace((prev) => ({
+                ...prev,
+                notifications: prev.notifications.map((n) =>
+                  n.id === id ? { ...n, unread: false } : n,
+                ),
+              }))
+            }
+            onReadNotificationsAloud={() => {
+              void handleSendCommand('Jarvis, read notifications');
+              setActiveTab('command');
+            }}
+            onRequestExternalLaunch={(label, url) =>
+              setPendingConfirmation({
+                id: `conf_${Date.now()}`,
+                title: `Confirm: ${label}`,
+                description:
+                  'Review your composed message before launching the external messaging application.',
+                actionType: 'LAUNCH_EXTERNAL_MESSAGE',
+                metadata: { label, url },
+              })
+            }
+          />
+        )}
+
+        {activeTab === 'automation' && (
+          <AutomationView
+            workflows={workspace.workflows}
+            onCreateWorkflow={handleCreateWorkflow}
+            onAdvanceWorkflow={(id) =>
+              setWorkspace((prev) => ({
+                ...prev,
+                workflows: prev.workflows.map((wf) =>
+                  wf.id === id ? advanceWorkflowStep(wf) : wf,
+                ),
+              }))
+            }
+            onResetWorkflow={(id) =>
+              setWorkspace((prev) => ({
+                ...prev,
+                workflows: prev.workflows.map((wf) =>
+                  wf.id === id
+                    ? {
+                        ...wf,
+                        status: 'idle',
+                        steps: wf.steps.map((s) => ({ ...s, status: 'pending' })),
+                      }
+                    : wf,
+                ),
+              }))
+            }
+            onDeleteWorkflow={(id) =>
+              setWorkspace((prev) => ({
+                ...prev,
+                workflows: prev.workflows.filter((wf) => wf.id !== id),
+              }))
+            }
+          />
+        )}
+
+        {activeTab === 'code' && <DesktopCodeView />}
+      </main>
+
+      <ConfirmationDialog
+        confirmation={pendingConfirmation}
+        onConfirm={handleConfirmPending}
+        onCancel={handleCancelPending}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}
