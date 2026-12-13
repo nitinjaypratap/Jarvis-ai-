@@ -18,6 +18,7 @@ import type {
   TaskPriority,
 } from '../types/jarvis';
 import { formatAlarmTime } from '../utils/jarvisCommands';
+import { resolveApiUrl } from '../lib/api';
 
 type ProductivitySubTab = 'tasks' | 'notes' | 'alarms' | 'schedule' | 'summarizer';
 
@@ -74,6 +75,7 @@ export function ProductivityView({
   const [alarmTime, setAlarmTime] = useState('06:00');
   const [alarmLabel, setAlarmLabel] = useState('Morning Alarm');
   const [alarmDays, setAlarmDays] = useState('Daily');
+  const [alarmFeedback, setAlarmFeedback] = useState<string | null>(null);
 
   // Event state
   const [eventTitle, setEventTitle] = useState('');
@@ -134,6 +136,7 @@ export function ProductivityView({
     const minute = Number.parseInt(mStr, 10);
     if (Number.isNaN(hour) || Number.isNaN(minute)) return;
     onAddAlarm(alarmLabel.trim() || 'Alarm', hour, minute, alarmDays);
+    setAlarmFeedback(`Alarm scheduled for ${formatAlarmTime(hour, minute)} (${alarmDays}).`);
   };
 
   const handleEventSubmit = (e: React.FormEvent) => {
@@ -155,7 +158,7 @@ export function ProductivityView({
     setSummarizing(true);
     setSummaryError(null);
     try {
-      const res = await fetch('/api/jarvis/summarize', {
+      const res = await fetch(resolveApiUrl('/api/jarvis/summarize'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: sourceText.trim(), mode: summaryMode }),
@@ -531,6 +534,10 @@ export function ProductivityView({
               </button>
             </div>
           </form>
+
+          {alarmFeedback && (
+            <p className="text-xs font-medium text-sky-700">{alarmFeedback}</p>
+          )}
 
           {alarms.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500">

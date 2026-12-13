@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import type { JarvisNotification } from '../types/jarvis';
 import { WEBSITES } from '../utils/jarvisCommands';
+import { resolveApiUrl } from '../lib/api';
+import { isNativeAndroid, openExternalUrl } from '../lib/nativeBridge';
 
 interface CommsViewProps {
   notifications: JarvisNotification[];
@@ -38,7 +40,7 @@ export function CommsView({
     setDraftError(null);
     try {
       const prompt = `Draft a concise, polite ${platform} message to ${recipient || 'the recipient'}${subject ? ` regarding "${subject}"` : ''}. Context/notes: ${message || 'Follow up professionally.'}`;
-      const res = await fetch('/api/jarvis/chat', {
+      const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ command: prompt }),
@@ -110,6 +112,12 @@ export function CommsView({
               href={site.url}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => {
+                if (isNativeAndroid()) {
+                  e.preventDefault();
+                  openExternalUrl(site.url);
+                }
+              }}
               className="group p-4 border border-slate-200 hover:border-sky-300 rounded-xl flex items-start justify-between gap-3 transition-colors"
             >
               <div className="min-w-0 space-y-1">

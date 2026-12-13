@@ -135,7 +135,7 @@ export function parseLocalCommand(
     };
   }
 
-  if (/^(hello|hi|hey|good morning|good evening|how are you)[!.\s]*$/i.test(lower)) {
+  if (/^(hello|hi|hey|good morning|good evening|how are you|kya haal hai|kaise ho|namaste)[!.\s]*$/i.test(lower)) {
     const pendingCount = ctx.tasks.filter((t) => !t.completed).length;
     return {
       acknowledgement: 'At your service.',
@@ -146,8 +146,19 @@ export function parseLocalCommand(
     };
   }
 
+  if (/(what can you do|help|commands|features|kya kar sakte ho)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Listing active JARVIS capabilities.',
+      resultText:
+        'I can manage your tasks, notes, alarms, and reminders; open WhatsApp, YouTube, Gmail, Telegram, or Google; search the web; read notifications; remember preferences; and break large goals into workflows.',
+      actionType: 'SPEAK_ONLY',
+      requiresConfirmation: false,
+    };
+  }
+
   // Time & Date
-  if (/\b(what time|current time|tell.*time|time is it)\b/i.test(lower) || lower === 'time') {
+  if (/\b(what time|current time|tell.*time|time is it|kya time|time kya)\b/i.test(lower) || lower === 'time') {
     const now = ctx.now ?? new Date();
     const formatted = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     return {
@@ -159,7 +170,7 @@ export function parseLocalCommand(
     };
   }
 
-  if (/\b(what date|today'?s date|what day|current date)\b/i.test(lower) || lower === 'date') {
+  if (/\b(what date|today'?s date|what day|current date|aaj ki date|date kya)\b/i.test(lower) || lower === 'date') {
     const now = ctx.now ?? new Date();
     const formatted = now.toLocaleDateString('en-US', {
       weekday: 'long',
@@ -182,7 +193,7 @@ export function parseLocalCommand(
     return {
       acknowledgement: 'Running diagnostics.',
       intendedAction: 'Inspecting device and workspace telemetry.',
-      resultText: `Browser workspace is operational with ${activeAlarms} active ${activeAlarms === 1 ? 'alarm' : 'alarms'} and ${ctx.tasks.filter((t) => !t.completed).length} pending tasks.`,
+      resultText: `Workspace is operational with ${activeAlarms} active ${activeAlarms === 1 ? 'alarm' : 'alarms'} and ${ctx.tasks.filter((t) => !t.completed).length} pending tasks.`,
       actionType: 'SYSTEM_STATUS',
       requiresConfirmation: false,
     };
@@ -222,9 +233,10 @@ export function parseLocalCommand(
     };
   }
 
-  // Open Website / App
-  if (lower.startsWith('open ')) {
-    const targetRaw = command.slice(5).trim();
+  // Open Website / App (English + Hinglish "<app> kholo/chalao")
+  const hinglishOpenMatch = lower.match(/^(.+?)\s+(?:kholo|open karo|chalao)$/);
+  if (lower.startsWith('open ') || hinglishOpenMatch) {
+    const targetRaw = hinglishOpenMatch ? hinglishOpenMatch[1].trim() : command.slice(5).trim();
     const targetKey = targetRaw.toLowerCase();
     const matchedSite = Object.entries(WEBSITES).find(
       ([key, site]) => key === targetKey || site.label.toLowerCase() === targetKey || targetKey.includes(key),
@@ -234,7 +246,7 @@ export function parseLocalCommand(
       return {
         acknowledgement: 'Right away.',
         intendedAction: `Opening ${site.label}.`,
-        resultText: `Launching ${site.url} in your browser.`,
+        resultText: `Launching ${site.label} now.`,
         actionType: 'OPEN_APP',
         requiresConfirmation: false,
         payload: { appName: key, url: site.url },
@@ -243,7 +255,7 @@ export function parseLocalCommand(
     return {
       acknowledgement: 'Checking launcher.',
       intendedAction: `Searching for ${targetRaw}.`,
-      resultText: `Browser sandboxes cannot launch native desktop executables directly; use the Desktop Python Agent or add a web shortcut for ${targetRaw}.`,
+      resultText: `I could not find a direct web shortcut for ${targetRaw}. Try opening Google, YouTube, Gmail, WhatsApp, Telegram, Outlook, or GitHub.`,
       actionType: 'SPEAK_ONLY',
       requiresConfirmation: false,
     };
@@ -292,7 +304,7 @@ export function parseLocalCommand(
   }
 
   // Notes
-  for (const prefix of ['make a note ', 'create a note ', 'note down ', 'add note ']) {
+  for (const prefix of ['make a note ', 'create a note ', 'note down ', 'add note ', 'note ']) {
     if (lower.startsWith(prefix)) {
       const noteText = command.slice(prefix.length).trim();
       if (!noteText) {
@@ -315,7 +327,7 @@ export function parseLocalCommand(
     }
   }
 
-  if (/(read my notes|show my notes|what are my notes)/i.test(lower)) {
+  if (/(read my notes|show my notes|what are my notes|mere notes)/i.test(lower)) {
     if (ctx.notes.length === 0) {
       return {
         acknowledgement: 'Checked.',
@@ -359,7 +371,7 @@ export function parseLocalCommand(
     }
   }
 
-  if (/(read my tasks|show my tasks|tasks for today|what are my tasks)/i.test(lower)) {
+  if (/(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks)/i.test(lower)) {
     const pending = ctx.tasks.filter((t) => !t.completed);
     if (pending.length === 0) {
       return {
@@ -431,7 +443,7 @@ export function parseLocalCommand(
   }
 
   // Workout / Music
-  if (lower.includes('play') && (lower.includes('music') || lower.includes('playlist') || lower.includes('workout'))) {
+  if (lower.includes('play') && (lower.includes('music') || lower.includes('playlist') || lower.includes('workout') || lower.includes('song'))) {
     const query = lower.includes('workout') ? 'workout music playlist' : 'focus instrumental music';
     return {
       acknowledgement: 'Certainly.',
@@ -447,7 +459,7 @@ export function parseLocalCommand(
   }
 
   // Notifications
-  if (/(read notifications|any notifications|check notifications|show notifications)/i.test(lower)) {
+  if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|notifications)/i.test(lower)) {
     const unread = ctx.notifications.filter((n) => n.unread);
     if (unread.length === 0) {
       return {
@@ -469,6 +481,20 @@ export function parseLocalCommand(
   }
 
   return null;
+}
+
+export function buildOfflineFallbackPlan(rawCommand: string, ctx: LocalContextSnapshot): JarvisActionPlan {
+  const { cleaned } = stripWakeWord(rawCommand);
+  const query = cleaned.trim() || rawCommand.trim();
+  const pendingCount = ctx.tasks.filter((t) => !t.completed).length;
+
+  return {
+    acknowledgement: 'Understood.',
+    intendedAction: 'Operating in local device mode while cloud AI is unreachable.',
+    resultText: `I heard "${query}". You currently have ${pendingCount} pending tasks and ${ctx.alarms.filter((a) => a.enabled).length} active alarms. You can ask me to set alarms, add tasks or notes, open apps (WhatsApp, YouTube, Gmail), search Google, or check notifications offline.`,
+    actionType: 'SPEAK_ONLY',
+    requiresConfirmation: false,
+  };
 }
 
 export function advanceWorkflowStep(workflow: JarvisWorkflow): JarvisWorkflow {

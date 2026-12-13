@@ -1,0 +1,80 @@
+interface JarvisNativeInterface {
+  isNativeAndroid?: () => boolean;
+  openExternal?: (url: string) => boolean;
+  startVoiceInput?: () => void;
+  speak?: (text: string) => void;
+  stopSpeaking?: () => void;
+}
+
+declare global {
+  interface Window {
+    JarvisNative?: JarvisNativeInterface;
+  }
+}
+
+export function isNativeAndroid(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.JarvisNative && typeof window.JarvisNative.isNativeAndroid === 'function') {
+      return Boolean(window.JarvisNative.isNativeAndroid());
+    }
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } }).Capacitor;
+    if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      return cap.getPlatform?.() === 'android';
+    }
+  } catch {
+    // Ignore native bridge detection errors
+  }
+  return false;
+}
+
+export function openExternalUrl(url: string): boolean {
+  if (typeof window === 'undefined' || !url) return false;
+  if (window.JarvisNative && typeof window.JarvisNative.openExternal === 'function') {
+    try {
+      return Boolean(window.JarvisNative.openExternal(url));
+    } catch {
+      // Fall back to browser window open
+    }
+  }
+  const win = window.open(url, '_blank', 'noopener,noreferrer');
+  return Boolean(win);
+}
+
+export function startNativeVoiceInput(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.startVoiceInput === 'function') {
+    try {
+      window.JarvisNative.startVoiceInput();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function speakNativeOrWeb(text: string, enabled: boolean): void {
+  if (!enabled || typeof window === 'undefined' || !text.trim()) return;
+
+  if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
+    try {
+      window.JarvisNative.speak(text);
+      return;
+    } catch {
+      // Fall back to Web SpeechSynthesis
+    }
+  }
+
+  if ('speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.02;
+      utterance.pitch = 0.95;
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // Speech synthesis unavailable
+    }
+  }
+}

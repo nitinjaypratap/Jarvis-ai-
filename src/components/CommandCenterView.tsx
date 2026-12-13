@@ -3,6 +3,7 @@ import {
   Battery,
   Clock,
   Cpu,
+  ExternalLink,
   Mic,
   MicOff,
   Plus,
@@ -10,8 +11,10 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { QUICK_COMMAND_EXAMPLES } from '../data/jarvisSeed';
+import { isNativeAndroid, openExternalUrl, startNativeVoiceInput } from '../lib/nativeBridge';
 import type {
   ChatMessage,
   JarvisAlarm,
@@ -57,6 +60,8 @@ interface CommandCenterViewProps {
   preferences: JarvisPreference[];
   isProcessing: boolean;
   voiceOutputEnabled: boolean;
+  launchAction?: { label: string; url: string } | null;
+  onDismissLaunchAction?: () => void;
   onToggleVoiceOutput: () => void;
   onSendCommand: (command: string) => Promise<void>;
   onAddPreference: (key: string, value: string) => void;
@@ -70,6 +75,8 @@ export function CommandCenterView({
   preferences,
   isProcessing,
   voiceOutputEnabled,
+  launchAction,
+  onDismissLaunchAction,
   onToggleVoiceOutput,
   onSendCommand,
   onAddPreference,
@@ -91,9 +98,11 @@ export function CommandCenterView({
   const wakeModeRef = useRef(wakeWordMode);
   wakeModeRef.current = wakeWordMode;
 
-  const speechSupported =
+  const nativeAndroid = isNativeAndroid();
+  const webSpeechSupported =
     typeof window !== 'undefined' &&
     Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const speechSupported = nativeAndroid || webSpeechSupported;
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -131,6 +140,26 @@ export function CommandCenterView({
     };
   }, []);
 
+  useEffect(() => {
+    const handleNativeSpeech = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string | null; error?: string | null }>).detail;
+      setIsListening(false);
+      setWakeWordMode(false);
+      if (detail?.text) {
+        setSpeechHint(null);
+        void onSendCommand(detail.text);
+      } else if (detail?.error && detail.error !== 'aborted') {
+        setSpeechHint(
+          detail.error === 'not-available'
+            ? 'Android Speech Recognizer is not installed on this device. Type your command below.'
+            : 'No speech detected. Tap the microphone and try again.',
+        );
+      }
+    };
+    window.addEventListener('jarvis-native-speech', handleNativeSpeech);
+    return () => window.removeEventListener('jarvis-native-speech', handleNativeSpeech);
+  }, [onSendCommand]);
+
   const stopListening = () => {
     setWakeWordMode(false);
     setIsListening(false);
@@ -139,6 +168,18 @@ export function CommandCenterView({
   };
 
   const startListening = (continuousWakeMode: boolean) => {
+    if (!webSpeechSupported && nativeAndroid) {
+      setSpeechHint(null);
+      setWakeWordMode(false);
+      setIsListening(true);
+      const started = startNativeVoiceInput();
+      if (!started) {
+        setIsListening(false);
+        setSpeechHint('Could not start Android voice input. Type your command below.');
+      }
+      return;
+    }
+
     if (!speechSupported) {
       setSpeechHint(
         'Voice input is not supported in this browser. Type your command below instead.',
@@ -379,10 +420,39 @@ export function CommandCenterView({
             </div>
           </div>
 
+          {/* Inline External Destination Action (visible right inside Console) */}
+          {launchAction && (
+            <div className="px-4 py-2.5 border-t border-sky-200 bg-sky-50 flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-slate-700 truncate">
+                External link ready: <span className="text-slate-900">{launchAction.label}</span>
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(launchAction.url)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
+                >
+                  {launchAction.label}
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                {onDismissLaunchAction && (
+                  <button
+                    type="button"
+                    onClick={onDismissLaunchAction}
+                    aria-label="Dismiss launch action"
+                    className="p-1 text-slate-500 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Input Form */}
           <form
             onSubmit={(e) => void handleSubmit(e)}
-            className="p-4 border-t border-slate-200 flex items-center gap-3"
+            className="p-3 sm:p-4 border-t border-slate-200 flex items-center gap-2 sm:gap-3"
           >
             <label htmlFor="jarvis-command-input" className="sr-only">
               Enter a command or question for JARVIS
@@ -392,13 +462,30 @@ export function CommandCenterView({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Type a command (e.g., "Jarvis, set an alarm for 6:00 AM" or ask anything)...'
+              placeholder='Type a command (e.g., "Jarvis, set an alarm for 6:00 AM")...'
               className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600 focus:border-sky-600"
             />
             <button
+              type="button"
+              onClick={() => (isListening ? stopListening() : startListening(false))}
+              aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+              title={isListening ? 'Stop Listening' : 'Speak Command'}
+              className={`p-2.5 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+                isListening
+                  ? 'bg-red-600 text-white border-red-600 hover:bg-red-700'
+                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+              }`}
+            >
+              {isListening ? (
+                <MicOff className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Mic className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+            <button
               type="submit"
               disabled={isProcessing || !input.trim()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:bg-slate-200 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:bg-slate-200 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Send className="w-4 h-4" aria-hidden="true" />
               Send

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
+import { resolveApiUrl } from './lib/api';
+import { isNativeAndroid, openExternalUrl, speakNativeOrWeb } from './lib/nativeBridge';
 import {
   deleteCloudItem,
   loadCloudWorkspace,
@@ -20,6 +22,7 @@ import type {
 } from './types/jarvis';
 import {
   advanceWorkflowStep,
+  buildOfflineFallbackPlan,
   formatAlarmTime,
   formatJarvisResponse,
   parseLocalCommand,
@@ -150,18 +153,7 @@ export function AppContent() {
 
   const speakText = useCallback(
     (text: string) => {
-      if (!voiceOutputEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        return;
-      }
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.rate = 1.02;
-        utterance.pitch = 0.95;
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        // Speech synthesis unavailable
-      }
+      speakNativeOrWeb(text, voiceOutputEnabled);
     },
     [voiceOutputEnabled],
   );
@@ -527,14 +519,18 @@ export function AppContent() {
           case 'SEARCH_WEB':
           case 'PLAY_MUSIC':
             if (p?.url) {
+              const label = p.appName
+                ? `Launch ${p.appName}`
+                : p.searchQuery
+                  ? `Open "${p.searchQuery}"`
+                  : 'Open Link';
               setLaunchAction({
-                label: p.appName
-                  ? `Launch ${p.appName}`
-                  : p.searchQuery
-                    ? `Open "${p.searchQuery}"`
-                    : 'Open Link',
+                label,
                 url: p.url,
               });
+              if (isNativeAndroid()) {
+                openExternalUrl(p.url);
+              }
             }
             break;
           default:
@@ -590,7 +586,7 @@ export function AppContent() {
 
       setIsProcessing(true);
       try {
-        const res = await fetch('/api/jarvis/chat', {
+        const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -612,19 +608,23 @@ export function AppContent() {
             },
           }),
         });
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          throw new Error('Cloud AI endpoint returned a non-JSON response.');
+        }
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error || 'JARVIS AI brain failed to respond.');
         }
         executePlan(data.plan as JarvisActionPlan, 'gemini');
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Unable to reach JARVIS AI brain.';
-        setBannerError(msg);
-        appendMessage({
-          role: 'jarvis',
-          text: `I encountered an issue reaching my reasoning service: ${msg}`,
-          source: 'system',
+      } catch {
+        const fallback = buildOfflineFallbackPlan(rawCommand, {
+          tasks: workspace.tasks,
+          notes: workspace.notes,
+          alarms: workspace.alarms,
+          notifications: workspace.notifications,
         });
+        executePlan(fallback, 'local');
       } finally {
         setIsProcessing(false);
       }
@@ -685,8 +685,19 @@ export function AppContent() {
         onSelectTab={setActiveTab}
         user={user}
         authReady={authReady}
-        onSignIn={() => void signInWithGoogle().catch((e) => setBannerError(e.message))}
-        onSignOut={() => void logOut().catch((e) => setBannerError(e.message))}
+        onSignIn={() =>
+          void signInWithGoogle().catch((e: unknown) => {
+            const msg = e instanceof Error ? e.message : 'Google sign-in failed.';
+            if (isNativeAndroid() || msg.includes('operation-not-supported') || msg.includes('popup')) {
+              setBannerError(
+                'Google popup sign-in is restricted inside the Android WebView; your local workspace continues to work automatically.',
+              );
+            } else {
+              setBannerError(msg);
+            }
+          })
+        }
+        onSignOut={() => void logOut().catch((e: unknown) => setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'))}
       />
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-4">
@@ -717,7 +728,7 @@ export function AppContent() {
           </div>
         )}
 
-        {/* Quick External Launch Banner (safe inside iframes) */}
+        {/* Quick External Launch Banner (safe inside iframes & Android APK) */}
         {launchAction && (
           <div className="flex items-center justify-between gap-4 p-3.5 bg-white border border-sky-200 rounded-xl">
             <p className="text-sm text-slate-700">
@@ -728,6 +739,12 @@ export function AppContent() {
                 href={launchAction.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (isNativeAndroid()) {
+                    e.preventDefault();
+                    openExternalUrl(launchAction.url);
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors"
               >
                 {launchAction.label}
@@ -773,6 +790,8 @@ export function AppContent() {
             preferences={workspace.preferences}
             isProcessing={isProcessing}
             voiceOutputEnabled={voiceOutputEnabled}
+            launchAction={launchAction}
+            onDismissLaunchAction={() => setLaunchAction(null)}
             onToggleVoiceOutput={() => setVoiceOutputEnabled((v) => !v)}
             onSendCommand={handleSendCommand}
             onAddPreference={handleAddPreference}

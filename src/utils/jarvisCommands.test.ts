@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   advanceWorkflowStep,
+  buildOfflineFallbackPlan,
   formatAlarmTime,
   parseAlarmTime,
   parseLocalCommand,
@@ -132,4 +133,19 @@ test('advanceWorkflowStep progresses steps sequentially to completion', () => {
   workflow = advanceWorkflowStep(workflow);
   assert.equal(workflow.steps[1].status, 'completed');
   assert.equal(workflow.status, 'completed');
+});
+
+test('parseLocalCommand supports Hinglish commands and buildOfflineFallbackPlan works offline', () => {
+  const hinglishOpen = parseLocalCommand('Jarvis, whatsapp kholo', baseContext);
+  assert.equal(hinglishOpen?.actionType, 'OPEN_APP');
+  assert.equal(hinglishOpen?.payload?.url, 'https://web.whatsapp.com');
+
+  const hinglishGreet = parseLocalCommand('Jarvis kya haal hai', baseContext);
+  assert.equal(hinglishGreet?.actionType, 'SPEAK_ONLY');
+  assert.match(hinglishGreet?.resultText ?? '', /pending tasks/i);
+
+  const fallback = buildOfflineFallbackPlan('Jarvis explain gravity', baseContext);
+  assert.equal(fallback.actionType, 'SPEAK_ONLY');
+  assert.equal(fallback.requiresConfirmation, false);
+  assert.match(fallback.resultText, /explain gravity/i);
 });
