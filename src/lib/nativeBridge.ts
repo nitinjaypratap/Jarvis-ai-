@@ -7,6 +7,8 @@ interface JarvisNativeInterface {
   startVoiceInput?: () => void;
   speak?: (text: string) => void;
   stopSpeaking?: () => void;
+  startAlarmSound?: () => boolean;
+  stopAlarmSound?: () => void;
 }
 
 declare global {
@@ -130,6 +132,29 @@ export function speakNativeOrWeb(text: string, enabled: boolean): void {
       window.speechSynthesis.speak(utterance);
     } catch {
       // Speech synthesis unavailable
+    }
+  }
+}
+
+export function startNativeAlarmSound(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.startAlarmSound === 'function') {
+    try {
+      return Boolean(window.JarvisNative.startAlarmSound());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function stopNativeAlarmSound(): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.stopAlarmSound === 'function') {
+    try {
+      window.JarvisNative.stopAlarmSound();
+    } catch {
+      // Ignore stop errors
     }
   }
 }

@@ -4,10 +4,13 @@ import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
 import { resolveApiUrl } from './lib/api';
 import {
+  isAccessibilityAutoSendEnabled,
   isNativeAndroid,
   launchInstalledApp,
   openExternalUrl,
   speakNativeOrWeb,
+  startNativeAlarmSound,
+  stopNativeAlarmSound,
 } from './lib/nativeBridge';
 import {
   deleteCloudItem,
@@ -26,8 +29,11 @@ import type {
   WorkspaceTab,
 } from './types/jarvis';
 import {
+  ALARM_MIN_DURATION_MS,
+  ALARM_RING_INTERVAL_MS,
   advanceWorkflowStep,
   buildOfflineFallbackPlan,
+  findMatchingAlarm,
   formatAlarmTime,
   formatJarvisResponse,
   parseLocalCommand,
@@ -84,16 +90,25 @@ function playGentleChime(): void {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.6);
+    const tones = [
+      { freq: 587.33, start: 0, duration: 0.35 },
+      { freq: 783.99, start: 0.38, duration: 0.45 },
+    ];
+    for (const tone of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(tone.freq, ctx.currentTime + tone.start);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime + tone.start);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + tone.start + tone.duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + tone.start);
+      osc.stop(ctx.currentTime + tone.start + tone.duration);
+    }
+    setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 1000);
   } catch {
     // Audio playback blocked or unavailable
   }
@@ -166,22 +181,56 @@ export function AppContent() {
   // Live Alarm checker
   useEffect(() => {
     const interval = setInterval(() => {
-      const now = new Date();
-      const key = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}:${now.getMinutes()}`;
-      if (lastTriggeredMinuteRef.current === key) return;
-
-      const match = workspace.alarms.find(
-        (a) => a.enabled && a.hour === now.getHours() && a.minute === now.getMinutes(),
+      const result = findMatchingAlarm(
+        workspace.alarms,
+        new Date(),
+        lastTriggeredMinuteRef.current,
       );
-      if (match) {
-        lastTriggeredMinuteRef.current = key;
-        setRingingAlarm(match);
-        playGentleChime();
-        speakText(`Alarm. ${match.label}. It is ${formatAlarmTime(match.hour, match.minute)}.`);
+      if (result) {
+        lastTriggeredMinuteRef.current = result.minuteKey;
+        setRingingAlarm(result.alarm);
+        speakText(
+          `Alarm. ${result.alarm.label}. It is ${formatAlarmTime(result.alarm.hour, result.alarm.minute)}.`,
+        );
       }
     }, 1000);
     return () => clearInterval(interval);
   }, [workspace.alarms, speakText]);
+
+  // Continuous alarm sound for at least 1 minute until dismissed
+  useEffect(() => {
+    if (!ringingAlarm) {
+      stopNativeAlarmSound();
+      return;
+    }
+
+    const startedNative = startNativeAlarmSound();
+    if (!startedNative) {
+      playGentleChime();
+    }
+
+    const chimeInterval = !startedNative
+      ? setInterval(() => {
+          playGentleChime();
+        }, ALARM_RING_INTERVAL_MS)
+      : null;
+
+    const autoStopTimer = setTimeout(() => {
+      if (chimeInterval) {
+        clearInterval(chimeInterval);
+      }
+      stopNativeAlarmSound();
+      setRingingAlarm(null);
+    }, ALARM_MIN_DURATION_MS);
+
+    return () => {
+      if (chimeInterval) {
+        clearInterval(chimeInterval);
+      }
+      clearTimeout(autoStopTimer);
+      stopNativeAlarmSound();
+    };
+  }, [ringingAlarm]);
 
   const appendMessage = useCallback((msg: Omit<ChatMessage, 'id' | 'timestamp'>) => {
     const fullMsg: ChatMessage = {
@@ -773,13 +822,16 @@ export function AppContent() {
                   Alarm: {ringingAlarm.label}
                 </p>
                 <p className="text-xs text-slate-600 font-mono tabular-nums">
-                  {formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)}
+                  {formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)} · Ringing for 1 min
                 </p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => setRingingAlarm(null)}
+              onClick={() => {
+                stopNativeAlarmSound();
+                setRingingAlarm(null);
+              }}
               className="px-4 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
             >
               Dismiss Alarm
@@ -901,16 +953,21 @@ export function AppContent() {
               void handleSendCommand('Jarvis, read notifications');
               setActiveTab('command');
             }}
-            onRequestExternalLaunch={(label, url) =>
+            onRequestExternalLaunch={(label, url) => {
+              const needsAutoSendHint =
+                isNativeAndroid() &&
+                url.startsWith('https://wa.me/') &&
+                !isAccessibilityAutoSendEnabled();
               setPendingConfirmation({
                 id: `conf_${Date.now()}`,
                 title: `Confirm: ${label}`,
-                description:
-                  'Review your composed message before launching the external messaging application.',
+                description: needsAutoSendHint
+                  ? 'WhatsApp will open with your message pre-filled. Enable "JARVIS Auto-Send Assistant" via Enable Auto-Send for automatic sending.'
+                  : 'Review your composed message before launching the external messaging application.',
                 actionType: 'LAUNCH_EXTERNAL_MESSAGE',
                 metadata: { label, url },
-              })
-            }
+              });
+            }}
           />
         )}
 

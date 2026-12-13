@@ -6,8 +6,13 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
@@ -33,6 +38,10 @@ public class MainActivity extends BridgeActivity {
     private TextToSpeech textToSpeech;
     private boolean ttsReady = false;
     private ActivityResultLauncher<Intent> speechLauncher;
+
+    private MediaPlayer alarmPlayer;
+    private final Handler alarmHandler = new Handler(Looper.getMainLooper());
+    private final Runnable stopAlarmRunnable = this::stopAlarmInternal;
 
     private static final Map<String, String[]> KNOWN_APP_PACKAGES = new HashMap<>();
 
@@ -132,8 +141,58 @@ public class MainActivity extends BridgeActivity {
         return input == null ? "" : input.toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
     }
 
+    private void startAlarmInternal() {
+        stopAlarmInternal();
+        try {
+            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (alarmUri == null) {
+                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            }
+            if (alarmUri == null) {
+                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            }
+            if (alarmUri == null) return;
+
+            MediaPlayer player = new MediaPlayer();
+            player.setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            );
+            player.setDataSource(getApplicationContext(), alarmUri);
+            player.setLooping(true);
+            player.prepare();
+            player.start();
+            alarmPlayer = player;
+            alarmHandler.postDelayed(stopAlarmRunnable, 65000L);
+        } catch (Exception ignored) {
+            stopAlarmInternal();
+        }
+    }
+
+    private void stopAlarmInternal() {
+        alarmHandler.removeCallbacks(stopAlarmRunnable);
+        if (alarmPlayer != null) {
+            try {
+                if (alarmPlayer.isPlaying()) {
+                    alarmPlayer.stop();
+                }
+            } catch (Exception ignored) {
+                // Ignore stop state
+            }
+            try {
+                alarmPlayer.release();
+            } catch (Exception ignored) {
+                // Ignore release state
+            }
+            alarmPlayer = null;
+        }
+    }
+
     @Override
     public void onDestroy() {
+        stopAlarmInternal();
         if (textToSpeech != null) {
             textToSpeech.stop();
             textToSpeech.shutdown();
@@ -150,8 +209,30 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean startAlarmSound() {
+            runOnUiThread(MainActivity.this::startAlarmInternal);
+            return true;
+        }
+
+        @JavascriptInterface
+        public void stopAlarmSound() {
+            runOnUiThread(MainActivity.this::stopAlarmInternal);
+        }
+
+        @JavascriptInterface
         public boolean isAccessibilityAutoSendEnabled() {
-            return JarvisAccessibilityService.isServiceConnected();
+            if (JarvisAccessibilityService.isServiceConnected()) {
+                return true;
+            }
+            try {
+                String enabledServices = Settings.Secure.getString(
+                    getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                );
+                return enabledServices != null && enabledServices.contains(getPackageName() + "/" + JarvisAccessibilityService.class.getName());
+            } catch (Exception ignored) {
+                return false;
+            }
         }
 
         @JavascriptInterface
@@ -189,7 +270,6 @@ public class MainActivity extends BridgeActivity {
                     return out.toString();
                 }
 
-                // 1. Check direct well-known package aliases first
                 String[] aliasPkgs = KNOWN_APP_PACKAGES.get(queryLower);
                 if (aliasPkgs != null) {
                     for (String pkg : aliasPkgs) {
@@ -205,7 +285,6 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
 
-                // 2. Query all installed launcher apps dynamically
                 Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
                 mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
                 List<ResolveInfo> apps = pm.queryIntentActivities(mainIntent, 0);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BellRing,
   Check,
@@ -38,6 +38,20 @@ export function CommsView({
   const [message, setMessage] = useState('');
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [autoSendEnabled, setAutoSendEnabled] = useState(() => isAccessibilityAutoSendEnabled());
+
+  useEffect(() => {
+    const refreshStatus = () => {
+      setAutoSendEnabled(isAccessibilityAutoSendEnabled());
+    };
+    refreshStatus();
+    window.addEventListener('focus', refreshStatus);
+    document.addEventListener('visibilitychange', refreshStatus);
+    return () => {
+      window.removeEventListener('focus', refreshStatus);
+      document.removeEventListener('visibilitychange', refreshStatus);
+    };
+  }, [platform]);
 
   const handleDraftWithAi = async () => {
     if (!message.trim() && !recipient.trim()) return;
@@ -260,11 +274,11 @@ export function CommsView({
             {platform === 'whatsapp' && isNativeAndroid() && (
               <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
                 <p className="text-xs text-slate-600">
-                  {isAccessibilityAutoSendEnabled()
+                  {autoSendEnabled
                     ? 'Hands-free WhatsApp Auto-Send is active.'
-                    : 'WhatsApp opens pre-filled. Enable Accessibility Auto-Send to tap Send automatically after confirmation.'}
+                    : 'WhatsApp opens pre-filled. Tap Enable Auto-Send and turn ON "JARVIS Auto-Send Assistant" to press Send automatically.'}
                 </p>
-                {!isAccessibilityAutoSendEnabled() && (
+                {!autoSendEnabled && (
                   <button
                     type="button"
                     onClick={() => openAccessibilitySettings()}

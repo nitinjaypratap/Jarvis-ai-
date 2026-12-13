@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALARM_MIN_DURATION_MS,
   advanceWorkflowStep,
   buildOfflineFallbackPlan,
+  findMatchingAlarm,
   formatAlarmTime,
   parseAlarmTime,
   parseLocalCommand,
@@ -152,4 +154,42 @@ test('parseLocalCommand supports Hinglish commands and buildOfflineFallbackPlan 
   assert.equal(fallback.actionType, 'SPEAK_ONLY');
   assert.equal(fallback.requiresConfirmation, false);
   assert.match(fallback.resultText, /explain gravity/i);
+});
+
+test('alarm configuration enforces >= 1 minute ringing and prevents duplicate trigger in same minute', () => {
+  assert.equal(ALARM_MIN_DURATION_MS >= 60_000, true);
+
+  const alarms = [
+    {
+      id: 'a1',
+      label: 'Morning',
+      hour: 5,
+      minute: 0,
+      enabled: true,
+      daysLabel: 'Daily',
+      createdAt: '2026-12-13T00:00:00Z',
+    },
+    {
+      id: 'a2',
+      label: 'Disabled',
+      hour: 5,
+      minute: 5,
+      enabled: false,
+      daysLabel: 'Daily',
+      createdAt: '2026-12-13T00:00:00Z',
+    },
+  ];
+
+  const first = findMatchingAlarm(alarms, new Date('2026-12-14T05:00:02'), '');
+  assert.equal(first?.alarm.id, 'a1');
+
+  const secondSameMinute = findMatchingAlarm(
+    alarms,
+    new Date('2026-12-14T05:00:45'),
+    first!.minuteKey,
+  );
+  assert.equal(secondSameMinute, null);
+
+  const disabledMatch = findMatchingAlarm(alarms, new Date('2026-12-14T05:05:00'), '');
+  assert.equal(disabledMatch, null);
 });

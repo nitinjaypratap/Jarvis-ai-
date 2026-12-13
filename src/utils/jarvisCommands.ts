@@ -91,11 +91,29 @@ export function parseAlarmTime(command: string): { hour: number; minute: number 
   return { hour, minute };
 }
 
+export const ALARM_MIN_DURATION_MS = 60_000;
+export const ALARM_RING_INTERVAL_MS = 1_500;
+
 export function formatAlarmTime(hour: number, minute: number): string {
   const period = hour >= 12 ? 'PM' : 'AM';
   const displayHour = hour % 12 === 0 ? 12 : hour % 12;
   const paddedMinute = String(minute).padStart(2, '0');
   return `${displayHour}:${paddedMinute} ${period}`;
+}
+
+export function findMatchingAlarm(
+  alarms: JarvisAlarm[],
+  now: Date,
+  lastTriggeredMinuteKey: string,
+): { alarm: JarvisAlarm; minuteKey: string } | null {
+  const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}:${now.getMinutes()}`;
+  if (lastTriggeredMinuteKey === minuteKey) {
+    return null;
+  }
+  const match = alarms.find(
+    (a) => a.enabled && a.hour === now.getHours() && a.minute === now.getMinutes(),
+  );
+  return match ? { alarm: match, minuteKey } : null;
 }
 
 export function formatJarvisResponse(plan: Pick<JarvisActionPlan, 'acknowledgement' | 'intendedAction' | 'resultText'>): string {
