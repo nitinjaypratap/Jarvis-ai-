@@ -39,7 +39,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt', 'deviceTarget'])
         && data.uid is string
         && data.uid == request.auth.uid
         && isValidId(data.uid)
@@ -49,6 +49,7 @@ service cloud.firestore {
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 200
+        && (!('deviceTarget' in data) || (data.deviceTarget is string && data.deviceTarget.size() <= 80))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -130,7 +131,7 @@ service cloud.firestore {
     }
 
     match /jarvisItems/{itemId} {
-      allow get: if isSignedIn() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(itemId) && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(itemId)

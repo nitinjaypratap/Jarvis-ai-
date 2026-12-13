@@ -218,7 +218,7 @@ export function AppContent() {
     async (id: string) => {
       if (!user) return;
       try {
-        await deleteCloudItem(id);
+        await deleteCloudItem(user.uid, id);
       } catch (err: unknown) {
         setBannerError(err instanceof Error ? err.message : 'Cloud delete error.');
       }

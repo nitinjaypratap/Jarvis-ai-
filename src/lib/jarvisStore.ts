@@ -37,22 +37,32 @@ function sanitizeId(raw: string): string {
   return cleaned || `item_${Date.now()}`;
 }
 
+function scopedItemId(uid: string, rawItemId: string): string {
+  const safeId = sanitizeId(rawItemId);
+  if (/^(task|note|alarm|event|pref)-[0-9]+$/.test(safeId)) {
+    return `${uid}_${safeId}`.slice(0, 128);
+  }
+  return safeId;
+}
+
 export async function upsertJarvisUserProfile(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
+  const nextDisplayName = (user.displayName || user.email?.split('@')[0] || 'Operator').slice(0, 100);
+  const nextEmail = (user.email || 'user@example.com').slice(0, 200);
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
         uid: user.uid,
-        displayName: (user.displayName || user.email?.split('@')[0] || 'Operator').slice(0, 100),
-        email: (user.email || 'user@example.com').slice(0, 200),
+        displayName: nextDisplayName,
+        email: nextEmail,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } else if (snap.data()?.displayName !== nextDisplayName) {
       await updateDoc(ref, {
-        displayName: (user.displayName || user.email?.split('@')[0] || 'Operator').slice(0, 100),
+        displayName: nextDisplayName,
         updatedAt: serverTimestamp(),
       });
     }
@@ -155,7 +165,7 @@ export async function saveCloudItem(
     scheduleLabel?: string;
   },
 ): Promise<void> {
-  const safeId = sanitizeId(itemId);
+  const safeId = scopedItemId(uid, itemId);
   const path = `jarvisItems/${safeId}`;
   const ref = doc(db, 'jarvisItems', safeId);
 
@@ -198,11 +208,14 @@ export async function saveCloudItem(
   }
 }
 
-export async function deleteCloudItem(itemId: string): Promise<void> {
-  const safeId = sanitizeId(itemId);
+export async function deleteCloudItem(uid: string, itemId: string): Promise<void> {
+  const safeId = scopedItemId(uid, itemId);
   const path = `jarvisItems/${safeId}`;
+  const ref = doc(db, 'jarvisItems', safeId);
   try {
-    await deleteDoc(doc(db, 'jarvisItems', safeId));
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await deleteDoc(ref);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

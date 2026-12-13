@@ -21,6 +21,10 @@
           "format": "email",
           "maxLength": 200
         },
+        "deviceTarget": {
+          "type": "string",
+          "maxLength": 80
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
