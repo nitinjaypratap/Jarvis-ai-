@@ -140,6 +140,10 @@ test('parseLocalCommand supports Hinglish commands and buildOfflineFallbackPlan 
   assert.equal(hinglishOpen?.actionType, 'OPEN_APP');
   assert.equal(hinglishOpen?.payload?.url, 'https://web.whatsapp.com');
 
+  const phoneAppOpen = parseLocalCommand('Jarvis, open free fire', baseContext);
+  assert.equal(phoneAppOpen?.actionType, 'OPEN_APP');
+  assert.equal(phoneAppOpen?.payload?.appName, 'free fire');
+
   const hinglishGreet = parseLocalCommand('Jarvis kya haal hai', baseContext);
   assert.equal(hinglishGreet?.actionType, 'SPEAK_ONLY');
   assert.match(hinglishGreet?.resultText ?? '', /pending tasks/i);

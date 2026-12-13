@@ -233,7 +233,7 @@ export function parseLocalCommand(
     };
   }
 
-  // Open Website / App (English + Hinglish "<app> kholo/chalao")
+  // Open Website / Installed Phone App (English + Hinglish "<app> kholo/chalao")
   const hinglishOpenMatch = lower.match(/^(.+?)\s+(?:kholo|open karo|chalao)$/);
   if (lower.startsWith('open ') || hinglishOpenMatch) {
     const targetRaw = hinglishOpenMatch ? hinglishOpenMatch[1].trim() : command.slice(5).trim();
@@ -253,11 +253,12 @@ export function parseLocalCommand(
       };
     }
     return {
-      acknowledgement: 'Checking launcher.',
-      intendedAction: `Searching for ${targetRaw}.`,
-      resultText: `I could not find a direct web shortcut for ${targetRaw}. Try opening Google, YouTube, Gmail, WhatsApp, Telegram, Outlook, or GitHub.`,
-      actionType: 'SPEAK_ONLY',
+      acknowledgement: 'Right away.',
+      intendedAction: `Launching ${targetRaw}.`,
+      resultText: `Opening ${targetRaw} now.`,
+      actionType: 'OPEN_APP',
       requiresConfirmation: false,
+      payload: { appName: targetRaw },
     };
   }
 

@@ -1,5 +1,8 @@
 interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
+  isAccessibilityAutoSendEnabled?: () => boolean;
+  openAccessibilitySettings?: () => boolean;
+  launchInstalledApp?: (appName: string) => string;
   openExternal?: (url: string) => boolean;
   startVoiceInput?: () => void;
   speak?: (text: string) => void;
@@ -10,6 +13,12 @@ declare global {
   interface Window {
     JarvisNative?: JarvisNativeInterface;
   }
+}
+
+export interface InstalledAppLaunchResult {
+  launched: boolean;
+  appLabel?: string;
+  packageName?: string;
 }
 
 export function isNativeAndroid(): boolean {
@@ -26,6 +35,52 @@ export function isNativeAndroid(): boolean {
     // Ignore native bridge detection errors
   }
   return false;
+}
+
+export function isAccessibilityAutoSendEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (
+      window.JarvisNative &&
+      typeof window.JarvisNative.isAccessibilityAutoSendEnabled === 'function'
+    ) {
+      return Boolean(window.JarvisNative.isAccessibilityAutoSendEnabled());
+    }
+  } catch {
+    // Ignore
+  }
+  return false;
+}
+
+export function openAccessibilitySettings(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (
+      window.JarvisNative &&
+      typeof window.JarvisNative.openAccessibilitySettings === 'function'
+    ) {
+      return Boolean(window.JarvisNative.openAccessibilitySettings());
+    }
+  } catch {
+    // Ignore
+  }
+  return false;
+}
+
+export function launchInstalledApp(appName: string): InstalledAppLaunchResult {
+  if (typeof window === 'undefined' || !appName.trim()) {
+    return { launched: false };
+  }
+  if (window.JarvisNative && typeof window.JarvisNative.launchInstalledApp === 'function') {
+    try {
+      const raw = window.JarvisNative.launchInstalledApp(appName.trim());
+      const parsed = JSON.parse(raw) as InstalledAppLaunchResult;
+      return parsed;
+    } catch {
+      return { launched: false };
+    }
+  }
+  return { launched: false };
 }
 
 export function openExternalUrl(url: string): boolean {

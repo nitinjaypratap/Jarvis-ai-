@@ -3,7 +3,12 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
 import { resolveApiUrl } from './lib/api';
-import { isNativeAndroid, openExternalUrl, speakNativeOrWeb } from './lib/nativeBridge';
+import {
+  isNativeAndroid,
+  launchInstalledApp,
+  openExternalUrl,
+  speakNativeOrWeb,
+} from './lib/nativeBridge';
 import {
   deleteCloudItem,
   loadCloudWorkspace,
@@ -440,7 +445,7 @@ export function AppContent() {
 
   const executePlan = useCallback(
     (plan: JarvisActionPlan, source: 'local' | 'gemini') => {
-      const spoken = formatJarvisResponse(plan);
+      let spoken = formatJarvisResponse(plan);
       const p = plan.payload;
 
       if (plan.requiresConfirmation) {
@@ -515,7 +520,30 @@ export function AppContent() {
               );
             }
             break;
-          case 'OPEN_APP':
+          case 'OPEN_APP': {
+            const appName = p?.appName?.trim();
+            if (isNativeAndroid() && appName) {
+              const nativeLaunch = launchInstalledApp(appName);
+              if (nativeLaunch.launched) {
+                const label = nativeLaunch.appLabel || appName;
+                spoken = `Right away. Opening ${label} on your phone now.`;
+                setLaunchAction(null);
+                break;
+              }
+            }
+            if (p?.url) {
+              const label = appName ? `Launch ${appName}` : 'Open Link';
+              setLaunchAction({ label, url: p.url });
+              if (isNativeAndroid()) {
+                openExternalUrl(p.url);
+              }
+            } else if (appName) {
+              spoken = isNativeAndroid()
+                ? `I could not find "${appName}" installed on this phone. Please check the app name.`
+                : `Browser sandboxes cannot launch installed phone apps like "${appName}" directly. Use the JARVIS Android APK on your phone or open Google, YouTube, Gmail, WhatsApp, Telegram, Outlook, or GitHub.`;
+            }
+            break;
+          }
           case 'SEARCH_WEB':
           case 'PLAY_MUSIC':
             if (p?.url) {
@@ -533,6 +561,35 @@ export function AppContent() {
               }
             }
             break;
+          case 'DRAFT_MESSAGE': {
+            const body = p?.messageBody?.trim();
+            if (body) {
+              const platform = p?.platform || 'whatsapp';
+              const recipient = p?.recipient?.trim() || '';
+              let url = '';
+              if (platform === 'whatsapp') {
+                const digits = recipient.replace(/[^\d]/g, '');
+                url = digits
+                  ? `https://wa.me/${digits}?text=${encodeURIComponent(body)}`
+                  : `https://wa.me/?text=${encodeURIComponent(body)}`;
+              } else if (platform === 'telegram') {
+                url = `https://t.me/share/url?url=&text=${encodeURIComponent(body)}`;
+              } else {
+                url = `mailto:${encodeURIComponent(recipient)}?body=${encodeURIComponent(body)}`;
+              }
+              setPendingConfirmation({
+                id: `conf_${Date.now()}`,
+                title: `Confirm: Open ${platform === 'email' ? 'Email Client' : platform === 'telegram' ? 'Telegram' : 'WhatsApp'}`,
+                description: `Message: "${body}"`,
+                actionType: 'LAUNCH_EXTERNAL_MESSAGE',
+                metadata: {
+                  label: `Open ${platform === 'email' ? 'Email Client' : platform === 'telegram' ? 'Telegram' : 'WhatsApp'}`,
+                  url,
+                },
+              });
+            }
+            break;
+          }
           default:
             break;
         }
@@ -660,10 +717,12 @@ export function AppContent() {
       });
     } else if (pendingConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE') {
       if (pendingConfirmation.metadata?.url) {
+        const targetUrl = pendingConfirmation.metadata.url;
         setLaunchAction({
           label: pendingConfirmation.metadata.label || 'Open Messaging App',
-          url: pendingConfirmation.metadata.url,
+          url: targetUrl,
         });
+        openExternalUrl(targetUrl);
       }
     }
     setPendingConfirmation(null);

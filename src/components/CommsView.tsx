@@ -12,7 +12,12 @@ import {
 import type { JarvisNotification } from '../types/jarvis';
 import { WEBSITES } from '../utils/jarvisCommands';
 import { resolveApiUrl } from '../lib/api';
-import { isNativeAndroid, openExternalUrl } from '../lib/nativeBridge';
+import {
+  isAccessibilityAutoSendEnabled,
+  isNativeAndroid,
+  openAccessibilitySettings,
+  openExternalUrl,
+} from '../lib/nativeBridge';
 
 interface CommsViewProps {
   notifications: JarvisNotification[];
@@ -69,7 +74,7 @@ export function CommsView({
       const digits = recipient.replace(/[^\d]/g, '');
       return digits
         ? `https://wa.me/${digits}?text=${encodedBody}`
-        : `https://web.whatsapp.com`;
+        : `https://wa.me/?text=${encodedBody}`;
     }
     if (platform === 'telegram') {
       return `https://t.me/share/url?url=&text=${encodedBody}`;
@@ -252,6 +257,24 @@ export function CommsView({
                 Review & Open
               </button>
             </div>
+            {platform === 'whatsapp' && isNativeAndroid() && (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                <p className="text-xs text-slate-600">
+                  {isAccessibilityAutoSendEnabled()
+                    ? 'Hands-free WhatsApp Auto-Send is active.'
+                    : 'WhatsApp opens pre-filled. Enable Accessibility Auto-Send to tap Send automatically after confirmation.'}
+                </p>
+                {!isAccessibilityAutoSendEnabled() && (
+                  <button
+                    type="button"
+                    onClick={() => openAccessibilitySettings()}
+                    className="px-2.5 py-1 text-xs font-medium text-sky-700 bg-white border border-sky-200 hover:bg-sky-50 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Enable Auto-Send
+                  </button>
+                )}
+              </div>
+            )}
           </form>
         </section>
 

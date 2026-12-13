@@ -4,4 +4,5 @@
     <string name="title_activity_main">JARVIS</string>
     <string name="package_name">com.jarvis.assistant</string>
     <string name="custom_url_scheme">com.jarvis.assistant</string>
+    <string name="accessibility_service_description">Allows JARVIS to tap Send in WhatsApp automatically only immediately after you confirm a message inside JARVIS.</string>
 </resources>

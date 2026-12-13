@@ -3,9 +3,12 @@ package com.jarvis.assistant;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.view.View;
@@ -19,7 +22,10 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -27,6 +33,36 @@ public class MainActivity extends BridgeActivity {
     private TextToSpeech textToSpeech;
     private boolean ttsReady = false;
     private ActivityResultLauncher<Intent> speechLauncher;
+
+    private static final Map<String, String[]> KNOWN_APP_PACKAGES = new HashMap<>();
+
+    static {
+        KNOWN_APP_PACKAGES.put("whatsapp", new String[] { "com.whatsapp", "com.whatsapp.w4b" });
+        KNOWN_APP_PACKAGES.put("free fire", new String[] { "com.dts.freefireth", "com.dts.freefiremax" });
+        KNOWN_APP_PACKAGES.put("freefire", new String[] { "com.dts.freefireth", "com.dts.freefiremax" });
+        KNOWN_APP_PACKAGES.put("free fire max", new String[] { "com.dts.freefiremax", "com.dts.freefireth" });
+        KNOWN_APP_PACKAGES.put("bgmi", new String[] { "com.pubg.imobile" });
+        KNOWN_APP_PACKAGES.put("pubg", new String[] { "com.pubg.imobile", "com.tencent.ig" });
+        KNOWN_APP_PACKAGES.put("instagram", new String[] { "com.instagram.android" });
+        KNOWN_APP_PACKAGES.put("youtube", new String[] { "com.google.android.youtube" });
+        KNOWN_APP_PACKAGES.put("gmail", new String[] { "com.google.android.gm" });
+        KNOWN_APP_PACKAGES.put("telegram", new String[] { "org.telegram.messenger", "org.telegram.messenger.web" });
+        KNOWN_APP_PACKAGES.put("chrome", new String[] { "com.android.chrome" });
+        KNOWN_APP_PACKAGES.put("google", new String[] { "com.google.android.googlequicksearchbox" });
+        KNOWN_APP_PACKAGES.put("maps", new String[] { "com.google.android.apps.maps" });
+        KNOWN_APP_PACKAGES.put("play store", new String[] { "com.android.vending" });
+        KNOWN_APP_PACKAGES.put("facebook", new String[] { "com.facebook.katana", "com.facebook.lite" });
+        KNOWN_APP_PACKAGES.put("snapchat", new String[] { "com.snapchat.android" });
+        KNOWN_APP_PACKAGES.put("spotify", new String[] { "com.spotify.music" });
+        KNOWN_APP_PACKAGES.put("phonepe", new String[] { "com.phonepe.app" });
+        KNOWN_APP_PACKAGES.put("paytm", new String[] { "net.one97.paytm" });
+        KNOWN_APP_PACKAGES.put("gpay", new String[] { "com.google.android.apps.nbu.paisa.user" });
+        KNOWN_APP_PACKAGES.put("google pay", new String[] { "com.google.android.apps.nbu.paisa.user" });
+        KNOWN_APP_PACKAGES.put("flipkart", new String[] { "com.flipkart.android" });
+        KNOWN_APP_PACKAGES.put("amazon", new String[] { "in.amazon.mShop.android.shopping", "com.amazon.mShop.android.shopping" });
+        KNOWN_APP_PACKAGES.put("github", new String[] { "com.github.android" });
+        KNOWN_APP_PACKAGES.put("outlook", new String[] { "com.microsoft.office.outlook" });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,6 +128,10 @@ public class MainActivity extends BridgeActivity {
         runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
     }
 
+    private static String normalize(String input) {
+        return input == null ? "" : input.toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
+    }
+
     @Override
     public void onDestroy() {
         if (textToSpeech != null) {
@@ -110,6 +150,113 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean isAccessibilityAutoSendEnabled() {
+            return JarvisAccessibilityService.isServiceConnected();
+        }
+
+        @JavascriptInterface
+        public boolean openAccessibilitySettings() {
+            try {
+                Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String launchInstalledApp(String rawName) {
+            JSONObject out = new JSONObject();
+            try {
+                out.put("launched", false);
+                if (rawName == null || rawName.trim().isEmpty()) {
+                    return out.toString();
+                }
+
+                String queryLower = rawName.trim().toLowerCase(Locale.US);
+                String queryNorm = normalize(queryLower);
+                PackageManager pm = getPackageManager();
+
+                if ("settings".equals(queryLower) || "setting".equals(queryLower)) {
+                    Intent settingsIntent = new Intent(Settings.ACTION_SETTINGS);
+                    settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(settingsIntent);
+                    out.put("launched", true);
+                    out.put("appLabel", "Settings");
+                    out.put("packageName", "com.android.settings");
+                    return out.toString();
+                }
+
+                // 1. Check direct well-known package aliases first
+                String[] aliasPkgs = KNOWN_APP_PACKAGES.get(queryLower);
+                if (aliasPkgs != null) {
+                    for (String pkg : aliasPkgs) {
+                        Intent launchIntent = pm.getLaunchIntentForPackage(pkg);
+                        if (launchIntent != null) {
+                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(launchIntent);
+                            out.put("launched", true);
+                            out.put("appLabel", rawName.trim());
+                            out.put("packageName", pkg);
+                            return out.toString();
+                        }
+                    }
+                }
+
+                // 2. Query all installed launcher apps dynamically
+                Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+                mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> apps = pm.queryIntentActivities(mainIntent, 0);
+
+                ResolveInfo bestMatch = null;
+                int bestScore = 0;
+                String bestLabel = "";
+
+                for (ResolveInfo info : apps) {
+                    CharSequence labelCs = info.loadLabel(pm);
+                    String label = labelCs != null ? labelCs.toString() : "";
+                    String labelLower = label.toLowerCase(Locale.US).trim();
+                    String labelNorm = normalize(labelLower);
+                    String pkgLower = info.activityInfo.packageName.toLowerCase(Locale.US);
+
+                    int score = 0;
+                    if (labelLower.equals(queryLower) || (!queryNorm.isEmpty() && labelNorm.equals(queryNorm))) {
+                        score = 100;
+                    } else if (labelLower.startsWith(queryLower) || (!queryNorm.isEmpty() && labelNorm.startsWith(queryNorm))) {
+                        score = 80;
+                    } else if (labelLower.contains(queryLower) || (!queryNorm.isEmpty() && labelNorm.contains(queryNorm))) {
+                        score = 60;
+                    } else if (!queryNorm.isEmpty() && pkgLower.contains(queryNorm)) {
+                        score = 40;
+                    }
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestMatch = info;
+                        bestLabel = label.isEmpty() ? rawName.trim() : label;
+                    }
+                }
+
+                if (bestMatch != null) {
+                    Intent launchIntent = pm.getLaunchIntentForPackage(bestMatch.activityInfo.packageName);
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(launchIntent);
+                        out.put("launched", true);
+                        out.put("appLabel", bestLabel);
+                        out.put("packageName", bestMatch.activityInfo.packageName);
+                        return out.toString();
+                    }
+                }
+            } catch (Exception ignored) {
+                // Return launched: false
+            }
+            return out.toString();
+        }
+
+        @JavascriptInterface
         public boolean openExternal(String rawUrl) {
             if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
             final String url = rawUrl.trim();
@@ -118,8 +265,30 @@ public class MainActivity extends BridgeActivity {
                 return false;
             }
             try {
+                if (lower.startsWith("https://wa.me/") || lower.startsWith("whatsapp://")) {
+                    JarvisAccessibilityService.armWhatsAppAutoSend();
+                    Intent waView = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    waView.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (getPackageManager().getLaunchIntentForPackage("com.whatsapp") != null) {
+                        waView.setPackage("com.whatsapp");
+                    } else if (getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b") != null) {
+                        waView.setPackage("com.whatsapp.w4b");
+                    }
+                    try {
+                        startActivity(waView);
+                        return true;
+                    } catch (Exception ignored) {
+                        waView.setPackage(null);
+                        startActivity(waView);
+                        return true;
+                    }
+                }
+
                 if (lower.startsWith("https://web.whatsapp.com")) {
                     Intent waIntent = getPackageManager().getLaunchIntentForPackage("com.whatsapp");
+                    if (waIntent == null) {
+                        waIntent = getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b");
+                    }
                     if (waIntent != null) {
                         waIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(waIntent);
