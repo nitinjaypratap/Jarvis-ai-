@@ -7,9 +7,12 @@ import {
   ExternalLink,
   Flashlight,
   HardDrive,
+  MessageSquare,
   Mic,
   MicOff,
   Pause,
+  Phone,
+  PhoneIncoming,
   PhoneOff,
   Play,
   Plus,
@@ -26,11 +29,16 @@ import { isNativeAndroid, openExternalUrl, startNativeVoiceInput } from '../lib/
 import type {
   ActiveCallSession,
   ChatMessage,
+  ConsoleActivityEvent,
+  ContactProfile,
   DeviceHardwareSnapshot,
   JarvisAlarm,
   JarvisPreference,
   JarvisTask,
+  PendingConfirmation,
 } from '../types/jarvis';
+import { toContactProfile } from '../utils/jarvisCommands';
+import { ContactProfileCard } from './ContactProfileCard';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -70,19 +78,31 @@ interface CommandCenterViewProps {
   preferences: JarvisPreference[];
   hardware: DeviceHardwareSnapshot;
   activeCall: ActiveCallSession | null;
+  consoleEvents: ConsoleActivityEvent[];
+  inlineConfirmation: PendingConfirmation | null;
+  autoListenForConfirmation: boolean;
   isProcessing: boolean;
   voiceOutputEnabled: boolean;
   launchAction?: { label: string; url: string } | null;
   onDismissLaunchAction?: () => void;
   onToggleVoiceOutput: () => void;
-  onSendCommand: (command: string) => Promise<void>;
+  onSendCommand: (command: string, options?: { fromVoice?: boolean }) => Promise<void>;
+  onSelectConfirmContact: (index: number) => void;
+  onSelectConfirmPhone: (index: number) => void;
+  onConfirmInlineAction: () => void;
+  onCancelInlineAction: () => void;
+  onDirectCallFromCard: (phone: string, profile: ContactProfile) => void;
+  onDirectVideoFromCard: (phone: string, profile: ContactProfile) => void;
+  onDirectMessageFromCard: (phone: string, profile: ContactProfile) => void;
   onAddPreference: (key: string, value: string) => void;
   onDeletePreference: (id: string) => void;
   onRefreshHardware: () => void;
   onToggleFlashlight: (nextOn: boolean) => void;
   onSetVolumePercent: (percent: number) => void;
   onOpenDevicePanel: (panel: 'wifi' | 'bluetooth' | 'hotspot' | 'brightness' | 'mobile_data') => void;
-  onCallControl: (action: 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end') => void;
+  onCallControl: (
+    action: 'answer' | 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end',
+  ) => void;
 }
 
 export function CommandCenterView({
@@ -92,12 +112,22 @@ export function CommandCenterView({
   preferences,
   hardware,
   activeCall,
+  consoleEvents,
+  inlineConfirmation,
+  autoListenForConfirmation,
   isProcessing,
   voiceOutputEnabled,
   launchAction,
   onDismissLaunchAction,
   onToggleVoiceOutput,
   onSendCommand,
+  onSelectConfirmContact,
+  onSelectConfirmPhone,
+  onConfirmInlineAction,
+  onCancelInlineAction,
+  onDirectCallFromCard,
+  onDirectVideoFromCard,
+  onDirectMessageFromCard,
   onAddPreference,
   onDeletePreference,
   onRefreshHardware,
@@ -134,7 +164,7 @@ export function CommandCenterView({
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, inlineConfirmation?.id]);
 
   useEffect(() => {
     return () => {
@@ -149,7 +179,7 @@ export function CommandCenterView({
       setWakeWordMode(false);
       if (detail?.text) {
         setSpeechHint(null);
-        void onSendCommand(detail.text);
+        void onSendCommand(detail.text, { fromVoice: true });
       } else if (detail?.error && detail.error !== 'aborted') {
         setSpeechHint(
           detail.error === 'not-available'
@@ -208,13 +238,13 @@ export function CommandCenterView({
         const wakeIdx = lower.indexOf('jarvis');
         if (wakeIdx !== -1) {
           const commandPart = transcript.slice(wakeIdx);
-          void onSendCommand(commandPart);
+          void onSendCommand(commandPart, { fromVoice: true });
         } else {
           setSpeechHint(`Heard "${transcript}" — say "Jarvis" or "Hey Jarvis" first.`);
         }
       } else {
         setIsListening(false);
-        void onSendCommand(transcript);
+        void onSendCommand(transcript, { fromVoice: true });
       }
     };
 
@@ -251,12 +281,24 @@ export function CommandCenterView({
     }
   };
 
+  // Automatically trigger hands-free confirmation listening after a voice command
+  useEffect(() => {
+    if (!inlineConfirmation || !autoListenForConfirmation || wakeWordMode || isListening) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      startListening(false);
+    }, 1800);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inlineConfirmation?.id, autoListenForConfirmation]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isProcessing) return;
     setInput('');
-    await onSendCommand(trimmed);
+    await onSendCommand(trimmed, { fromVoice: false });
   };
 
   const handleAddPref = (e: React.FormEvent) => {
@@ -270,6 +312,34 @@ export function CommandCenterView({
   const pendingTasksCount = tasks.filter((t) => !t.completed).length;
   const activeAlarmsCount = alarms.filter((a) => a.enabled).length;
 
+  const confirmContacts = inlineConfirmation?.contacts ?? [];
+  const selectedConfirmIdx = inlineConfirmation?.selectedContactIndex ?? 0;
+  const activeConfirmContact = confirmContacts[selectedConfirmIdx];
+
+  const inlineProfile: ContactProfile | null = inlineConfirmation
+    ? activeConfirmContact
+      ? toContactProfile(activeConfirmContact)
+      : inlineConfirmation.metadata?.phoneNumber || inlineConfirmation.metadata?.contactName
+        ? {
+            name:
+              inlineConfirmation.metadata.contactName ||
+              inlineConfirmation.metadata.phoneNumber ||
+              'Contact',
+            label: inlineConfirmation.metadata.contactLabel,
+            phones: inlineConfirmation.metadata.phoneNumber
+              ? [
+                  {
+                    number: inlineConfirmation.metadata.phoneNumber,
+                    label: inlineConfirmation.metadata.contactLabel,
+                  },
+                ]
+              : [],
+            email: inlineConfirmation.metadata.email,
+            photoUri: inlineConfirmation.metadata.photoUri,
+          }
+        : null
+    : null;
+
   return (
     <div className="space-y-6">
       {/* Executive Intro & Voice Controls */}
@@ -280,7 +350,7 @@ export function CommandCenterView({
               Personal AI Operating System
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Voice, console, hardware diagnostics, device control, confirmed calls, productivity, and multi-step automation in English & Hindi.
+              Voice, console, hardware diagnostics, device control, confirmed calls, WhatsApp, and automation in English & Hindi.
             </p>
           </div>
 
@@ -355,70 +425,187 @@ export function CommandCenterView({
         )}
       </section>
 
-      {/* Active Call Control Bar */}
-      {activeCall && (
+      {/* Live Call & Comms Status Card (Clean White Card Style) */}
+      {(activeCall || consoleEvents.length > 0) && (
         <section
-          aria-label="Active Call Controls"
-          className="bg-slate-900 text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-4"
+          aria-label="Live Call and Comms Status"
+          data-testid="console-live-status"
+          className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
         >
-          <div className="min-w-0">
-            <p className="text-xs text-sky-300 font-medium uppercase tracking-wide">
-              {activeCall.onHold
-                ? 'Call On Hold'
-                : activeCall.channel === 'whatsapp_video'
-                  ? 'WhatsApp Video Call'
-                  : activeCall.channel === 'whatsapp_voice'
-                    ? 'WhatsApp Voice Call'
-                    : 'Active Phone Call'}
-            </p>
-            <p className="text-sm font-semibold truncate">
-              {activeCall.contactName} · <span className="font-mono">{activeCall.phoneNumber}</span>
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              {activeCall?.status === 'incoming' ? (
+                <PhoneIncoming className="w-4 h-4 text-amber-600" aria-hidden="true" />
+              ) : (
+                <Phone className="w-4 h-4 text-sky-700" aria-hidden="true" />
+              )}
+              <h2 className="text-sm font-semibold text-slate-900">
+                Live Call & Comms Status
+              </h2>
+            </div>
+
+            {activeCall && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={`px-2 py-0.5 font-medium rounded-md border ${
+                    activeCall.status === 'incoming'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : activeCall.status === 'ended'
+                        ? 'bg-slate-100 text-slate-700 border-slate-200'
+                        : 'bg-sky-50 text-sky-800 border-sky-200'
+                  }`}
+                >
+                  {activeCall.status === 'incoming'
+                    ? 'Incoming Call'
+                    : activeCall.status === 'dialing'
+                      ? 'Outgoing Call'
+                      : activeCall.status === 'ended'
+                        ? 'Call Ended'
+                        : 'Active Call'}
+                </span>
+                <span className="px-2 py-0.5 font-medium rounded-md border border-slate-200 bg-slate-50 text-slate-700">
+                  Speaker: {activeCall.speakerOn ? 'On' : 'Off'}
+                </span>
+                <span className="px-2 py-0.5 font-medium rounded-md border border-slate-200 bg-slate-50 text-slate-700">
+                  Mic: {activeCall.muted ? 'Muted' : 'Live'}
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onCallControl(activeCall.muted ? 'unmute' : 'mute')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-                activeCall.muted ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-white'
-              }`}
-            >
-              {activeCall.muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-              {activeCall.muted ? 'Unmute' : 'Mute'}
-            </button>
+          {activeCall && (
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-semibold text-slate-900">
+                    {activeCall.contactName}
+                  </p>
+                  {activeCall.contactLabel && (
+                    <span className="px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-sky-800 bg-sky-50 border border-sky-200 rounded-md">
+                      {activeCall.contactLabel}
+                    </span>
+                  )}
+                  <span className="text-xs text-slate-500">
+                    ·{' '}
+                    {activeCall.channel === 'whatsapp_video'
+                      ? 'WhatsApp Video'
+                      : activeCall.channel === 'whatsapp_voice'
+                        ? 'WhatsApp Voice'
+                        : 'Phone Call'}
+                  </span>
+                </div>
+                <p className="text-xs font-mono text-slate-600">{activeCall.phoneNumber}</p>
+                {activeCall.note && (
+                  <p className="text-xs text-slate-600">{activeCall.note}</p>
+                )}
+              </div>
 
-            <button
-              type="button"
-              onClick={() => onCallControl(activeCall.onHold ? 'resume' : 'hold')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-                activeCall.onHold ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-white'
-              }`}
-            >
-              {activeCall.onHold ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-              {activeCall.onHold ? 'Resume' : 'Hold'}
-            </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {activeCall.status === 'incoming' && (
+                  <button
+                    type="button"
+                    onClick={() => onCallControl('answer')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <PhoneIncoming className="w-3.5 h-3.5" aria-hidden="true" />
+                    Answer
+                  </button>
+                )}
 
-            <button
-              type="button"
-              onClick={() => onCallControl(activeCall.speakerOn ? 'speaker_off' : 'speaker_on')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
-                activeCall.speakerOn ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-white'
-              }`}
-            >
-              <Volume2 className="w-3.5 h-3.5" />
-              {activeCall.speakerOn ? 'Speaker On' : 'Speaker Off'}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => onCallControl(activeCall.muted ? 'unmute' : 'mute')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                    activeCall.muted
+                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {activeCall.muted ? (
+                    <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {activeCall.muted ? 'Unmute' : 'Mute'}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => onCallControl('end')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer"
-            >
-              <PhoneOff className="w-3.5 h-3.5" />
-              End Call
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => onCallControl(activeCall.onHold ? 'resume' : 'hold')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                    activeCall.onHold
+                      ? 'bg-sky-50 text-sky-800 border-sky-300'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {activeCall.onHold ? (
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {activeCall.onHold ? 'Resume' : 'Hold'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCallControl(activeCall.speakerOn ? 'speaker_off' : 'speaker_on')
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                    activeCall.speakerOn
+                      ? 'bg-sky-700 text-white border-sky-700'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  {activeCall.speakerOn ? 'Speaker On' : 'Speaker Off'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onCallControl('end')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors cursor-pointer"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" aria-hidden="true" />
+                  End Call
+                </button>
+              </div>
+            </div>
+          )}
+
+          {consoleEvents.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-slate-500">Recent Call & WhatsApp Log</p>
+              <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
+                {consoleEvents.slice(0, 5).map((ev) => (
+                  <li
+                    key={ev.id}
+                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {ev.kind === 'whatsapp_sent' ? (
+                        <MessageSquare className="w-3.5 h-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+                      ) : ev.kind === 'speaker' ? (
+                        <Volume2 className="w-3.5 h-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+                      ) : ev.kind === 'incoming_call' ? (
+                        <PhoneIncoming className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Phone className="w-3.5 h-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="font-semibold text-slate-900">{ev.title}</span>
+                      <span className="text-slate-600 truncate">{ev.detail}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2 py-0.5 font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded-md">
+                        {ev.statusLabel}
+                      </span>
+                      <span className="text-slate-400 tabular-nums">{ev.timestamp}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
@@ -481,6 +668,70 @@ export function CommandCenterView({
             <div ref={chatEndRef} />
           </div>
 
+          {/* Inline Voice Confirmation Contact Profile Card */}
+          {inlineConfirmation && (
+            <div
+              data-testid="console-inline-confirmation"
+              className="px-5 py-4 border-t border-sky-200 bg-sky-50/50 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-sky-800">
+                    {inlineConfirmation.title}
+                  </p>
+                  <p className="text-xs text-slate-600">{inlineConfirmation.description}</p>
+                </div>
+              </div>
+
+              {confirmContacts.length > 1 && (
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Select matching contact">
+                  {confirmContacts.map((contact, idx) => (
+                    <button
+                      key={`${contact.name}-${contact.phone}-${idx}`}
+                      type="button"
+                      onClick={() => onSelectConfirmContact(idx)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                        idx === selectedConfirmIdx
+                          ? 'bg-sky-700 text-white border-sky-700'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {contact.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {inlineProfile && (
+                <ContactProfileCard
+                  profile={inlineProfile}
+                  selectedPhoneIndex={inlineConfirmation.selectedPhoneIndex ?? 0}
+                  onSelectPhone={onSelectConfirmPhone}
+                  onCall={onDirectCallFromCard}
+                  onVideoCall={onDirectVideoFromCard}
+                  onMessage={onDirectMessageFromCard}
+                  confirmationPrompt={
+                    inlineConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'
+                      ? 'Say "Send", "Send message", "Yes", or "Confirm" to open WhatsApp — or "Cancel".'
+                      : 'Say "Yes", "Call", or "Confirm" to place the call — or "Cancel".'
+                  }
+                  voiceListeningStatus={
+                    isListening
+                      ? 'Listening for voice confirmation…'
+                      : 'Tap Microphone or type "Confirm" / "Yes" / "Call" / "Send".'
+                  }
+                  confirmButtonLabel={
+                    inlineConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'
+                      ? 'Send on WhatsApp'
+                      : 'Confirm & Call'
+                  }
+                  onConfirmAction={onConfirmInlineAction}
+                  onCancelAction={onCancelInlineAction}
+                />
+              )}
+            </div>
+          )}
+
           {/* Quick Command Prompts */}
           <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60">
             <div className="flex flex-wrap items-center gap-2">
@@ -489,7 +740,7 @@ export function CommandCenterView({
                   key={cmd}
                   type="button"
                   disabled={isProcessing}
-                  onClick={() => void onSendCommand(cmd)}
+                  onClick={() => void onSendCommand(cmd, { fromVoice: false })}
                   className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-sky-300 hover:text-sky-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   {cmd}
@@ -540,7 +791,7 @@ export function CommandCenterView({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Type voice/console command (e.g., "jarvis flashlight on", "call rahul")...'
+              placeholder='Type command (e.g., "call Mom", "speaker on")...'
               className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600 focus:border-sky-600"
             />
             <button

@@ -17,6 +17,7 @@ import android.graphics.Color;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
@@ -38,6 +39,7 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.telecom.TelecomManager;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -56,6 +58,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -71,10 +75,12 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> contactPickerLauncher;
     private ActivityResultLauncher<String> recordAudioPermissionLauncher;
     private ActivityResultLauncher<String> contactsPermissionLauncher;
+    private ActivityResultLauncher<String> callPhonePermissionLauncher;
     private ActivityResultLauncher<String> notificationsPermissionLauncher;
     private SpeechRecognizer draftSpeechRecognizer;
     private String activeSpeechMode = "message";
     private boolean pendingContactPickerAfterPermission = false;
+    private String pendingCallNumberAfterPermission = null;
 
     private MediaPlayer alarmPlayer;
     private final Handler alarmHandler = new Handler(Looper.getMainLooper());
@@ -133,14 +139,14 @@ public class MainActivity extends BridgeActivity {
             result -> {
                 if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
                     Uri contactUri = result.getData().getData();
-                    String[] resolved = resolvePhoneFromContactUri(contactUri);
-                    if (resolved != null && !resolved[0].isEmpty()) {
-                        dispatchContactPickedEvent(resolved[0], resolved[1], null);
+                    JSONObject profile = resolveContactProfileFromUri(contactUri);
+                    if (profile != null && !profile.optString("phone").isEmpty()) {
+                        dispatchContactPickedEvent(profile, null);
                     } else {
-                        dispatchContactPickedEvent(null, null, "no-number");
+                        dispatchContactPickedEvent(null, "no-number");
                     }
                 } else {
-                    dispatchContactPickedEvent(null, null, "cancelled");
+                    dispatchContactPickedEvent(null, "cancelled");
                 }
             }
         );
@@ -169,6 +175,29 @@ public class MainActivity extends BridgeActivity {
                 } else {
                     pendingContactPickerAfterPermission = false;
                     dispatchContactsPermissionEvent(false);
+                }
+            }
+        );
+
+        callPhonePermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            granted -> {
+                String number = pendingCallNumberAfterPermission;
+                pendingCallNumberAfterPermission = null;
+                if (number == null || number.isEmpty()) return;
+                Uri telUri = Uri.parse("tel:" + number);
+                try {
+                    if (Boolean.TRUE.equals(granted)) {
+                        Intent callIntent = new Intent(Intent.ACTION_CALL, telUri);
+                        callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(callIntent);
+                    } else {
+                        Intent dialIntent = new Intent(Intent.ACTION_DIAL, telUri);
+                        dialIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(dialIntent);
+                    }
+                } catch (Exception ignored) {
+                    // Ignore activity launch failure
                 }
             }
         );
@@ -222,6 +251,12 @@ public class MainActivity extends BridgeActivity {
             final String script = "window.dispatchEvent(new CustomEvent('jarvis-whatsapp-notification', { detail: " + notificationJson.toString() + " }));";
             runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
         });
+
+        JarvisNotificationListenerService.setCallCallback(callJson -> {
+            if (getBridge() == null || getBridge().getWebView() == null || callJson == null) return;
+            final String script = "window.dispatchEvent(new CustomEvent('jarvis-incoming-call', { detail: " + callJson.toString() + " }));";
+            runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+        });
     }
 
     private void dispatchSpeechEvent(String text, String error) {
@@ -241,12 +276,17 @@ public class MainActivity extends BridgeActivity {
         runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
     }
 
-    private void dispatchContactPickedEvent(String phone, String name, String error) {
+    private void dispatchContactPickedEvent(JSONObject profileJson, String error) {
         if (getBridge() == null || getBridge().getWebView() == null) return;
-        final String jsPhone = phone != null ? JSONObject.quote(phone) : "null";
-        final String jsName = name != null ? JSONObject.quote(name) : "null";
-        final String jsError = error != null ? JSONObject.quote(error) : "null";
-        final String script = "window.dispatchEvent(new CustomEvent('jarvis-contact-picked', { detail: { phone: " + jsPhone + ", name: " + jsName + ", error: " + jsError + " } }));";
+        JSONObject payload = profileJson != null ? profileJson : new JSONObject();
+        try {
+            if (error != null) {
+                payload.put("error", error);
+            }
+        } catch (Exception ignored) {
+            // Ignore JSON error
+        }
+        final String script = "window.dispatchEvent(new CustomEvent('jarvis-contact-picked', { detail: " + payload.toString() + " }));";
         runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
     }
 
@@ -263,50 +303,135 @@ public class MainActivity extends BridgeActivity {
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 contactPickerLauncher.launch(intent);
             } catch (Exception e) {
-                dispatchContactPickedEvent(null, null, "not-available");
+                dispatchContactPickedEvent(null, "not-available");
             }
         });
     }
 
-    private String[] resolvePhoneFromContactUri(Uri contactUri) {
+    private String resolvePhoneLabel(int type, String customLabel) {
+        try {
+            CharSequence label = ContactsContract.CommonDataKinds.Phone.getTypeLabel(getResources(), type, customLabel);
+            if (label != null) {
+                String clean = label.toString().trim();
+                if (!clean.isEmpty()) return clean;
+            }
+        } catch (Exception ignored) {
+            // Fallback below
+        }
+        return "Mobile";
+    }
+
+    private String lookupPrimaryEmail(String contactId) {
+        if (contactId == null || contactId.isEmpty()) return "";
+        try (Cursor emailCursor = getContentResolver().query(
+            ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+            new String[] { ContactsContract.CommonDataKinds.Email.ADDRESS },
+            ContactsContract.CommonDataKinds.Email.CONTACT_ID + " = ?",
+            new String[] { contactId },
+            null
+        )) {
+            if (emailCursor != null && emailCursor.moveToFirst()) {
+                int idx = emailCursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.ADDRESS);
+                if (idx >= 0) {
+                    String addr = emailCursor.getString(idx);
+                    return addr != null ? addr.trim() : "";
+                }
+            }
+        } catch (Exception ignored) {
+            // Ignore email query issues
+        }
+        return "";
+    }
+
+    private JSONArray lookupAllPhonesForContact(String contactId, String fallbackNumber, String fallbackLabel) {
+        JSONArray phonesArr = new JSONArray();
+        Set<String> seenNumbers = new LinkedHashSet<>();
+        if (fallbackNumber != null && !fallbackNumber.isEmpty()) {
+            try {
+                JSONObject first = new JSONObject();
+                first.put("number", fallbackNumber);
+                first.put("label", (fallbackLabel != null && !fallbackLabel.isEmpty()) ? fallbackLabel : "Mobile");
+                phonesArr.put(first);
+                seenNumbers.add(fallbackNumber);
+            } catch (Exception ignored) {
+                // Ignore
+            }
+        }
+        if (contactId == null || contactId.isEmpty()) return phonesArr;
+        try (Cursor phoneCursor = getContentResolver().query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            new String[] {
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
+                ContactsContract.CommonDataKinds.Phone.LABEL
+            },
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID + " = ?",
+            new String[] { contactId },
+            null
+        )) {
+            if (phoneCursor != null) {
+                int numIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                int typeIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE);
+                int labelIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL);
+                while (phoneCursor.moveToNext()) {
+                    String raw = numIdx >= 0 ? phoneCursor.getString(numIdx) : "";
+                    String formatted = normalizePhoneInternational(raw);
+                    if (formatted.isEmpty() || seenNumbers.contains(formatted)) continue;
+                    seenNumbers.add(formatted);
+                    int type = typeIdx >= 0 ? phoneCursor.getInt(typeIdx) : ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE;
+                    String customLabel = labelIdx >= 0 ? phoneCursor.getString(labelIdx) : null;
+                    JSONObject entry = new JSONObject();
+                    entry.put("number", formatted);
+                    entry.put("label", resolvePhoneLabel(type, customLabel));
+                    phonesArr.put(entry);
+                }
+            }
+        } catch (Exception ignored) {
+            // Return gathered phones
+        }
+        return phonesArr;
+    }
+
+    private JSONObject resolveContactProfileFromUri(Uri contactUri) {
         if (contactUri == null) return null;
         try (Cursor cursor = getContentResolver().query(contactUri, null, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
                 int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                int contactIdIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID);
+                int fallbackIdIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID);
+                int typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE);
+                int labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL);
+                int photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI);
+
                 String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
-                if (numIdx >= 0) {
-                    String formatted = normalizePhoneInternational(cursor.getString(numIdx));
-                    if (!formatted.isEmpty()) {
-                        return new String[] { formatted, name != null ? name : "" };
+                String contactId = contactIdIdx >= 0
+                    ? cursor.getString(contactIdIdx)
+                    : (fallbackIdIdx >= 0 ? cursor.getString(fallbackIdIdx) : "");
+                String primaryLabel = typeIdx >= 0
+                    ? resolvePhoneLabel(cursor.getInt(typeIdx), labelIdx >= 0 ? cursor.getString(labelIdx) : null)
+                    : "Mobile";
+                String photoUri = photoIdx >= 0 ? cursor.getString(photoIdx) : "";
+
+                String formatted = numIdx >= 0 ? normalizePhoneInternational(cursor.getString(numIdx)) : "";
+                JSONArray phonesArr = lookupAllPhonesForContact(contactId, formatted, primaryLabel);
+                if (formatted.isEmpty() && phonesArr.length() > 0) {
+                    JSONObject first = phonesArr.optJSONObject(0);
+                    if (first != null) {
+                        formatted = first.optString("number");
+                        primaryLabel = first.optString("label", primaryLabel);
                     }
                 }
-                int idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID);
-                if (idIdx >= 0) {
-                    String contactId = cursor.getString(idIdx);
-                    if (contactId != null && !contactId.isEmpty()) {
-                        try (Cursor phoneCursor = getContentResolver().query(
-                            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                            new String[] {
-                                ContactsContract.CommonDataKinds.Phone.NUMBER,
-                                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                            },
-                            ContactsContract.CommonDataKinds.Phone.CONTACT_ID + " = ?",
-                            new String[] { contactId },
-                            null
-                        )) {
-                            if (phoneCursor != null && phoneCursor.moveToFirst()) {
-                                int pNumIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
-                                int pNameIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
-                                String rawNum = pNumIdx >= 0 ? phoneCursor.getString(pNumIdx) : "";
-                                String pName = pNameIdx >= 0 ? phoneCursor.getString(pNameIdx) : name;
-                                String formatted = normalizePhoneInternational(rawNum);
-                                if (!formatted.isEmpty()) {
-                                    return new String[] { formatted, pName != null ? pName : "" };
-                                }
-                            }
-                        }
-                    }
+                if (!formatted.isEmpty()) {
+                    JSONObject out = new JSONObject();
+                    out.put("phone", formatted);
+                    out.put("name", name != null ? name.trim() : "");
+                    out.put("label", primaryLabel);
+                    out.put("phones", phonesArr);
+                    String email = lookupPrimaryEmail(contactId);
+                    if (!email.isEmpty()) out.put("email", email);
+                    if (photoUri != null && !photoUri.isEmpty()) out.put("photoUri", photoUri);
+                    return out;
                 }
             }
         } catch (Exception ignored) {
@@ -464,6 +589,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         JarvisNotificationListenerService.setCallback(null);
+        JarvisNotificationListenerService.setCallCallback(null);
         stopAlarmInternal();
         if (draftSpeechRecognizer != null) {
             try {
@@ -583,13 +709,20 @@ public class MainActivity extends BridgeActivity {
 
                 String queryLower = queryName.trim().toLowerCase(Locale.US);
                 String queryNorm = normalize(queryLower);
+                String bestContactId = "";
                 String bestName = "";
                 String bestPhone = "";
+                String bestLabel = "Mobile";
+                String bestPhoto = "";
                 int bestScore = 0;
 
                 String[] projection = new String[] {
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.TYPE,
+                    ContactsContract.CommonDataKinds.Phone.LABEL,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI
                 };
                 try (Cursor cursor = getContentResolver().query(
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -599,19 +732,32 @@ public class MainActivity extends BridgeActivity {
                     null
                 )) {
                     if (cursor != null) {
+                        int idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID);
                         int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
                         int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                        int typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE);
+                        int labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL);
+                        int photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI);
                         while (cursor.moveToNext()) {
+                            String contactId = idIdx >= 0 ? cursor.getString(idIdx) : "";
                             String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
                             String rawNum = numIdx >= 0 ? cursor.getString(numIdx) : "";
                             String formatted = normalizePhoneInternational(rawNum);
                             if (name == null || formatted.isEmpty()) continue;
 
+                            int type = typeIdx >= 0 ? cursor.getInt(typeIdx) : ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE;
+                            String customLabel = labelIdx >= 0 ? cursor.getString(labelIdx) : null;
+                            String resolvedLabel = resolvePhoneLabel(type, customLabel);
+                            String photoUri = photoIdx >= 0 ? cursor.getString(photoIdx) : "";
+
                             String nameLower = name.trim().toLowerCase(Locale.US);
                             String nameNorm = normalize(nameLower);
+                            String labelLower = resolvedLabel.toLowerCase(Locale.US);
                             int score = 0;
                             if (nameLower.equals(queryLower) || (!queryNorm.isEmpty() && nameNorm.equals(queryNorm))) {
                                 score = 100;
+                            } else if (labelLower.equals(queryLower)) {
+                                score = 95;
                             } else if (nameLower.startsWith(queryLower) || (!queryNorm.isEmpty() && nameNorm.startsWith(queryNorm))) {
                                 score = 85;
                             } else if (nameLower.contains(queryLower) || (!queryNorm.isEmpty() && nameNorm.contains(queryNorm))) {
@@ -619,8 +765,11 @@ public class MainActivity extends BridgeActivity {
                             }
                             if (score > bestScore) {
                                 bestScore = score;
+                                bestContactId = contactId != null ? contactId : "";
                                 bestName = name.trim();
                                 bestPhone = formatted;
+                                bestLabel = resolvedLabel;
+                                bestPhoto = photoUri != null ? photoUri : "";
                             }
                         }
                     }
@@ -630,6 +779,11 @@ public class MainActivity extends BridgeActivity {
                     out.put("found", true);
                     out.put("name", bestName);
                     out.put("phone", bestPhone);
+                    out.put("label", bestLabel);
+                    out.put("phones", lookupAllPhonesForContact(bestContactId, bestPhone, bestLabel));
+                    String email = lookupPrimaryEmail(bestContactId);
+                    if (!email.isEmpty()) out.put("email", email);
+                    if (!bestPhoto.isEmpty()) out.put("photoUri", bestPhoto);
                 }
             } catch (Exception ignored) {
                 // Return found: false
@@ -921,6 +1075,18 @@ public class MainActivity extends BridgeActivity {
             try {
                 AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
                 if (audioManager == null) return false;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (enabled) {
+                        for (AudioDeviceInfo dev : audioManager.getAvailableCommunicationDevices()) {
+                            if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                                audioManager.setCommunicationDevice(dev);
+                                break;
+                            }
+                        }
+                    } else {
+                        audioManager.clearCommunicationDevice();
+                    }
+                }
                 audioManager.setSpeakerphoneOn(enabled);
                 return true;
             } catch (Exception ignored) {
@@ -937,6 +1103,67 @@ public class MainActivity extends BridgeActivity {
                 return true;
             } catch (Exception ignored) {
                 return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String answerIncomingCall() {
+            JSONObject out = new JSONObject();
+            try {
+                TelecomManager tm = (TelecomManager) getSystemService(Context.TELECOM_SERVICE);
+                if (tm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    out.put("ok", false);
+                    out.put("message", "TelecomManager call answering requires Android 8.0+.");
+                    return out.toString();
+                }
+                tm.acceptRingingCall();
+                out.put("ok", true);
+                out.put("message", "Incoming call answered via TelecomManager.");
+                return out.toString();
+            } catch (SecurityException se) {
+                try {
+                    out.put("ok", false);
+                    out.put("limitation", "Android restricts answering calls to the Default Phone app (InCallService) or apps with ANSWER_PHONE_CALLS.");
+                    out.put("message", "Cannot answer directly as a standard app; tap Answer on the incoming call screen.");
+                } catch (Exception ignored) {}
+                return out.toString();
+            } catch (Exception e) {
+                try {
+                    out.put("ok", false);
+                    out.put("message", "No ringing call detected or OS blocked acceptRingingCall.");
+                } catch (Exception ignored) {}
+                return out.toString();
+            }
+        }
+
+        @JavascriptInterface
+        public String endActiveCall() {
+            JSONObject out = new JSONObject();
+            try {
+                TelecomManager tm = (TelecomManager) getSystemService(Context.TELECOM_SERVICE);
+                if (tm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    out.put("ok", false);
+                    out.put("limitation", "Programmatic endCall requires Android 9+ and Default Phone app / ANSWER_PHONE_CALLS.");
+                    out.put("message", "End the call from the system call bar.");
+                    return out.toString();
+                }
+                boolean ended = tm.endCall();
+                out.put("ok", ended);
+                out.put("message", ended ? "Active call ended via TelecomManager." : "No active call or blocked by Android OS.");
+                return out.toString();
+            } catch (SecurityException se) {
+                try {
+                    out.put("ok", false);
+                    out.put("limitation", "Android restricts ending cellular calls to the Default Phone app (InCallService) or apps with ANSWER_PHONE_CALLS.");
+                    out.put("message", "Use the system call controls to hang up.");
+                } catch (Exception ignored) {}
+                return out.toString();
+            } catch (Exception e) {
+                try {
+                    out.put("ok", false);
+                    out.put("message", "Could not end call via TelecomManager.");
+                } catch (Exception ignored) {}
+                return out.toString();
             }
         }
 
@@ -997,10 +1224,14 @@ public class MainActivity extends BridgeActivity {
                 String queryLower = queryName.trim().toLowerCase(Locale.US);
                 String queryNorm = normalize(queryLower);
                 String[] projection = new String[] {
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.TYPE,
+                    ContactsContract.CommonDataKinds.Phone.LABEL,
                     ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI
                 };
+                Map<String, JSONObject> byContactKey = new LinkedHashMap<>();
                 try (Cursor cursor = getContentResolver().query(
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                     projection,
@@ -1009,29 +1240,50 @@ public class MainActivity extends BridgeActivity {
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
                 )) {
                     if (cursor != null) {
+                        int idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID);
                         int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
                         int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                        int typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE);
+                        int labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL);
                         int photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI);
-                        while (cursor.moveToNext() && results.length() < 5) {
+                        while (cursor.moveToNext() && byContactKey.size() < 5) {
+                            String contactId = idIdx >= 0 ? cursor.getString(idIdx) : "";
                             String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
                             String rawNum = numIdx >= 0 ? cursor.getString(numIdx) : "";
                             String photoUri = photoIdx >= 0 ? cursor.getString(photoIdx) : "";
                             String formatted = normalizePhoneInternational(rawNum);
                             if (name == null || formatted.isEmpty()) continue;
 
+                            int type = typeIdx >= 0 ? cursor.getInt(typeIdx) : ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE;
+                            String customLabel = labelIdx >= 0 ? cursor.getString(labelIdx) : null;
+                            String label = resolvePhoneLabel(type, customLabel);
+
                             String nameLower = name.trim().toLowerCase(Locale.US);
                             String nameNorm = normalize(nameLower);
-                            if (nameLower.contains(queryLower) || (!queryNorm.isEmpty() && nameNorm.contains(queryNorm))) {
+                            String labelLower = label.toLowerCase(Locale.US);
+                            boolean matched = nameLower.contains(queryLower)
+                                || (!queryNorm.isEmpty() && nameNorm.contains(queryNorm))
+                                || labelLower.equals(queryLower);
+
+                            if (!matched) continue;
+
+                            String key = (contactId != null && !contactId.isEmpty()) ? contactId : name.trim().toLowerCase(Locale.US);
+                            if (!byContactKey.containsKey(key)) {
                                 JSONObject item = new JSONObject();
                                 item.put("name", name.trim());
                                 item.put("phone", formatted);
-                                if (photoUri != null && !photoUri.isEmpty()) {
-                                    item.put("photoUri", photoUri);
-                                }
-                                results.put(item);
+                                item.put("label", label);
+                                item.put("phones", lookupAllPhonesForContact(contactId, formatted, label));
+                                String email = lookupPrimaryEmail(contactId);
+                                if (!email.isEmpty()) item.put("email", email);
+                                if (photoUri != null && !photoUri.isEmpty()) item.put("photoUri", photoUri);
+                                byContactKey.put(key, item);
                             }
                         }
                     }
+                }
+                for (JSONObject item : byContactKey.values()) {
+                    results.put(item);
                 }
             } catch (Exception ignored) {
                 // Return partial/empty array
@@ -1050,6 +1302,11 @@ public class MainActivity extends BridgeActivity {
                     Intent callIntent = new Intent(Intent.ACTION_CALL, telUri);
                     callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(callIntent);
+                    return true;
+                }
+                if (callPhonePermissionLauncher != null) {
+                    pendingCallNumberAfterPermission = formatted;
+                    runOnUiThread(() -> callPhonePermissionLauncher.launch(Manifest.permission.CALL_PHONE));
                     return true;
                 }
                 Intent dialIntent = new Intent(Intent.ACTION_DIAL, telUri);

@@ -18,8 +18,10 @@ import {
 import { resolveApiUrl } from './lib/api';
 import {
   adjustNativeVolume,
+  answerNativeCall,
   cancelNativeAlarm,
   collectHardwareSnapshot,
+  endNativeCall,
   getIncomingNativeNotifications,
   hasNativeContactsPermission,
   isNativeAndroid,
@@ -48,7 +50,9 @@ import { INITIAL_WORKSPACE_STATE } from './data/jarvisSeed';
 import type {
   ActiveCallSession,
   ChatMessage,
+  ConsoleActivityEvent,
   ContactMatch,
+  ContactProfile,
   DeviceHardwareSnapshot,
   GoogleSyncStatus,
   JarvisActionPlan,
@@ -72,6 +76,7 @@ import {
   mergeIncomingNotifications,
   normalizeInternationalPhone,
   parseLocalCommand,
+  parseVoiceConfirmationCommand,
 } from './utils/jarvisCommands';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
@@ -171,8 +176,10 @@ export function AppContent() {
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [launchAction, setLaunchAction] = useState<{ label: string; url: string } | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  const [autoListenForConfirmation, setAutoListenForConfirmation] = useState(false);
   const [ringingAlarm, setRingingAlarm] = useState<JarvisAlarm | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
+  const [consoleEvents, setConsoleEvents] = useState<ConsoleActivityEvent[]>([]);
   const [hardware, setHardware] = useState<DeviceHardwareSnapshot>(() => ({
     platform: typeof navigator !== 'undefined' ? navigator.platform : 'Web',
     cpuModel: 'Host CPU',
@@ -204,6 +211,10 @@ export function AppContent() {
   const lastTriggeredMinuteRef = useRef<string>('');
   const hardwareRef = useRef(hardware);
   hardwareRef.current = hardware;
+  const pendingConfirmationRef = useRef<PendingConfirmation | null>(null);
+  pendingConfirmationRef.current = pendingConfirmation;
+  const activeCallRef = useRef<ActiveCallSession | null>(null);
+  activeCallRef.current = activeCall;
 
   // Persist locally on every workspace change
   useEffect(() => {
@@ -533,6 +544,67 @@ export function AppContent() {
       messages: [...prev.messages, fullMsg],
     }));
   }, []);
+
+  const recordConsoleEvent = useCallback(
+    (
+      kind: ConsoleActivityEvent['kind'],
+      title: string,
+      detail: string,
+      statusLabel: string,
+    ) => {
+      const event: ConsoleActivityEvent = {
+        id: `cev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        title,
+        detail,
+        statusLabel,
+        timestamp: nowTimeLabel(),
+      };
+      setConsoleEvents((prev) => [event, ...prev].slice(0, 20));
+    },
+    [],
+  );
+
+  // Listen for incoming phone / WhatsApp calls detected via Android Notification Access
+  useEffect(() => {
+    const handleIncomingCall = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          sender?: string;
+          detail?: string;
+          app?: string;
+          channel?: 'phone' | 'whatsapp_voice' | 'whatsapp_video';
+          timeLabel?: string;
+        }>
+      ).detail;
+      if (!detail?.sender) return;
+
+      const ch = detail.channel || 'phone';
+      setActiveCall({
+        contactName: detail.sender,
+        phoneNumber: detail.detail || 'Incoming call',
+        channel: ch,
+        status: 'incoming',
+        muted: false,
+        onHold: false,
+        speakerOn: false,
+        startedAt: detail.timeLabel || nowTimeLabel(),
+        note: 'Say "Answer the call", "Speaker on", "Mute", or "End call".',
+      });
+      recordConsoleEvent(
+        'incoming_call',
+        `Incoming ${detail.app || 'Phone'} Call`,
+        detail.sender,
+        'Ringing',
+      );
+      const announce = `Incoming ${detail.app || 'phone'} call from ${detail.sender}.`;
+      appendMessage({ role: 'jarvis', text: announce, actionSummary: 'incoming call', source: 'system' });
+      speakText(announce);
+    };
+
+    window.addEventListener('jarvis-incoming-call', handleIncomingCall);
+    return () => window.removeEventListener('jarvis-incoming-call', handleIncomingCall);
+  }, [appendMessage, recordConsoleEvent, speakText]);
 
   const syncItemIfSignedIn = useCallback(
     async (
@@ -1042,30 +1114,235 @@ export function AppContent() {
   );
 
   const handleCallControl = useCallback(
-    (action: 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end') => {
+    (
+      action: 'answer' | 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end',
+    ): { ok: boolean; message: string; limitation?: string } => {
+      const current = activeCallRef.current;
+      const who = current?.contactName || 'Call Audio';
+
+      if (action === 'answer') {
+        const res = answerNativeCall();
+        setActiveCall((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: res.ok ? 'active' : prev.status,
+                note: res.limitation || res.message,
+              }
+            : {
+                contactName: 'Incoming Call',
+                phoneNumber: 'TelecomManager',
+                channel: 'phone',
+                status: res.ok ? 'active' : 'incoming',
+                muted: false,
+                onHold: false,
+                speakerOn: false,
+                startedAt: nowTimeLabel(),
+                note: res.limitation || res.message,
+              },
+        );
+        recordConsoleEvent(
+          'call_answered',
+          res.ok ? 'Call Answered' : 'Answer Call Dispatched',
+          who,
+          res.ok ? 'Active' : 'OS Restricted',
+        );
+        return res;
+      }
+
       if (action === 'mute') {
         setNativeMicrophoneMute(true);
-        setActiveCall((prev) => (prev ? { ...prev, muted: true } : null));
-      } else if (action === 'unmute') {
+        setActiveCall((prev) =>
+          prev
+            ? { ...prev, muted: true }
+            : {
+                contactName: 'Call Audio',
+                phoneNumber: 'Microphone',
+                channel: 'phone',
+                status: 'active',
+                muted: true,
+                onHold: false,
+                speakerOn: false,
+                startedAt: nowTimeLabel(),
+              },
+        );
+        recordConsoleEvent('mute', 'Microphone Muted', who, 'Muted');
+        return { ok: true, message: 'Microphone muted.' };
+      }
+
+      if (action === 'unmute') {
         setNativeMicrophoneMute(false);
         setActiveCall((prev) => (prev ? { ...prev, muted: false } : null));
-      } else if (action === 'hold') {
+        recordConsoleEvent('mute', 'Microphone Unmuted', who, 'Live');
+        return { ok: true, message: 'Microphone unmuted.' };
+      }
+
+      if (action === 'hold') {
         setActiveCall((prev) => (prev ? { ...prev, onHold: true } : null));
-      } else if (action === 'resume') {
+        return { ok: true, message: 'Call placed on hold.' };
+      }
+
+      if (action === 'resume') {
         setActiveCall((prev) => (prev ? { ...prev, onHold: false } : null));
-      } else if (action === 'speaker_on') {
+        return { ok: true, message: 'Call resumed.' };
+      }
+
+      if (action === 'speaker_on') {
         setNativeSpeakerphone(true);
-        setActiveCall((prev) => (prev ? { ...prev, speakerOn: true } : null));
-      } else if (action === 'speaker_off') {
+        setActiveCall((prev) =>
+          prev
+            ? { ...prev, speakerOn: true }
+            : {
+                contactName: 'Call Audio',
+                phoneNumber: 'Speakerphone',
+                channel: 'phone',
+                status: 'active',
+                muted: false,
+                onHold: false,
+                speakerOn: true,
+                startedAt: nowTimeLabel(),
+              },
+        );
+        recordConsoleEvent('speaker', 'Speakerphone Enabled', who, 'Speaker On');
+        return { ok: true, message: 'Speakerphone turned on.' };
+      }
+
+      if (action === 'speaker_off') {
         setNativeSpeakerphone(false);
         setActiveCall((prev) => (prev ? { ...prev, speakerOn: false } : null));
-      } else if (action === 'end') {
-        setNativeMicrophoneMute(false);
-        setNativeSpeakerphone(false);
-        setActiveCall(null);
+        recordConsoleEvent('speaker', 'Speakerphone Disabled', who, 'Speaker Off');
+        return { ok: true, message: 'Speakerphone turned off.' };
       }
+
+      // action === 'end'
+      const endRes = endNativeCall();
+      setNativeMicrophoneMute(false);
+      setNativeSpeakerphone(false);
+      setActiveCall((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'ended',
+              muted: false,
+              speakerOn: false,
+              onHold: false,
+              note: endRes.limitation || endRes.message,
+            }
+          : null,
+      );
+      recordConsoleEvent(
+        'call_ended',
+        'Call Ended',
+        who,
+        endRes.ok ? 'Ended via Telecom' : 'Ended in Console',
+      );
+      return endRes;
     },
-    [],
+    [recordConsoleEvent],
+  );
+
+  const executeDirectPhoneCall = useCallback(
+    (phone: string, profile?: ContactProfile | null) => {
+      const normalized = normalizeInternationalPhone(phone) || phone;
+      const contactName = profile?.name || normalized;
+      setActiveCall({
+        contactName,
+        contactLabel: profile?.label,
+        phoneNumber: normalized,
+        email: profile?.email,
+        photoUri: profile?.photoUri,
+        channel: 'phone',
+        status: 'dialing',
+        muted: false,
+        onHold: false,
+        speakerOn: false,
+        startedAt: nowTimeLabel(),
+        note: 'Say "Speaker on", "Speaker off", "Mute", or "End call".',
+      });
+      if (!placeNativePhoneCall(normalized)) {
+        openExternalUrl(`tel:${normalized}`);
+      }
+      recordConsoleEvent(
+        'outgoing_call',
+        'Outgoing Phone Call',
+        `${contactName} (${normalized})`,
+        'Dialing',
+      );
+      const msg = `Placing phone call to ${contactName} (${normalized}).`;
+      appendMessage({
+        role: 'jarvis',
+        text: msg,
+        actionSummary: 'outgoing call',
+        source: 'system',
+      });
+      speakText(msg);
+    },
+    [appendMessage, recordConsoleEvent, speakText],
+  );
+
+  const executeDirectWhatsAppVideo = useCallback(
+    (phone: string, profile?: ContactProfile | null) => {
+      const normalized = normalizeInternationalPhone(phone) || phone;
+      const digits = normalized.replace(/[^\d]/g, '');
+      const contactName = profile?.name || normalized;
+      const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
+      setActiveCall({
+        contactName,
+        contactLabel: profile?.label,
+        phoneNumber: normalized,
+        email: profile?.email,
+        photoUri: profile?.photoUri,
+        channel: 'whatsapp_video',
+        status: 'dialing',
+        muted: false,
+        onHold: false,
+        speakerOn: false,
+        startedAt: nowTimeLabel(),
+      });
+      setLaunchAction({ label: `Open WhatsApp (${contactName})`, url });
+      openExternalUrl(url);
+      recordConsoleEvent(
+        'outgoing_call',
+        'WhatsApp Video Handoff',
+        `${contactName} (${normalized})`,
+        'WhatsApp Opened',
+      );
+      const msg = `Opening WhatsApp for video call with ${contactName}.`;
+      appendMessage({
+        role: 'jarvis',
+        text: msg,
+        actionSummary: 'whatsapp video call',
+        source: 'system',
+      });
+      speakText(msg);
+    },
+    [appendMessage, recordConsoleEvent, speakText],
+  );
+
+  const executeDirectWhatsAppMessage = useCallback(
+    (
+      label: string,
+      url: string,
+      profile?: ContactProfile | null,
+      messageBody?: string,
+    ) => {
+      setLaunchAction({ label, url });
+      openExternalUrl(url);
+      const who = profile?.name || profile?.phones[0]?.number || 'Recipient';
+      const detail = messageBody ? `${who}: "${messageBody}"` : who;
+      recordConsoleEvent('whatsapp_sent', 'WhatsApp Message Opened', detail, 'Ready in WhatsApp');
+      const msg = messageBody
+        ? `Opening WhatsApp to ${who} with "${messageBody}".`
+        : `Opening WhatsApp chat with ${who}.`;
+      appendMessage({
+        role: 'jarvis',
+        text: msg,
+        actionSummary: 'whatsapp message',
+        source: 'system',
+      });
+      speakText(msg);
+    },
+    [appendMessage, recordConsoleEvent, speakText],
   );
 
   const handleStartWorkMode = useCallback(() => {
@@ -1164,7 +1441,14 @@ export function AppContent() {
           const directPhone = p?.phoneNumber ? normalizeInternationalPhone(p.phoneNumber) : '';
           let matches: ContactMatch[] = [];
           if (directPhone) {
-            matches = [{ name: query || directPhone, phone: directPhone }];
+            matches = [
+              {
+                name: query || directPhone,
+                label: 'Direct Number',
+                phone: directPhone,
+                phones: [{ number: directPhone, label: 'Mobile' }],
+              },
+            ];
           } else if (query && isNativeAndroid()) {
             if (!hasNativeContactsPermission()) {
               requestNativeContactsPermission();
@@ -1173,7 +1457,24 @@ export function AppContent() {
           }
 
           if (matches.length === 0 && query) {
-            matches = [{ name: query, phone: 'Enter or pick number in Comms if unavailable' }];
+            matches = [
+              {
+                name: query,
+                label: query.toUpperCase() === 'MOM' ? 'MOM' : 'Contact',
+                phone: '',
+                phones: [],
+              },
+            ];
+          }
+
+          const first = matches[0];
+          if (first) {
+            recordConsoleEvent(
+              'contact_selected',
+              'Contact Selected',
+              `${first.name}${first.phone ? ` (${first.phone})` : ''}`,
+              'Awaiting Voice Confirm',
+            );
           }
 
           const isVideo = plan.actionType === 'WHATSAPP_VIDEO_CALL';
@@ -1188,9 +1489,9 @@ export function AppContent() {
             id: `conf_${Date.now()}`,
             title: `Confirm ${actionLabel}`,
             description:
-              matches.length > 0 && matches[0].phone.startsWith('+')
-                ? `Found contact below. Confirm ${actionLabel.toLowerCase()}?`
-                : plan.confirmationPrompt || `Confirm ${actionLabel.toLowerCase()} to ${query || 'contact'}?`,
+              first?.phone?.startsWith('+')
+                ? `Profile ready for ${first.name}. Say "Yes", "Call", or "Confirm" — or "Cancel".`
+                : plan.confirmationPrompt || `Review contact profile for ${query || 'contact'}.`,
             actionType: isVideo
               ? 'CONFIRM_WHATSAPP_VIDEO_CALL'
               : isWhatsApp
@@ -1198,9 +1499,13 @@ export function AppContent() {
                 : 'CONFIRM_CALL',
             contacts: matches,
             selectedContactIndex: 0,
+            selectedPhoneIndex: 0,
             metadata: {
-              contactName: matches[0]?.name || query,
-              phoneNumber: matches[0]?.phone,
+              contactName: first?.name || query,
+              contactLabel: first?.label,
+              email: first?.email,
+              photoUri: first?.photoUri,
+              phoneNumber: first?.phone,
               channel: isVideo ? 'whatsapp_video' : isWhatsApp ? 'whatsapp_voice' : 'phone',
             },
           });
@@ -1210,32 +1515,64 @@ export function AppContent() {
           const directPhone = p?.phoneNumber ? normalizeInternationalPhone(p.phoneNumber) : '';
           let matches: ContactMatch[] = [];
           if (directPhone) {
-            matches = [{ name: query || directPhone, phone: directPhone }];
+            matches = [
+              {
+                name: query || directPhone,
+                label: 'Direct Number',
+                phone: directPhone,
+                phones: [{ number: directPhone, label: 'Mobile' }],
+              },
+            ];
           } else if (query && isNativeAndroid()) {
+            if (!hasNativeContactsPermission()) {
+              requestNativeContactsPermission();
+            }
             matches = searchNativeContacts(query);
           }
-          const resolvedPhone = matches[0]?.phone || '';
+          if (matches.length === 0 && query) {
+            matches = [{ name: query, label: 'Contact', phone: '', phones: [] }];
+          }
+          const first = matches[0];
+          if (first) {
+            recordConsoleEvent(
+              'contact_selected',
+              'Contact Selected',
+              `${first.name}${first.phone ? ` (${first.phone})` : ''}`,
+              'Awaiting Voice Confirm',
+            );
+          }
+          const resolvedPhone = first?.phone || '';
           const digits = resolvedPhone.replace(/[^\d]/g, '');
           const platform = p?.platform || 'whatsapp';
           const url =
             platform === 'whatsapp'
               ? digits
-                ? `https://wa.me/${digits}?text=${encodeURIComponent(body)}`
+                ? body
+                  ? `https://wa.me/${digits}?text=${encodeURIComponent(body)}`
+                  : `https://wa.me/${digits}`
                 : `https://wa.me/?text=${encodeURIComponent(body)}`
               : platform === 'telegram'
                 ? `https://t.me/share/url?url=&text=${encodeURIComponent(body)}`
-                : `mailto:${encodeURIComponent(query)}?body=${encodeURIComponent(body)}`;
+                : `mailto:${encodeURIComponent(first?.email || query)}?body=${encodeURIComponent(body)}`;
 
           setPendingConfirmation({
             id: `conf_${Date.now()}`,
-            title: `Confirm: Send ${platform.toUpperCase()} Message`,
-            description: `Message: "${body}"`,
+            title: `Confirm: ${platform.toUpperCase()} Message`,
+            description: body
+              ? `Message to ${first?.name || query}: "${body}"`
+              : `Ready to open ${platform.toUpperCase()} chat with ${first?.name || query}.`,
             actionType: 'LAUNCH_EXTERNAL_MESSAGE',
             contacts: matches,
             selectedContactIndex: 0,
+            selectedPhoneIndex: 0,
             metadata: {
               label: `Open ${platform === 'email' ? 'Email Client' : platform === 'telegram' ? 'Telegram' : 'WhatsApp'}`,
               url,
+              contactName: first?.name || query,
+              contactLabel: first?.label,
+              email: first?.email,
+              photoUri: first?.photoUri,
+              phoneNumber: resolvedPhone || undefined,
               messageBody: body,
             },
           });
@@ -1403,7 +1740,12 @@ export function AppContent() {
           case 'CALL_CONTROL': {
             const act = p?.callControlAction;
             if (act && act !== 'dial') {
-              handleCallControl(act);
+              const res = handleCallControl(act);
+              if (act === 'answer' || act === 'end') {
+                spoken = res.limitation
+                  ? `${res.message} Note: ${res.limitation}`
+                  : res.message;
+              }
             }
             break;
           }
@@ -1478,6 +1820,7 @@ export function AppContent() {
       handleStartWorkMode,
       handleToggleFlashlight,
       handleToggleTask,
+      recordConsoleEvent,
       refreshHardwareSnapshot,
       speakText,
       workspace.preferences,
@@ -1485,15 +1828,172 @@ export function AppContent() {
     ],
   );
 
+  const handleConfirmPending = useCallback(() => {
+    const currentConf = pendingConfirmationRef.current;
+    if (!currentConf) return;
+
+    if (currentConf.actionType === 'CONFIRM_CLEAR_TASKS') {
+      const ids = workspace.tasks.map((t) => t.id);
+      setWorkspace((prev) => ({ ...prev, tasks: [] }));
+      ids.forEach((id) => void deleteItemIfSignedIn(id));
+      appendMessage({
+        role: 'jarvis',
+        text: 'Confirmed. All tasks have been cleared from your workspace.',
+        source: 'system',
+      });
+    } else if (currentConf.actionType === 'CONFIRM_CLEAR_NOTES') {
+      const ids = workspace.notes.map((n) => n.id);
+      setWorkspace((prev) => ({ ...prev, notes: [] }));
+      ids.forEach((id) => void deleteItemIfSignedIn(id));
+      appendMessage({
+        role: 'jarvis',
+        text: 'Confirmed. All saved notes have been removed.',
+        source: 'system',
+      });
+    } else if (currentConf.actionType === 'CONFIRM_SHUTDOWN') {
+      appendMessage({
+        role: 'jarvis',
+        text: 'Confirmed. Browser and mobile sandboxes restrict OS power-off; use the Desktop Python Companion on PC or physical power controls on Android.',
+        source: 'system',
+      });
+    } else if (currentConf.actionType === 'CONFIRM_DANGEROUS_ACTION') {
+      appendMessage({
+        role: 'jarvis',
+        text: 'Confirmed request logged. Destructive file deletion, storage formatting, factory resets, or financial transfers must be executed manually or via authorized Desktop Companion scripts.',
+        source: 'system',
+      });
+    } else if (currentConf.actionType === 'CONFIRM_CALL') {
+      const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
+      const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
+      const phone = phoneEntry?.number || (selected?.phone?.startsWith('+') ? selected.phone : currentConf.metadata?.phoneNumber);
+      const contactName = selected?.name || currentConf.metadata?.contactName || 'Contact';
+      if (phone && phone.startsWith('+')) {
+        executeDirectPhoneCall(phone, {
+          name: contactName,
+          label: phoneEntry?.label || selected?.label || currentConf.metadata?.contactLabel,
+          phones: selected?.phones ?? [{ number: phone, label: selected?.label }],
+          email: selected?.email || currentConf.metadata?.email,
+          photoUri: selected?.photoUri || currentConf.metadata?.photoUri,
+        });
+      } else {
+        setActiveTab('comms');
+        appendMessage({
+          role: 'jarvis',
+          text: `Could not find a saved phone number for ${contactName}. Pick the contact or enter the number in Comms.`,
+          source: 'system',
+        });
+      }
+    } else if (
+      currentConf.actionType === 'CONFIRM_WHATSAPP_CALL' ||
+      currentConf.actionType === 'CONFIRM_WHATSAPP_VIDEO_CALL'
+    ) {
+      const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
+      const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
+      const phone = phoneEntry?.number || (selected?.phone?.startsWith('+') ? selected.phone : currentConf.metadata?.phoneNumber);
+      const contactName = selected?.name || currentConf.metadata?.contactName || 'Contact';
+      const digits = (phone || '').replace(/[^\d]/g, '');
+      const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
+      const isVideo = currentConf.actionType === 'CONFIRM_WHATSAPP_VIDEO_CALL';
+      if (digits) {
+        setActiveCall({
+          contactName,
+          contactLabel: phoneEntry?.label || selected?.label || currentConf.metadata?.contactLabel,
+          phoneNumber: phone || digits,
+          email: selected?.email || currentConf.metadata?.email,
+          photoUri: selected?.photoUri || currentConf.metadata?.photoUri,
+          channel: isVideo ? 'whatsapp_video' : 'whatsapp_voice',
+          status: 'dialing',
+          muted: false,
+          onHold: false,
+          speakerOn: false,
+          startedAt: nowTimeLabel(),
+        });
+      }
+      setLaunchAction({ label: `Open WhatsApp (${contactName})`, url });
+      openExternalUrl(url);
+      recordConsoleEvent(
+        'outgoing_call',
+        isVideo ? 'WhatsApp Video Call' : 'WhatsApp Voice Call',
+        `${contactName}${phone ? ` (${phone})` : ''}`,
+        'WhatsApp Opened',
+      );
+      const msg = `Confirmed. Opening WhatsApp for ${isVideo ? 'video ' : ''}call with ${contactName}.`;
+      appendMessage({ role: 'jarvis', text: msg, actionSummary: 'whatsapp call', source: 'system' });
+      speakText(msg);
+    } else if (currentConf.actionType === 'LAUNCH_EXTERNAL_MESSAGE') {
+      const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
+      const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
+      const chosenPhone = phoneEntry?.number || selected?.phone || currentConf.metadata?.phoneNumber || '';
+      const body = currentConf.metadata?.messageBody || '';
+      let targetUrl = currentConf.metadata?.url || '';
+      if (chosenPhone.startsWith('+')) {
+        const digits = chosenPhone.replace(/[^\d]/g, '');
+        targetUrl = body
+          ? `https://wa.me/${digits}?text=${encodeURIComponent(body)}`
+          : `https://wa.me/${digits}`;
+      }
+      if (targetUrl) {
+        executeDirectWhatsAppMessage(
+          currentConf.metadata?.label || 'Open Messaging App',
+          targetUrl,
+          {
+            name: selected?.name || currentConf.metadata?.contactName || chosenPhone || 'Recipient',
+            label: phoneEntry?.label || selected?.label || currentConf.metadata?.contactLabel,
+            phones: chosenPhone ? [{ number: chosenPhone }] : [],
+            email: selected?.email || currentConf.metadata?.email,
+            photoUri: selected?.photoUri || currentConf.metadata?.photoUri,
+          },
+          body,
+        );
+      }
+    }
+    setPendingConfirmation(null);
+    setAutoListenForConfirmation(false);
+  }, [
+    appendMessage,
+    deleteItemIfSignedIn,
+    executeDirectPhoneCall,
+    executeDirectWhatsAppMessage,
+    recordConsoleEvent,
+    speakText,
+    workspace.notes,
+    workspace.tasks,
+  ]);
+
+  const handleCancelPending = useCallback(() => {
+    setPendingConfirmation(null);
+    setAutoListenForConfirmation(false);
+    appendMessage({
+      role: 'jarvis',
+      text: 'Action cancelled. No changes were made.',
+      source: 'system',
+    });
+    speakText('Action cancelled.');
+  }, [appendMessage, speakText]);
+
   const handleSendCommand = useCallback(
-    async (rawCommand: string) => {
+    async (rawCommand: string, options?: { fromVoice?: boolean }) => {
       setBannerError(null);
       setLaunchAction(null);
+      setAutoListenForConfirmation(Boolean(options?.fromVoice));
       appendMessage({
         role: 'user',
         text: rawCommand,
         source: 'local',
       });
+
+      const activeConf = pendingConfirmationRef.current;
+      if (activeConf) {
+        const voiceDecision = parseVoiceConfirmationCommand(rawCommand);
+        if (voiceDecision === 'confirm') {
+          handleConfirmPending();
+          return;
+        }
+        if (voiceDecision === 'cancel') {
+          handleCancelPending();
+          return;
+        }
+      }
 
       const localPlan = parseLocalCommand(rawCommand, {
         tasks: workspace.tasks,
@@ -1552,132 +2052,29 @@ export function AppContent() {
         setIsProcessing(false);
       }
     },
-    [appendMessage, executePlan, workspace],
+    [
+      appendMessage,
+      executePlan,
+      handleCancelPending,
+      handleConfirmPending,
+      workspace.alarms,
+      workspace.events,
+      workspace.messages,
+      workspace.notes,
+      workspace.notifications,
+      workspace.preferences,
+      workspace.tasks,
+    ],
   );
 
-  const handleConfirmPending = () => {
-    if (!pendingConfirmation) return;
-    if (pendingConfirmation.actionType === 'CONFIRM_CLEAR_TASKS') {
-      const ids = workspace.tasks.map((t) => t.id);
-      setWorkspace((prev) => ({ ...prev, tasks: [] }));
-      ids.forEach((id) => void deleteItemIfSignedIn(id));
-      appendMessage({
-        role: 'jarvis',
-        text: 'Confirmed. All tasks have been cleared from your workspace.',
-        source: 'system',
-      });
-    } else if (pendingConfirmation.actionType === 'CONFIRM_CLEAR_NOTES') {
-      const ids = workspace.notes.map((n) => n.id);
-      setWorkspace((prev) => ({ ...prev, notes: [] }));
-      ids.forEach((id) => void deleteItemIfSignedIn(id));
-      appendMessage({
-        role: 'jarvis',
-        text: 'Confirmed. All saved notes have been removed.',
-        source: 'system',
-      });
-    } else if (pendingConfirmation.actionType === 'CONFIRM_SHUTDOWN') {
-      appendMessage({
-        role: 'jarvis',
-        text: 'Confirmed. Browser and mobile sandboxes restrict OS power-off; use the Desktop Python Companion on PC or physical power controls on Android.',
-        source: 'system',
-      });
-    } else if (pendingConfirmation.actionType === 'CONFIRM_DANGEROUS_ACTION') {
-      appendMessage({
-        role: 'jarvis',
-        text: 'Confirmed request logged. Destructive file deletion, storage formatting, factory resets, or financial transfers must be executed manually or via authorized Desktop Companion scripts.',
-        source: 'system',
-      });
-    } else if (pendingConfirmation.actionType === 'CONFIRM_CALL') {
-      const selected =
-        pendingConfirmation.contacts?.[pendingConfirmation.selectedContactIndex ?? 0];
-      const phone = selected?.phone?.startsWith('+')
-        ? selected.phone
-        : pendingConfirmation.metadata?.phoneNumber;
-      const contactName = selected?.name || pendingConfirmation.metadata?.contactName || 'Contact';
-      if (phone && phone.startsWith('+')) {
-        setActiveCall({
-          contactName,
-          phoneNumber: phone,
-          channel: 'phone',
-          muted: false,
-          onHold: false,
-          speakerOn: false,
-          startedAt: nowTimeLabel(),
-        });
-        if (!placeNativePhoneCall(phone)) {
-          openExternalUrl(`tel:${phone}`);
-        }
-        appendMessage({
-          role: 'jarvis',
-          text: `Confirmed. Placing phone call to ${contactName} (${phone}).`,
-          source: 'system',
-        });
-      } else {
-        setActiveTab('comms');
-        appendMessage({
-          role: 'jarvis',
-          text: `Could not find a saved phone number for ${contactName}. Pick the contact or enter the number in Comms.`,
-          source: 'system',
-        });
-      }
-    } else if (
-      pendingConfirmation.actionType === 'CONFIRM_WHATSAPP_CALL' ||
-      pendingConfirmation.actionType === 'CONFIRM_WHATSAPP_VIDEO_CALL'
-    ) {
-      const selected =
-        pendingConfirmation.contacts?.[pendingConfirmation.selectedContactIndex ?? 0];
-      const phone = selected?.phone?.startsWith('+')
-        ? selected.phone
-        : pendingConfirmation.metadata?.phoneNumber;
-      const contactName = selected?.name || pendingConfirmation.metadata?.contactName || 'Contact';
-      const digits = (phone || '').replace(/[^\d]/g, '');
-      const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
-      const isVideo = pendingConfirmation.actionType === 'CONFIRM_WHATSAPP_VIDEO_CALL';
-      if (digits) {
-        setActiveCall({
-          contactName,
-          phoneNumber: phone || digits,
-          channel: isVideo ? 'whatsapp_video' : 'whatsapp_voice',
-          muted: false,
-          onHold: false,
-          speakerOn: false,
-          startedAt: nowTimeLabel(),
-        });
-      }
-      setLaunchAction({ label: `Open WhatsApp (${contactName})`, url });
-      openExternalUrl(url);
-      appendMessage({
-        role: 'jarvis',
-        text: `Confirmed. Opening WhatsApp for ${isVideo ? 'video ' : ''}call with ${contactName}.`,
-        source: 'system',
-      });
-    } else if (pendingConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE') {
-      const selected =
-        pendingConfirmation.contacts?.[pendingConfirmation.selectedContactIndex ?? 0];
-      let targetUrl = pendingConfirmation.metadata?.url || '';
-      if (selected?.phone?.startsWith('+') && pendingConfirmation.metadata?.messageBody) {
-        const digits = selected.phone.replace(/[^\d]/g, '');
-        targetUrl = `https://wa.me/${digits}?text=${encodeURIComponent(pendingConfirmation.metadata.messageBody)}`;
-      }
-      if (targetUrl) {
-        setLaunchAction({
-          label: pendingConfirmation.metadata?.label || 'Open Messaging App',
-          url: targetUrl,
-        });
-        openExternalUrl(targetUrl);
-      }
-    }
-    setPendingConfirmation(null);
-  };
-
-  const handleCancelPending = () => {
-    setPendingConfirmation(null);
-    appendMessage({
-      role: 'jarvis',
-      text: 'Action cancelled. No changes were made.',
-      source: 'system',
-    });
-  };
+  const isInlineConsoleConfirmation = Boolean(
+    activeTab === 'command' &&
+      pendingConfirmation &&
+      (pendingConfirmation.actionType === 'CONFIRM_CALL' ||
+        pendingConfirmation.actionType === 'CONFIRM_WHATSAPP_CALL' ||
+        pendingConfirmation.actionType === 'CONFIRM_WHATSAPP_VIDEO_CALL' ||
+        pendingConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'),
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -1788,12 +2185,44 @@ export function AppContent() {
             preferences={workspace.preferences}
             hardware={hardware}
             activeCall={activeCall}
+            consoleEvents={consoleEvents}
+            inlineConfirmation={isInlineConsoleConfirmation ? pendingConfirmation : null}
+            autoListenForConfirmation={autoListenForConfirmation}
             isProcessing={isProcessing}
             voiceOutputEnabled={voiceOutputEnabled}
             launchAction={launchAction}
             onDismissLaunchAction={() => setLaunchAction(null)}
             onToggleVoiceOutput={() => setVoiceOutputEnabled((v) => !v)}
             onSendCommand={handleSendCommand}
+            onSelectConfirmContact={(idx) =>
+              setPendingConfirmation((prev) =>
+                prev ? { ...prev, selectedContactIndex: idx, selectedPhoneIndex: 0 } : null,
+              )
+            }
+            onSelectConfirmPhone={(idx) =>
+              setPendingConfirmation((prev) =>
+                prev ? { ...prev, selectedPhoneIndex: idx } : null,
+              )
+            }
+            onConfirmInlineAction={handleConfirmPending}
+            onCancelInlineAction={handleCancelPending}
+            onDirectCallFromCard={(phone, profile) => {
+              setPendingConfirmation(null);
+              setAutoListenForConfirmation(false);
+              executeDirectPhoneCall(phone, profile);
+            }}
+            onDirectVideoFromCard={(phone, profile) => {
+              setPendingConfirmation(null);
+              setAutoListenForConfirmation(false);
+              executeDirectWhatsAppVideo(phone, profile);
+            }}
+            onDirectMessageFromCard={(phone, profile) => {
+              const digits = phone.replace(/[^\d]/g, '');
+              const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
+              setPendingConfirmation(null);
+              setAutoListenForConfirmation(false);
+              executeDirectWhatsAppMessage(`Open WhatsApp (${profile.name})`, url, profile);
+            }}
             onAddPreference={handleAddPreference}
             onDeletePreference={handleDeletePreference}
             onRefreshHardware={() => void refreshHardwareSnapshot()}
@@ -1809,7 +2238,9 @@ export function AppContent() {
             }}
             onSetVolumePercent={handleSetVolumePercent}
             onOpenDevicePanel={handleOpenDevicePanel}
-            onCallControl={handleCallControl}
+            onCallControl={(action) => {
+              handleCallControl(action);
+            }}
           />
         )}
 
@@ -1871,20 +2302,42 @@ export function AppContent() {
               void handleSendCommand('Jarvis, read notifications');
               setActiveTab('command');
             }}
-            onOpenWhatsAppDirect={(label, url) => {
-              setLaunchAction({ label, url });
-              openExternalUrl(url);
-            }}
-            onRequestExternalLaunch={(label, url) => {
+            onOpenWhatsAppDirect={executeDirectWhatsAppMessage}
+            onRequestExternalLaunch={(label, url, profile, messageBody) => {
               setPendingConfirmation({
                 id: `conf_${Date.now()}`,
                 title: `Confirm: ${label}`,
                 description:
                   'Review your composed message before opening WhatsApp with your draft pre-filled.',
                 actionType: 'LAUNCH_EXTERNAL_MESSAGE',
-                metadata: { label, url },
+                contacts: profile
+                  ? [
+                      {
+                        name: profile.name,
+                        label: profile.label,
+                        phone: profile.phones[0]?.number || '',
+                        phones: profile.phones,
+                        email: profile.email,
+                        photoUri: profile.photoUri,
+                      },
+                    ]
+                  : undefined,
+                selectedContactIndex: 0,
+                selectedPhoneIndex: 0,
+                metadata: {
+                  label,
+                  url,
+                  contactName: profile?.name,
+                  contactLabel: profile?.label,
+                  email: profile?.email,
+                  photoUri: profile?.photoUri,
+                  phoneNumber: profile?.phones[0]?.number,
+                  messageBody,
+                },
               });
             }}
+            onPlacePhoneCall={executeDirectPhoneCall}
+            onOpenWhatsAppVideo={executeDirectWhatsAppVideo}
           />
         )}
 
@@ -1928,10 +2381,15 @@ export function AppContent() {
       </main>
 
       <ConfirmationDialog
-        confirmation={pendingConfirmation}
+        confirmation={isInlineConsoleConfirmation ? null : pendingConfirmation}
         onSelectContact={(idx) =>
           setPendingConfirmation((prev) =>
-            prev ? { ...prev, selectedContactIndex: idx } : null,
+            prev ? { ...prev, selectedContactIndex: idx, selectedPhoneIndex: 0 } : null,
+          )
+        }
+        onSelectPhone={(idx) =>
+          setPendingConfirmation((prev) =>
+            prev ? { ...prev, selectedPhoneIndex: idx } : null,
           )
         }
         onConfirm={handleConfirmPending}

@@ -8,17 +8,19 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Search,
   Send,
   Sparkles,
   Volume2,
 } from 'lucide-react';
-import type { JarvisNotification } from '../types/jarvis';
+import type { ContactPhoneEntry, ContactProfile, JarvisNotification } from '../types/jarvis';
 import {
   QUICK_DRAFT_CHIPS,
   WEBSITES,
   detectVoiceSendCommand,
   extractSpokenPhoneNumber,
   normalizeInternationalPhone,
+  parseVoiceConfirmationCommand,
 } from '../utils/jarvisCommands';
 import { resolveApiUrl } from '../lib/api';
 import {
@@ -35,6 +37,7 @@ import {
   startNativeDraftVoiceTyping,
   stopNativeDraftVoiceTyping,
 } from '../lib/nativeBridge';
+import { ContactProfileCard } from './ContactProfileCard';
 
 export type VoiceFlowState =
   | 'idle'
@@ -55,8 +58,20 @@ interface CommsViewProps {
   notifications: JarvisNotification[];
   onMarkNotificationRead: (id: string) => void;
   onReadNotificationsAloud: () => void;
-  onOpenWhatsAppDirect: (label: string, url: string) => void;
-  onRequestExternalLaunch: (label: string, url: string) => void;
+  onOpenWhatsAppDirect: (
+    label: string,
+    url: string,
+    profile?: ContactProfile | null,
+    messageBody?: string,
+  ) => void;
+  onRequestExternalLaunch: (
+    label: string,
+    url: string,
+    profile?: ContactProfile | null,
+    messageBody?: string,
+  ) => void;
+  onPlacePhoneCall: (phone: string, profile?: ContactProfile | null) => void;
+  onOpenWhatsAppVideo: (phone: string, profile?: ContactProfile | null) => void;
 }
 
 interface DraftSpeechRecognitionInstance {
@@ -76,10 +91,13 @@ export function CommsView({
   onReadNotificationsAloud,
   onOpenWhatsAppDirect,
   onRequestExternalLaunch,
+  onPlacePhoneCall,
+  onOpenWhatsAppVideo,
 }: CommsViewProps) {
   const [platform, setPlatform] = useState<'whatsapp' | 'telegram' | 'email'>('whatsapp');
   const [recipient, setRecipient] = useState('');
-  const [pickedContactLabel, setPickedContactLabel] = useState<string | null>(null);
+  const [selectedProfile, setSelectedProfile] = useState<ContactProfile | null>(null);
+  const [selectedPhoneIndex, setSelectedPhoneIndex] = useState(0);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [drafting, setDrafting] = useState(false);
@@ -96,11 +114,13 @@ export function CommsView({
   const voiceFlowRef = useRef<VoiceFlowState>('idle');
   const recipientRef = useRef<string>('');
   const messageRef = useRef<string>('');
+  const profileRef = useRef<ContactProfile | null>(null);
   const flowRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   voiceFlowRef.current = voiceFlowState;
   recipientRef.current = recipient;
   messageRef.current = message;
+  profileRef.current = selectedProfile;
 
   const nativeAndroid = isNativeAndroid();
   const webSpeechSupported =
@@ -130,6 +150,70 @@ export function CommsView({
       stopNativeDraftVoiceTyping();
     }
   }, [nativeAndroid]);
+
+  const handleVoiceSpokenWhileReady = useCallback(
+    (spoken: string, isFinal: boolean) => {
+      const confirmCmd = isFinal ? parseVoiceConfirmationCommand(spoken) : null;
+      const currentDraft = voiceBaseDraftRef.current.trim();
+
+      if (confirmCmd === 'cancel') {
+        stopAllVoiceListening();
+        setComposerHint('Voice command cancelled.');
+        speakNativeOrWeb('Cancelled.', true);
+        return;
+      }
+
+      if (confirmCmd === 'confirm' && (!currentDraft || /^\s*(call|call now|call karo|place call)\s*$/i.test(spoken.trim()))) {
+        if (/call/i.test(spoken) && recipientRef.current.trim()) {
+          const phoneToCall = recipientRef.current.trim();
+          const profile = profileRef.current;
+          stopAllVoiceListening();
+          speakNativeOrWeb(`Placing call to ${profile?.name || phoneToCall}.`, true);
+          onPlacePhoneCall(phoneToCall, profile);
+          return;
+        }
+        if (currentDraft) {
+          const url = buildWhatsAppUrl(recipientRef.current, currentDraft);
+          const profile = profileRef.current;
+          stopAllVoiceListening();
+          speakNativeOrWeb('Opening WhatsApp now.', true);
+          onOpenWhatsAppDirect('Open WhatsApp', url, profile, currentDraft);
+          return;
+        }
+      }
+
+      const parsed = detectVoiceSendCommand(spoken);
+      const prefix = voiceBaseDraftRef.current.trim();
+      const combined = parsed.messageBeforeCommand
+        ? (prefix ? `${prefix} ${parsed.messageBeforeCommand}` : parsed.messageBeforeCommand)
+        : prefix;
+
+      setMessage(combined);
+      if (isFinal) {
+        voiceBaseDraftRef.current = combined;
+        if (parsed.isSendCommand || confirmCmd === 'confirm') {
+          if (combined.trim()) {
+            const url = buildWhatsAppUrl(recipientRef.current, combined);
+            const profile = profileRef.current;
+            stopAllVoiceListening();
+            speakNativeOrWeb('Opening WhatsApp now.', true);
+            onOpenWhatsAppDirect('Open WhatsApp', url, profile, combined);
+          } else {
+            speakNativeOrWeb('Please speak a message first, or say Call.', true);
+          }
+        } else if (combined.trim()) {
+          setVoiceFlowState('waiting_send');
+          voiceFlowRef.current = 'waiting_send';
+        }
+      }
+    },
+    [
+      buildWhatsAppUrl,
+      onOpenWhatsAppDirect,
+      onPlacePhoneCall,
+      stopAllVoiceListening,
+    ],
+  );
 
   const startBrowserRecognizer = useCallback(
     (mode: 'contact' | 'message', onChunk: (text: string, isFinal: boolean) => void) => {
@@ -178,7 +262,6 @@ export function CommsView({
         if (voiceFlowRef.current === 'idle') {
           setIsVoiceTyping(false);
         } else if (voiceFlowRef.current === 'listening_message' || voiceFlowRef.current === 'waiting_send') {
-          // Keep listening for send command in browser mode
           flowRetryTimerRef.current = setTimeout(() => {
             if (voiceFlowRef.current === 'listening_message' || voiceFlowRef.current === 'waiting_send') {
               voiceBaseDraftRef.current = messageRef.current;
@@ -211,31 +294,9 @@ export function CommsView({
     }
 
     startBrowserRecognizer('message', (spoken, isFinal) => {
-      const parsed = detectVoiceSendCommand(spoken);
-      const prefix = voiceBaseDraftRef.current.trim();
-      const combined = parsed.messageBeforeCommand
-        ? (prefix ? `${prefix} ${parsed.messageBeforeCommand}` : parsed.messageBeforeCommand)
-        : prefix;
-
-      setMessage(combined);
-      if (isFinal) {
-        voiceBaseDraftRef.current = combined;
-        if (parsed.isSendCommand) {
-          if (combined.trim()) {
-            const url = buildWhatsAppUrl(recipientRef.current, combined);
-            stopAllVoiceListening();
-            speakNativeOrWeb('Opening WhatsApp now.', true);
-            onOpenWhatsAppDirect('Open WhatsApp', url);
-          } else {
-            speakNativeOrWeb('Please speak a message first.', true);
-          }
-        } else if (combined.trim()) {
-          setVoiceFlowState('waiting_send');
-          voiceFlowRef.current = 'waiting_send';
-        }
-      }
+      handleVoiceSpokenWhileReady(spoken, isFinal);
     });
-  }, [buildWhatsAppUrl, nativeAndroid, onOpenWhatsAppDirect, startBrowserRecognizer, stopAllVoiceListening]);
+  }, [handleVoiceSpokenWhileReady, nativeAndroid, startBrowserRecognizer]);
 
   const handleContactSpeechResult = useCallback(
     (spokenText: string) => {
@@ -256,14 +317,21 @@ export function CommsView({
 
       const spokenPhone = extractSpokenPhoneNumber(cleanSpoken);
       if (spokenPhone) {
+        const profile: ContactProfile = {
+          name: spokenPhone,
+          label: 'Direct Number',
+          phones: [{ number: spokenPhone, label: 'Mobile' }],
+        };
         setRecipient(spokenPhone);
         recipientRef.current = spokenPhone;
-        setPickedContactLabel(`Spoken number (${spokenPhone})`);
+        setSelectedProfile(profile);
+        setSelectedPhoneIndex(0);
+        profileRef.current = profile;
         setComposerHint(null);
-        speakNativeOrWeb('Number confirmed. Listening for message.', true);
+        speakNativeOrWeb('Number confirmed. Say Call to dial, or dictate your message and say Send.', true);
         flowRetryTimerRef.current = setTimeout(() => {
           beginMessageListeningStep();
-        }, 1800);
+        }, 2000);
         return;
       }
 
@@ -276,14 +344,29 @@ export function CommsView({
         }
         if (match.found && match.phone) {
           const formatted = normalizeInternationalPhone(match.phone);
+          const profile: ContactProfile = {
+            name: match.name || cleanSpoken,
+            label: match.label,
+            phones:
+              Array.isArray(match.phones) && match.phones.length > 0
+                ? match.phones
+                : [{ number: formatted, label: match.label }],
+            email: match.email,
+            photoUri: match.photoUri,
+          };
           setRecipient(formatted);
           recipientRef.current = formatted;
-          setPickedContactLabel(match.name ? `${match.name} (${formatted})` : formatted);
+          setSelectedProfile(profile);
+          setSelectedPhoneIndex(0);
+          profileRef.current = profile;
           setComposerHint(null);
-          speakNativeOrWeb(`Confirmed ${match.name || cleanSpoken}. Listening for message.`, true);
+          speakNativeOrWeb(
+            `Found ${profile.name}. Say Call to dial, or dictate your message and say Send.`,
+            true,
+          );
           flowRetryTimerRef.current = setTimeout(() => {
             beginMessageListeningStep();
-          }, 2000);
+          }, 2200);
           return;
         }
       }
@@ -347,12 +430,35 @@ export function CommsView({
   useEffect(() => {
     const handleContactPicked = (event: Event) => {
       const detail = (
-        event as CustomEvent<{ phone?: string | null; name?: string | null; error?: string | null }>
+        event as CustomEvent<{
+          phone?: string | null;
+          name?: string | null;
+          label?: string | null;
+          phones?: ContactPhoneEntry[] | null;
+          email?: string | null;
+          photoUri?: string | null;
+          error?: string | null;
+        }>
       ).detail;
       if (detail?.phone) {
         const formatted = normalizeInternationalPhone(detail.phone);
+        const phones: ContactPhoneEntry[] =
+          Array.isArray(detail.phones) && detail.phones.length > 0
+            ? detail.phones.map((p) => ({
+                number: normalizeInternationalPhone(p.number) || p.number,
+                label: p.label,
+              }))
+            : [{ number: formatted, label: detail.label || 'Mobile' }];
+        const profile: ContactProfile = {
+          name: detail.name || formatted,
+          label: detail.label || phones[0]?.label,
+          phones,
+          email: detail.email || undefined,
+          photoUri: detail.photoUri || undefined,
+        };
         setRecipient(formatted);
-        setPickedContactLabel(detail.name ? `${detail.name} (${formatted})` : formatted);
+        setSelectedProfile(profile);
+        setSelectedPhoneIndex(0);
         setComposerHint(null);
       } else if (detail?.error && detail.error !== 'cancelled') {
         setComposerHint('No valid phone number was found on the selected contact.');
@@ -386,7 +492,6 @@ export function CommsView({
           setComposerHint('Android SpeechRecognizer is unavailable on this device.');
           stopAllVoiceListening();
         } else {
-          // Retry contact listening after timeout / no-speech
           flowRetryTimerRef.current = setTimeout(() => {
             if (voiceFlowRef.current === 'listening_contact') {
               startNativeContactVoiceInput();
@@ -402,6 +507,30 @@ export function CommsView({
       ).detail;
 
       if (detail?.text) {
+        const confirmCmd = detail.isFinal ? parseVoiceConfirmationCommand(detail.text) : null;
+        const currentDraft = voiceBaseDraftRef.current.trim();
+
+        if (voiceFlowRef.current !== 'idle' && confirmCmd === 'cancel') {
+          stopAllVoiceListening();
+          setComposerHint('Voice command cancelled.');
+          speakNativeOrWeb('Cancelled.', true);
+          return;
+        }
+
+        if (
+          voiceFlowRef.current !== 'idle' &&
+          confirmCmd === 'confirm' &&
+          /call/i.test(detail.text) &&
+          recipientRef.current.trim()
+        ) {
+          const phoneToCall = recipientRef.current.trim();
+          const profile = profileRef.current;
+          stopAllVoiceListening();
+          speakNativeOrWeb(`Placing call to ${profile?.name || phoneToCall}.`, true);
+          onPlacePhoneCall(phoneToCall, profile);
+          return;
+        }
+
         const parsed = detectVoiceSendCommand(detail.text);
         const prefix = voiceBaseDraftRef.current.trim();
         const nextText = parsed.messageBeforeCommand
@@ -414,15 +543,16 @@ export function CommsView({
         if (detail.isFinal) {
           voiceBaseDraftRef.current = nextText;
           if (voiceFlowRef.current !== 'idle') {
-            if (parsed.isSendCommand) {
+            if (parsed.isSendCommand || (confirmCmd === 'confirm' && Boolean(currentDraft || nextText.trim()))) {
               if (nextText.trim()) {
                 const url = buildWhatsAppUrl(recipientRef.current, nextText);
+                const profile = profileRef.current;
                 stopAllVoiceListening();
                 speakNativeOrWeb('Opening WhatsApp now.', true);
-                onOpenWhatsAppDirect('Open WhatsApp', url);
+                onOpenWhatsAppDirect('Open WhatsApp', url, profile, nextText);
                 return;
               }
-              speakNativeOrWeb('Please say a message first.', true);
+              speakNativeOrWeb('Please say a message first, or say Call.', true);
             } else if (nextText.trim()) {
               setVoiceFlowState('waiting_send');
               voiceFlowRef.current = 'waiting_send';
@@ -473,6 +603,7 @@ export function CommsView({
     buildWhatsAppUrl,
     handleContactSpeechResult,
     onOpenWhatsAppDirect,
+    onPlacePhoneCall,
     stopAllVoiceListening,
   ]);
 
@@ -481,6 +612,80 @@ export function CommsView({
       stopAllVoiceListening();
     };
   }, [stopAllVoiceListening]);
+
+  const handleRecipientInputChange = (rawValue: string) => {
+    setRecipient(rawValue);
+    setSelectedPhoneIndex(0);
+
+    if (platform === 'whatsapp') {
+      const digitsCount = rawValue.replace(/[^\d]/g, '').length;
+      if (digitsCount >= 10) {
+        const normalized = normalizeInternationalPhone(rawValue);
+        setSelectedProfile({
+          name: normalized,
+          label: 'Direct Number',
+          phones: [{ number: normalized, label: 'Mobile' }],
+        });
+        return;
+      }
+    }
+    if (!rawValue.trim()) {
+      setSelectedProfile(null);
+    }
+  };
+
+  const handleLookupTypedContact = () => {
+    const query = recipient.trim();
+    if (!query) return;
+    setComposerHint(null);
+
+    const digitsCount = query.replace(/[^\d]/g, '').length;
+    if (digitsCount >= 10) {
+      const normalized = normalizeInternationalPhone(query);
+      setRecipient(normalized);
+      setSelectedProfile({
+        name: normalized,
+        label: 'Direct Number',
+        phones: [{ number: normalized, label: 'Mobile' }],
+      });
+      setSelectedPhoneIndex(0);
+      return;
+    }
+
+    if (nativeAndroid) {
+      const match = findNativeContactByName(query);
+      if (match.needsPermission) {
+        requestNativeContactsPermission();
+        setComposerHint('Grant Contacts permission to search your phonebook.');
+        return;
+      }
+      if (match.found && match.phone) {
+        const formatted = normalizeInternationalPhone(match.phone);
+        const profile: ContactProfile = {
+          name: match.name || query,
+          label: match.label,
+          phones:
+            Array.isArray(match.phones) && match.phones.length > 0
+              ? match.phones
+              : [{ number: formatted, label: match.label }],
+          email: match.email,
+          photoUri: match.photoUri,
+        };
+        setRecipient(formatted);
+        setSelectedProfile(profile);
+        setSelectedPhoneIndex(0);
+        return;
+      }
+      setComposerHint(`No saved contact matched "${query}".`);
+      return;
+    }
+
+    setSelectedProfile({
+      name: query,
+      label: 'Manual Entry',
+      phones: [{ number: query, label: 'Contact' }],
+    });
+  };
 
   const handlePickFromContacts = async () => {
     setComposerHint(null);
@@ -493,19 +698,30 @@ export function CommsView({
         select: (
           properties: string[],
           options?: { multiple?: boolean },
-        ) => Promise<Array<{ name?: string[]; tel?: string[] }>>;
+        ) => Promise<Array<{ name?: string[]; tel?: string[]; email?: string[] }>>;
       };
     };
 
     if (nav.contacts && typeof nav.contacts.select === 'function') {
       try {
-        const contacts = await nav.contacts.select(['name', 'tel'], { multiple: false });
-        const rawPhone = contacts[0]?.tel?.[0];
+        const contacts = await nav.contacts.select(['name', 'tel', 'email'], { multiple: false });
+        const rawPhones = contacts[0]?.tel ?? [];
+        const rawPhone = rawPhones[0];
         if (rawPhone) {
           const formatted = normalizeInternationalPhone(rawPhone);
+          const contactName = contacts[0]?.name?.[0] || formatted;
+          const profile: ContactProfile = {
+            name: contactName,
+            label: 'Contact',
+            phones: rawPhones.map((num, idx) => ({
+              number: normalizeInternationalPhone(num) || num,
+              label: idx === 0 ? 'Primary' : `Phone ${idx + 1}`,
+            })),
+            email: contacts[0]?.email?.[0],
+          };
           setRecipient(formatted);
-          const contactName = contacts[0]?.name?.[0];
-          setPickedContactLabel(contactName ? `${contactName} (${formatted})` : formatted);
+          setSelectedProfile(profile);
+          setSelectedPhoneIndex(0);
         } else {
           setComposerHint('Selected contact does not have a phone number.');
         }
@@ -515,7 +731,7 @@ export function CommsView({
       return;
     }
 
-    setComposerHint('Contacts picker opens natively on Android APK; enter number manually on desktop.');
+    setComposerHint('Contacts picker opens natively on Android APK; type a number or name and tap Find.');
   };
 
   const handleToggleVoiceTyping = () => {
@@ -545,23 +761,7 @@ export function CommsView({
     }
 
     startBrowserRecognizer('message', (spoken, isFinal) => {
-      const parsed = detectVoiceSendCommand(spoken);
-      const prefix = voiceBaseDraftRef.current.trim();
-      const combined = parsed.messageBeforeCommand
-        ? (prefix ? `${prefix} ${parsed.messageBeforeCommand}` : parsed.messageBeforeCommand)
-        : prefix;
-      setMessage(combined);
-      if (isFinal) {
-        voiceBaseDraftRef.current = combined;
-        if (parsed.isSendCommand && combined.trim() && platform === 'whatsapp') {
-          const url = buildWhatsAppUrl(recipientRef.current, combined);
-          stopAllVoiceListening();
-          onOpenWhatsAppDirect('Open WhatsApp', url);
-        } else if (combined.trim()) {
-          setVoiceFlowState('waiting_send');
-          voiceFlowRef.current = 'waiting_send';
-        }
-      }
+      handleVoiceSpokenWhileReady(spoken, isFinal);
     });
   };
 
@@ -570,7 +770,7 @@ export function CommsView({
     setDrafting(true);
     setDraftError(null);
     try {
-      const prompt = `Draft a concise, polite ${platform} message to ${recipient || 'the recipient'}${subject ? ` regarding "${subject}"` : ''}. Context/notes: ${message || 'Follow up professionally.'}`;
+      const prompt = `Draft a concise, polite ${platform} message to ${selectedProfile?.name || recipient || 'the recipient'}${subject ? ` regarding "${subject}"` : ''}. Context/notes: ${message || 'Follow up professionally.'}`;
       const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -603,7 +803,7 @@ export function CommsView({
       return `https://t.me/share/url?url=&text=${encodedBody}`;
     }
     const encodedSubject = encodeURIComponent(subject.trim() || 'Message from JARVIS');
-    return `mailto:${encodeURIComponent(recipient.trim())}?subject=${encodedSubject}&body=${encodedBody}`;
+    return `mailto:${encodeURIComponent(selectedProfile?.email || recipient.trim())}?subject=${encodedSubject}&body=${encodedBody}`;
   };
 
   const handlePreviewLaunch = (e: React.FormEvent) => {
@@ -615,6 +815,8 @@ export function CommsView({
     onRequestExternalLaunch(
       `Open ${platform === 'email' ? 'Email Client' : platform === 'whatsapp' ? 'WhatsApp' : 'Telegram'}`,
       buildLaunchUrl(),
+      selectedProfile,
+      message.trim(),
     );
   };
 
@@ -628,7 +830,7 @@ export function CommsView({
           Communications & App Launcher
         </h1>
         <p className="text-sm text-slate-600">
-          Compose WhatsApp messages by voice or contacts, launch connected tools, and read incoming notifications.
+          Select contacts by voice or picker, place calls, send WhatsApp messages hands-free, and read live notifications.
         </p>
       </div>
 
@@ -703,7 +905,7 @@ export function CommsView({
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-slate-800">
-                  Voice-First WhatsApp Flow
+                  Voice-First Call & WhatsApp Flow
                 </p>
                 <p
                   data-testid="voice-flow-status"
@@ -716,7 +918,7 @@ export function CommsView({
                         : 'text-slate-500'
                   }`}
                 >
-                  {statusText || 'Say contact name or number, dictate message, then say "Send".'}
+                  {statusText || 'Say contact name or number, then say "Call" or dictate message & say "Send".'}
                 </p>
               </div>
               <button
@@ -754,7 +956,7 @@ export function CommsView({
                 {platform === 'email'
                   ? 'Recipient Email'
                   : platform === 'whatsapp'
-                    ? 'Recipient Phone (optional, with country code)'
+                    ? 'Recipient Phone or Contact Name'
                     : 'Recipient / Channel'}
               </label>
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
@@ -762,36 +964,70 @@ export function CommsView({
                   id="comm-recipient"
                   type="text"
                   value={recipient}
-                  onChange={(e) => {
-                    setRecipient(e.target.value);
-                    setPickedContactLabel(null);
-                  }}
+                  onChange={(e) => handleRecipientInputChange(e.target.value)}
                   placeholder={
                     platform === 'email'
                       ? 'colleague@company.com'
                       : platform === 'whatsapp'
-                        ? '+919876543210'
+                        ? '+919876543210 or contact name'
                         : '@username'
                   }
-                  className="flex-1 min-w-[180px] px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+                  className="flex-1 min-w-[160px] px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
                 {platform === 'whatsapp' && (
-                  <button
-                    type="button"
-                    onClick={() => void handlePickFromContacts()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Contact className="w-3.5 h-3.5" aria-hidden="true" />
-                    Pick from Contacts
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleLookupTypedContact}
+                      aria-label="Find entered contact"
+                      className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                      Find
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handlePickFromContacts()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Contact className="w-3.5 h-3.5" aria-hidden="true" />
+                      Pick from Contacts
+                    </button>
+                  </>
                 )}
               </div>
-              {pickedContactLabel && platform === 'whatsapp' && (
-                <p className="mt-1 text-xs text-sky-700">
-                  Selected: {pickedContactLabel}
-                </p>
-              )}
             </div>
+
+            {/* Contact Profile Card */}
+            {selectedProfile && platform === 'whatsapp' && (
+              <ContactProfileCard
+                profile={selectedProfile}
+                selectedPhoneIndex={selectedPhoneIndex}
+                onSelectPhone={(idx) => {
+                  setSelectedPhoneIndex(idx);
+                  const chosen = selectedProfile.phones[idx];
+                  if (chosen?.number) {
+                    setRecipient(chosen.number);
+                  }
+                }}
+                onCall={(phone, profile) => onPlacePhoneCall(phone, profile)}
+                onVideoCall={(phone, profile) => onOpenWhatsAppVideo(phone, profile)}
+                onMessage={(phone, profile) => {
+                  setRecipient(phone);
+                  if (message.trim()) {
+                    const url = buildWhatsAppUrl(phone, message);
+                    onOpenWhatsAppDirect('Open WhatsApp', url, profile, message.trim());
+                  } else {
+                    setComposerHint(`Messaging ${profile.name} (${phone}) — enter a draft or tap a quick chip.`);
+                  }
+                }}
+                voiceListeningStatus={
+                  voiceFlowState === 'listening_message' || voiceFlowState === 'waiting_send'
+                    ? 'Say "Call" to dial directly, or dictate a message and say "Send".'
+                    : undefined
+                }
+              />
+            )}
 
             {platform === 'email' && (
               <div>
@@ -931,7 +1167,7 @@ export function CommsView({
           {nativeAndroid && !notifAccessEnabled && (
             <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-between gap-3">
               <p className="text-xs text-slate-700">
-                Allow Notification Access so incoming WhatsApp messages appear here in real time.
+                Allow Notification Access so incoming WhatsApp messages & calls appear in real time.
               </p>
               <button
                 type="button"

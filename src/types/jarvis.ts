@@ -112,20 +112,58 @@ export interface ChatMessage {
   source: 'local' | 'gemini' | 'system';
 }
 
+export interface ContactPhoneEntry {
+  number: string;
+  label?: string;
+}
+
+export interface ContactProfile {
+  name: string;
+  label?: string;
+  phones: ContactPhoneEntry[];
+  email?: string;
+  photoUri?: string;
+}
+
 export interface ContactMatch {
   name: string;
   phone: string;
+  label?: string;
+  phones?: ContactPhoneEntry[];
+  email?: string;
   photoUri?: string;
 }
 
 export interface ActiveCallSession {
   contactName: string;
+  contactLabel?: string;
   phoneNumber: string;
+  email?: string;
+  photoUri?: string;
   channel: 'phone' | 'whatsapp_voice' | 'whatsapp_video';
+  status: 'incoming' | 'dialing' | 'active' | 'ended';
   muted: boolean;
   onHold: boolean;
   speakerOn: boolean;
   startedAt: string;
+  note?: string;
+}
+
+export interface ConsoleActivityEvent {
+  id: string;
+  kind:
+    | 'incoming_call'
+    | 'outgoing_call'
+    | 'whatsapp_sent'
+    | 'speaker'
+    | 'mute'
+    | 'call_answered'
+    | 'call_ended'
+    | 'contact_selected';
+  title: string;
+  detail: string;
+  statusLabel: string;
+  timestamp: string;
 }
 
 export interface DeviceHardwareSnapshot {
@@ -238,7 +276,7 @@ export interface JarvisActionPlan {
     deviceControlAction?: 'on' | 'off' | 'up' | 'down' | 'set' | 'mute' | 'unmute' | 'connect' | 'disconnect' | 'scan' | 'status' | 'forget' | 'open';
     deviceControlValue?: string;
     hardwareTopic?: 'all' | 'battery' | 'cpu' | 'ram' | 'storage' | 'gpu' | 'usb' | 'bluetooth' | 'wifi' | 'hotspot' | 'camera_mic';
-    callControlAction?: 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end' | 'dial';
+    callControlAction?: 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end' | 'answer' | 'dial';
     dialNumber?: string;
   };
 }
@@ -258,11 +296,15 @@ export interface PendingConfirmation {
     | 'LAUNCH_EXTERNAL_MESSAGE';
   contacts?: ContactMatch[];
   selectedContactIndex?: number;
+  selectedPhoneIndex?: number;
   metadata?: {
     url?: string;
     label?: string;
     phoneNumber?: string;
     contactName?: string;
+    contactLabel?: string;
+    email?: string;
+    photoUri?: string;
     channel?: 'phone' | 'whatsapp_voice' | 'whatsapp_video' | 'whatsapp' | 'telegram' | 'email' | 'sms';
     messageBody?: string;
   };

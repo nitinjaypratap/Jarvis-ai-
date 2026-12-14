@@ -12,13 +12,16 @@ import {
   formatEventDateLabel,
   formatRelativeAlarmCountdown,
   formatStopwatchTime,
+  getContactInitials,
   getOneYearDateBounds,
   mergeIncomingNotifications,
   normalizeInternationalPhone,
   parseAlarmTime,
   parseDigitalTimeInput,
   parseLocalCommand,
+  parseVoiceConfirmationCommand,
   stripWakeWord,
+  toContactProfile,
 } from './jarvisCommands';
 import type { JarvisWorkflow } from '../types/jarvis';
 
@@ -351,6 +354,67 @@ test('Clock helpers format digital inputs, relative alarm countdowns, 1-year dat
   assert.match(formatEventDateLabel('2027-06-20', now), /2027/);
 
   assert.equal(formatStopwatchTime(65430), '01:05.43');
+});
+
+test('parseVoiceConfirmationCommand parses voice confirmations and cancellations', () => {
+  assert.equal(parseVoiceConfirmationCommand('Yes'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('Call'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('Send'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('Send message'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('Jarvis, confirm!'), 'confirm');
+  assert.equal(parseVoiceConfirmationCommand('Cancel'), 'cancel');
+  assert.equal(parseVoiceConfirmationCommand('No'), 'cancel');
+  assert.equal(parseVoiceConfirmationCommand('Set alarm for 6 AM'), null);
+});
+
+test('getContactInitials and toContactProfile build normalized profile cards', () => {
+  assert.equal(getContactInitials('Mom'), 'MO');
+  assert.equal(getContactInitials('Aarav Mehta'), 'AM');
+  assert.equal(getContactInitials('+919876543210'), '#');
+
+  const profile = toContactProfile({
+    name: 'Mom',
+    label: 'MOM',
+    phone: '9876543210',
+    email: 'mom@example.com',
+  });
+  assert.equal(profile.name, 'Mom');
+  assert.equal(profile.label, 'MOM');
+  assert.equal(profile.phones[0]?.number, '+919876543210');
+  assert.equal(profile.email, 'mom@example.com');
+});
+
+test('parseLocalCommand handles answer call, mute, speaker on/off, end call, and WhatsApp drafting', () => {
+  const answer = parseLocalCommand('Jarvis answer the call', baseContext);
+  assert.equal(answer?.actionType, 'CALL_CONTROL');
+  assert.equal(answer?.payload?.callControlAction, 'answer');
+
+  const mute = parseLocalCommand('Mute', baseContext);
+  assert.equal(mute?.actionType, 'CALL_CONTROL');
+  assert.equal(mute?.payload?.callControlAction, 'mute');
+
+  const spkOn = parseLocalCommand('Speaker on', baseContext);
+  assert.equal(spkOn?.actionType, 'CALL_CONTROL');
+  assert.equal(spkOn?.payload?.callControlAction, 'speaker_on');
+
+  const spkOff = parseLocalCommand('Speaker off', baseContext);
+  assert.equal(spkOff?.actionType, 'CALL_CONTROL');
+  assert.equal(spkOff?.payload?.callControlAction, 'speaker_off');
+
+  const endCall = parseLocalCommand('End call', baseContext);
+  assert.equal(endCall?.actionType, 'CALL_CONTROL');
+  assert.equal(endCall?.payload?.callControlAction, 'end');
+
+  const msgPlan = parseLocalCommand('Message Mom: On my way', baseContext);
+  assert.equal(msgPlan?.actionType, 'DRAFT_MESSAGE');
+  assert.equal(msgPlan?.requiresConfirmation, true);
+  assert.equal(msgPlan?.payload?.contactQuery, 'Mom');
+  assert.equal(msgPlan?.payload?.messageBody, 'On my way');
+
+  const waChatPlan = parseLocalCommand('WhatsApp Rahul', baseContext);
+  assert.equal(waChatPlan?.actionType, 'DRAFT_MESSAGE');
+  assert.equal(waChatPlan?.requiresConfirmation, true);
+  assert.equal(waChatPlan?.payload?.contactQuery, 'Rahul');
 });
 
 

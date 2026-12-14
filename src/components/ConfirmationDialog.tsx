@@ -1,9 +1,12 @@
-import { AlertTriangle, Phone, User, Video } from 'lucide-react';
+import { AlertTriangle, Phone, Video } from 'lucide-react';
 import type { PendingConfirmation } from '../types/jarvis';
+import { toContactProfile } from '../utils/jarvisCommands';
+import { ContactProfileCard } from './ContactProfileCard';
 
 interface ConfirmationDialogProps {
   confirmation: PendingConfirmation | null;
   onSelectContact?: (index: number) => void;
+  onSelectPhone?: (index: number) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -11,6 +14,7 @@ interface ConfirmationDialogProps {
 export function ConfirmationDialog({
   confirmation,
   onSelectContact,
+  onSelectPhone,
   onConfirm,
   onCancel,
 }: ConfirmationDialogProps) {
@@ -23,6 +27,7 @@ export function ConfirmationDialog({
 
   const contacts = confirmation.contacts ?? [];
   const selectedIndex = confirmation.selectedContactIndex ?? 0;
+  const activeContact = contacts[selectedIndex];
 
   return (
     <div
@@ -65,49 +70,31 @@ export function ConfirmationDialog({
           </div>
         </div>
 
-        {contacts.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-500">
-              {contacts.length === 1 ? 'Found contact:' : 'Select matching contact:'}
-            </p>
-            <div className="space-y-1.5 max-h-48 overflow-y-auto">
-              {contacts.map((contact, idx) => {
-                const selected = idx === selectedIndex;
-                return (
-                  <button
-                    key={`${contact.name}-${contact.phone}-${idx}`}
-                    type="button"
-                    onClick={() => onSelectContact?.(idx)}
-                    className={`w-full p-3 rounded-lg border text-left flex items-center gap-3 transition-colors cursor-pointer ${
-                      selected
-                        ? 'bg-sky-50 border-sky-300'
-                        : 'bg-white border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {contact.photoUri ? (
-                      <img
-                        src={contact.photoUri}
-                        alt={contact.name}
-                        className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 shrink-0">
-                        <User className="w-4 h-4" aria-hidden="true" />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-slate-900 truncate">
-                        {contact.name}
-                      </p>
-                      <p className="text-xs font-mono text-slate-600 truncate">
-                        {contact.phone}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+        {contacts.length > 1 && (
+          <div className="flex flex-wrap gap-1.5">
+            {contacts.map((contact, idx) => (
+              <button
+                key={`${contact.name}-${contact.phone}-${idx}`}
+                type="button"
+                onClick={() => onSelectContact?.(idx)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                  idx === selectedIndex
+                    ? 'bg-sky-50 text-sky-800 border-sky-300'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {contact.name}
+              </button>
+            ))}
           </div>
+        )}
+
+        {activeContact && (
+          <ContactProfileCard
+            profile={toContactProfile(activeContact)}
+            selectedPhoneIndex={confirmation.selectedPhoneIndex ?? 0}
+            onSelectPhone={onSelectPhone}
+          />
         )}
 
         <div className="flex items-center justify-end gap-3 pt-2">
@@ -121,7 +108,7 @@ export function ConfirmationDialog({
           <button
             type="button"
             onClick={onConfirm}
-            className="px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-4 py-2 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Confirm
           </button>

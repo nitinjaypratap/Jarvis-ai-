@@ -20,13 +20,22 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
     private static final int MAX_ITEMS = 25;
 
     private static volatile ListenerCallback activeCallback;
+    private static volatile CallCallback activeCallCallback;
 
     public interface ListenerCallback {
         void onWhatsAppNotification(JSONObject notificationJson);
     }
 
+    public interface CallCallback {
+        void onIncomingCall(JSONObject callJson);
+    }
+
     public static void setCallback(ListenerCallback callback) {
         activeCallback = callback;
+    }
+
+    public static void setCallCallback(CallCallback callback) {
+        activeCallCallback = callback;
     }
 
     public static String getStoredNotificationsJson(Context context) {
@@ -74,17 +83,8 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
     private void handleStatusBarNotification(StatusBarNotification sbn, boolean notifyLive) {
         if (sbn == null) return;
         String pkg = sbn.getPackageName();
-        if (!"com.whatsapp".equals(pkg) && !"com.whatsapp.w4b".equals(pkg)) {
-            return;
-        }
-
         Notification notification = sbn.getNotification();
         if (notification == null || notification.extras == null) return;
-
-        // Skip group summary headers when individual message notifications exist
-        if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
-            return;
-        }
 
         Bundle extras = notification.extras;
         CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);
@@ -95,10 +95,41 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
 
         String sender = titleCs != null ? titleCs.toString().trim() : "";
         String preview = textCs != null ? textCs.toString().trim() : "";
+        String lowerPreview = preview.toLowerCase(Locale.US);
+        String lowerSender = sender.toLowerCase(Locale.US);
+
+        boolean isWhatsApp = "com.whatsapp".equals(pkg) || "com.whatsapp.w4b".equals(pkg);
+        boolean isIncomingCall = Notification.CATEGORY_CALL.equals(notification.category)
+            || lowerPreview.contains("incoming call")
+            || lowerPreview.contains("incoming voice call")
+            || lowerPreview.contains("incoming video call");
+
+        if (notifyLive && isIncomingCall && activeCallCallback != null && !sender.isEmpty()) {
+            try {
+                long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
+                String timeLabel = new SimpleDateFormat("h:mm a", Locale.US).format(new Date(postTime));
+                JSONObject callJson = new JSONObject();
+                callJson.put("sender", sender);
+                callJson.put("detail", preview.isEmpty() ? "Incoming call" : preview);
+                callJson.put("app", isWhatsApp ? "WhatsApp" : "Phone");
+                callJson.put("channel", isWhatsApp ? (lowerPreview.contains("video") ? "whatsapp_video" : "whatsapp_voice") : "phone");
+                callJson.put("timeLabel", timeLabel);
+                activeCallCallback.onIncomingCall(callJson);
+            } catch (Exception ignored) {
+                // Ignore malformed call notification
+            }
+        }
+
+        if (!isWhatsApp) {
+            return;
+        }
+
+        // Skip group summary headers when individual message notifications exist
+        if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+            return;
+        }
 
         if (sender.isEmpty() || preview.isEmpty()) return;
-        String lowerSender = sender.toLowerCase(Locale.US);
-        String lowerPreview = preview.toLowerCase(Locale.US);
         if (lowerSender.equals("whatsapp") && (lowerPreview.contains("checking for new messages") || lowerPreview.matches("^\\d+ new messages?.*"))) {
             return;
         }

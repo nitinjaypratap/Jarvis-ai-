@@ -1,4 +1,6 @@
 import type {
+  ContactMatch,
+  ContactProfile,
   JarvisActionPlan,
   JarvisAlarm,
   JarvisNote,
@@ -348,6 +350,66 @@ export function detectVoiceSendCommand(spokenText: string): {
   };
 }
 
+export function parseVoiceConfirmationCommand(rawInput: string): 'confirm' | 'cancel' | null {
+  const { cleaned } = stripWakeWord(rawInput);
+  const normalized = cleaned
+    .toLowerCase()
+    .replace(/[.!?,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!normalized) return null;
+
+  if (
+    /^(yes|yeah|yup|ok|okay|sure|confirm|confirm it|call|call now|call karo|send|send message|send it|send now|open whatsapp|ha|haan|karo|place call|go ahead)$/i.test(
+      normalized,
+    )
+  ) {
+    return 'confirm';
+  }
+
+  if (/^(no|nope|cancel|stop|abort|decline|reject|don't|dont|nahi|mat karo)$/i.test(normalized)) {
+    return 'cancel';
+  }
+
+  return null;
+}
+
+export function getContactInitials(name: string): string {
+  const clean = name.trim();
+  if (!clean) return '?';
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0] ?? ''}${words[1][0] ?? ''}`.toUpperCase();
+  }
+  const first = words[0];
+  if (first.startsWith('+')) {
+    return '#';
+  }
+  return first.slice(0, 2).toUpperCase();
+}
+
+export function toContactProfile(match: ContactMatch): ContactProfile {
+  const primaryPhone = match.phone ? normalizeInternationalPhone(match.phone) || match.phone : '';
+  const phones =
+    Array.isArray(match.phones) && match.phones.length > 0
+      ? match.phones.map((p) => ({
+          number: normalizeInternationalPhone(p.number) || p.number,
+          label: p.label,
+        }))
+      : primaryPhone
+        ? [{ number: primaryPhone, label: match.label }]
+        : [];
+
+  return {
+    name: match.name || primaryPhone || 'Contact',
+    label: match.label || phones[0]?.label,
+    phones,
+    email: match.email,
+    photoUri: match.photoUri,
+  };
+}
+
 export function mergeIncomingNotifications(
   existing: JarvisNotification[],
   incoming: JarvisNotification[],
@@ -565,7 +627,17 @@ export function parseLocalCommand(
   }
 
   // Active Call Control
-  if (/(mute call|mute mic|call mute)/i.test(lower)) {
+  if (/(answer\s+(?:the\s+)?call|pick\s+up\s+(?:the\s+)?call|accept\s+(?:the\s+)?call|receive\s+(?:the\s+)?call|call\s+uthao)/i.test(lower)) {
+    return {
+      acknowledgement: 'Right away.',
+      intendedAction: 'Attempting to answer the incoming call.',
+      resultText: 'Answer call command dispatched.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'answer' },
+    };
+  }
+  if (/^(?:mute)$/i.test(lower) || /(mute call|mute mic|call mute|mic mute)/i.test(lower)) {
     return {
       acknowledgement: 'Right away.',
       intendedAction: 'Muting call microphone.',
@@ -575,7 +647,7 @@ export function parseLocalCommand(
       payload: { callControlAction: 'mute' },
     };
   }
-  if (/(unmute call|unmute mic|call unmute)/i.test(lower)) {
+  if (/^(?:unmute)$/i.test(lower) || /(unmute call|unmute mic|call unmute|mic unmute)/i.test(lower)) {
     return {
       acknowledgement: 'Right away.',
       intendedAction: 'Unmuting call microphone.',
@@ -605,7 +677,7 @@ export function parseLocalCommand(
       payload: { callControlAction: 'resume' },
     };
   }
-  if (/(enable speaker|speaker on|turn speaker on)/i.test(lower)) {
+  if (/(enable speaker|speaker on|turn speaker on|speakerphone on)/i.test(lower)) {
     return {
       acknowledgement: 'Certainly.',
       intendedAction: 'Enabling speakerphone audio.',
@@ -615,7 +687,7 @@ export function parseLocalCommand(
       payload: { callControlAction: 'speaker_on' },
     };
   }
-  if (/(disable speaker|speaker off|turn speaker off)/i.test(lower)) {
+  if (/(disable speaker|speaker off|turn speaker off|speakerphone off)/i.test(lower)) {
     return {
       acknowledgement: 'Certainly.',
       intendedAction: 'Disabling speakerphone audio.',
@@ -625,7 +697,7 @@ export function parseLocalCommand(
       payload: { callControlAction: 'speaker_off' },
     };
   }
-  if (/(end call|hang up|disconnect call)/i.test(lower)) {
+  if (/(end\s+(?:the\s+)?call|hang\s+up|disconnect\s+(?:the\s+)?call|cut\s+(?:the\s+)?call|call\s+kato)/i.test(lower)) {
     return {
       acknowledgement: 'Understood.',
       intendedAction: 'Ending active call session.',
@@ -652,14 +724,21 @@ export function parseLocalCommand(
       waDirectCallMatch?.[2] ||
       ''
     ).trim();
+    const spokenPhone = extractSpokenPhoneNumber(contactName);
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: `Searching contacts for "${contactName}" to confirm WhatsApp ${isVideo ? 'video ' : ''}call.`,
-      resultText: 'Awaiting your confirmation before opening WhatsApp.',
+      intendedAction: spokenPhone
+        ? `Preparing WhatsApp ${isVideo ? 'video ' : ''}call confirmation for ${spokenPhone}.`
+        : `Searching contacts for "${contactName}" to confirm WhatsApp ${isVideo ? 'video ' : ''}call.`,
+      resultText: 'Please review the contact profile and say Confirm or Cancel.',
       actionType: isVideo ? 'WHATSAPP_VIDEO_CALL' : 'WHATSAPP_CALL',
       requiresConfirmation: true,
-      confirmationPrompt: `Confirm WhatsApp ${isVideo ? 'video ' : ''}call to ${contactName}?`,
-      payload: { contactQuery: contactName, platform: 'whatsapp' },
+      confirmationPrompt: `Confirm WhatsApp ${isVideo ? 'video ' : ''}call to ${spokenPhone || contactName}?`,
+      payload: {
+        contactQuery: spokenPhone ? undefined : contactName,
+        phoneNumber: spokenPhone ?? undefined,
+        platform: 'whatsapp',
+      },
     };
   }
 
@@ -673,7 +752,7 @@ export function parseLocalCommand(
       intendedAction: spokenPhone
         ? `Preparing call confirmation for ${spokenPhone}.`
         : `Searching contacts for "${target}".`,
-      resultText: 'Please review the contact details and confirm the call.',
+      resultText: 'Please review the contact profile and say Yes, Call, or Confirm.',
       actionType: 'CALL_CONTACT',
       requiresConfirmation: true,
       confirmationPrompt: `Confirm call to ${spokenPhone || target}?`,
@@ -685,14 +764,16 @@ export function parseLocalCommand(
   }
 
   // Messaging (WhatsApp / SMS / Telegram / Email) — ALWAYS require confirmation
-  const sendMsgMatch = command.match(/^(?:message|send(?:\s+message(?:\s+to)?)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i);
+  const sendMsgMatch = command.match(
+    /^(?:whatsapp(?:\s+message)?(?:\s+to)?|message|send(?:\s+whatsapp)?(?:\s+message)?(?:\s+to)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i,
+  );
   if (sendMsgMatch) {
     const recipient = sendMsgMatch[1].trim();
     const body = sendMsgMatch[2].trim();
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: `Preparing message to ${recipient}.`,
-      resultText: 'Please confirm before opening the messaging app.',
+      intendedAction: `Preparing WhatsApp message to ${recipient}.`,
+      resultText: 'Please review the contact profile and say Send, Yes, or Confirm.',
       actionType: 'DRAFT_MESSAGE',
       requiresConfirmation: true,
       confirmationPrompt: `Send "${body}" to ${recipient}?`,
@@ -702,6 +783,32 @@ export function parseLocalCommand(
         phoneNumber: extractSpokenPhoneNumber(recipient) ?? undefined,
         platform: 'whatsapp',
         messageBody: body,
+      },
+    };
+  }
+
+  const sendWithoutBodyMatch = command.match(
+    /^(?:whatsapp\s+(?:message\s+)?(?:to\s+)?|send\s+whatsapp\s+(?:to\s+)?|message\s+)([a-zA-Z0-9 +]{2,40})$/i,
+  );
+  if (
+    sendWithoutBodyMatch &&
+    !/^(?:whatsapp|web|status)$/i.test(sendWithoutBodyMatch[1].trim()) &&
+    !/\b(?:kholo|open\s+karo|chalao)\b/i.test(sendWithoutBodyMatch[1].trim())
+  ) {
+    const recipient = sendWithoutBodyMatch[1].trim();
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: `Loading contact profile for ${recipient}.`,
+      resultText: 'Review the contact profile and say Send or Confirm to open WhatsApp.',
+      actionType: 'DRAFT_MESSAGE',
+      requiresConfirmation: true,
+      confirmationPrompt: `Open WhatsApp chat with ${recipient}?`,
+      payload: {
+        recipient,
+        contactQuery: extractSpokenPhoneNumber(recipient) ? undefined : recipient,
+        phoneNumber: extractSpokenPhoneNumber(recipient) ?? undefined,
+        platform: 'whatsapp',
+        messageBody: '',
       },
     };
   }

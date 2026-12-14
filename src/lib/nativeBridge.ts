@@ -1,5 +1,6 @@
 import type {
   ContactMatch,
+  ContactPhoneEntry,
   DeviceHardwareSnapshot,
   JarvisNotification,
 } from '../types/jarvis';
@@ -21,6 +22,8 @@ interface JarvisNativeInterface {
   findContactByName?: (queryName: string) => string;
   searchContacts?: (queryName: string) => string;
   placePhoneCall?: (phoneNumber: string) => boolean;
+  answerIncomingCall?: () => string;
+  endActiveCall?: () => string;
   isNotificationAccessEnabled?: () => boolean;
   openNotificationAccessSettings?: () => boolean;
   getIncomingNotifications?: () => string;
@@ -57,7 +60,17 @@ export interface ContactLookupResult {
   found: boolean;
   name?: string;
   phone?: string;
+  label?: string;
+  phones?: ContactPhoneEntry[];
+  email?: string;
+  photoUri?: string;
   needsPermission?: boolean;
+}
+
+export interface NativeCallActionResult {
+  ok: boolean;
+  message: string;
+  limitation?: string;
 }
 
 export function isNativeAndroid(): boolean {
@@ -438,6 +451,44 @@ export function setNativeMicrophoneMute(muted: boolean): boolean {
     }
   }
   return false;
+}
+
+export function answerNativeCall(): NativeCallActionResult {
+  if (typeof window === 'undefined') {
+    return { ok: false, message: 'Unavailable outside runtime.' };
+  }
+  if (window.JarvisNative && typeof window.JarvisNative.answerIncomingCall === 'function') {
+    try {
+      const raw = window.JarvisNative.answerIncomingCall();
+      return JSON.parse(raw) as NativeCallActionResult;
+    } catch {
+      return { ok: false, message: 'Failed to invoke Android TelecomManager answer.' };
+    }
+  }
+  return {
+    ok: false,
+    limitation: 'Browser sandboxes cannot control phone calls directly.',
+    message: 'Incoming call answering uses Android TelecomManager on APK.',
+  };
+}
+
+export function endNativeCall(): NativeCallActionResult {
+  if (typeof window === 'undefined') {
+    return { ok: false, message: 'Unavailable outside runtime.' };
+  }
+  if (window.JarvisNative && typeof window.JarvisNative.endActiveCall === 'function') {
+    try {
+      const raw = window.JarvisNative.endActiveCall();
+      return JSON.parse(raw) as NativeCallActionResult;
+    } catch {
+      return { ok: false, message: 'Failed to invoke Android TelecomManager endCall.' };
+    }
+  }
+  return {
+    ok: false,
+    limitation: 'Browser sandboxes cannot terminate OS cellular calls.',
+    message: 'Active call session ended in JARVIS Console.',
+  };
 }
 
 export function openNativeSystemPanel(panel: string): boolean {
