@@ -5,9 +5,12 @@ import {
   CheckCircle2,
   Circle,
   FileText,
+  Pause,
+  Play,
   Plus,
   Search,
   Sparkles,
+  Timer,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -15,9 +18,10 @@ import type {
   JarvisCalendarEvent,
   JarvisNote,
   JarvisTask,
+  JarvisTimer,
   TaskPriority,
 } from '../types/jarvis';
-import { formatAlarmTime } from '../utils/jarvisCommands';
+import { formatAlarmTime, formatTimerCountdown } from '../utils/jarvisCommands';
 import { resolveApiUrl } from '../lib/api';
 
 type ProductivitySubTab = 'tasks' | 'notes' | 'alarms' | 'schedule' | 'summarizer';
@@ -26,6 +30,7 @@ interface ProductivityViewProps {
   tasks: JarvisTask[];
   notes: JarvisNote[];
   alarms: JarvisAlarm[];
+  timers: JarvisTimer[];
   events: JarvisCalendarEvent[];
   onAddTask: (text: string, priority: TaskPriority, dueLabel: string) => void;
   onToggleTask: (id: string) => void;
@@ -36,6 +41,9 @@ interface ProductivityViewProps {
   onAddAlarm: (label: string, hour: number, minute: number, daysLabel: string) => void;
   onToggleAlarm: (id: string) => void;
   onDeleteAlarm: (id: string) => void;
+  onAddTimer: (label: string, durationSeconds: number) => void;
+  onToggleTimer: (id: string) => void;
+  onDeleteTimer: (id: string) => void;
   onAddEvent: (title: string, timeRange: string, dateLabel: string, location: string, notes: string) => void;
   onDeleteEvent: (id: string) => void;
 }
@@ -44,6 +52,7 @@ export function ProductivityView({
   tasks,
   notes,
   alarms,
+  timers,
   events,
   onAddTask,
   onToggleTask,
@@ -54,6 +63,9 @@ export function ProductivityView({
   onAddAlarm,
   onToggleAlarm,
   onDeleteAlarm,
+  onAddTimer,
+  onToggleTimer,
+  onDeleteTimer,
   onAddEvent,
   onDeleteEvent,
 }: ProductivityViewProps) {
@@ -71,11 +83,13 @@ export function ProductivityView({
   const [noteBody, setNoteBody] = useState('');
   const [noteQuery, setNoteQuery] = useState('');
 
-  // Alarm state
+  // Alarm & Timer state
   const [alarmTime, setAlarmTime] = useState('06:00');
   const [alarmLabel, setAlarmLabel] = useState('Morning Alarm');
   const [alarmDays, setAlarmDays] = useState('Daily');
   const [alarmFeedback, setAlarmFeedback] = useState<string | null>(null);
+  const [timerMinutes, setTimerMinutes] = useState('5');
+  const [timerLabel, setTimerLabel] = useState('Focus Timer');
 
   // Event state
   const [eventTitle, setEventTitle] = useState('');
@@ -139,6 +153,13 @@ export function ProductivityView({
     setAlarmFeedback(`Alarm scheduled for ${formatAlarmTime(hour, minute)} (${alarmDays}).`);
   };
 
+  const handleTimerSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const mins = Number.parseInt(timerMinutes, 10);
+    if (Number.isNaN(mins) || mins <= 0) return;
+    onAddTimer(timerLabel.trim() || `${mins} min Timer`, mins * 60);
+  };
+
   const handleEventSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!eventTitle.trim()) return;
@@ -194,7 +215,7 @@ export function ProductivityView({
             [
               { id: 'tasks', label: 'Tasks' },
               { id: 'notes', label: 'Notes' },
-              { id: 'alarms', label: 'Alarms' },
+              { id: 'alarms', label: 'Alarms & Timers' },
               { id: 'schedule', label: 'Schedule' },
               { id: 'summarizer', label: 'Summarizer' },
             ] as const
@@ -482,7 +503,8 @@ export function ProductivityView({
 
       {/* ALARMS TAB */}
       {subTab === 'alarms' && (
-        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="space-y-6">
+          <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <form onSubmit={handleAlarmSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-3">
             <div className="md:col-span-3">
               <label htmlFor="alarm-time-input" className="block text-xs font-medium text-slate-600 mb-1">
@@ -590,7 +612,98 @@ export function ProductivityView({
               ))}
             </ul>
           )}
-        </section>
+          </section>
+
+          <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+            <div className="flex items-center gap-2">
+              <Timer className="w-4 h-4 text-sky-700" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-slate-900">Countdown Timers</h2>
+            </div>
+
+            <form onSubmit={handleTimerSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-3">
+                <label htmlFor="timer-minutes-input" className="block text-xs font-medium text-slate-600 mb-1">
+                  Minutes
+                </label>
+                <input
+                  id="timer-minutes-input"
+                  type="number"
+                  min={1}
+                  max={360}
+                  value={timerMinutes}
+                  onChange={(e) => setTimerMinutes(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+                />
+              </div>
+              <div className="md:col-span-6">
+                <label htmlFor="timer-label-input" className="block text-xs font-medium text-slate-600 mb-1">
+                  Label
+                </label>
+                <input
+                  id="timer-label-input"
+                  type="text"
+                  value={timerLabel}
+                  onChange={(e) => setTimerLabel(e.target.value)}
+                  placeholder="Focus Timer"
+                  className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+                />
+              </div>
+              <div className="md:col-span-3 flex items-end">
+                <button
+                  type="submit"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Timer className="w-4 h-4" aria-hidden="true" />
+                  Start Timer
+                </button>
+              </div>
+            </form>
+
+            {timers.length === 0 ? (
+              <div className="py-6 text-center text-sm text-slate-500">
+                No active timers. Start one above or say &ldquo;Jarvis, set a timer for 5 minutes&rdquo;.
+              </div>
+            ) : (
+              <ul className="divide-y divide-slate-100 border-t border-slate-100">
+                {timers.map((timer) => (
+                  <li key={timer.id} className="py-3.5 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="font-mono text-lg font-semibold text-slate-900 tabular-nums">
+                        {formatTimerCountdown(timer.remainingSeconds)}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        <span>{timer.label}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span>{timer.completed ? 'Completed' : timer.running ? 'Running' : 'Paused'}</span>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!timer.completed && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleTimer(timer.id)}
+                          aria-label={timer.running ? `Pause timer ${timer.label}` : `Resume timer ${timer.label}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        >
+                          {timer.running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                          {timer.running ? 'Pause' : 'Resume'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteTimer(timer.id)}
+                        aria-label={`Delete timer ${timer.label}`}
+                        className="p-1.5 text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       )}
 
       {/* SCHEDULE TAB */}

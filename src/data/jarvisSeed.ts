@@ -63,6 +63,7 @@ export const INITIAL_WORKSPACE_STATE: JarvisWorkspaceState = {
       createdAt: '2026-12-13T06:00:00Z',
     },
   ],
+  timers: [],
   events: [
     {
       id: 'event-1',
@@ -143,7 +144,7 @@ export const INITIAL_WORKSPACE_STATE: JarvisWorkspaceState = {
     {
       id: 'msg-welcome',
       role: 'jarvis',
-      text: 'JARVIS is online. All systems are operational. Say "Jarvis" or type a command below to manage tasks, alarms, communications, or complex workflows.',
+      text: 'JARVIS is online. All systems are operational. Say "Jarvis" or type a command below to manage device controls, hardware diagnostics, calls, tasks, alarms, or multi-step workflows.',
       actionSummary: 'System initialized · Ready for voice or text commands',
       timestamp: '08:00 AM',
       source: 'system',
@@ -153,8 +154,10 @@ export const INITIAL_WORKSPACE_STATE: JarvisWorkspaceState = {
 
 export const QUICK_COMMAND_EXAMPLES = [
   'Jarvis, what are my tasks for today?',
-  'Jarvis, set an alarm for 6:00 AM',
-  'Jarvis, play my workout playlist',
+  'Jarvis, flashlight on karo',
+  'Jarvis, how much battery left?',
+  'Jarvis, start work mode',
+  'Jarvis, set a timer for 5 minutes',
   'Jarvis, open WhatsApp',
   'Jarvis, read my notifications',
   'Jarvis, shutdown computer',

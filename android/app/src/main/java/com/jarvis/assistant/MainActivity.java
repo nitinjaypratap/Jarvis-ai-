@@ -2,19 +2,36 @@ package com.jarvis.assistant;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.net.Uri;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.StatFs;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
@@ -32,11 +49,18 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -789,6 +813,307 @@ public class MainActivity extends BridgeActivity {
             if (textToSpeech != null) {
                 runOnUiThread(() -> textToSpeech.stop());
             }
+        }
+
+        @JavascriptInterface
+        public boolean setFlashlight(boolean enabled) {
+            try {
+                CameraManager camManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                if (camManager == null) return false;
+                for (String cameraId : camManager.getCameraIdList()) {
+                    CameraCharacteristics chars = camManager.getCameraCharacteristics(cameraId);
+                    Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                    if (Boolean.TRUE.equals(hasFlash) && (facing == null || facing == CameraCharacteristics.LENS_FACING_BACK)) {
+                        camManager.setTorchMode(cameraId, enabled);
+                        return true;
+                    }
+                }
+                return false;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public int adjustVolume(String action, int targetPercent) {
+            try {
+                AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (audioManager == null) return -1;
+                int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                int current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int next = current;
+                if ("up".equals(action)) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                    next = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                } else if ("down".equals(action)) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                    next = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                } else if ("mute".equals(action)) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                    next = 0;
+                } else if ("unmute".equals(action)) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                    next = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                } else if ("set".equals(action) && targetPercent >= 0) {
+                    int clamped = Math.max(0, Math.min(100, targetPercent));
+                    next = Math.round((clamped / 100.0f) * max);
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, AudioManager.FLAG_SHOW_UI);
+                }
+                return max > 0 ? Math.round((next * 100.0f) / max) : 0;
+            } catch (Exception ignored) {
+                return -1;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean setSpeakerphone(boolean enabled) {
+            try {
+                AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (audioManager == null) return false;
+                audioManager.setSpeakerphoneOn(enabled);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean setMicrophoneMute(boolean muted) {
+            try {
+                AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (audioManager == null) return false;
+                audioManager.setMicrophoneMute(muted);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openSystemPanel(String panel) {
+            try {
+                Intent intent;
+                if ("wifi".equals(panel)) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        intent = new Intent(Settings.Panel.ACTION_WIFI);
+                    } else {
+                        intent = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                    }
+                } else if ("volume".equals(panel) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    intent = new Intent(Settings.Panel.ACTION_VOLUME);
+                } else if ("mobile_data".equals(panel)) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        intent = new Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY);
+                    } else {
+                        intent = new Intent(Settings.ACTION_DATA_ROAMING_SETTINGS);
+                    }
+                } else if ("bluetooth".equals(panel)) {
+                    intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                } else if ("hotspot".equals(panel)) {
+                    intent = new Intent();
+                    intent.setClassName("com.android.settings", "com.android.settings.TetherSettings");
+                } else if ("brightness".equals(panel)) {
+                    intent = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
+                } else {
+                    intent = new Intent(Settings.ACTION_SETTINGS);
+                }
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return true;
+            } catch (Exception ignored) {
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(fallback);
+                    return true;
+                } catch (Exception ignored2) {
+                    return false;
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public String searchContacts(String queryName) {
+            JSONArray results = new JSONArray();
+            try {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                    return results.toString();
+                }
+                if (queryName == null || queryName.trim().isEmpty()) {
+                    return results.toString();
+                }
+
+                String queryLower = queryName.trim().toLowerCase(Locale.US);
+                String queryNorm = normalize(queryLower);
+                String[] projection = new String[] {
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI
+                };
+                try (Cursor cursor = getContentResolver().query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                )) {
+                    if (cursor != null) {
+                        int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                        int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                        int photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI);
+                        while (cursor.moveToNext() && results.length() < 5) {
+                            String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
+                            String rawNum = numIdx >= 0 ? cursor.getString(numIdx) : "";
+                            String photoUri = photoIdx >= 0 ? cursor.getString(photoIdx) : "";
+                            String formatted = normalizePhoneInternational(rawNum);
+                            if (name == null || formatted.isEmpty()) continue;
+
+                            String nameLower = name.trim().toLowerCase(Locale.US);
+                            String nameNorm = normalize(nameLower);
+                            if (nameLower.contains(queryLower) || (!queryNorm.isEmpty() && nameNorm.contains(queryNorm))) {
+                                JSONObject item = new JSONObject();
+                                item.put("name", name.trim());
+                                item.put("phone", formatted);
+                                if (photoUri != null && !photoUri.isEmpty()) {
+                                    item.put("photoUri", photoUri);
+                                }
+                                results.put(item);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // Return partial/empty array
+            }
+            return results.toString();
+        }
+
+        @JavascriptInterface
+        public boolean placePhoneCall(String rawPhone) {
+            if (rawPhone == null || rawPhone.trim().isEmpty()) return false;
+            String formatted = normalizePhoneInternational(rawPhone);
+            if (formatted.isEmpty()) formatted = rawPhone.trim();
+            Uri telUri = Uri.parse("tel:" + formatted);
+            try {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+                    Intent callIntent = new Intent(Intent.ACTION_CALL, telUri);
+                    callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(callIntent);
+                    return true;
+                }
+                Intent dialIntent = new Intent(Intent.ACTION_DIAL, telUri);
+                dialIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(dialIntent);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String getDeviceHardwareSnapshot() {
+            JSONObject out = new JSONObject();
+            try {
+                out.put("platform", "Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")");
+                out.put("cpuModel", Build.HARDWARE != null ? Build.HARDWARE : "ARM SoC");
+                out.put("cpuCores", Runtime.getRuntime().availableProcessors());
+
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                if (am != null) {
+                    ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                    am.getMemoryInfo(mi);
+                    out.put("ramTotalMb", Math.round(mi.totalMem / (1024.0 * 1024.0)));
+                    out.put("ramFreeMb", Math.round(mi.availMem / (1024.0 * 1024.0)));
+                }
+
+                StatFs statFs = new StatFs(Environment.getDataDirectory().getPath());
+                long totalBytes = statFs.getBlockCountLong() * statFs.getBlockSizeLong();
+                long availBytes = statFs.getAvailableBlocksLong() * statFs.getBlockSizeLong();
+                out.put("storageTotalGb", Math.round((totalBytes / (1024.0 * 1024.0 * 1024.0)) * 10.0) / 10.0);
+                out.put("storageFreeGb", Math.round((availBytes / (1024.0 * 1024.0 * 1024.0)) * 10.0) / 10.0);
+
+                Intent batIntent = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (batIntent != null) {
+                    int level = batIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = batIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    int status = batIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    int tempTenths = batIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+                    if (level >= 0 && scale > 0) {
+                        out.put("batteryLevel", Math.round((level * 100.0f) / scale));
+                    }
+                    out.put("batteryCharging", status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL);
+                    if (tempTenths > 0) {
+                        out.put("batteryTempC", tempTenths / 10.0);
+                    }
+                }
+
+                AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (audioManager != null) {
+                    int maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    out.put("volumePercent", maxVol > 0 ? Math.round((curVol * 100.0f) / maxVol) : 50);
+                }
+
+                WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifiManager != null) {
+                    out.put("wifiEnabled", wifiManager.isWifiEnabled());
+                    WifiInfo info = wifiManager.getConnectionInfo();
+                    if (info != null) {
+                        String ssid = info.getSSID();
+                        if (ssid != null && !ssid.equals("<unknown ssid>")) {
+                            out.put("wifiSsid", ssid.replace("\"", ""));
+                        }
+                        if (info.getRssi() > -120) {
+                            out.put("wifiSignalDbm", info.getRssi());
+                        }
+                    }
+                }
+
+                BluetoothManager btManager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                BluetoothAdapter btAdapter = btManager != null ? btManager.getAdapter() : null;
+                if (btAdapter != null) {
+                    out.put("bluetoothEnabled", btAdapter.isEnabled());
+                    JSONArray btNames = new JSONArray();
+                    boolean canReadBt = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                        || ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+                    if (canReadBt && btAdapter.isEnabled()) {
+                        Set<BluetoothDevice> bonded = btAdapter.getBondedDevices();
+                        if (bonded != null) {
+                            for (BluetoothDevice dev : bonded) {
+                                if (dev.getName() != null) btNames.put(dev.getName());
+                            }
+                        }
+                    }
+                    out.put("bluetoothDevices", btNames);
+                }
+
+                JSONArray ifaces = new JSONArray();
+                boolean hotspotInterfaceActive = false;
+                Enumeration<NetworkInterface> nets = NetworkInterface.getNetworkInterfaces();
+                if (nets != null) {
+                    for (NetworkInterface netIf : Collections.list(nets)) {
+                        if (!netIf.isUp() || netIf.isLoopback()) continue;
+                        String name = netIf.getName();
+                        if (name != null && (name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("wlan1"))) {
+                            hotspotInterfaceActive = true;
+                        }
+                        for (InetAddress addr : Collections.list(netIf.getInetAddresses())) {
+                            if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                                JSONObject ifaceObj = new JSONObject();
+                                ifaceObj.put("name", name);
+                                ifaceObj.put("address", addr.getHostAddress());
+                                ifaces.put(ifaceObj);
+                            }
+                        }
+                    }
+                }
+                out.put("hotspotEnabled", hotspotInterfaceActive);
+                out.put("networkInterfaces", ifaces);
+            } catch (Exception ignored) {
+                // Return collected fields safely
+            }
+            return out.toString();
         }
     }
 }

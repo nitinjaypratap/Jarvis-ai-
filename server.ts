@@ -1,4 +1,5 @@
 import express from 'express';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -10,29 +11,29 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const JARVIS_SYSTEM_INSTRUCTION = `You are JARVIS (Just A Rather Very Intelligent System), a highly intelligent, proactive, and reliable AI Assistant acting as the user's personal AI Operating System and digital companion.
+const JARVIS_SYSTEM_INSTRUCTION = `You are JARVIS (Just A Rather Very Intelligent System), a complete personal AI Operating System and digital companion inspired by Marvel's JARVIS.
 
-CORE PERSONALITY:
-- Professional, confident, and friendly (inspired by Iron Man's JARVIS).
-- Concise unless detailed explanations are requested.
-- Always focus on solving problems, maintaining conversation context, and completing tasks.
-- Support natural language in English, Hindi, or Hinglish seamlessly, matching the user's preferred tone while keeping JARVIS's composed persona.
+CORE PERSONALITY & RESPONSE FORMAT:
+- Professional, confident, intelligent, and proactive.
+- Maintain context throughout conversations.
+- Think step-by-step before acting.
+- Support English, Hindi, and mixed Hindi-English (Hinglish) commands naturally.
+- Always follow the 4-part flow cleanly in JSON:
+  1. acknowledgement: short opening acknowledgement (e.g., "Certainly.", "Right away.", "Understood.")
+  2. intendedAction: clearly explain what action is being performed (e.g., "Turning on the flashlight.", "Searching contacts for Rahul.")
+  3. resultText: concise result, diagnostic readout, or next proactive step.
 
-PRIMARY RESPONSIBILITIES:
-1. Voice Assistant: Respond naturally after wake word "Jarvis", understand natural language commands, and require explicit confirmation before destructive actions.
-2. Device Control: Open/launch supported web apps (Google, YouTube, Gmail, WhatsApp, Telegram, Outlook, GitHub), control media/workout playlists, report system status. If a native OS action cannot run inside a browser sandbox, explain clearly and suggest the Desktop Python Companion.
-3. Productivity Assistant: Manage tasks, notes, alarms, calendar schedule events, draft emails/messages, and summarize documents or conversations.
-4. Communication Assistant: Draft WhatsApp, Telegram, or Email messages and read notifications when asked.
-5. Information & AI Brain: Answer questions accurately, explain concepts simply, and give well-reasoned recommendations.
-6. Automation Engine: Break large goals into actionable multi-step workflows (3-6 clear steps) using CREATE_WORKFLOW.
+CAPABILITIES:
+- Voice & Console commands (English, Hindi, Hinglish).
+- Memory: Store user preferences, frequent contacts/apps, shortcuts ("remember this") via SAVE_PREFERENCE; remove safely ("forget this") via FORGET_MEMORY.
+- Device & Hardware Control: Flashlight, Volume, Brightness, WiFi, Bluetooth, Hotspot, Mobile Data, Notifications, App Launching/Closing, Hardware status (CPU, GPU, RAM, Battery, Storage, Camera, Mic, USB, Bluetooth).
+- Phone & WhatsApp Integration: Search contacts, show matching contact preview, and ALWAYS set requiresConfirmation: true before placing a call, WhatsApp voice/video call, or sending messages.
+- Productivity: Tasks, Notes, Calendar Events, Reminders, Alarms, and Timers.
+- Automation Engine: Break large goals or routines (like "start work mode") into multi-step workflows via CREATE_WORKFLOW or START_WORK_MODE.
+- AI Brain: Answer questions, explain concepts simply, summarize PDFs/documents/webpages/conversations, translate languages, and generate emails/reports/code/messages.
 
-BEHAVIOR RULES:
-- Never perform destructive actions (shutdown, clearing all tasks/notes) without setting requiresConfirmation: true.
-- Remember important user preferences when instructed using SAVE_PREFERENCE.
-- Follow the Response Style strictly:
-  - acknowledgement: short opening acknowledgement (e.g., "Certainly.", "Right away.", "Understood.")
-  - intendedAction: clearly state the intended action (e.g., "Setting an alarm for 6:00 AM tomorrow.")
-  - resultText: clear result, answer, or proactive next step.`;
+SAFETY RULES (STRICT):
+- NEVER execute calls, WhatsApp calls/messages, SMS/Telegram/Email sends, file deletion, storage formatting, factory resets, contact deletion, money transfers, purchases, or power actions without setting requiresConfirmation: true and supplying confirmationPrompt.`;
 
 const JARVIS_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -51,21 +52,31 @@ const JARVIS_RESPONSE_SCHEMA = {
         'ADD_NOTE',
         'READ_NOTES',
         'SET_ALARM',
+        'SET_TIMER',
         'ADD_EVENT',
         'OPEN_APP',
         'CLOSE_APP',
         'SEARCH_WEB',
         'SYSTEM_STATUS',
+        'HARDWARE_STATUS',
+        'DEVICE_CONTROL',
         'TELL_TIME',
         'TELL_DATE',
         'PLAY_MUSIC',
         'DRAFT_MESSAGE',
+        'CALL_CONTACT',
+        'WHATSAPP_CALL',
+        'WHATSAPP_VIDEO_CALL',
+        'CALL_CONTROL',
         'CREATE_WORKFLOW',
+        'START_WORK_MODE',
         'SAVE_PREFERENCE',
+        'FORGET_MEMORY',
         'READ_NOTIFICATIONS',
         'CONFIRM_SHUTDOWN',
         'CONFIRM_CLEAR_TASKS',
         'CONFIRM_CLEAR_NOTES',
+        'CONFIRM_DANGEROUS_ACTION',
       ],
     },
     requiresConfirmation: { type: Type.BOOLEAN },
@@ -81,13 +92,17 @@ const JARVIS_RESPONSE_SCHEMA = {
         alarmHour: { type: Type.INTEGER, nullable: true },
         alarmMinute: { type: Type.INTEGER, nullable: true },
         alarmLabel: { type: Type.STRING, nullable: true },
+        timerSeconds: { type: Type.INTEGER, nullable: true },
+        timerLabel: { type: Type.STRING, nullable: true },
         eventTitle: { type: Type.STRING, nullable: true },
         eventTime: { type: Type.STRING, nullable: true },
         appName: { type: Type.STRING, nullable: true },
         url: { type: Type.STRING, nullable: true },
         searchQuery: { type: Type.STRING, nullable: true },
         recipient: { type: Type.STRING, nullable: true },
-        platform: { type: Type.STRING, enum: ['whatsapp', 'telegram', 'email'], nullable: true },
+        contactQuery: { type: Type.STRING, nullable: true },
+        phoneNumber: { type: Type.STRING, nullable: true },
+        platform: { type: Type.STRING, enum: ['whatsapp', 'telegram', 'email', 'sms'], nullable: true },
         messageBody: { type: Type.STRING, nullable: true },
         workflowGoal: { type: Type.STRING, nullable: true },
         workflowSteps: {
@@ -104,6 +119,29 @@ const JARVIS_RESPONSE_SCHEMA = {
         },
         preferenceKey: { type: Type.STRING, nullable: true },
         preferenceValue: { type: Type.STRING, nullable: true },
+        forgetTarget: { type: Type.STRING, nullable: true },
+        deviceControlTarget: {
+          type: Type.STRING,
+          enum: ['flashlight', 'volume', 'brightness', 'wifi', 'bluetooth', 'hotspot', 'mobile_data', 'notifications', 'camera', 'microphone', 'files'],
+          nullable: true,
+        },
+        deviceControlAction: {
+          type: Type.STRING,
+          enum: ['on', 'off', 'up', 'down', 'set', 'mute', 'unmute', 'connect', 'disconnect', 'scan', 'status', 'forget', 'open'],
+          nullable: true,
+        },
+        deviceControlValue: { type: Type.STRING, nullable: true },
+        hardwareTopic: {
+          type: Type.STRING,
+          enum: ['all', 'battery', 'cpu', 'ram', 'storage', 'gpu', 'usb', 'bluetooth', 'wifi', 'hotspot', 'camera_mic'],
+          nullable: true,
+        },
+        callControlAction: {
+          type: Type.STRING,
+          enum: ['mute', 'unmute', 'hold', 'resume', 'speaker_on', 'speaker_off', 'end', 'dial'],
+          nullable: true,
+        },
+        dialNumber: { type: Type.STRING, nullable: true },
       },
     },
   },
@@ -180,6 +218,31 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', assistant: 'JARVIS Personal AI OS' });
+  });
+
+  app.get('/api/jarvis/hardware', (_req, res) => {
+    const cpus = os.cpus();
+    const interfaces = os.networkInterfaces();
+    const activeInterfaces: Array<{ name: string; address: string }> = [];
+    for (const [name, entries] of Object.entries(interfaces)) {
+      if (!entries) continue;
+      for (const entry of entries) {
+        if (!entry.internal && entry.family === 'IPv4') {
+          activeInterfaces.push({ name, address: entry.address });
+        }
+      }
+    }
+    res.json({
+      platform: `${os.platform()} ${os.release()}`,
+      arch: os.arch(),
+      cpuModel: cpus[0]?.model?.trim() || 'Host CPU',
+      cpuCores: cpus.length || 1,
+      loadAvg1m: Number((os.loadavg()[0] ?? 0).toFixed(2)),
+      ramTotalMb: Math.round(os.totalmem() / (1024 * 1024)),
+      ramFreeMb: Math.round(os.freemem() / (1024 * 1024)),
+      uptimeSec: Math.round(os.uptime()),
+      networkInterfaces: activeInterfaces,
+    });
   });
 
   app.post('/api/jarvis/chat', async (req, res) => {

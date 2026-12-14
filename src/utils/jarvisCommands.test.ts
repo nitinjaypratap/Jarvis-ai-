@@ -261,3 +261,68 @@ test('mergeIncomingNotifications preserves real WhatsApp notifications without d
   assert.equal(voicePlan?.actionType, 'READ_NOTIFICATIONS');
   assert.match(voicePlan?.resultText ?? '', /WhatsApp from Aarav/i);
 });
+
+test('parseLocalCommand handles device controls, Hinglish commands, hardware queries, and work mode', () => {
+  const flashOn = parseLocalCommand('Jarvis flashlight on karo', baseContext);
+  assert.equal(flashOn?.actionType, 'DEVICE_CONTROL');
+  assert.equal(flashOn?.payload?.deviceControlTarget, 'flashlight');
+  assert.equal(flashOn?.payload?.deviceControlAction, 'on');
+
+  const volSet = parseLocalCommand('Hey Jarvis set volume to 20%', baseContext);
+  assert.equal(volSet?.actionType, 'DEVICE_CONTROL');
+  assert.equal(volSet?.payload?.deviceControlTarget, 'volume');
+  assert.equal(volSet?.payload?.deviceControlValue, '20');
+
+  const wifiConnect = parseLocalCommand('Jarvis wifi connect Office', baseContext);
+  assert.equal(wifiConnect?.actionType, 'DEVICE_CONTROL');
+  assert.equal(wifiConnect?.payload?.deviceControlTarget, 'wifi');
+  assert.equal(wifiConnect?.payload?.deviceControlValue, 'Office');
+
+  const hotspotStatus = parseLocalCommand('jarvis hotspot status', baseContext);
+  assert.equal(hotspotStatus?.actionType, 'HARDWARE_STATUS');
+  assert.equal(hotspotStatus?.payload?.hardwareTopic, 'hotspot');
+
+  const workMode = parseLocalCommand('Jarvis start work mode', baseContext);
+  assert.equal(workMode?.actionType, 'START_WORK_MODE');
+  assert.equal(workMode?.payload?.workflowSteps?.length, 5);
+});
+
+test('parseLocalCommand enforces confirmation for calls, WhatsApp calls, messages, and dangerous actions', () => {
+  const phoneCall = parseLocalCommand('Jarvis call Rahul', baseContext);
+  assert.equal(phoneCall?.actionType, 'CALL_CONTACT');
+  assert.equal(phoneCall?.requiresConfirmation, true);
+  assert.equal(phoneCall?.payload?.contactQuery, 'Rahul');
+
+  const waCall = parseLocalCommand('Jarvis WhatsApp pe Rahul ko call karo', baseContext);
+  assert.equal(waCall?.actionType, 'WHATSAPP_CALL');
+  assert.equal(waCall?.requiresConfirmation, true);
+  assert.equal(waCall?.payload?.contactQuery, 'Rahul');
+
+  const waVideo = parseLocalCommand('Video call Aman on WhatsApp', baseContext);
+  assert.equal(waVideo?.actionType, 'WHATSAPP_VIDEO_CALL');
+  assert.equal(waVideo?.requiresConfirmation, true);
+
+  const dangerous = parseLocalCommand('Jarvis delete files on drive', baseContext);
+  assert.equal(dangerous?.actionType, 'CONFIRM_DANGEROUS_ACTION');
+  assert.equal(dangerous?.requiresConfirmation, true);
+
+  const callMute = parseLocalCommand('mute call', baseContext);
+  assert.equal(callMute?.actionType, 'CALL_CONTROL');
+  assert.equal(callMute?.payload?.callControlAction, 'mute');
+});
+
+test('parseLocalCommand handles timers and permanent memory remember/forget', () => {
+  const timerPlan = parseLocalCommand('Jarvis set a timer for 5 minutes', baseContext);
+  assert.equal(timerPlan?.actionType, 'SET_TIMER');
+  assert.equal(timerPlan?.payload?.timerSeconds, 300);
+
+  const rememberPlan = parseLocalCommand('Jarvis remember this: Favorite IDE is VS Code', baseContext);
+  assert.equal(rememberPlan?.actionType, 'SAVE_PREFERENCE');
+  assert.equal(rememberPlan?.payload?.preferenceKey, 'Favorite IDE');
+  assert.equal(rememberPlan?.payload?.preferenceValue, 'VS Code');
+
+  const forgetPlan = parseLocalCommand('Jarvis forget Favorite IDE', baseContext);
+  assert.equal(forgetPlan?.actionType, 'FORGET_MEMORY');
+  assert.equal(forgetPlan?.payload?.forgetTarget, 'Favorite IDE');
+});
+

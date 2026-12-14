@@ -12,6 +12,7 @@ import type { JarvisWorkflow } from '../types/jarvis';
 
 interface AutomationViewProps {
   workflows: JarvisWorkflow[];
+  onStartWorkMode: () => void;
   onCreateWorkflow: (title: string, goal: string, steps: Array<{ title: string; detail: string }>) => void;
   onAdvanceWorkflow: (id: string) => void;
   onResetWorkflow: (id: string) => void;
@@ -20,6 +21,7 @@ interface AutomationViewProps {
 
 export function AutomationView({
   workflows,
+  onStartWorkMode,
   onCreateWorkflow,
   onAdvanceWorkflow,
   onResetWorkflow,
@@ -63,11 +65,21 @@ export function AutomationView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">Automation Engine</h1>
-        <p className="text-sm text-slate-600">
-          Break large goals into actionable multi-step workflows and monitor step-by-step execution.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">Automation Engine</h1>
+          <p className="text-sm text-slate-600">
+            Break large goals into actionable multi-step workflows and execute chained OS routines.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onStartWorkMode}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Play className="w-4 h-4" aria-hidden="true" />
+          Start Work Mode
+        </button>
       </div>
 
       {/* Goal Breakdown Generator */}

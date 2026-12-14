@@ -1,4 +1,6 @@
 export const PYTHON_INSTALL_COMMANDS = `pip install SpeechRecognition pyttsx3 psutil pyaudio google-genai
+# Optional offline recognition engine (recommended primary offline fallback):
+pip install vosk
 # Windows fallback if pyaudio fails:
 pip install pipwin && pipwin install pyaudio`;
 
@@ -21,19 +23,19 @@ import speech_recognition as sr
 # ==============================
 # CONFIGURATION
 # ==============================
-WAKE_WORD = "jarvis"
+WAKE_WORDS = ("hey jarvis", "jarvis")
 DATA_DIRECTORY = Path("jarvis_data")
 NOTES_FILE = DATA_DIRECTORY / "notes.json"
 TASKS_FILE = DATA_DIRECTORY / "tasks.json"
 PREFS_FILE = DATA_DIRECTORY / "preferences.json"
 DATA_DIRECTORY.mkdir(exist_ok=True)
 
-# Update paths according to your Windows/macOS/Linux system
 APPLICATIONS = {
+    # Configure local executables for Windows / macOS / Linux:
     # "chrome": r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    # "vscode": r"C:\\Users\\YOUR_NAME\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    # "outlook": r"C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+    # "teams": r"C:\\Users\\YOUR_NAME\\AppData\\Local\\Microsoft\\Teams\\current\\Teams.exe",
     # "whatsapp": r"C:\\Users\\YOUR_NAME\\AppData\\Local\\WhatsApp\\WhatsApp.exe",
-    # "telegram": r"C:\\Users\\YOUR_NAME\\AppData\\Roaming\\Telegram Desktop\\Telegram.exe",
 }
 
 WEBSITES = {
@@ -43,22 +45,22 @@ WEBSITES = {
     "whatsapp": "https://web.whatsapp.com",
     "telegram": "https://web.telegram.org",
     "outlook": "https://outlook.live.com",
+    "teams": "https://teams.microsoft.com",
     "github": "https://github.com",
 }
 
 
-# ==============================
-# JARVIS CORE ASSISTANT
-# ==============================
 class JarvisAssistant:
     def __init__(self):
         self.running = True
+        self.os_name = platform.system()
         self.recognizer = sr.Recognizer()
         self.engine = pyttsx3.init()
         self.configure_voice()
         self.tasks = self.load_json(TASKS_FILE, [])
         self.notes = self.load_json(NOTES_FILE, [])
         self.preferences = self.load_json(PREFS_FILE, {})
+        self.notifications_paused = False
 
     def configure_voice(self):
         voices = self.engine.getProperty("voices")
@@ -79,24 +81,33 @@ class JarvisAssistant:
         try:
             with sr.Microphone() as source:
                 print("\\nListening...")
-                self.recognizer.adjust_for_ambient_noise(source, duration=0.5)
+                self.recognizer.adjust_for_ambient_noise(source, duration=0.4)
                 audio = self.recognizer.listen(
                     source,
                     timeout=timeout,
                     phrase_time_limit=phrase_time_limit,
                 )
             print("Recognizing...")
-            command = self.recognizer.recognize_google(audio, language="en-IN")
-            command = command.lower().strip()
+            # Primary offline speech recognition if Vosk/PocketSphinx is configured, else Google fallback
+            if hasattr(self.recognizer, "recognize_vosk"):
+                try:
+                    raw = self.recognizer.recognize_vosk(audio)
+                    parsed = json.loads(raw) if isinstance(raw, str) and raw.startswith("{") else {"text": raw}
+                    text = str(parsed.get("text", "")).lower().strip()
+                    if text:
+                        print(f"YOU (Offline): {text}")
+                        return text
+                except Exception:
+                    pass
+            command = self.recognizer.recognize_google(audio, language="en-IN").lower().strip()
             print(f"YOU: {command}")
             return command
         except sr.WaitTimeoutError:
             return ""
         except sr.UnknownValueError:
-            self.speak("I could not catch that. Please repeat your instruction.")
             return ""
         except sr.RequestError:
-            self.speak("The speech recognition service is currently unavailable.")
+            self.speak("Online speech recognition is unreachable. Switch to offline Vosk or console input.")
             return ""
         except Exception as error:
             print(f"Microphone error: {error}")
@@ -117,332 +128,178 @@ class JarvisAssistant:
         with open(file_path, "w", encoding="utf-8") as file:
             json.dump(data, file, indent=4, ensure_ascii=False)
 
-    def open_application(self, application_name):
-        application_name = application_name.strip().lower()
-        if application_name in WEBSITES:
-            self.speak(f"Certainly. Opening {application_name} now.")
-            webbrowser.open(WEBSITES[application_name])
-            return
-
-        application_command = APPLICATIONS.get(application_name)
-        if not application_command:
-            self.speak(
-                f"I could not find {application_name} in your configured applications. "
-                "Add its path to APPLICATIONS to launch it locally."
-            )
-            return
-
-        try:
-            if platform.system() == "Windows":
-                subprocess.Popen(application_command)
-            else:
-                subprocess.Popen([application_command])
-            self.speak(f"Right away. Opening {application_name}.")
-        except FileNotFoundError:
-            self.speak(f"The executable path for {application_name} was not found.")
-        except Exception as error:
-            print(f"Application error: {error}")
-            self.speak(f"I could not open {application_name}.")
-
-    def close_application(self, application_name):
-        application_name = application_name.strip().lower()
-        application_command = APPLICATIONS.get(application_name)
-        if not application_command:
-            self.speak(f"I do not have process details for {application_name}.")
-            return
-        if not self.confirm_action(f"close {application_name}"):
-            return
-
-        executable_name = os.path.basename(application_command).lower()
-        found = False
-        for process in psutil.process_iter(["name"]):
-            try:
-                if process.info["name"] and executable_name in process.info["name"].lower():
-                    process.terminate()
-                    found = True
-            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                continue
-
-        if found:
-            self.speak(f"Done. Closed {application_name}.")
-        else:
-            self.speak(f"{application_name} does not appear to be running.")
-
-    def search_web(self, query):
-        query = query.strip()
-        if not query:
-            self.speak("Please tell me what you would like to search for.")
-            return
-        encoded_query = urllib.parse.quote_plus(query)
-        url = f"https://www.google.com/search?q={encoded_query}"
-        self.speak(f"Certainly. Searching Google for {query}.")
-        webbrowser.open(url)
-
-    def tell_time(self):
-        current_time = datetime.datetime.now().strftime("%I:%M %p")
-        self.speak(f"The current time is {current_time}.")
-
-    def tell_date(self):
-        current_date = datetime.datetime.now().strftime("%A, %d %B %Y")
-        self.speak(f"Today is {current_date}.")
-
-    def system_status(self):
-        cpu_usage = psutil.cpu_percent(interval=1)
-        memory = psutil.virtual_memory()
-        battery = psutil.sensors_battery()
-        status = (
-            f"All systems nominal. CPU usage is {cpu_usage} percent, "
-            f"and memory usage is {memory.percent} percent."
-        )
-        if battery:
-            status += f" Battery is at {battery.percent} percent."
-            if battery.power_plugged:
-                status += " Charger is connected."
-        self.speak(status)
-
-    def add_note(self, note_text):
-        note_text = note_text.strip()
-        if not note_text:
-            self.speak("The note cannot be empty.")
-            return
-        note = {
-            "text": note_text,
-            "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
-        }
-        self.notes.append(note)
-        self.save_json(NOTES_FILE, self.notes)
-        self.speak("Got it. Your note has been saved.")
-
-    def read_notes(self):
-        if not self.notes:
-            self.speak("You do not have any saved notes.")
-            return
-        self.speak(f"You have {len(self.notes)} saved notes.")
-        for number, note in enumerate(self.notes[-5:], start=1):
-            self.speak(f"Note {number}: {note['text']}")
-
-    def add_task(self, task_text):
-        task_text = task_text.strip()
-        if not task_text:
-            self.speak("The task cannot be empty.")
-            return
-        task = {
-            "text": task_text,
-            "completed": False,
-            "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
-        }
-        self.tasks.append(task)
-        self.save_json(TASKS_FILE, self.tasks)
-        self.speak(f"Certainly. Added {task_text} to your task list.")
-
-    def read_tasks(self):
-        pending_tasks = [t for t in self.tasks if not t.get("completed", False)]
-        if not pending_tasks:
-            self.speak("You have no pending tasks for today.")
-            return
-        self.speak(f"Here are your {len(pending_tasks)} pending tasks for today.")
-        for number, task in enumerate(pending_tasks, start=1):
-            self.speak(f"Task {number}: {task['text']}")
-
-    def complete_task(self, task_number):
-        pending_indexes = [
-            index for index, task in enumerate(self.tasks) if not task.get("completed", False)
-        ]
-        if task_number < 1 or task_number > len(pending_indexes):
-            self.speak("That task number is not valid.")
-            return
-        original_index = pending_indexes[task_number - 1]
-        task_text = self.tasks[original_index]["text"]
-        self.tasks[original_index]["completed"] = True
-        self.save_json(TASKS_FILE, self.tasks)
-        self.speak(f"Well done. Marked {task_text} as completed.")
-
-    def save_preference(self, key, value):
-        self.preferences[key] = value
-        self.save_json(PREFS_FILE, self.preferences)
-        self.speak(f"Understood. I will remember that {key} is {value}.")
-
-    def set_alarm(self, hour, minute):
-        now = datetime.datetime.now()
-        alarm_time = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if alarm_time <= now:
-            alarm_time += datetime.timedelta(days=1)
-        delay_seconds = (alarm_time - now).total_seconds()
-        alarm_thread = threading.Thread(
-            target=self.alarm_worker,
-            args=(delay_seconds, alarm_time),
-            daemon=True,
-        )
-        alarm_thread.start()
-        self.speak(f"Certainly. Setting an alarm for {alarm_time.strftime('%I:%M %p')}.")
-
-    def alarm_worker(self, delay_seconds, alarm_time):
-        time.sleep(delay_seconds)
-        for _ in range(5):
-            if not self.running:
-                return
-            self.speak(f"Alarm. It is {alarm_time.strftime('%I:%M %p')}.")
-            time.sleep(2)
-
-    @staticmethod
-    def parse_alarm_time(command):
-        time_match = re.search(r"(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?", command)
-        if not time_match:
-            return None
-        hour = int(time_match.group(1))
-        minute = int(time_match.group(2) or 0)
-        period = time_match.group(3)
-        if minute > 59:
-            return None
-        if period:
-            period = period.lower()
-            if hour < 1 or hour > 12:
-                return None
-            if period == "pm" and hour != 12:
-                hour += 12
-            if period == "am" and hour == 12:
-                hour = 0
-        elif hour > 23:
-            return None
-        return hour, minute
-
     def confirm_action(self, action_description):
-        self.speak(
-            f"Confirmation required: this will {action_description}. "
-            "Say confirm to continue or cancel to stop."
-        )
-        answer = self.listen(timeout=8, phrase_time_limit=4)
-        if "confirm" in answer:
+        self.speak(f"Confirmation required: {action_description}. Confirm or cancel?")
+        answer = input("Confirm? (yes/no): ").strip().lower()
+        if answer in ("yes", "y", "confirm"):
             return True
         self.speak("Action cancelled.")
         return False
 
-    def shutdown_computer(self):
-        if not self.confirm_action("shut down your computer"):
+    def open_application(self, application_name):
+        name = application_name.strip().lower()
+        if name in WEBSITES:
+            self.speak(f"Certainly. Opening {name}. {name.capitalize()} launched.")
+            webbrowser.open(WEBSITES[name])
             return
-        self.speak("Shutting down the computer now.")
-        if platform.system() == "Windows":
-            os.system("shutdown /s /t 5")
-        elif platform.system() == "Linux":
-            os.system("shutdown -h now")
-        elif platform.system() == "Darwin":
-            os.system("""osascript -e 'tell app "System Events" to shut down'""")
+        cmd = APPLICATIONS.get(name)
+        if not cmd:
+            self.speak(f"Understood. {name} is not mapped in APPLICATIONS; opening web search.")
+            webbrowser.open(f"https://www.google.com/search?q={urllib.parse.quote_plus(name)}")
+            return
+        subprocess.Popen(cmd if self.os_name == "Windows" else [cmd])
+        self.speak(f"Right away. Opening {name}.")
 
-    def process_command(self, command):
-        command = command.lower().strip()
-        if command.startswith(WAKE_WORD):
-            command = command[len(WAKE_WORD):].strip(" ,")
+    def close_application(self, application_name):
+        name = application_name.strip().lower()
+        if not self.confirm_action(f"close {name}"):
+            return
+        terminated = False
+        for proc in psutil.process_iter(["name"]):
+            try:
+                pname = (proc.info.get("name") or "").lower()
+                if name in pname:
+                    proc.terminate()
+                    terminated = True
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        self.speak(f"Done. Closed {name}." if terminated else f"No running process matched {name}.")
+
+    def hardware_status(self):
+        cpu = psutil.cpu_percent(interval=0.5)
+        mem = psutil.virtual_memory()
+        disk = psutil.disk_usage("/")
+        bat = psutil.sensors_battery()
+        temps = psutil.sensors_temperatures() if hasattr(psutil, "sensors_temperatures") else {}
+        temp_str = ""
+        if temps:
+            first_group = next(iter(temps.values()), [])
+            if first_group:
+                temp_str = f" CPU temperature is {first_group[0].current:.1f} C."
+        bat_str = f" Battery is {bat.percent:.0f}%{' (charging)' if bat.power_plugged else ''}." if bat else ""
+        self.speak(
+            f"Certainly. Reading hardware diagnostics on {self.os_name}. "
+            f"CPU usage is {cpu}%, RAM usage is {mem.percent}% ({mem.available // (1024**2)} MB free), "
+            f"and disk free space is {disk.free // (1024**3)} GB.{temp_str}{bat_str}"
+        )
+
+    def set_volume_percent(self, percent):
+        clamped = max(0, min(100, int(percent)))
+        self.speak(f"Certainly. Setting system volume to {clamped} percent.")
+        if self.os_name == "Darwin":
+            os.system(f"osascript -e 'set volume output volume {clamped}'")
+        elif self.os_name == "Linux":
+            os.system(f"pactl set-sink-volume @DEFAULT_SINK@ {clamped}%")
+        elif self.os_name == "Windows":
+            print(f"[Windows] Use pycaw or nircmd setsysvolume {int(clamped * 655.35)}")
+
+    def wifi_action(self, ssid=None):
+        if self.os_name == "Linux" and ssid:
+            self.speak(f"Certainly. Connecting to WiFi {ssid}.")
+            subprocess.run(["nmcli", "dev", "wifi", "connect", ssid], check=False)
+        elif self.os_name == "Windows" and ssid:
+            self.speak(f"Certainly. Connecting to WiFi {ssid}.")
+            subprocess.run(["netsh", "wlan", "connect", f"name={ssid}"], check=False)
+        else:
+            self.speak("Certainly. Scanning WiFi profiles.")
+            if self.os_name == "Windows":
+                subprocess.run(["netsh", "wlan", "show", "profiles"], check=False)
+            elif self.os_name == "Linux":
+                subprocess.run(["nmcli", "dev", "wifi", "list"], check=False)
+
+    def start_work_mode(self):
+        self.speak("Certainly. Executing Work Mode: opening Outlook, Teams, Chrome, pausing notifications, and setting volume to 20%.")
+        self.open_application("outlook")
+        self.open_application("teams")
+        self.open_application("google")
+        self.notifications_paused = True
+        self.set_volume_percent(20)
+
+    def process_command(self, raw_command):
+        command = raw_command.strip()
+        lower = command.lower()
+        for wake in WAKE_WORDS:
+            if lower.startswith(wake):
+                command = command[len(wake):].strip(" ,:-!")
+                lower = command.lower()
+                break
+
         if not command:
-            self.speak("Yes, how can I help you?")
+            self.speak("Yes, how may I assist you?")
             return
 
-        if any(phrase in command for phrase in ["hello", "hi jarvis", "how are you"]):
-            self.speak("All systems are operational. How may I assist you?")
+        if "start work mode" in lower:
+            self.start_work_mode()
             return
 
-        if "time" in command:
-            self.tell_time()
-            return
-        if "date" in command or "what day" in command:
-            self.tell_date()
+        if any(k in lower for k in ["battery", "cpu", "ram", "storage", "hardware", "system status"]):
+            self.hardware_status()
             return
 
-        if any(phrase in command for phrase in ["system status", "battery status", "computer status", "cpu usage"]):
-            self.system_status()
-            return
-
-        if command.startswith("open "):
-            target = command.removeprefix("open ").strip()
-            self.open_application(target)
-            return
-        if command.startswith("close "):
-            target = command.removeprefix("close ").strip()
-            self.close_application(target)
-            return
-
-        for prefix in ["search for ", "google ", "search "]:
-            if command.startswith(prefix):
-                query = command.removeprefix(prefix).strip()
-                self.search_web(query)
+        if "volume" in lower:
+            m = re.search(r"(\\d{1,3})", lower)
+            if m:
+                self.set_volume_percent(int(m.group(1)))
                 return
 
-        for prefix in ["make a note ", "create a note ", "note down "]:
-            if command.startswith(prefix):
-                self.add_note(command.removeprefix(prefix).strip())
-                return
-        if any(phrase in command for phrase in ["read my notes", "show my notes"]):
-            self.read_notes()
+        if "wifi" in lower:
+            m = re.search(r"(?:connect(?:\\s+to)?(?:\\s+wifi)?|wifi\\s+connect)\\s+([\\w.-]+)", command, re.I)
+            self.wifi_action(m.group(1) if m else None)
             return
 
-        if command.startswith("remember that "):
-            pref = command.removeprefix("remember that ").strip()
-            if " is " in pref:
-                key, value = pref.split(" is ", 1)
-                self.save_preference(key.strip(), value.strip())
-            else:
-                self.add_note(pref)
+        if lower.startswith("remember "):
+            text = command[9:].strip(" :-")
+            key, val = text.split(" is ", 1) if " is " in text else ("Saved Memory", text)
+            self.preferences[key.strip()] = val.strip()
+            self.save_json(PREFS_FILE, self.preferences)
+            self.speak(f"Noted. Stored {key.strip()} in permanent memory.")
             return
 
-        for prefix in ["add task ", "add a task ", "create task ", "todo "]:
-            if command.startswith(prefix):
-                self.add_task(command.removeprefix(prefix).strip())
-                return
-        if any(phrase in command for phrase in ["read my tasks", "show my tasks", "tasks for today", "what are my tasks"]):
-            self.read_tasks()
+        if lower.startswith("forget "):
+            target = command[7:].strip().lower()
+            removed = [k for k in list(self.preferences.keys()) if target in k.lower()]
+            for k in removed:
+                del self.preferences[k]
+            self.save_json(PREFS_FILE, self.preferences)
+            self.speak(f"Done. Safely removed {len(removed)} memory entry(s).")
             return
 
-        complete_match = re.search(r"(?:complete|finish|done)\\s+task\\s+(\\d+)", command)
-        if complete_match:
-            self.complete_task(int(complete_match.group(1)))
+        if lower.startswith("open "):
+            self.open_application(command[5:])
             return
 
-        if "alarm" in command:
-            alarm = self.parse_alarm_time(command)
-            if alarm:
-                self.set_alarm(*alarm)
-            else:
-                self.speak("Please specify a valid time, for example, set an alarm for 6:30 AM.")
+        if lower.startswith("close "):
+            self.close_application(command[6:])
             return
 
-        if "play" in command and ("music" in command or "playlist" in command):
-            self.speak("Opening your preferred music player and starting the workout playlist.")
-            webbrowser.open("https://www.youtube.com/results?search_query=workout+music")
+        if any(k in lower for k in ["shutdown", "power off", "delete file", "format storage"]):
+            if self.confirm_action(f"execute '{command}'"):
+                if "shutdown" in lower or "power off" in lower:
+                    if self.os_name == "Windows":
+                        os.system("shutdown /s /t 5")
+                    elif self.os_name == "Linux":
+                        os.system("shutdown -h now")
+                    elif self.os_name == "Darwin":
+                        os.system("osascript -e 'tell app \\"System Events\\" to shut down'")
             return
 
-        if any(phrase in command for phrase in ["shutdown computer", "shut down computer", "turn off computer"]):
-            self.shutdown_computer()
-            return
-
-        if command.startswith("send whatsapp message"):
-            self.speak("Opening WhatsApp Web. Please select the contact and confirm before sending.")
-            webbrowser.open("https://web.whatsapp.com")
-            return
-
-        if any(phrase in command for phrase in ["stop jarvis", "exit jarvis", "goodbye jarvis"]):
+        if any(k in lower for k in ["exit jarvis", "stop jarvis"]):
             self.speak("Standing by. Goodbye.")
             self.running = False
             return
 
-        self.speak("I did not recognize that local command. Try rephrasing or connect Gemini API for open-ended reasoning.")
+        self.speak("Command acknowledged. Connect Gemini API for open-ended reasoning.")
 
     def run(self):
-        self.speak("JARVIS is online. Say Jarvis followed by your command.")
+        self.speak("JARVIS AI Operating System is online.")
         while self.running:
-            command = self.listen(timeout=5, phrase_time_limit=10)
-            if not command:
-                continue
-            if WAKE_WORD in command:
-                wake_position = command.find(WAKE_WORD)
-                actual_command = command[wake_position:]
-                self.process_command(actual_command)
+            cmd = input("\\nJARVIS Console (or press Enter for voice): ").strip()
+            if not cmd:
+                cmd = self.listen()
+            if cmd:
+                self.process_command(cmd)
 
 
 if __name__ == "__main__":
-    try:
-        assistant = JarvisAssistant()
-        assistant.run()
-    except KeyboardInterrupt:
-        print("\\nJARVIS terminated by user.")
-    except Exception as error:
-        print(f"\\nCritical error: {error}")
+    JarvisAssistant().run()
 `;

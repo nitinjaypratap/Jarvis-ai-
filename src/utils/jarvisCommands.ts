@@ -3,7 +3,9 @@ import type {
   JarvisAlarm,
   JarvisNote,
   JarvisNotification,
+  JarvisPreference,
   JarvisTask,
+  JarvisTimer,
   JarvisWorkflow,
 } from '../types/jarvis';
 
@@ -46,6 +48,12 @@ export const WEBSITES: Record<string, { label: string; url: string; category: st
     category: 'Communication',
     description: 'Calendar and enterprise mail',
   },
+  teams: {
+    label: 'Microsoft Teams',
+    url: 'https://teams.microsoft.com',
+    category: 'Communication',
+    description: 'Work meetings and team chat',
+  },
   github: {
     label: 'GitHub',
     url: 'https://github.com',
@@ -57,7 +65,7 @@ export const WEBSITES: Record<string, { label: string; url: string; category: st
 export function stripWakeWord(rawInput: string): { hadWakeWord: boolean; cleaned: string } {
   const trimmed = rawInput.trim();
   const lower = trimmed.toLowerCase();
-  if (lower === WAKE_WORD) {
+  if (lower === WAKE_WORD || lower === 'hey jarvis' || lower === 'ok jarvis' || lower === 'hi jarvis') {
     return { hadWakeWord: true, cleaned: '' };
   }
   const wakeRegex = /^(?:hey\s+|ok\s+|hi\s+)?jarvis[\s,:\-!]*/i;
@@ -89,6 +97,28 @@ export function parseAlarmTime(command: string): { hour: number; minute: number 
   }
 
   return { hour, minute };
+}
+
+export function parseTimerDurationSeconds(command: string): number | null {
+  const match = command.match(/(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b/i);
+  if (!match) return null;
+  const amount = Number.parseInt(match[1], 10);
+  if (Number.isNaN(amount) || amount <= 0) return null;
+  const unit = match[2].toLowerCase();
+  if (unit.startsWith('h')) return amount * 3600;
+  if (unit.startsWith('m')) return amount * 60;
+  return amount;
+}
+
+export function formatTimerCountdown(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export const ALARM_MIN_DURATION_MS = 60_000;
@@ -235,14 +265,12 @@ export interface LocalContextSnapshot {
   tasks: JarvisTask[];
   notes: JarvisNote[];
   alarms: JarvisAlarm[];
+  timers?: JarvisTimer[];
+  preferences?: JarvisPreference[];
   notifications: JarvisNotification[];
   now?: Date;
 }
 
-/**
- * Deterministic fast-path intent parser matching the core Python JARVIS command set.
- * Returns null when a request needs full Gemini reasoning (open Q&A, drafting, summarizing, multi-step goals).
- */
 export function parseLocalCommand(
   rawCommand: string,
   ctx: LocalContextSnapshot,
@@ -255,7 +283,7 @@ export function parseLocalCommand(
     return {
       acknowledgement: 'Yes.',
       intendedAction: 'Awaiting your instruction.',
-      resultText: 'How may I assist you?',
+      resultText: 'All systems are ready. How may I assist you?',
       actionType: 'SPEAK_ONLY',
       requiresConfirmation: false,
     };
@@ -265,8 +293,8 @@ export function parseLocalCommand(
     const pendingCount = ctx.tasks.filter((t) => !t.completed).length;
     return {
       acknowledgement: 'At your service.',
-      intendedAction: 'All core systems are online.',
-      resultText: `You have ${pendingCount} pending ${pendingCount === 1 ? 'task' : 'tasks'} today. What would you like to tackle first?`,
+      intendedAction: 'Checking your active workspace status.',
+      resultText: `All systems are online with ${pendingCount} pending ${pendingCount === 1 ? 'task' : 'tasks'} today. What would you like to tackle first?`,
       actionType: 'SPEAK_ONLY',
       requiresConfirmation: false,
     };
@@ -275,9 +303,9 @@ export function parseLocalCommand(
   if (/(what can you do|help|commands|features|kya kar sakte ho)/i.test(lower)) {
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: 'Listing active JARVIS capabilities.',
+      intendedAction: 'Listing active JARVIS Operating System capabilities.',
       resultText:
-        'I can manage your tasks, notes, alarms, and reminders; open WhatsApp, YouTube, Gmail, Telegram, or Google; search the web; read notifications; remember preferences; and break large goals into workflows.',
+        'I can control device features (flashlight, volume, WiFi, Bluetooth, hotspot), report live hardware diagnostics, place confirmed phone or WhatsApp calls, manage tasks, notes, alarms, timers, and memory, read notifications, and run automation routines like "start work mode".',
       actionType: 'SPEAK_ONLY',
       requiresConfirmation: false,
     };
@@ -289,7 +317,7 @@ export function parseLocalCommand(
     const formatted = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: 'Checking system clock.',
+      intendedAction: 'Checking the system clock.',
       resultText: `The current time is ${formatted}.`,
       actionType: 'TELL_TIME',
       requiresConfirmation: false,
@@ -306,34 +334,22 @@ export function parseLocalCommand(
     });
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: 'Checking calendar date.',
+      intendedAction: 'Checking the calendar date.',
       resultText: `Today is ${formatted}.`,
       actionType: 'TELL_DATE',
       requiresConfirmation: false,
     };
   }
 
-  // System Status
-  if (/(system status|battery status|computer status|cpu usage|device status)/i.test(lower)) {
-    const activeAlarms = ctx.alarms.filter((a) => a.enabled).length;
-    return {
-      acknowledgement: 'Running diagnostics.',
-      intendedAction: 'Inspecting device and workspace telemetry.',
-      resultText: `Workspace is operational with ${activeAlarms} active ${activeAlarms === 1 ? 'alarm' : 'alarms'} and ${ctx.tasks.filter((t) => !t.completed).length} pending tasks.`,
-      actionType: 'SYSTEM_STATUS',
-      requiresConfirmation: false,
-    };
-  }
-
-  // Destructive actions requiring confirmation
-  if (/(shutdown computer|shut down computer|turn off computer|power off)/i.test(lower)) {
+  // Safety Rules — Destructive / Financial / Power Actions ALWAYS require explicit confirmation
+  if (/(shutdown computer|shut down computer|turn off computer|power off|restart device|reboot device)/i.test(lower)) {
     return {
       acknowledgement: 'Hold on.',
-      intendedAction: 'System shutdown requires your explicit confirmation.',
-      resultText: 'Please confirm or cancel this destructive action.',
+      intendedAction: 'Power control requires explicit confirmation.',
+      resultText: 'Please confirm or cancel this power action.',
       actionType: 'CONFIRM_SHUTDOWN',
       requiresConfirmation: true,
-      confirmationPrompt: 'Shutting down will end the active session. Confirm to proceed or cancel to abort.',
+      confirmationPrompt: 'Powering down or restarting will end the active session. Confirm to proceed or cancel.',
     };
   }
 
@@ -356,6 +372,488 @@ export function parseLocalCommand(
       actionType: 'CONFIRM_CLEAR_NOTES',
       requiresConfirmation: true,
       confirmationPrompt: 'This will permanently delete all saved notes. Confirm to continue.',
+    };
+  }
+
+  if (/(delete files?|remove files?|format storage|factory reset|remove contacts?|delete contacts?|transfer money|send money|purchase )/i.test(lower)) {
+    return {
+      acknowledgement: 'Safety check.',
+      intendedAction: 'This operation is protected by JARVIS safety rules.',
+      resultText: 'Explicit confirmation is required before modifying files, contacts, storage, or financial transactions.',
+      actionType: 'CONFIRM_DANGEROUS_ACTION',
+      requiresConfirmation: true,
+      confirmationPrompt: `Confirmation required for "${command}". Confirm to review restrictions or cancel safely.`,
+    };
+  }
+
+  // Automation Engine: "start work mode"
+  if (/(start work mode|activate work mode|enable work mode|work mode on)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Initiating Work Mode automation sequence (Outlook, Teams, Chrome, Mute Notifications, Volume 20%).',
+      resultText: 'Work Mode sequence triggered.',
+      actionType: 'START_WORK_MODE',
+      requiresConfirmation: false,
+      payload: {
+        workflowGoal: 'Work Mode Sequence',
+        workflowSteps: [
+          { title: 'Open Outlook', detail: 'Launch Outlook mail and calendar workspace' },
+          { title: 'Open Microsoft Teams', detail: 'Launch Teams communication hub' },
+          { title: 'Open Chrome / Google', detail: 'Open primary browser workspace' },
+          { title: 'Disable notifications', detail: 'Silence distracting incoming alerts' },
+          { title: 'Set volume to 20%', detail: 'Lower media audio volume for focused work' },
+        ],
+      },
+    };
+  }
+
+  // Memory: Remember / Forget
+  const rememberThisMatch = command.match(/^(?:remember(?:\s+this|\s+that)?|save preference)[\s:,-]*(.+)$/i);
+  if (rememberThisMatch && !lower.startsWith('remember that note')) {
+    const prefText = rememberThisMatch[1].trim();
+    if (!prefText) {
+      return {
+        acknowledgement: 'Ready.',
+        intendedAction: 'Waiting for memory entry.',
+        resultText: 'Tell me what you want me to remember permanently.',
+        actionType: 'SPEAK_ONLY',
+        requiresConfirmation: false,
+      };
+    }
+    const splitIdx = prefText.indexOf(' is ');
+    const key = splitIdx > 0 ? prefText.slice(0, splitIdx).trim() : 'Saved Memory';
+    const value = splitIdx > 0 ? prefText.slice(splitIdx + 4).trim() : prefText;
+    return {
+      acknowledgement: 'Noted.',
+      intendedAction: `Storing "${key}" in permanent JARVIS memory.`,
+      resultText: `I will remember that ${key} is ${value}.`,
+      actionType: 'SAVE_PREFERENCE',
+      requiresConfirmation: false,
+      payload: { preferenceKey: key, preferenceValue: value },
+    };
+  }
+
+  const forgetMatch = command.match(/^forget(?:\s+this|\s+that|\s+preference|\s+memory)?[\s:,-]*(.*)$/i);
+  if (forgetMatch && !lower.startsWith('forget network')) {
+    const target = (forgetMatch[1] ?? '').trim();
+    return {
+      acknowledgement: 'Understood.',
+      intendedAction: target
+        ? `Removing "${target}" from JARVIS memory.`
+        : 'Removing the most recent saved memory entry.',
+      resultText: 'Memory cleanup initiated safely.',
+      actionType: 'FORGET_MEMORY',
+      requiresConfirmation: false,
+      payload: { forgetTarget: target || undefined },
+    };
+  }
+
+  // Active Call Control
+  if (/(mute call|mute mic|call mute)/i.test(lower)) {
+    return {
+      acknowledgement: 'Right away.',
+      intendedAction: 'Muting call microphone.',
+      resultText: 'Microphone muted.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'mute' },
+    };
+  }
+  if (/(unmute call|unmute mic|call unmute)/i.test(lower)) {
+    return {
+      acknowledgement: 'Right away.',
+      intendedAction: 'Unmuting call microphone.',
+      resultText: 'Microphone unmuted.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'unmute' },
+    };
+  }
+  if (/(put call on hold|hold call)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Placing active call on hold.',
+      resultText: 'Call placed on hold.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'hold' },
+    };
+  }
+  if (/(resume call|take call off hold)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Resuming held call.',
+      resultText: 'Call resumed.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'resume' },
+    };
+  }
+  if (/(enable speaker|speaker on|turn speaker on)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Enabling speakerphone audio.',
+      resultText: 'Speakerphone enabled.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'speaker_on' },
+    };
+  }
+  if (/(disable speaker|speaker off|turn speaker off)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Disabling speakerphone audio.',
+      resultText: 'Speakerphone disabled.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'speaker_off' },
+    };
+  }
+  if (/(end call|hang up|disconnect call)/i.test(lower)) {
+    return {
+      acknowledgement: 'Understood.',
+      intendedAction: 'Ending active call session.',
+      resultText: 'Call session closed.',
+      actionType: 'CALL_CONTROL',
+      requiresConfirmation: false,
+      payload: { callControlAction: 'end' },
+    };
+  }
+
+  // WhatsApp Calls & Video Calls (Hinglish + English) — ALWAYS require confirmation
+  const waHinglishCallMatch = command.match(/whatsapp\s+(?:pe|par|on)\s+(.+?)\s+ko\s+(video\s+)?call(?:\s+karo)?$/i);
+  const waCallMatch = command.match(/^(?:(video)\s+)?call\s+(.+?)\s+on\s+whatsapp$/i);
+  const waDirectCallMatch = command.match(/^whatsapp\s+(video\s+)?call\s+(.+)$/i);
+  if (waHinglishCallMatch || waCallMatch || waDirectCallMatch) {
+    const isVideo = Boolean(
+      (waHinglishCallMatch && waHinglishCallMatch[2]) ||
+      (waCallMatch && waCallMatch[1]) ||
+      (waDirectCallMatch && waDirectCallMatch[1]),
+    );
+    const contactName = (
+      waHinglishCallMatch?.[1] ||
+      waCallMatch?.[2] ||
+      waDirectCallMatch?.[2] ||
+      ''
+    ).trim();
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: `Searching contacts for "${contactName}" to confirm WhatsApp ${isVideo ? 'video ' : ''}call.`,
+      resultText: 'Awaiting your confirmation before opening WhatsApp.',
+      actionType: isVideo ? 'WHATSAPP_VIDEO_CALL' : 'WHATSAPP_CALL',
+      requiresConfirmation: true,
+      confirmationPrompt: `Confirm WhatsApp ${isVideo ? 'video ' : ''}call to ${contactName}?`,
+      payload: { contactQuery: contactName, platform: 'whatsapp' },
+    };
+  }
+
+  // Phone System Call — ALWAYS require confirmation
+  const callMatch = command.match(/^(?:please\s+)?call\s+(.+?)(?:\s+karo)?$/i);
+  if (callMatch) {
+    const target = callMatch[1].trim();
+    const spokenPhone = extractSpokenPhoneNumber(target);
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: spokenPhone
+        ? `Preparing call confirmation for ${spokenPhone}.`
+        : `Searching contacts for "${target}".`,
+      resultText: 'Please review the contact details and confirm the call.',
+      actionType: 'CALL_CONTACT',
+      requiresConfirmation: true,
+      confirmationPrompt: `Confirm call to ${spokenPhone || target}?`,
+      payload: {
+        contactQuery: spokenPhone ? undefined : target,
+        phoneNumber: spokenPhone ?? undefined,
+      },
+    };
+  }
+
+  // Messaging (WhatsApp / SMS / Telegram / Email) — ALWAYS require confirmation
+  const sendMsgMatch = command.match(/^(?:message|send(?:\s+message(?:\s+to)?)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i);
+  if (sendMsgMatch) {
+    const recipient = sendMsgMatch[1].trim();
+    const body = sendMsgMatch[2].trim();
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: `Preparing message to ${recipient}.`,
+      resultText: 'Please confirm before opening the messaging app.',
+      actionType: 'DRAFT_MESSAGE',
+      requiresConfirmation: true,
+      confirmationPrompt: `Send "${body}" to ${recipient}?`,
+      payload: {
+        recipient,
+        contactQuery: extractSpokenPhoneNumber(recipient) ? undefined : recipient,
+        phoneNumber: extractSpokenPhoneNumber(recipient) ?? undefined,
+        platform: 'whatsapp',
+        messageBody: body,
+      },
+    };
+  }
+
+  // Device Control: Flashlight
+  if (/(flashlight|torch)/i.test(lower)) {
+    const turnOn = /\b(on|enable|start|open|jalao)\b/i.test(lower) && !/\b(off|disable|stop|band)\b/i.test(lower);
+    const turnOff = /\b(off|disable|stop|band)\b/i.test(lower);
+    if (turnOn || turnOff) {
+      return {
+        acknowledgement: 'Certainly.',
+        intendedAction: `${turnOn ? 'Turning on' : 'Turning off'} the flashlight.`,
+        resultText: `Flashlight ${turnOn ? 'enabled' : 'disabled'}.`,
+        actionType: 'DEVICE_CONTROL',
+        requiresConfirmation: false,
+        payload: {
+          deviceControlTarget: 'flashlight',
+          deviceControlAction: turnOn ? 'on' : 'off',
+        },
+      };
+    }
+  }
+
+  // Device Control: Volume
+  if (/\bvolume\b/i.test(lower)) {
+    const pctMatch = lower.match(/(\d{1,3})\s*%?/);
+    if (/mute/i.test(lower) && !/unmute/i.test(lower)) {
+      return {
+        acknowledgement: 'Right away.',
+        intendedAction: 'Muting device media volume.',
+        resultText: 'Volume muted.',
+        actionType: 'DEVICE_CONTROL',
+        requiresConfirmation: false,
+        payload: { deviceControlTarget: 'volume', deviceControlAction: 'mute', deviceControlValue: '0' },
+      };
+    }
+    if (/unmute/i.test(lower)) {
+      return {
+        acknowledgement: 'Right away.',
+        intendedAction: 'Unmuting device media volume.',
+        resultText: 'Volume restored.',
+        actionType: 'DEVICE_CONTROL',
+        requiresConfirmation: false,
+        payload: { deviceControlTarget: 'volume', deviceControlAction: 'unmute' },
+      };
+    }
+    if (/(increase|up|raise|badhao|tez)/i.test(lower)) {
+      return {
+        acknowledgement: 'Right away.',
+        intendedAction: 'Increasing device volume.',
+        resultText: 'Volume raised.',
+        actionType: 'DEVICE_CONTROL',
+        requiresConfirmation: false,
+        payload: { deviceControlTarget: 'volume', deviceControlAction: 'up' },
+      };
+    }
+    if (/(decrease|down|lower|reduce|kam)/i.test(lower)) {
+      return {
+        acknowledgement: 'Right away.',
+        intendedAction: 'Decreasing device volume.',
+        resultText: 'Volume lowered.',
+        actionType: 'DEVICE_CONTROL',
+        requiresConfirmation: false,
+        payload: { deviceControlTarget: 'volume', deviceControlAction: 'down' },
+      };
+    }
+    if (pctMatch) {
+      const val = Math.max(0, Math.min(100, Number.parseInt(pctMatch[1], 10)));
+      return {
+        acknowledgement: 'Certainly.',
+        intendedAction: `Setting device volume to ${val}%.`,
+        resultText: `Volume target set to ${val}%.`,
+        actionType: 'DEVICE_CONTROL',
+        requiresConfirmation: false,
+        payload: { deviceControlTarget: 'volume', deviceControlAction: 'set', deviceControlValue: String(val) },
+      };
+    }
+  }
+
+  // Device Control: Notifications
+  if (/(disable notifications|mute notifications|notifications off|dnd on)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Silencing non-critical notifications.',
+      resultText: 'Notifications paused in JARVIS workspace.',
+      actionType: 'DEVICE_CONTROL',
+      requiresConfirmation: false,
+      payload: { deviceControlTarget: 'notifications', deviceControlAction: 'off' },
+    };
+  }
+  if (/(enable notifications|unmute notifications|notifications on)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Re-enabling incoming notifications.',
+      resultText: 'Notifications resumed.',
+      actionType: 'DEVICE_CONTROL',
+      requiresConfirmation: false,
+      payload: { deviceControlTarget: 'notifications', deviceControlAction: 'on' },
+    };
+  }
+
+  // Hotspot Management
+  if (/hotspot/i.test(lower) || /(how many devices are connected|show connected devices|disconnect unknown devices)/i.test(lower)) {
+    if (/(how many|status|connected devices|show connected)/i.test(lower)) {
+      return {
+        acknowledgement: 'Checking.',
+        intendedAction: 'Inspecting active hotspot status and connected network interfaces.',
+        resultText: 'Gathering hotspot diagnostics.',
+        actionType: 'HARDWARE_STATUS',
+        requiresConfirmation: false,
+        payload: { hardwareTopic: 'hotspot' },
+      };
+    }
+    const turnOn = /\b(on|enable|start|chalu)\b/i.test(lower);
+    const turnOff = /\b(off|disable|stop|band)\b/i.test(lower);
+    const disconnectUnknown = /disconnect unknown/i.test(lower);
+    return {
+      acknowledgement: 'Understood.',
+      intendedAction: disconnectUnknown
+        ? 'Opening Hotspot Settings to review and disconnect unknown devices.'
+        : `${turnOn ? 'Enabling' : turnOff ? 'Disabling' : 'Managing'} device hotspot.`,
+      resultText: 'Opening Hotspot management.',
+      actionType: 'DEVICE_CONTROL',
+      requiresConfirmation: false,
+      payload: {
+        deviceControlTarget: 'hotspot',
+        deviceControlAction: disconnectUnknown ? 'open' : turnOn ? 'on' : turnOff ? 'off' : 'status',
+      },
+    };
+  }
+
+  // WiFi Management
+  if (/\bwifi\b|\bwi-fi\b|forget network/i.test(lower)) {
+    if (/(scan|saved|profiles|signal strength)/i.test(lower)) {
+      return {
+        acknowledgement: 'Scanning.',
+        intendedAction: 'Checking WiFi connection status and opening WiFi controls.',
+        resultText: 'Inspecting WiFi network state.',
+        actionType: 'HARDWARE_STATUS',
+        requiresConfirmation: false,
+        payload: { hardwareTopic: 'wifi' },
+      };
+    }
+    const connectMatch = command.match(/(?:connect(?:\s+to)?(?:\s+wifi)?|wifi\s+connect)\s+([a-zA-Z0-9_.\- ]+)/i);
+    const forgetNetMatch = command.match(/forget\s+network\s+([a-zA-Z0-9_.\- ]+)/i);
+    if (forgetNetMatch) {
+      const ssid = forgetNetMatch[1].trim();
+      return {
+        acknowledgement: 'Understood.',
+        intendedAction: `Opening WiFi settings to forget saved network "${ssid}".`,
+        resultText: 'Android and OS security require confirming saved WiFi removal in system WiFi settings.',
+        actionType: 'DEVICE_CONTROL',
+        requiresConfirmation: false,
+        payload: { deviceControlTarget: 'wifi', deviceControlAction: 'forget', deviceControlValue: ssid },
+      };
+    }
+    const ssid = connectMatch && !/^karo$/i.test(connectMatch[1].trim()) ? connectMatch[1].trim() : undefined;
+    const turnOff = /\b(off|disconnect|disable)\b/i.test(lower);
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: ssid
+        ? `Preparing WiFi connection to "${ssid}".`
+        : turnOff
+          ? 'Disconnecting / opening WiFi control panel.'
+          : 'Opening WiFi connection panel.',
+      resultText: 'Launching WiFi management.',
+      actionType: 'DEVICE_CONTROL',
+      requiresConfirmation: false,
+      payload: {
+        deviceControlTarget: 'wifi',
+        deviceControlAction: turnOff ? 'disconnect' : 'connect',
+        deviceControlValue: ssid,
+      },
+    };
+  }
+
+  // Bluetooth & Brightness & Mobile Data
+  if (/bluetooth/i.test(lower)) {
+    if (/(how many|connected|devices|list)/i.test(lower)) {
+      return {
+        acknowledgement: 'Checking.',
+        intendedAction: 'Querying paired and connected Bluetooth devices.',
+        resultText: 'Reading Bluetooth adapter status.',
+        actionType: 'HARDWARE_STATUS',
+        requiresConfirmation: false,
+        payload: { hardwareTopic: 'bluetooth' },
+      };
+    }
+    const turnOff = /\b(off|disable|band)\b/i.test(lower);
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: `${turnOff ? 'Disabling' : 'Opening'} Bluetooth settings.`,
+      resultText: 'Launching Bluetooth control.',
+      actionType: 'DEVICE_CONTROL',
+      requiresConfirmation: false,
+      payload: { deviceControlTarget: 'bluetooth', deviceControlAction: turnOff ? 'off' : 'on' },
+    };
+  }
+
+  if (/brightness/i.test(lower)) {
+    const turnDown = /\b(decrease|down|lower|dim|kam)\b/i.test(lower);
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Opening display brightness controls.',
+      resultText: 'Display brightness panel ready.',
+      actionType: 'DEVICE_CONTROL',
+      requiresConfirmation: false,
+      payload: { deviceControlTarget: 'brightness', deviceControlAction: turnDown ? 'down' : 'up' },
+    };
+  }
+
+  if (/mobile data/i.test(lower)) {
+    const turnOff = /\b(off|disable|band)\b/i.test(lower);
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Opening mobile data controls.',
+      resultText: 'Mobile data settings opened.',
+      actionType: 'DEVICE_CONTROL',
+      requiresConfirmation: false,
+      payload: { deviceControlTarget: 'mobile_data', deviceControlAction: turnOff ? 'off' : 'on' },
+    };
+  }
+
+  // Hardware Control & Diagnostics
+  if (/(how much battery|battery left|battery status|battery temp)/i.test(lower)) {
+    return {
+      acknowledgement: 'Checking.',
+      intendedAction: 'Reading live battery telemetry.',
+      resultText: 'Fetching battery status.',
+      actionType: 'HARDWARE_STATUS',
+      requiresConfirmation: false,
+      payload: { hardwareTopic: 'battery' },
+    };
+  }
+
+  if (/(cpu temperature|cpu usage|ram usage|memory usage|storage|gpu|usb devices|system status|computer status|device status|hardware)/i.test(lower)) {
+    const topic = /usb/i.test(lower)
+      ? 'usb'
+      : /storage/i.test(lower)
+        ? 'storage'
+        : /ram|memory/i.test(lower)
+          ? 'ram'
+          : /gpu/i.test(lower)
+            ? 'gpu'
+            : /cpu/i.test(lower)
+              ? 'cpu'
+              : 'all';
+    return {
+      acknowledgement: 'Running diagnostics.',
+      intendedAction: 'Inspecting live device hardware and network telemetry.',
+      resultText: 'Hardware diagnostic report ready.',
+      actionType: 'HARDWARE_STATUS',
+      requiresConfirmation: false,
+      payload: { hardwareTopic: topic },
+    };
+  }
+
+  // Close Application
+  if (lower.startsWith('close ')) {
+    const appName = command.slice(6).trim();
+    return {
+      acknowledgement: 'Understood.',
+      intendedAction: `Checking if "${appName}" can be closed.`,
+      resultText:
+        'Mobile Android and browser sandboxes prevent third-party apps from force-closing other apps directly; use Recent Apps on phone or the Desktop Python Companion on PC.',
+      actionType: 'CLOSE_APP',
+      requiresConfirmation: false,
+      payload: { appName },
     };
   }
 
@@ -413,23 +911,6 @@ export function parseLocalCommand(
     }
   }
 
-  // Remember preference
-  const prefMatch = command.match(/^(?:remember(?:\s+that)?|save preference)\s+(.+)$/i);
-  if (prefMatch && !lower.startsWith('remember that note')) {
-    const prefText = prefMatch[1].trim();
-    const splitIdx = prefText.indexOf(' is ');
-    const key = splitIdx > 0 ? prefText.slice(0, splitIdx).trim() : 'User Preference';
-    const value = splitIdx > 0 ? prefText.slice(splitIdx + 4).trim() : prefText;
-    return {
-      acknowledgement: 'Noted.',
-      intendedAction: `Storing preference "${key}".`,
-      resultText: `I will remember that ${key} is ${value}.`,
-      actionType: 'SAVE_PREFERENCE',
-      requiresConfirmation: false,
-      payload: { preferenceKey: key, preferenceValue: value },
-    };
-  }
-
   // Notes
   for (const prefix of ['make a note ', 'create a note ', 'note down ', 'add note ', 'note ']) {
     if (lower.startsWith(prefix)) {
@@ -474,8 +955,8 @@ export function parseLocalCommand(
     };
   }
 
-  // Tasks
-  for (const prefix of ['add task ', 'add a task ', 'create task ', 'todo ', 'remind me to ']) {
+  // Tasks & Reminders & Agenda
+  for (const prefix of ['add task ', 'add a task ', 'create task ', 'todo ', 'remind me to ', 'create reminder ']) {
     if (lower.startsWith(prefix)) {
       const taskText = command.slice(prefix.length).trim();
       if (!taskText) {
@@ -489,8 +970,8 @@ export function parseLocalCommand(
       }
       return {
         acknowledgement: 'Certainly.',
-        intendedAction: `Adding "${taskText}" to your task list.`,
-        resultText: 'Task saved and prioritized for today.',
+        intendedAction: `Adding "${taskText}" to your productivity list.`,
+        resultText: 'Task saved and prioritized.',
         actionType: 'ADD_TASK',
         requiresConfirmation: false,
         payload: { taskText },
@@ -498,7 +979,7 @@ export function parseLocalCommand(
     }
   }
 
-  if (/(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks)/i.test(lower)) {
+  if (/(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks|today'?s agenda|show agenda)/i.test(lower)) {
     const pending = ctx.tasks.filter((t) => !t.completed);
     if (pending.length === 0) {
       return {
@@ -539,6 +1020,31 @@ export function parseLocalCommand(
       actionType: 'COMPLETE_TASK',
       requiresConfirmation: false,
       payload: { taskNumber },
+    };
+  }
+
+  // Timer
+  if (/\btimer\b/i.test(lower)) {
+    const seconds = parseTimerDurationSeconds(command);
+    if (!seconds) {
+      return {
+        acknowledgement: 'Ready.',
+        intendedAction: 'Need a valid timer duration.',
+        resultText: 'Please specify a duration, for example "Set a timer for 5 minutes".',
+        actionType: 'SPEAK_ONLY',
+        requiresConfirmation: false,
+      };
+    }
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: `Starting a ${formatTimerCountdown(seconds)} timer.`,
+      resultText: 'Countdown timer is now running.',
+      actionType: 'SET_TIMER',
+      requiresConfirmation: false,
+      payload: {
+        timerSeconds: seconds,
+        timerLabel: `Timer · ${formatTimerCountdown(seconds)}`,
+      },
     };
   }
 
@@ -585,8 +1091,8 @@ export function parseLocalCommand(
     };
   }
 
-  // Notifications (includes real incoming WhatsApp + JARVIS alerts)
-  if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|notifications)/i.test(lower)) {
+  // Notifications
+  if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|read unread notifications|read latest messages|notifications)/i.test(lower)) {
     const unread = ctx.notifications.filter((n) => n.unread);
     if (unread.length === 0) {
       return {
@@ -618,7 +1124,7 @@ export function buildOfflineFallbackPlan(rawCommand: string, ctx: LocalContextSn
   return {
     acknowledgement: 'Understood.',
     intendedAction: 'Operating in local device mode while cloud AI is unreachable.',
-    resultText: `I heard "${query}". You currently have ${pendingCount} pending tasks and ${ctx.alarms.filter((a) => a.enabled).length} active alarms. You can ask me to set alarms, add tasks or notes, open apps (WhatsApp, YouTube, Gmail), search Google, or check notifications offline.`,
+    resultText: `I heard "${query}". You currently have ${pendingCount} pending tasks and ${ctx.alarms.filter((a) => a.enabled).length} active alarms. You can ask me to toggle flashlight, adjust volume, inspect battery/CPU/RAM/WiFi, set alarms or timers, call contacts, or run Work Mode offline.`,
     actionType: 'SPEAK_ONLY',
     requiresConfirmation: false,
   };

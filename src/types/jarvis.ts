@@ -29,6 +29,16 @@ export interface JarvisAlarm {
   createdAt: string;
 }
 
+export interface JarvisTimer {
+  id: string;
+  label: string;
+  durationSeconds: number;
+  remainingSeconds: number;
+  running: boolean;
+  completed: boolean;
+  createdAt: string;
+}
+
 export interface JarvisCalendarEvent {
   id: string;
   title: string;
@@ -79,6 +89,50 @@ export interface ChatMessage {
   source: 'local' | 'gemini' | 'system';
 }
 
+export interface ContactMatch {
+  name: string;
+  phone: string;
+  photoUri?: string;
+}
+
+export interface ActiveCallSession {
+  contactName: string;
+  phoneNumber: string;
+  channel: 'phone' | 'whatsapp_voice' | 'whatsapp_video';
+  muted: boolean;
+  onHold: boolean;
+  speakerOn: boolean;
+  startedAt: string;
+}
+
+export interface DeviceHardwareSnapshot {
+  platform: string;
+  cpuModel: string;
+  cpuCores: number;
+  cpuUsageLabel: string;
+  gpuRenderer: string;
+  ramTotalMb: number | null;
+  ramFreeMb: number | null;
+  storageTotalGb: number | null;
+  storageFreeGb: number | null;
+  batteryLevel: number | null;
+  batteryCharging: boolean;
+  batteryTempC: number | null;
+  camerasCount: number;
+  microphonesCount: number;
+  usbDevices: string[];
+  bluetoothEnabled: boolean | null;
+  bluetoothDevices: string[];
+  wifiEnabled: boolean | null;
+  wifiSsid: string | null;
+  wifiSignalDbm: number | null;
+  hotspotEnabled: boolean | null;
+  networkInterfaces: Array<{ name: string; address: string }>;
+  flashlightOn: boolean;
+  volumePercent: number;
+  notificationsPaused: boolean;
+}
+
 export type JarvisActionType =
   | 'NONE'
   | 'SPEAK_ONLY'
@@ -88,21 +142,31 @@ export type JarvisActionType =
   | 'ADD_NOTE'
   | 'READ_NOTES'
   | 'SET_ALARM'
+  | 'SET_TIMER'
   | 'ADD_EVENT'
   | 'OPEN_APP'
   | 'CLOSE_APP'
   | 'SEARCH_WEB'
   | 'SYSTEM_STATUS'
+  | 'HARDWARE_STATUS'
+  | 'DEVICE_CONTROL'
   | 'TELL_TIME'
   | 'TELL_DATE'
   | 'PLAY_MUSIC'
   | 'DRAFT_MESSAGE'
+  | 'CALL_CONTACT'
+  | 'WHATSAPP_CALL'
+  | 'WHATSAPP_VIDEO_CALL'
+  | 'CALL_CONTROL'
   | 'CREATE_WORKFLOW'
+  | 'START_WORK_MODE'
   | 'SAVE_PREFERENCE'
+  | 'FORGET_MEMORY'
   | 'READ_NOTIFICATIONS'
   | 'CONFIRM_SHUTDOWN'
   | 'CONFIRM_CLEAR_TASKS'
-  | 'CONFIRM_CLEAR_NOTES';
+  | 'CONFIRM_CLEAR_NOTES'
+  | 'CONFIRM_DANGEROUS_ACTION';
 
 export interface JarvisActionPlan {
   acknowledgement: string;
@@ -119,18 +183,40 @@ export interface JarvisActionPlan {
     alarmHour?: number;
     alarmMinute?: number;
     alarmLabel?: string;
+    timerSeconds?: number;
+    timerLabel?: string;
     eventTitle?: string;
     eventTime?: string;
     appName?: string;
     url?: string;
     searchQuery?: string;
     recipient?: string;
-    platform?: 'whatsapp' | 'telegram' | 'email';
+    contactQuery?: string;
+    phoneNumber?: string;
+    platform?: 'whatsapp' | 'telegram' | 'email' | 'sms';
     messageBody?: string;
     workflowGoal?: string;
     workflowSteps?: Array<{ title: string; detail: string }>;
     preferenceKey?: string;
     preferenceValue?: string;
+    forgetTarget?: string;
+    deviceControlTarget?:
+      | 'flashlight'
+      | 'volume'
+      | 'brightness'
+      | 'wifi'
+      | 'bluetooth'
+      | 'hotspot'
+      | 'mobile_data'
+      | 'notifications'
+      | 'camera'
+      | 'microphone'
+      | 'files';
+    deviceControlAction?: 'on' | 'off' | 'up' | 'down' | 'set' | 'mute' | 'unmute' | 'connect' | 'disconnect' | 'scan' | 'status' | 'forget' | 'open';
+    deviceControlValue?: string;
+    hardwareTopic?: 'all' | 'battery' | 'cpu' | 'ram' | 'storage' | 'gpu' | 'usb' | 'bluetooth' | 'wifi' | 'hotspot' | 'camera_mic';
+    callControlAction?: 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end' | 'dial';
+    dialNumber?: string;
   };
 }
 
@@ -138,10 +224,24 @@ export interface PendingConfirmation {
   id: string;
   title: string;
   description: string;
-  actionType: 'CONFIRM_SHUTDOWN' | 'CONFIRM_CLEAR_TASKS' | 'CONFIRM_CLEAR_NOTES' | 'LAUNCH_EXTERNAL_MESSAGE';
+  actionType:
+    | 'CONFIRM_SHUTDOWN'
+    | 'CONFIRM_CLEAR_TASKS'
+    | 'CONFIRM_CLEAR_NOTES'
+    | 'CONFIRM_DANGEROUS_ACTION'
+    | 'CONFIRM_CALL'
+    | 'CONFIRM_WHATSAPP_CALL'
+    | 'CONFIRM_WHATSAPP_VIDEO_CALL'
+    | 'LAUNCH_EXTERNAL_MESSAGE';
+  contacts?: ContactMatch[];
+  selectedContactIndex?: number;
   metadata?: {
     url?: string;
     label?: string;
+    phoneNumber?: string;
+    contactName?: string;
+    channel?: 'phone' | 'whatsapp_voice' | 'whatsapp_video' | 'whatsapp' | 'telegram' | 'email' | 'sms';
+    messageBody?: string;
   };
 }
 
@@ -149,6 +249,7 @@ export interface JarvisWorkspaceState {
   tasks: JarvisTask[];
   notes: JarvisNote[];
   alarms: JarvisAlarm[];
+  timers: JarvisTimer[];
   events: JarvisCalendarEvent[];
   preferences: JarvisPreference[];
   workflows: JarvisWorkflow[];

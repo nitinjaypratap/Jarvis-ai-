@@ -1,4 +1,9 @@
-import type { JarvisNotification } from '../types/jarvis';
+import type {
+  ContactMatch,
+  DeviceHardwareSnapshot,
+  JarvisNotification,
+} from '../types/jarvis';
+import { resolveApiUrl } from './api';
 
 interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
@@ -14,6 +19,8 @@ interface JarvisNativeInterface {
   hasContactsPermission?: () => boolean;
   requestContactsPermission?: () => void;
   findContactByName?: (queryName: string) => string;
+  searchContacts?: (queryName: string) => string;
+  placePhoneCall?: (phoneNumber: string) => boolean;
   isNotificationAccessEnabled?: () => boolean;
   openNotificationAccessSettings?: () => boolean;
   getIncomingNotifications?: () => string;
@@ -22,6 +29,12 @@ interface JarvisNativeInterface {
   stopSpeaking?: () => void;
   startAlarmSound?: () => boolean;
   stopAlarmSound?: () => void;
+  setFlashlight?: (enabled: boolean) => boolean;
+  adjustVolume?: (action: string, targetPercent: number) => number;
+  setSpeakerphone?: (enabled: boolean) => boolean;
+  setMicrophoneMute?: (muted: boolean) => boolean;
+  openSystemPanel?: (panel: string) => boolean;
+  getDeviceHardwareSnapshot?: () => string;
 }
 
 declare global {
@@ -206,6 +219,32 @@ export function findNativeContactByName(queryName: string): ContactLookupResult 
   return { found: false };
 }
 
+export function searchNativeContacts(queryName: string): ContactMatch[] {
+  if (typeof window === 'undefined' || !queryName.trim()) return [];
+  if (window.JarvisNative && typeof window.JarvisNative.searchContacts === 'function') {
+    try {
+      const raw = window.JarvisNative.searchContacts(queryName.trim());
+      const parsed = JSON.parse(raw) as ContactMatch[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export function placeNativePhoneCall(phoneNumber: string): boolean {
+  if (typeof window === 'undefined' || !phoneNumber.trim()) return false;
+  if (window.JarvisNative && typeof window.JarvisNative.placePhoneCall === 'function') {
+    try {
+      return Boolean(window.JarvisNative.placePhoneCall(phoneNumber.trim()));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function startNativeContactVoiceInput(): boolean {
   if (typeof window === 'undefined') return false;
   if (window.JarvisNative && typeof window.JarvisNative.startContactVoiceInput === 'function') {
@@ -290,4 +329,216 @@ export function markIncomingNativeNotificationRead(id: string): void {
       // Ignore
     }
   }
+}
+
+export function setNativeFlashlight(enabled: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.setFlashlight === 'function') {
+    try {
+      return Boolean(window.JarvisNative.setFlashlight(enabled));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function adjustNativeVolume(
+  action: 'up' | 'down' | 'mute' | 'unmute' | 'set',
+  targetPercent = 50,
+): number | null {
+  if (typeof window === 'undefined') return null;
+  if (window.JarvisNative && typeof window.JarvisNative.adjustVolume === 'function') {
+    try {
+      const res = window.JarvisNative.adjustVolume(action, targetPercent);
+      return res >= 0 ? res : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function setNativeSpeakerphone(enabled: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.setSpeakerphone === 'function') {
+    try {
+      return Boolean(window.JarvisNative.setSpeakerphone(enabled));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function setNativeMicrophoneMute(muted: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.setMicrophoneMute === 'function') {
+    try {
+      return Boolean(window.JarvisNative.setMicrophoneMute(muted));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function openNativeSystemPanel(panel: string): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.openSystemPanel === 'function') {
+    try {
+      return Boolean(window.JarvisNative.openSystemPanel(panel));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function detectWebGlRenderer(): string {
+  if (typeof document === 'undefined') return 'Unavailable';
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      canvas.getContext('webgl') ||
+      (canvas.getContext('experimental-webgl') as WebGLRenderingContext | null);
+    if (!gl) return 'WebGL unavailable';
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      if (typeof renderer === 'string' && renderer.trim()) {
+        return renderer.trim();
+      }
+    }
+    const fallback = gl.getParameter(gl.RENDERER);
+    return typeof fallback === 'string' && fallback ? fallback : 'Standard GPU';
+  } catch {
+    return 'Standard GPU';
+  }
+}
+
+export async function collectHardwareSnapshot(
+  currentState: Pick<DeviceHardwareSnapshot, 'flashlightOn' | 'volumePercent' | 'notificationsPaused'>,
+): Promise<DeviceHardwareSnapshot> {
+  const nav = typeof navigator !== 'undefined'
+    ? (navigator as Navigator & {
+        deviceMemory?: number;
+        getBattery?: () => Promise<{ level: number; charging: boolean }>;
+        usb?: { getDevices?: () => Promise<Array<{ productName?: string }>> };
+      })
+    : null;
+
+  let nativeData: Partial<DeviceHardwareSnapshot> | null = null;
+  if (typeof window !== 'undefined' && window.JarvisNative?.getDeviceHardwareSnapshot) {
+    try {
+      nativeData = JSON.parse(window.JarvisNative.getDeviceHardwareSnapshot()) as Partial<DeviceHardwareSnapshot>;
+    } catch {
+      nativeData = null;
+    }
+  }
+
+  let serverHw: {
+    platform?: string;
+    cpuModel?: string;
+    cpuCores?: number;
+    loadAvg1m?: number;
+    ramTotalMb?: number;
+    ramFreeMb?: number;
+    networkInterfaces?: Array<{ name: string; address: string }>;
+  } | null = null;
+
+  if (!isNativeAndroid()) {
+    try {
+      const res = await fetch(resolveApiUrl('/api/jarvis/hardware'));
+      if (res.ok) {
+        serverHw = await res.json();
+      }
+    } catch {
+      // Offline or static build
+    }
+  }
+
+  let batteryLevel = nativeData?.batteryLevel ?? null;
+  let batteryCharging = nativeData?.batteryCharging ?? false;
+  if (batteryLevel === null && nav && typeof nav.getBattery === 'function') {
+    try {
+      const bat = await nav.getBattery();
+      batteryLevel = Math.round(bat.level * 100);
+      batteryCharging = bat.charging;
+    } catch {
+      // Unavailable
+    }
+  }
+
+  let storageTotalGb = nativeData?.storageTotalGb ?? null;
+  let storageFreeGb = nativeData?.storageFreeGb ?? null;
+  if (storageTotalGb === null && nav?.storage?.estimate) {
+    try {
+      const est = await nav.storage.estimate();
+      if (est.quota) {
+        const quotaGb = Number((est.quota / (1024 * 1024 * 1024)).toFixed(1));
+        const usedGb = Number(((est.usage ?? 0) / (1024 * 1024 * 1024)).toFixed(1));
+        storageTotalGb = quotaGb;
+        storageFreeGb = Number(Math.max(0, quotaGb - usedGb).toFixed(1));
+      }
+    } catch {
+      // Unavailable
+    }
+  }
+
+  let camerasCount = 0;
+  let microphonesCount = 0;
+  if (nav?.mediaDevices?.enumerateDevices) {
+    try {
+      const devices = await nav.mediaDevices.enumerateDevices();
+      camerasCount = devices.filter((d) => d.kind === 'videoinput').length;
+      microphonesCount = devices.filter((d) => d.kind === 'audioinput').length;
+    } catch {
+      // Unavailable
+    }
+  }
+
+  let usbDevices: string[] = [];
+  if (nav?.usb?.getDevices) {
+    try {
+      const devs = await nav.usb.getDevices();
+      usbDevices = devs.map((d) => d.productName || 'USB Peripheral');
+    } catch {
+      // Unavailable
+    }
+  }
+
+  return {
+    platform: nativeData?.platform || serverHw?.platform || (nav?.platform ?? 'Web Runtime'),
+    cpuModel: nativeData?.cpuModel || serverHw?.cpuModel || 'Host CPU',
+    cpuCores: nativeData?.cpuCores || serverHw?.cpuCores || nav?.hardwareConcurrency || 4,
+    cpuUsageLabel:
+      typeof serverHw?.loadAvg1m === 'number'
+        ? `Load ${serverHw.loadAvg1m} (1m)`
+        : `${nativeData?.cpuCores || nav?.hardwareConcurrency || 4} active cores`,
+    gpuRenderer: detectWebGlRenderer(),
+    ramTotalMb:
+      nativeData?.ramTotalMb ??
+      serverHw?.ramTotalMb ??
+      (nav?.deviceMemory ? nav.deviceMemory * 1024 : null),
+    ramFreeMb: nativeData?.ramFreeMb ?? serverHw?.ramFreeMb ?? null,
+    storageTotalGb,
+    storageFreeGb,
+    batteryLevel,
+    batteryCharging,
+    batteryTempC: nativeData?.batteryTempC ?? null,
+    camerasCount,
+    microphonesCount,
+    usbDevices,
+    bluetoothEnabled: nativeData?.bluetoothEnabled ?? null,
+    bluetoothDevices: nativeData?.bluetoothDevices ?? [],
+    wifiEnabled: nativeData?.wifiEnabled ?? (typeof navigator !== 'undefined' ? navigator.onLine : null),
+    wifiSsid: nativeData?.wifiSsid ?? null,
+    wifiSignalDbm: nativeData?.wifiSignalDbm ?? null,
+    hotspotEnabled: nativeData?.hotspotEnabled ?? null,
+    networkInterfaces: nativeData?.networkInterfaces ?? serverHw?.networkInterfaces ?? [],
+    flashlightOn: currentState.flashlightOn,
+    volumePercent: nativeData?.volumePercent ?? currentState.volumePercent,
+    notificationsPaused: currentState.notificationsPaused,
+  };
 }
