@@ -18,14 +18,18 @@ import type {
   JarvisCalendarEvent,
   JarvisNote,
   JarvisPreference,
+  JarvisRoutineItem,
   JarvisTask,
+  RoutinePeriod,
   TaskPriority,
 } from '../types/jarvis';
+import { formatEventDateLabel } from '../utils/jarvisCommands';
 
 export type JarvisItemKind = 'task' | 'note' | 'alarm' | 'event' | 'preference';
 
 export interface CloudWorkspaceSnapshot {
   tasks: JarvisTask[];
+  routines: JarvisRoutineItem[];
   notes: JarvisNote[];
   alarms: JarvisAlarm[];
   events: JarvisCalendarEvent[];
@@ -39,7 +43,7 @@ function sanitizeId(raw: string): string {
 
 function scopedItemId(uid: string, rawItemId: string): string {
   const safeId = sanitizeId(rawItemId);
-  if (/^(task|note|alarm|event|pref)-[0-9]+$/.test(safeId)) {
+  if (/^(task|note|alarm|event|pref|routine)-[0-9]+$/.test(safeId)) {
     return `${uid}_${safeId}`.slice(0, 128);
   }
   return safeId;
@@ -78,6 +82,7 @@ export async function loadCloudWorkspace(uid: string): Promise<CloudWorkspaceSna
     const snap = await getDocs(q);
 
     const tasks: JarvisTask[] = [];
+    const routines: JarvisRoutineItem[] = [];
     const notes: JarvisNote[] = [];
     const alarms: JarvisAlarm[] = [];
     const events: JarvisCalendarEvent[] = [];
@@ -91,18 +96,35 @@ export async function loadCloudWorkspace(uid: string): Promise<CloudWorkspaceSna
           : new Date().toISOString();
 
       switch (data.kind) {
-        case 'task':
-          tasks.push({
-            id: d.id,
-            text: String(data.title ?? ''),
-            completed: Boolean(data.completed),
-            priority: (['high', 'medium', 'low'].includes(data.priority)
-              ? data.priority
-              : 'medium') as TaskPriority,
-            dueLabel: String(data.scheduleLabel ?? 'Today'),
-            createdAt,
-          });
+        case 'task': {
+          const cat = String(data.category ?? '');
+          if (cat.startsWith('routine:')) {
+            const rawPeriod = cat.slice('routine:'.length);
+            const period: RoutinePeriod =
+              rawPeriod === 'morning' || rawPeriod === 'afternoon' || rawPeriod === 'evening'
+                ? rawPeriod
+                : 'morning';
+            routines.push({
+              id: d.id,
+              text: String(data.title ?? ''),
+              period,
+              completed: Boolean(data.completed),
+              createdAt,
+            });
+          } else {
+            tasks.push({
+              id: d.id,
+              text: String(data.title ?? ''),
+              completed: Boolean(data.completed),
+              priority: (['high', 'medium', 'low'].includes(data.priority)
+                ? data.priority
+                : 'medium') as TaskPriority,
+              dueLabel: String(data.scheduleLabel ?? 'Today'),
+              createdAt,
+            });
+          }
           break;
+        }
         case 'note':
           notes.push({
             id: d.id,
@@ -123,16 +145,20 @@ export async function loadCloudWorkspace(uid: string): Promise<CloudWorkspaceSna
             createdAt,
           });
           break;
-        case 'event':
+        case 'event': {
+          const rawCat = String(data.category ?? 'Today');
+          const isIso = /^\d{4}-\d{2}-\d{2}$/.test(rawCat);
           events.push({
             id: d.id,
             title: String(data.title ?? 'Event'),
             timeRange: String(data.scheduleLabel ?? 'Today'),
-            dateLabel: String(data.category ?? 'Today'),
+            dateIso: isIso ? rawCat : undefined,
+            dateLabel: isIso ? formatEventDateLabel(rawCat) : rawCat,
             location: 'Workspace',
             notes: String(data.body ?? ''),
           });
           break;
+        }
         case 'preference':
           preferences.push({
             id: d.id,
@@ -144,7 +170,7 @@ export async function loadCloudWorkspace(uid: string): Promise<CloudWorkspaceSna
       }
     }
 
-    return { tasks, notes, alarms, events, preferences };
+    return { tasks, routines, notes, alarms, events, preferences };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }

@@ -71,6 +71,7 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> contactPickerLauncher;
     private ActivityResultLauncher<String> recordAudioPermissionLauncher;
     private ActivityResultLauncher<String> contactsPermissionLauncher;
+    private ActivityResultLauncher<String> notificationsPermissionLauncher;
     private SpeechRecognizer draftSpeechRecognizer;
     private String activeSpeechMode = "message";
     private boolean pendingContactPickerAfterPermission = false;
@@ -169,6 +170,13 @@ public class MainActivity extends BridgeActivity {
                     pendingContactPickerAfterPermission = false;
                     dispatchContactsPermissionEvent(false);
                 }
+            }
+        );
+
+        notificationsPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            granted -> {
+                // Notification permission result handled silently; exact alarms continue to run
             }
         );
 
@@ -431,6 +439,11 @@ public class MainActivity extends BridgeActivity {
 
     private void stopAlarmInternal() {
         alarmHandler.removeCallbacks(stopAlarmRunnable);
+        try {
+            stopService(new Intent(this, JarvisAlarmService.class));
+        } catch (Exception ignored) {
+            // Ignore service stop state
+        }
         if (alarmPlayer != null) {
             try {
                 if (alarmPlayer.isPlaying()) {
@@ -484,6 +497,43 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void stopAlarmSound() {
             runOnUiThread(MainActivity.this::stopAlarmInternal);
+        }
+
+        @JavascriptInterface
+        public boolean scheduleNativeAlarm(String id, String label, int hour, int minute, String daysLabel) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                && notificationsPermissionLauncher != null) {
+                runOnUiThread(() -> notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS));
+            }
+            return JarvisAlarmScheduler.scheduleAlarm(getApplicationContext(), id, label, hour, minute, daysLabel);
+        }
+
+        @JavascriptInterface
+        public void cancelNativeAlarm(String id) {
+            JarvisAlarmScheduler.cancelAlarm(getApplicationContext(), id);
+        }
+
+        @JavascriptInterface
+        public boolean canScheduleExactAlarms() {
+            return JarvisAlarmScheduler.canScheduleExact(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public boolean openExactAlarmSettings() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                return true;
+            }
+            try {
+                Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
         }
 
         @JavascriptInterface

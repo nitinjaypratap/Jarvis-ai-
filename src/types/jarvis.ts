@@ -19,6 +19,16 @@ export interface JarvisNote {
   createdAt: string;
 }
 
+export type RoutinePeriod = 'morning' | 'afternoon' | 'evening';
+
+export interface JarvisRoutineItem {
+  id: string;
+  text: string;
+  period: RoutinePeriod;
+  completed: boolean;
+  createdAt: string;
+}
+
 export interface JarvisAlarm {
   id: string;
   label: string;
@@ -26,6 +36,8 @@ export interface JarvisAlarm {
   minute: number;
   enabled: boolean;
   daysLabel: string;
+  syncToGoogle?: boolean;
+  googleEventId?: string;
   createdAt: string;
 }
 
@@ -44,8 +56,19 @@ export interface JarvisCalendarEvent {
   title: string;
   timeRange: string;
   dateLabel: string;
+  dateIso?: string;
   location: string;
   notes: string;
+  googleEventId?: string;
+}
+
+export interface GoogleSyncStatus {
+  state: 'idle' | 'syncing' | 'synced' | 'error';
+  message: string | null;
+  lastSyncedAt: string | null;
+  calendarPermission: 'unknown' | 'granted' | 'denied';
+  tasksPermission: 'unknown' | 'granted' | 'denied';
+  needsReauth?: boolean;
 }
 
 export interface JarvisPreference {
@@ -247,6 +270,7 @@ export interface PendingConfirmation {
 
 export interface JarvisWorkspaceState {
   tasks: JarvisTask[];
+  routines: JarvisRoutineItem[];
   notes: JarvisNote[];
   alarms: JarvisAlarm[];
   timers: JarvisTimer[];

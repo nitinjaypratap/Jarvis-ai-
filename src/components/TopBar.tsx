@@ -6,6 +6,7 @@ interface TopBarProps {
   onSelectTab: (tab: WorkspaceTab) => void;
   user: User | null;
   authReady: boolean;
+  isSyncing?: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
 }
@@ -23,6 +24,7 @@ export function TopBar({
   onSelectTab,
   user,
   authReady,
+  isSyncing = false,
   onSignIn,
   onSignOut,
 }: TopBarProps) {
@@ -76,20 +78,31 @@ export function TopBar({
               Checking sync...
             </span>
           ) : user ? (
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Sign out ({user.displayName?.split(' ')[0] || 'Account'})
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onSignIn}
+                disabled={isSyncing}
+                className="px-3 py-1.5 text-xs font-medium text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isSyncing ? 'Syncing...' : 'Sync Google'}
+              </button>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Sign out ({user.displayName?.split(' ')[0] || 'Account'})
+              </button>
+            </div>
           ) : (
             <button
               type="button"
               onClick={onSignIn}
-              className="px-4 py-2 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={isSyncing}
+              className="px-4 py-2 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:bg-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Sync with Google
+              {isSyncing ? 'Connecting...' : 'Sync with Google'}
             </button>
           )}
         </div>

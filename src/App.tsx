@@ -1,10 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
-import { auth, logOut, signInWithGoogle } from './lib/firebase';
+import {
+  clearGoogleAccessToken,
+  formatGoogleAuthError,
+  getGoogleAccessToken,
+  logOut,
+  signInWithGoogle,
+  subscribeGoogleAuth,
+} from './lib/firebase';
+import {
+  pushAlarmToGoogleCalendar,
+  pushEventToGoogleCalendar,
+  pushTaskToGoogleTasks,
+  syncGoogleCalendarAndTasks,
+} from './lib/googleWorkspace';
 import { resolveApiUrl } from './lib/api';
 import {
   adjustNativeVolume,
+  cancelNativeAlarm,
   collectHardwareSnapshot,
   getIncomingNativeNotifications,
   hasNativeContactsPermission,
@@ -15,6 +29,7 @@ import {
   openNativeSystemPanel,
   placeNativePhoneCall,
   requestNativeContactsPermission,
+  scheduleNativeAlarm,
   searchNativeContacts,
   setNativeFlashlight,
   setNativeMicrophoneMute,
@@ -35,10 +50,13 @@ import type {
   ChatMessage,
   ContactMatch,
   DeviceHardwareSnapshot,
+  GoogleSyncStatus,
   JarvisActionPlan,
   JarvisAlarm,
+  JarvisCalendarEvent,
   JarvisWorkspaceState,
   PendingConfirmation,
+  RoutinePeriod,
   TaskPriority,
   WorkspaceTab,
 } from './types/jarvis';
@@ -73,6 +91,9 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
     const parsed = JSON.parse(raw) as Partial<JarvisWorkspaceState>;
     return {
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : INITIAL_WORKSPACE_STATE.tasks,
+      routines: Array.isArray(parsed.routines)
+        ? parsed.routines
+        : INITIAL_WORKSPACE_STATE.routines,
       notes: Array.isArray(parsed.notes) ? parsed.notes : INITIAL_WORKSPACE_STATE.notes,
       alarms: Array.isArray(parsed.alarms) ? parsed.alarms : INITIAL_WORKSPACE_STATE.alarms,
       timers: Array.isArray(parsed.timers) ? parsed.timers : INITIAL_WORKSPACE_STATE.timers,
@@ -137,6 +158,13 @@ export function AppContent() {
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [googleSyncStatus, setGoogleSyncStatus] = useState<GoogleSyncStatus>({
+    state: 'idle',
+    message: null,
+    lastSyncedAt: null,
+    calendarPermission: 'unknown',
+    tasksPermission: 'unknown',
+  });
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
@@ -186,17 +214,100 @@ export function AppContent() {
     }
   }, [workspace]);
 
+  // Sync enabled alarms to Android AlarmManager on launch / updates
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    for (const alarm of workspace.alarms) {
+      if (alarm.enabled) {
+        scheduleNativeAlarm(alarm.id, alarm.label, alarm.hour, alarm.minute, alarm.daysLabel);
+      } else {
+        cancelNativeAlarm(alarm.id);
+      }
+    }
+  }, [workspace.alarms]);
+
+  const runGoogleWorkspaceSync = useCallback(async (accessToken: string) => {
+    setGoogleSyncStatus((prev) => ({
+      ...prev,
+      state: 'syncing',
+      message: 'Syncing Google Calendar events & Google Tasks...',
+    }));
+
+    try {
+      const result = await syncGoogleCalendarAndTasks(accessToken);
+      setWorkspace((prev) => {
+        const existingGoogleEventIds = new Set(
+          prev.events.map((ev) => ev.googleEventId).filter(Boolean),
+        );
+        const newCalEvents = result.calendarEvents.filter(
+          (ev) => !ev.googleEventId || !existingGoogleEventIds.has(ev.googleEventId),
+        );
+
+        const existingTaskIds = new Set(prev.tasks.map((t) => t.id));
+        const newGoogleTasks = result.googleTasks.filter((t) => !existingTaskIds.has(t.id));
+
+        return {
+          ...prev,
+          events: newCalEvents.length > 0 ? [...newCalEvents, ...prev.events] : prev.events,
+          tasks: newGoogleTasks.length > 0 ? [...newGoogleTasks, ...prev.tasks] : prev.tasks,
+        };
+      });
+
+      if (!result.ok) {
+        if (result.needsReauth) {
+          clearGoogleAccessToken();
+        }
+        const errMsg =
+          result.error || 'Google Calendar or Tasks permission is missing. Reconnect to grant access.';
+        setGoogleSyncStatus({
+          state: 'error',
+          message: errMsg,
+          lastSyncedAt: null,
+          calendarPermission: result.calendarPermission,
+          tasksPermission: result.tasksPermission,
+          needsReauth: result.needsReauth,
+        });
+        setBannerError(errMsg);
+        return;
+      }
+
+      setGoogleSyncStatus({
+        state: 'synced',
+        message: `Synced ${result.calendarEvents.length} Calendar events and ${result.googleTasks.length} Google Tasks.`,
+        lastSyncedAt: nowTimeLabel(),
+        calendarPermission: result.calendarPermission,
+        tasksPermission: result.tasksPermission,
+        needsReauth: false,
+      });
+    } catch (err: unknown) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'Google Calendar & Tasks sync failed due to a network or permission error.';
+      setGoogleSyncStatus({
+        state: 'error',
+        message: errMsg,
+        lastSyncedAt: null,
+        calendarPermission: 'denied',
+        tasksPermission: 'denied',
+        needsReauth: true,
+      });
+      setBannerError(errMsg);
+    }
+  }, []);
+
   // Auth listener + Cloud Sync
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (nextUser) {
+    const unsubscribe = subscribeGoogleAuth(
+      async (nextUser, token) => {
+        setUser(nextUser);
+        setAuthReady(true);
         try {
           await upsertJarvisUserProfile(nextUser);
           const cloud = await loadCloudWorkspace(nextUser.uid);
           if (
             cloud.tasks.length > 0 ||
+            cloud.routines.length > 0 ||
             cloud.notes.length > 0 ||
             cloud.alarms.length > 0 ||
             cloud.events.length > 0 ||
@@ -205,19 +316,82 @@ export function AppContent() {
             setWorkspace((prev) => ({
               ...prev,
               tasks: cloud.tasks.length > 0 ? cloud.tasks : prev.tasks,
+              routines: cloud.routines.length > 0 ? cloud.routines : prev.routines,
               notes: cloud.notes.length > 0 ? cloud.notes : prev.notes,
               alarms: cloud.alarms.length > 0 ? cloud.alarms : prev.alarms,
               events: cloud.events.length > 0 ? cloud.events : prev.events,
               preferences: cloud.preferences.length > 0 ? cloud.preferences : prev.preferences,
             }));
           }
+
+          if (token) {
+            await runGoogleWorkspaceSync(token);
+          } else {
+            setGoogleSyncStatus((prev) =>
+              prev.state === 'synced'
+                ? prev
+                : {
+                    ...prev,
+                    state: 'idle',
+                    message:
+                      'Signed in to Firebase. Click "Sync Calendar & Tasks" to grant or refresh Google Calendar & Tasks access.',
+                    needsReauth: true,
+                  },
+            );
+          }
         } catch (err: unknown) {
-          setBannerError(err instanceof Error ? err.message : 'Failed to sync cloud workspace.');
+          const msg = formatGoogleAuthError(err);
+          setBannerError(msg);
+          setGoogleSyncStatus((prev) => ({
+            ...prev,
+            state: 'error',
+            message: msg,
+          }));
         }
-      }
-    });
+      },
+      () => {
+        setUser(null);
+        setAuthReady(true);
+        setGoogleSyncStatus({
+          state: 'idle',
+          message: null,
+          lastSyncedAt: null,
+          calendarPermission: 'unknown',
+          tasksPermission: 'unknown',
+        });
+      },
+    );
     return unsubscribe;
-  }, []);
+  }, [runGoogleWorkspaceSync]);
+
+  const handleSyncGoogle = useCallback(async () => {
+    setBannerError(null);
+    setGoogleSyncStatus((prev) => ({
+      ...prev,
+      state: 'syncing',
+      message: 'Checking Google Sign-In, Calendar API, and Tasks API permissions...',
+    }));
+    try {
+      const existingToken = getGoogleAccessToken();
+      if (existingToken && !googleSyncStatus.needsReauth) {
+        await runGoogleWorkspaceSync(existingToken);
+        return;
+      }
+      const { accessToken } = await signInWithGoogle();
+      await runGoogleWorkspaceSync(accessToken);
+    } catch (err: unknown) {
+      const msg = formatGoogleAuthError(err);
+      setBannerError(msg);
+      setGoogleSyncStatus({
+        state: 'error',
+        message: msg,
+        lastSyncedAt: null,
+        calendarPermission: 'denied',
+        tasksPermission: 'denied',
+        needsReauth: true,
+      });
+    }
+  }, [googleSyncStatus.needsReauth, runGoogleWorkspaceSync]);
 
   // Live incoming Android WhatsApp notifications sync
   useEffect(() => {
@@ -390,7 +564,12 @@ export function AppContent() {
 
   // Direct CRUD handlers
   const handleAddTask = useCallback(
-    (text: string, priority: TaskPriority = 'medium', dueLabel = 'Today') => {
+    (
+      text: string,
+      priority: TaskPriority = 'medium',
+      dueLabel = 'Today',
+      syncToGoogle = false,
+    ) => {
       const id = `task_${Date.now()}`;
       const newTask = {
         id,
@@ -407,6 +586,21 @@ export function AppContent() {
         priority,
         scheduleLabel: dueLabel,
       });
+
+      if (syncToGoogle) {
+        const token = getGoogleAccessToken();
+        if (!token) {
+          const msg = 'Google Tasks token expired. Click "Sync Calendar & Tasks" to reconnect.';
+          setBannerError(msg);
+          setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
+          return;
+        }
+        void pushTaskToGoogleTasks(token, text).catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : 'Failed to push task to Google Tasks.';
+          setBannerError(msg);
+          setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
+        });
+      }
     },
     [syncItemIfSignedIn],
   );
@@ -443,6 +637,74 @@ export function AppContent() {
     [deleteItemIfSignedIn],
   );
 
+  const handleAddRoutine = useCallback(
+    (text: string, period: RoutinePeriod) => {
+      const id = `routine_${Date.now()}`;
+      const newRoutine = {
+        id,
+        text,
+        period,
+        completed: false,
+        createdAt: new Date().toISOString(),
+      };
+      setWorkspace((prev) => ({ ...prev, routines: [...prev.routines, newRoutine] }));
+      void syncItemIfSignedIn(id, 'task', {
+        title: text,
+        completed: false,
+        category: `routine:${period}`,
+        scheduleLabel: period,
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleToggleRoutine = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => {
+        const updated = prev.routines.map((r) =>
+          r.id === id ? { ...r, completed: !r.completed } : r,
+        );
+        const target = updated.find((r) => r.id === id);
+        if (target) {
+          void syncItemIfSignedIn(id, 'task', {
+            title: target.text,
+            completed: target.completed,
+            category: `routine:${target.period}`,
+            scheduleLabel: target.period,
+          });
+        }
+        return { ...prev, routines: updated };
+      });
+    },
+    [syncItemIfSignedIn],
+  );
+
+  const handleDeleteRoutine = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        routines: prev.routines.filter((r) => r.id !== id),
+      }));
+      void deleteItemIfSignedIn(id);
+    },
+    [deleteItemIfSignedIn],
+  );
+
+  const handleResetRoutines = useCallback(() => {
+    setWorkspace((prev) => {
+      const reset = prev.routines.map((r) => ({ ...r, completed: false }));
+      reset.forEach((r) => {
+        void syncItemIfSignedIn(r.id, 'task', {
+          title: r.text,
+          completed: false,
+          category: `routine:${r.period}`,
+          scheduleLabel: r.period,
+        });
+      });
+      return { ...prev, routines: reset };
+    });
+  }, [syncItemIfSignedIn]);
+
   const handleAddNote = useCallback(
     (title: string, text: string, category = 'General') => {
       const id = `note_${Date.now()}`;
@@ -474,19 +736,62 @@ export function AppContent() {
     [deleteItemIfSignedIn],
   );
 
+  const handleSyncAlarmToGoogle = useCallback(async (alarm: JarvisAlarm) => {
+    let token = getGoogleAccessToken();
+    if (!token) {
+      try {
+        const res = await signInWithGoogle();
+        token = res.accessToken;
+      } catch (err: unknown) {
+        const msg = formatGoogleAuthError(err);
+        setBannerError(msg);
+        setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
+        return;
+      }
+    }
+    try {
+      const { googleEventId } = await pushAlarmToGoogleCalendar(token, alarm);
+      setWorkspace((prev) => ({
+        ...prev,
+        alarms: prev.alarms.map((a) =>
+          a.id === alarm.id ? { ...a, syncToGoogle: true, googleEventId } : a,
+        ),
+      }));
+      setGoogleSyncStatus((prev) => ({
+        ...prev,
+        state: 'synced',
+        message: `Alarm "${alarm.label}" synced to Google Calendar.`,
+        lastSyncedAt: nowTimeLabel(),
+        calendarPermission: 'granted',
+      }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to sync alarm to Google Calendar.';
+      setBannerError(msg);
+      setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
+    }
+  }, []);
+
   const handleAddAlarm = useCallback(
-    (label: string, hour: number, minute: number, daysLabel = 'Daily') => {
+    (
+      label: string,
+      hour: number,
+      minute: number,
+      daysLabel = 'Daily',
+      syncToGoogle = false,
+    ) => {
       const id = `alarm_${Date.now()}`;
-      const newAlarm = {
+      const newAlarm: JarvisAlarm = {
         id,
         label,
         hour,
         minute,
         enabled: true,
         daysLabel,
+        syncToGoogle,
         createdAt: new Date().toISOString(),
       };
       setWorkspace((prev) => ({ ...prev, alarms: [newAlarm, ...prev.alarms] }));
+      scheduleNativeAlarm(id, label, hour, minute, daysLabel);
       void syncItemIfSignedIn(id, 'alarm', {
         title: label,
         hour,
@@ -494,8 +799,11 @@ export function AppContent() {
         completed: true,
         scheduleLabel: daysLabel,
       });
+      if (syncToGoogle) {
+        void handleSyncAlarmToGoogle(newAlarm);
+      }
     },
-    [syncItemIfSignedIn],
+    [handleSyncAlarmToGoogle, syncItemIfSignedIn],
   );
 
   const handleToggleAlarm = useCallback(
@@ -506,6 +814,11 @@ export function AppContent() {
         );
         const target = updated.find((a) => a.id === id);
         if (target) {
+          if (target.enabled) {
+            scheduleNativeAlarm(target.id, target.label, target.hour, target.minute, target.daysLabel);
+          } else {
+            cancelNativeAlarm(target.id);
+          }
           void syncItemIfSignedIn(id, 'alarm', {
             title: target.label,
             hour: target.hour,
@@ -522,6 +835,7 @@ export function AppContent() {
 
   const handleDeleteAlarm = useCallback(
     (id: string) => {
+      cancelNativeAlarm(id);
       setWorkspace((prev) => ({
         ...prev,
         alarms: prev.alarms.filter((a) => a.id !== id),
@@ -531,21 +845,76 @@ export function AppContent() {
     [deleteItemIfSignedIn],
   );
 
-  const handleAddEvent = useCallback(
-    (title: string, timeRange: string, dateLabel: string, location: string, notes: string) => {
-      const id = `event_${Date.now()}`;
+  const handleSyncEventToGoogle = useCallback(async (ev: JarvisCalendarEvent) => {
+    let token = getGoogleAccessToken();
+    if (!token) {
+      try {
+        const res = await signInWithGoogle();
+        token = res.accessToken;
+      } catch (err: unknown) {
+        const msg = formatGoogleAuthError(err);
+        setBannerError(msg);
+        setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
+        return;
+      }
+    }
+    try {
+      const { googleEventId } = await pushEventToGoogleCalendar(token, ev);
       setWorkspace((prev) => ({
         ...prev,
-        events: [{ id, title, timeRange, dateLabel, location, notes }, ...prev.events],
+        events: prev.events.map((item) =>
+          item.id === ev.id ? { ...item, googleEventId } : item,
+        ),
+      }));
+      setGoogleSyncStatus((prev) => ({
+        ...prev,
+        state: 'synced',
+        message: `Event "${ev.title}" synced to Google Calendar.`,
+        lastSyncedAt: nowTimeLabel(),
+        calendarPermission: 'granted',
+      }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to sync event to Google Calendar.';
+      setBannerError(msg);
+      setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
+    }
+  }, []);
+
+  const handleAddEvent = useCallback(
+    (
+      title: string,
+      timeRange: string,
+      dateLabel: string,
+      location: string,
+      notes: string,
+      dateIso?: string,
+      syncToGoogle = false,
+    ) => {
+      const id = `event_${Date.now()}`;
+      const newEvent: JarvisCalendarEvent = {
+        id,
+        title,
+        timeRange,
+        dateLabel,
+        dateIso,
+        location,
+        notes,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        events: [newEvent, ...prev.events],
       }));
       void syncItemIfSignedIn(id, 'event', {
         title,
         body: notes,
-        category: dateLabel,
+        category: dateIso || dateLabel,
         scheduleLabel: timeRange,
       });
+      if (syncToGoogle) {
+        void handleSyncEventToGoogle(newEvent);
+      }
     },
-    [syncItemIfSignedIn],
+    [handleSyncEventToGoogle, syncItemIfSignedIn],
   );
 
   const handleDeleteEvent = useCallback(
@@ -1317,19 +1686,13 @@ export function AppContent() {
         onSelectTab={setActiveTab}
         user={user}
         authReady={authReady}
-        onSignIn={() =>
-          void signInWithGoogle().catch((e: unknown) => {
-            const msg = e instanceof Error ? e.message : 'Google sign-in failed.';
-            if (isNativeAndroid() || msg.includes('operation-not-supported') || msg.includes('popup')) {
-              setBannerError(
-                'Google popup sign-in is restricted inside the Android WebView; your local workspace continues to work automatically.',
-              );
-            } else {
-              setBannerError(msg);
-            }
-          })
+        isSyncing={googleSyncStatus.state === 'syncing'}
+        onSignIn={() => void handleSyncGoogle()}
+        onSignOut={() =>
+          void logOut().catch((e: unknown) =>
+            setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'),
+          )
         }
-        onSignOut={() => void logOut().catch((e: unknown) => setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'))}
       />
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-4">
@@ -1397,7 +1760,7 @@ export function AppContent() {
           </div>
         )}
 
-        {bannerError && (
+        {bannerError && !(activeTab === 'productivity' && googleSyncStatus.state === 'error' && googleSyncStatus.message === bannerError) && (
           <div
             role="alert"
             className="flex items-start justify-between gap-3 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800"
@@ -1453,10 +1816,14 @@ export function AppContent() {
         {activeTab === 'productivity' && (
           <ProductivityView
             tasks={workspace.tasks}
+            routines={workspace.routines}
             notes={workspace.notes}
             alarms={workspace.alarms}
             timers={workspace.timers}
             events={workspace.events}
+            googleSignedIn={Boolean(user)}
+            googleSyncStatus={googleSyncStatus}
+            onSyncGoogle={() => void handleSyncGoogle()}
             onAddTask={handleAddTask}
             onToggleTask={handleToggleTask}
             onDeleteTask={handleDeleteTask}
@@ -1469,16 +1836,22 @@ export function AppContent() {
                 actionType: 'CONFIRM_CLEAR_TASKS',
               })
             }
+            onAddRoutine={handleAddRoutine}
+            onToggleRoutine={handleToggleRoutine}
+            onDeleteRoutine={handleDeleteRoutine}
+            onResetRoutines={handleResetRoutines}
             onAddNote={handleAddNote}
             onDeleteNote={handleDeleteNote}
             onAddAlarm={handleAddAlarm}
             onToggleAlarm={handleToggleAlarm}
             onDeleteAlarm={handleDeleteAlarm}
+            onSyncAlarmToGoogle={(alarm) => void handleSyncAlarmToGoogle(alarm)}
             onAddTimer={handleAddTimer}
             onToggleTimer={handleToggleTimer}
             onDeleteTimer={handleDeleteTimer}
             onAddEvent={handleAddEvent}
             onDeleteEvent={handleDeleteEvent}
+            onSyncEventToGoogle={(ev) => void handleSyncEventToGoogle(ev)}
           />
         )}
 

@@ -8,9 +8,15 @@ import {
   extractSpokenPhoneNumber,
   findMatchingAlarm,
   formatAlarmTime,
+  formatDigitalTimeInput,
+  formatEventDateLabel,
+  formatRelativeAlarmCountdown,
+  formatStopwatchTime,
+  getOneYearDateBounds,
   mergeIncomingNotifications,
   normalizeInternationalPhone,
   parseAlarmTime,
+  parseDigitalTimeInput,
   parseLocalCommand,
   stripWakeWord,
 } from './jarvisCommands';
@@ -325,4 +331,26 @@ test('parseLocalCommand handles timers and permanent memory remember/forget', ()
   assert.equal(forgetPlan?.actionType, 'FORGET_MEMORY');
   assert.equal(forgetPlan?.payload?.forgetTarget, 'Favorite IDE');
 });
+
+test('Clock helpers format digital inputs, relative alarm countdowns, 1-year dates, and stopwatch', () => {
+  assert.equal(formatDigitalTimeInput('0830'), '08:30');
+  assert.equal(formatDigitalTimeInput('14-45'), '14:45');
+  assert.deepEqual(parseDigitalTimeInput('08:30'), { hour: 8, minute: 30 });
+  assert.deepEqual(parseDigitalTimeInput('14-45'), { hour: 14, minute: 45 });
+  assert.equal(parseDigitalTimeInput('25:99'), null);
+
+  const now = new Date('2026-12-14T06:00:00');
+  assert.equal(formatRelativeAlarmCountdown(8, 15, 'Daily', now), 'Alarm in 2 hours 15 minutes');
+  assert.equal(formatRelativeAlarmCountdown(5, 30, 'Daily', now), 'Alarm in 23 hours 30 minutes');
+
+  const bounds = getOneYearDateBounds(now);
+  assert.equal(bounds.minIso, '2026-12-14');
+  assert.equal(bounds.maxIso, '2027-12-14');
+  assert.equal(formatEventDateLabel('2026-12-14', now), 'Today');
+  assert.equal(formatEventDateLabel('2026-12-15', now), 'Tomorrow');
+  assert.match(formatEventDateLabel('2027-06-20', now), /2027/);
+
+  assert.equal(formatStopwatchTime(65430), '01:05.43');
+});
+
 

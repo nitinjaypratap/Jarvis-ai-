@@ -29,6 +29,10 @@ interface JarvisNativeInterface {
   stopSpeaking?: () => void;
   startAlarmSound?: () => boolean;
   stopAlarmSound?: () => void;
+  scheduleNativeAlarm?: (id: string, label: string, hour: number, minute: number, daysLabel: string) => boolean;
+  cancelNativeAlarm?: (id: string) => void;
+  canScheduleExactAlarms?: () => boolean;
+  openExactAlarmSettings?: () => boolean;
   setFlashlight?: (enabled: boolean) => boolean;
   adjustVolume?: (action: string, targetPercent: number) => number;
   setSpeakerphone?: (enabled: boolean) => boolean;
@@ -167,6 +171,59 @@ export function stopNativeAlarmSound(): void {
       // Ignore stop errors
     }
   }
+}
+
+export function scheduleNativeAlarm(
+  id: string,
+  label: string,
+  hour: number,
+  minute: number,
+  daysLabel: string,
+): boolean {
+  if (typeof window === 'undefined' || !id) return false;
+  if (window.JarvisNative && typeof window.JarvisNative.scheduleNativeAlarm === 'function') {
+    try {
+      return Boolean(window.JarvisNative.scheduleNativeAlarm(id, label, hour, minute, daysLabel));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function cancelNativeAlarm(id: string): void {
+  if (typeof window === 'undefined' || !id) return;
+  if (window.JarvisNative && typeof window.JarvisNative.cancelNativeAlarm === 'function') {
+    try {
+      window.JarvisNative.cancelNativeAlarm(id);
+    } catch {
+      // Ignore cancel errors
+    }
+  }
+}
+
+export function canScheduleNativeExactAlarms(): boolean {
+  if (typeof window === 'undefined') return true;
+  if (window.JarvisNative && typeof window.JarvisNative.canScheduleExactAlarms === 'function') {
+    try {
+      return Boolean(window.JarvisNative.canScheduleExactAlarms());
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
+
+export function openNativeExactAlarmSettings(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.openExactAlarmSettings === 'function') {
+    try {
+      return Boolean(window.JarvisNative.openExactAlarmSettings());
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export function pickNativeContact(): boolean {

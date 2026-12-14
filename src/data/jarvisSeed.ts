@@ -27,6 +27,29 @@ export const INITIAL_WORKSPACE_STATE: JarvisWorkspaceState = {
       createdAt: '2026-12-13T08:15:00Z',
     },
   ],
+  routines: [
+    {
+      id: 'routine-m1',
+      text: 'Hydrate, review calendar & check today’s top 3 priorities',
+      period: 'morning',
+      completed: false,
+      createdAt: '2026-12-13T06:30:00Z',
+    },
+    {
+      id: 'routine-a1',
+      text: 'Inbox triage & post-lunch deep focus block',
+      period: 'afternoon',
+      completed: false,
+      createdAt: '2026-12-13T13:00:00Z',
+    },
+    {
+      id: 'routine-e1',
+      text: 'Evening workout, wrap up tasks & set tomorrow’s alarm',
+      period: 'evening',
+      completed: false,
+      createdAt: '2026-12-13T18:30:00Z',
+    },
+  ],
   notes: [
     {
       id: 'note-1',

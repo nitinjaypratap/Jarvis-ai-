@@ -131,6 +131,117 @@ export function formatAlarmTime(hour: number, minute: number): string {
   return `${displayHour}:${paddedMinute} ${period}`;
 }
 
+export function formatDigitalTimeInput(raw: string): string {
+  const digits = raw.replace(/[^\d]/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+}
+
+export function parseDigitalTimeInput(value: string): { hour: number; minute: number } | null {
+  const normalized = value.trim().replace('-', ':');
+  const match = normalized.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) {
+    const rawDigits = normalized.replace(/[^\d]/g, '');
+    if (rawDigits.length === 4) {
+      const hour = Number.parseInt(rawDigits.slice(0, 2), 10);
+      const minute = Number.parseInt(rawDigits.slice(2, 4), 10);
+      if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+        return { hour, minute };
+      }
+    }
+    return null;
+  }
+  const hour = Number.parseInt(match[1], 10);
+  const minute = Number.parseInt(match[2], 10);
+  if (Number.isNaN(hour) || Number.isNaN(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return null;
+  }
+  return { hour, minute };
+}
+
+export function getNextAlarmDate(
+  hour: number,
+  minute: number,
+  daysLabel = 'Daily',
+  now: Date = new Date(),
+): Date {
+  const candidate = new Date(now.getTime());
+  candidate.setHours(hour, minute, 0, 0);
+  if (candidate.getTime() <= now.getTime()) {
+    candidate.setDate(candidate.getDate() + 1);
+  }
+  if (daysLabel.toLowerCase() === 'weekdays') {
+    while (candidate.getDay() === 0 || candidate.getDay() === 6) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+  }
+  return candidate;
+}
+
+export function formatRelativeAlarmCountdown(
+  hour: number,
+  minute: number,
+  daysLabel = 'Daily',
+  now: Date = new Date(),
+): string {
+  const next = getNextAlarmDate(hour, minute, daysLabel, now);
+  const diffMs = Math.max(0, next.getTime() - now.getTime());
+  const totalMinutes = Math.ceil(diffMs / 60_000);
+  if (totalMinutes <= 1) {
+    return 'Alarm in less than 1 minute';
+  }
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+  if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
+  return `Alarm in ${parts.join(' ')}`;
+}
+
+function toLocalIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getOneYearDateBounds(now: Date = new Date()): { minIso: string; maxIso: string } {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = new Date(now.getFullYear() + 1, now.getMonth(), now.getDate());
+  return {
+    minIso: toLocalIsoDate(start),
+    maxIso: toLocalIsoDate(end),
+  };
+}
+
+export function formatEventDateLabel(dateIso: string, now: Date = new Date()): string {
+  const match = dateIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return dateIso || 'Today';
+  const todayIso = toLocalIsoDate(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowIso = toLocalIsoDate(tomorrow);
+  if (dateIso === todayIso) return 'Today';
+  if (dateIso === tomorrowIso) return 'Tomorrow';
+  const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return parsed.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export function formatStopwatchTime(elapsedMs: number): string {
+  const safeMs = Math.max(0, Math.floor(elapsedMs));
+  const totalSeconds = Math.floor(safeMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  const centiseconds = Math.floor((safeMs % 1000) / 10);
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(centiseconds).padStart(2, '0')}`;
+}
+
 export function findMatchingAlarm(
   alarms: JarvisAlarm[],
   now: Date,
@@ -140,9 +251,14 @@ export function findMatchingAlarm(
   if (lastTriggeredMinuteKey === minuteKey) {
     return null;
   }
-  const match = alarms.find(
-    (a) => a.enabled && a.hour === now.getHours() && a.minute === now.getMinutes(),
-  );
+  const day = now.getDay();
+  const match = alarms.find((a) => {
+    if (!a.enabled) return false;
+    if (a.daysLabel.toLowerCase() === 'weekdays' && (day === 0 || day === 6)) {
+      return false;
+    }
+    return a.hour === now.getHours() && a.minute === now.getMinutes();
+  });
   return match ? { alarm: match, minuteKey } : null;
 }
 
