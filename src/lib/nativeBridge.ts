@@ -1,3 +1,5 @@
+import type { JarvisNotification } from '../types/jarvis';
+
 interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
   isAccessibilityAutoSendEnabled?: () => boolean;
@@ -6,8 +8,16 @@ interface JarvisNativeInterface {
   openExternal?: (url: string) => boolean;
   startVoiceInput?: () => void;
   startDraftVoiceTyping?: () => void;
+  startContactVoiceInput?: () => void;
   stopDraftVoiceTyping?: () => void;
   pickContact?: () => boolean;
+  hasContactsPermission?: () => boolean;
+  requestContactsPermission?: () => void;
+  findContactByName?: (queryName: string) => string;
+  isNotificationAccessEnabled?: () => boolean;
+  openNotificationAccessSettings?: () => boolean;
+  getIncomingNotifications?: () => string;
+  markIncomingNotificationRead?: (id: string) => void;
   speak?: (text: string) => void;
   stopSpeaking?: () => void;
   startAlarmSound?: () => boolean;
@@ -24,6 +34,13 @@ export interface InstalledAppLaunchResult {
   launched: boolean;
   appLabel?: string;
   packageName?: string;
+}
+
+export interface ContactLookupResult {
+  found: boolean;
+  name?: string;
+  phone?: string;
+  needsPermission?: boolean;
 }
 
 export function isNativeAndroid(): boolean {
@@ -43,32 +60,10 @@ export function isNativeAndroid(): boolean {
 }
 
 export function isAccessibilityAutoSendEnabled(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    if (
-      window.JarvisNative &&
-      typeof window.JarvisNative.isAccessibilityAutoSendEnabled === 'function'
-    ) {
-      return Boolean(window.JarvisNative.isAccessibilityAutoSendEnabled());
-    }
-  } catch {
-    // Ignore
-  }
   return false;
 }
 
 export function openAccessibilitySettings(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    if (
-      window.JarvisNative &&
-      typeof window.JarvisNative.openAccessibilitySettings === 'function'
-    ) {
-      return Boolean(window.JarvisNative.openAccessibilitySettings());
-    }
-  } catch {
-    // Ignore
-  }
   return false;
 }
 
@@ -79,8 +74,7 @@ export function launchInstalledApp(appName: string): InstalledAppLaunchResult {
   if (window.JarvisNative && typeof window.JarvisNative.launchInstalledApp === 'function') {
     try {
       const raw = window.JarvisNative.launchInstalledApp(appName.trim());
-      const parsed = JSON.parse(raw) as InstalledAppLaunchResult;
-      return parsed;
+      return JSON.parse(raw) as InstalledAppLaunchResult;
     } catch {
       return { launched: false };
     }
@@ -174,6 +168,57 @@ export function pickNativeContact(): boolean {
   return false;
 }
 
+export function hasNativeContactsPermission(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.hasContactsPermission === 'function') {
+    try {
+      return Boolean(window.JarvisNative.hasContactsPermission());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function requestNativeContactsPermission(): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.requestContactsPermission === 'function') {
+    try {
+      window.JarvisNative.requestContactsPermission();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export function findNativeContactByName(queryName: string): ContactLookupResult {
+  if (typeof window === 'undefined' || !queryName.trim()) {
+    return { found: false };
+  }
+  if (window.JarvisNative && typeof window.JarvisNative.findContactByName === 'function') {
+    try {
+      const raw = window.JarvisNative.findContactByName(queryName.trim());
+      return JSON.parse(raw) as ContactLookupResult;
+    } catch {
+      return { found: false };
+    }
+  }
+  return { found: false };
+}
+
+export function startNativeContactVoiceInput(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.startContactVoiceInput === 'function') {
+    try {
+      window.JarvisNative.startContactVoiceInput();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function startNativeDraftVoiceTyping(): boolean {
   if (typeof window === 'undefined') return false;
   if (window.JarvisNative && typeof window.JarvisNative.startDraftVoiceTyping === 'function') {
@@ -194,6 +239,55 @@ export function stopNativeDraftVoiceTyping(): void {
       window.JarvisNative.stopDraftVoiceTyping();
     } catch {
       // Ignore stop errors
+    }
+  }
+}
+
+export function isNativeNotificationAccessEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.isNotificationAccessEnabled === 'function') {
+    try {
+      return Boolean(window.JarvisNative.isNotificationAccessEnabled());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function openNativeNotificationAccessSettings(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.openNotificationAccessSettings === 'function') {
+    try {
+      return Boolean(window.JarvisNative.openNotificationAccessSettings());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function getIncomingNativeNotifications(): JarvisNotification[] {
+  if (typeof window === 'undefined') return [];
+  if (window.JarvisNative && typeof window.JarvisNative.getIncomingNotifications === 'function') {
+    try {
+      const raw = window.JarvisNative.getIncomingNotifications();
+      const parsed = JSON.parse(raw) as JarvisNotification[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export function markIncomingNativeNotificationRead(id: string): void {
+  if (typeof window === 'undefined' || !id) return;
+  if (window.JarvisNative && typeof window.JarvisNative.markIncomingNotificationRead === 'function') {
+    try {
+      window.JarvisNative.markIncomingNotificationRead(id);
+    } catch {
+      // Ignore
     }
   }
 }

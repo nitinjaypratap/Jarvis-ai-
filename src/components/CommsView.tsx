@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   Check,
@@ -16,22 +16,46 @@ import type { JarvisNotification } from '../types/jarvis';
 import {
   QUICK_DRAFT_CHIPS,
   WEBSITES,
-  filterInternalNotifications,
+  detectVoiceSendCommand,
+  extractSpokenPhoneNumber,
   normalizeInternationalPhone,
 } from '../utils/jarvisCommands';
 import { resolveApiUrl } from '../lib/api';
 import {
+  findNativeContactByName,
+  hasNativeContactsPermission,
   isNativeAndroid,
+  isNativeNotificationAccessEnabled,
   openExternalUrl,
+  openNativeNotificationAccessSettings,
   pickNativeContact,
+  requestNativeContactsPermission,
+  speakNativeOrWeb,
+  startNativeContactVoiceInput,
   startNativeDraftVoiceTyping,
   stopNativeDraftVoiceTyping,
 } from '../lib/nativeBridge';
+
+export type VoiceFlowState =
+  | 'idle'
+  | 'listening_contact'
+  | 'invalid_name'
+  | 'listening_message'
+  | 'waiting_send';
+
+const VOICE_STATUS_LABELS: Record<VoiceFlowState, string> = {
+  idle: '',
+  listening_contact: 'Listening for contact…',
+  invalid_name: 'Invalid name',
+  listening_message: 'Listening for message…',
+  waiting_send: 'Waiting for send command',
+};
 
 interface CommsViewProps {
   notifications: JarvisNotification[];
   onMarkNotificationRead: (id: string) => void;
   onReadNotificationsAloud: () => void;
+  onOpenWhatsAppDirect: (label: string, url: string) => void;
   onRequestExternalLaunch: (label: string, url: string) => void;
 }
 
@@ -50,6 +74,7 @@ export function CommsView({
   notifications,
   onMarkNotificationRead,
   onReadNotificationsAloud,
+  onOpenWhatsAppDirect,
   onRequestExternalLaunch,
 }: CommsViewProps) {
   const [platform, setPlatform] = useState<'whatsapp' | 'telegram' | 'email'>('whatsapp');
@@ -60,15 +85,264 @@ export function CommsView({
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [isVoiceTyping, setIsVoiceTyping] = useState(false);
+  const [voiceFlowState, setVoiceFlowState] = useState<VoiceFlowState>('idle');
   const [composerHint, setComposerHint] = useState<string | null>(null);
+  const [notifAccessEnabled, setNotifAccessEnabled] = useState(() =>
+    isNativeNotificationAccessEnabled(),
+  );
 
   const webRecognitionRef = useRef<DraftSpeechRecognitionInstance | null>(null);
   const voiceBaseDraftRef = useRef<string>('');
+  const voiceFlowRef = useRef<VoiceFlowState>('idle');
+  const recipientRef = useRef<string>('');
+  const messageRef = useRef<string>('');
+  const flowRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  voiceFlowRef.current = voiceFlowState;
+  recipientRef.current = recipient;
+  messageRef.current = message;
 
   const nativeAndroid = isNativeAndroid();
   const webSpeechSupported =
     typeof window !== 'undefined' &&
     Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  const buildWhatsAppUrl = useCallback((phoneValue: string, bodyText: string) => {
+    const encodedBody = encodeURIComponent(bodyText.trim());
+    const normalized = normalizeInternationalPhone(phoneValue);
+    const digits = normalized.replace(/[^\d]/g, '');
+    return digits
+      ? `https://wa.me/${digits}?text=${encodedBody}`
+      : `https://wa.me/?text=${encodedBody}`;
+  }, []);
+
+  const stopAllVoiceListening = useCallback(() => {
+    if (flowRetryTimerRef.current) {
+      clearTimeout(flowRetryTimerRef.current);
+      flowRetryTimerRef.current = null;
+    }
+    setIsVoiceTyping(false);
+    setVoiceFlowState('idle');
+    voiceFlowRef.current = 'idle';
+    webRecognitionRef.current?.stop();
+    webRecognitionRef.current = null;
+    if (nativeAndroid) {
+      stopNativeDraftVoiceTyping();
+    }
+  }, [nativeAndroid]);
+
+  const startBrowserRecognizer = useCallback(
+    (mode: 'contact' | 'message', onChunk: (text: string, isFinal: boolean) => void) => {
+      const SpeechCtor =
+        typeof window !== 'undefined'
+          ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+          : undefined;
+      if (!SpeechCtor) {
+        setComposerHint('Speech recognition requires Android SpeechRecognizer or a supported browser.');
+        stopAllVoiceListening();
+        return;
+      }
+
+      webRecognitionRef.current?.stop();
+      const recognition = new SpeechCtor() as DraftSpeechRecognitionInstance;
+      recognition.continuous = mode === 'message';
+      recognition.interimResults = true;
+      recognition.lang = 'en-IN';
+
+      recognition.onresult = (event) => {
+        let fullText = '';
+        let hasFinal = false;
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i];
+          const part = res?.[0]?.transcript?.trim() ?? '';
+          if (part) {
+            fullText += (fullText ? ' ' : '') + part;
+          }
+          if (res?.isFinal) hasFinal = true;
+        }
+        if (fullText) {
+          onChunk(fullText, hasFinal);
+        }
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error !== 'aborted') {
+          setComposerHint(`Speech recognition notice: ${event.error}`);
+        }
+        if (voiceFlowRef.current === 'idle') {
+          setIsVoiceTyping(false);
+        }
+      };
+
+      recognition.onend = () => {
+        if (voiceFlowRef.current === 'idle') {
+          setIsVoiceTyping(false);
+        } else if (voiceFlowRef.current === 'listening_message' || voiceFlowRef.current === 'waiting_send') {
+          // Keep listening for send command in browser mode
+          flowRetryTimerRef.current = setTimeout(() => {
+            if (voiceFlowRef.current === 'listening_message' || voiceFlowRef.current === 'waiting_send') {
+              voiceBaseDraftRef.current = messageRef.current;
+              startBrowserRecognizer('message', onChunk);
+            }
+          }, 300);
+        }
+      };
+
+      webRecognitionRef.current = recognition;
+      try {
+        recognition.start();
+      } catch {
+        setComposerHint('Could not access microphone. Check microphone permissions.');
+        stopAllVoiceListening();
+      }
+    },
+    [stopAllVoiceListening],
+  );
+
+  const beginMessageListeningStep = useCallback(() => {
+    setVoiceFlowState('listening_message');
+    voiceFlowRef.current = 'listening_message';
+    setIsVoiceTyping(true);
+    voiceBaseDraftRef.current = messageRef.current;
+
+    if (nativeAndroid) {
+      startNativeDraftVoiceTyping();
+      return;
+    }
+
+    startBrowserRecognizer('message', (spoken, isFinal) => {
+      const parsed = detectVoiceSendCommand(spoken);
+      const prefix = voiceBaseDraftRef.current.trim();
+      const combined = parsed.messageBeforeCommand
+        ? (prefix ? `${prefix} ${parsed.messageBeforeCommand}` : parsed.messageBeforeCommand)
+        : prefix;
+
+      setMessage(combined);
+      if (isFinal) {
+        voiceBaseDraftRef.current = combined;
+        if (parsed.isSendCommand) {
+          if (combined.trim()) {
+            const url = buildWhatsAppUrl(recipientRef.current, combined);
+            stopAllVoiceListening();
+            speakNativeOrWeb('Opening WhatsApp now.', true);
+            onOpenWhatsAppDirect('Open WhatsApp', url);
+          } else {
+            speakNativeOrWeb('Please speak a message first.', true);
+          }
+        } else if (combined.trim()) {
+          setVoiceFlowState('waiting_send');
+          voiceFlowRef.current = 'waiting_send';
+        }
+      }
+    });
+  }, [buildWhatsAppUrl, nativeAndroid, onOpenWhatsAppDirect, startBrowserRecognizer, stopAllVoiceListening]);
+
+  const handleContactSpeechResult = useCallback(
+    (spokenText: string) => {
+      const cleanSpoken = spokenText.trim();
+      if (!cleanSpoken) {
+        setVoiceFlowState('invalid_name');
+        voiceFlowRef.current = 'invalid_name';
+        speakNativeOrWeb('Invalid name', true);
+        flowRetryTimerRef.current = setTimeout(() => {
+          if (voiceFlowRef.current !== 'idle') {
+            setVoiceFlowState('listening_contact');
+            voiceFlowRef.current = 'listening_contact';
+            if (nativeAndroid) startNativeContactVoiceInput();
+          }
+        }, 1200);
+        return;
+      }
+
+      const spokenPhone = extractSpokenPhoneNumber(cleanSpoken);
+      if (spokenPhone) {
+        setRecipient(spokenPhone);
+        recipientRef.current = spokenPhone;
+        setPickedContactLabel(`Spoken number (${spokenPhone})`);
+        setComposerHint(null);
+        speakNativeOrWeb('Number confirmed. Listening for message.', true);
+        flowRetryTimerRef.current = setTimeout(() => {
+          beginMessageListeningStep();
+        }, 1800);
+        return;
+      }
+
+      if (nativeAndroid) {
+        const match = findNativeContactByName(cleanSpoken);
+        if (match.needsPermission) {
+          requestNativeContactsPermission();
+          setComposerHint('Grant Contacts permission to match spoken contact names.');
+          return;
+        }
+        if (match.found && match.phone) {
+          const formatted = normalizeInternationalPhone(match.phone);
+          setRecipient(formatted);
+          recipientRef.current = formatted;
+          setPickedContactLabel(match.name ? `${match.name} (${formatted})` : formatted);
+          setComposerHint(null);
+          speakNativeOrWeb(`Confirmed ${match.name || cleanSpoken}. Listening for message.`, true);
+          flowRetryTimerRef.current = setTimeout(() => {
+            beginMessageListeningStep();
+          }, 2000);
+          return;
+        }
+      }
+
+      setVoiceFlowState('invalid_name');
+      voiceFlowRef.current = 'invalid_name';
+      setComposerHint(`"${cleanSpoken}" was not found in Contacts.`);
+      speakNativeOrWeb('Invalid name', true);
+      flowRetryTimerRef.current = setTimeout(() => {
+        if (voiceFlowRef.current === 'invalid_name') {
+          setVoiceFlowState('listening_contact');
+          voiceFlowRef.current = 'listening_contact';
+          if (nativeAndroid) {
+            startNativeContactVoiceInput();
+          } else {
+            startBrowserRecognizer('contact', (txt, isFinal) => {
+              if (isFinal) handleContactSpeechResult(txt);
+            });
+          }
+        }
+      }, 1300);
+    },
+    [beginMessageListeningStep, nativeAndroid, startBrowserRecognizer],
+  );
+
+  const beginContactListeningStep = useCallback(() => {
+    setPlatform('whatsapp');
+    setComposerHint(null);
+    setVoiceFlowState('listening_contact');
+    voiceFlowRef.current = 'listening_contact';
+
+    if (nativeAndroid) {
+      if (!hasNativeContactsPermission()) {
+        requestNativeContactsPermission();
+        return;
+      }
+      startNativeContactVoiceInput();
+      return;
+    }
+
+    startBrowserRecognizer('contact', (spoken, isFinal) => {
+      if (isFinal) {
+        handleContactSpeechResult(spoken);
+      }
+    });
+  }, [handleContactSpeechResult, nativeAndroid, startBrowserRecognizer]);
+
+  useEffect(() => {
+    const refreshNotificationAccess = () => {
+      setNotifAccessEnabled(isNativeNotificationAccessEnabled());
+    };
+    refreshNotificationAccess();
+    window.addEventListener('focus', refreshNotificationAccess);
+    document.addEventListener('visibilitychange', refreshNotificationAccess);
+    return () => {
+      window.removeEventListener('focus', refreshNotificationAccess);
+      document.removeEventListener('visibilitychange', refreshNotificationAccess);
+    };
+  }, []);
 
   useEffect(() => {
     const handleContactPicked = (event: Event) => {
@@ -85,43 +359,128 @@ export function CommsView({
       }
     };
 
+    const handleContactsPermission = (event: Event) => {
+      const detail = (event as CustomEvent<{ granted?: boolean }>).detail;
+      if (detail?.granted && voiceFlowRef.current === 'listening_contact') {
+        startNativeContactVoiceInput();
+      } else if (detail?.granted === false && voiceFlowRef.current === 'listening_contact') {
+        setComposerHint('Contacts permission denied. You can still speak a phone number.');
+        startNativeContactVoiceInput();
+      }
+    };
+
+    const handleContactSpeech = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ text?: string | null; isFinal?: boolean; error?: string | null }>
+      ).detail;
+      if (voiceFlowRef.current !== 'listening_contact' && voiceFlowRef.current !== 'invalid_name') {
+        return;
+      }
+      if (detail?.isFinal) {
+        if (detail.text) {
+          handleContactSpeechResult(detail.text);
+        } else if (detail.error === 'permission-denied') {
+          setComposerHint('Microphone permission is required for voice commands.');
+          stopAllVoiceListening();
+        } else if (detail.error === 'not-available') {
+          setComposerHint('Android SpeechRecognizer is unavailable on this device.');
+          stopAllVoiceListening();
+        } else {
+          // Retry contact listening after timeout / no-speech
+          flowRetryTimerRef.current = setTimeout(() => {
+            if (voiceFlowRef.current === 'listening_contact') {
+              startNativeContactVoiceInput();
+            }
+          }, 600);
+        }
+      }
+    };
+
     const handleNativeDraftSpeech = (event: Event) => {
       const detail = (
         event as CustomEvent<{ text?: string | null; isFinal?: boolean; error?: string | null }>
       ).detail;
+
       if (detail?.text) {
+        const parsed = detectVoiceSendCommand(detail.text);
         const prefix = voiceBaseDraftRef.current.trim();
-        const combined = prefix ? `${prefix} ${detail.text}` : detail.text;
-        setMessage(combined);
-        if (detail.isFinal) {
-          voiceBaseDraftRef.current = combined;
-          setIsVoiceTyping(false);
-        }
+        const nextText = parsed.messageBeforeCommand
+          ? (prefix ? `${prefix} ${parsed.messageBeforeCommand}` : parsed.messageBeforeCommand)
+          : prefix;
+
+        setMessage(nextText);
         setComposerHint(null);
+
+        if (detail.isFinal) {
+          voiceBaseDraftRef.current = nextText;
+          if (voiceFlowRef.current !== 'idle') {
+            if (parsed.isSendCommand) {
+              if (nextText.trim()) {
+                const url = buildWhatsAppUrl(recipientRef.current, nextText);
+                stopAllVoiceListening();
+                speakNativeOrWeb('Opening WhatsApp now.', true);
+                onOpenWhatsAppDirect('Open WhatsApp', url);
+                return;
+              }
+              speakNativeOrWeb('Please say a message first.', true);
+            } else if (nextText.trim()) {
+              setVoiceFlowState('waiting_send');
+              voiceFlowRef.current = 'waiting_send';
+            }
+            flowRetryTimerRef.current = setTimeout(() => {
+              if (voiceFlowRef.current === 'listening_message' || voiceFlowRef.current === 'waiting_send') {
+                startNativeDraftVoiceTyping();
+              }
+            }, 450);
+          } else {
+            setIsVoiceTyping(false);
+          }
+        }
       } else if (detail?.isFinal) {
-        setIsVoiceTyping(false);
         if (detail?.error === 'permission-denied') {
           setComposerHint('Microphone permission is required for Android voice typing.');
+          stopAllVoiceListening();
         } else if (detail?.error === 'not-available') {
           setComposerHint('Android SpeechRecognizer is unavailable on this device.');
+          stopAllVoiceListening();
+        } else if (voiceFlowRef.current === 'listening_message' || voiceFlowRef.current === 'waiting_send') {
+          if (messageRef.current.trim()) {
+            setVoiceFlowState('waiting_send');
+            voiceFlowRef.current = 'waiting_send';
+          }
+          flowRetryTimerRef.current = setTimeout(() => {
+            if (voiceFlowRef.current === 'listening_message' || voiceFlowRef.current === 'waiting_send') {
+              startNativeDraftVoiceTyping();
+            }
+          }, 500);
+        } else {
+          setIsVoiceTyping(false);
         }
       }
     };
 
     window.addEventListener('jarvis-contact-picked', handleContactPicked);
+    window.addEventListener('jarvis-contacts-permission', handleContactsPermission);
+    window.addEventListener('jarvis-contact-speech', handleContactSpeech);
     window.addEventListener('jarvis-draft-speech', handleNativeDraftSpeech);
     return () => {
       window.removeEventListener('jarvis-contact-picked', handleContactPicked);
+      window.removeEventListener('jarvis-contacts-permission', handleContactsPermission);
+      window.removeEventListener('jarvis-contact-speech', handleContactSpeech);
       window.removeEventListener('jarvis-draft-speech', handleNativeDraftSpeech);
     };
-  }, []);
+  }, [
+    buildWhatsAppUrl,
+    handleContactSpeechResult,
+    onOpenWhatsAppDirect,
+    stopAllVoiceListening,
+  ]);
 
   useEffect(() => {
     return () => {
-      webRecognitionRef.current?.stop();
-      stopNativeDraftVoiceTyping();
+      stopAllVoiceListening();
     };
-  }, []);
+  }, [stopAllVoiceListening]);
 
   const handlePickFromContacts = async () => {
     setComposerHint(null);
@@ -151,7 +510,7 @@ export function CommsView({
           setComposerHint('Selected contact does not have a phone number.');
         }
       } catch {
-        // User dismissed contact picker or browser blocked picker
+        // User dismissed contact picker
       }
       return;
     }
@@ -159,84 +518,51 @@ export function CommsView({
     setComposerHint('Contacts picker opens natively on Android APK; enter number manually on desktop.');
   };
 
-  const stopDraftVoiceTyping = () => {
-    setIsVoiceTyping(false);
-    webRecognitionRef.current?.stop();
-    webRecognitionRef.current = null;
-    if (nativeAndroid) {
-      stopNativeDraftVoiceTyping();
-    }
-  };
-
   const handleToggleVoiceTyping = () => {
     if (isVoiceTyping) {
-      stopDraftVoiceTyping();
+      stopAllVoiceListening();
       return;
     }
 
     setComposerHint(null);
     voiceBaseDraftRef.current = message;
+    setVoiceFlowState('listening_message');
+    voiceFlowRef.current = 'listening_message';
+    setIsVoiceTyping(true);
 
-    if (nativeAndroid && !webSpeechSupported) {
-      setIsVoiceTyping(true);
-      const started = startNativeDraftVoiceTyping();
-      if (!started) {
-        setIsVoiceTyping(false);
+    if (nativeAndroid) {
+      if (!startNativeDraftVoiceTyping()) {
+        stopAllVoiceListening();
         setComposerHint('Android SpeechRecognizer could not start.');
       }
       return;
     }
 
-    const SpeechCtor =
-      typeof window !== 'undefined'
-        ? (window.SpeechRecognition || window.webkitSpeechRecognition)
-        : undefined;
-
-    if (!SpeechCtor) {
-      if (nativeAndroid && startNativeDraftVoiceTyping()) {
-        setIsVoiceTyping(true);
-        return;
-      }
+    if (!webSpeechSupported) {
+      stopAllVoiceListening();
       setComposerHint('Voice typing requires Android SpeechRecognizer or a supported browser.');
       return;
     }
 
-    const recognition = new SpeechCtor() as DraftSpeechRecognitionInstance;
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = 'en-IN';
-
-    recognition.onresult = (event) => {
-      let transcript = '';
-      for (let i = 0; i < event.results.length; i++) {
-        const part = event.results[i]?.[0]?.transcript ?? '';
-        if (part) {
-          transcript += (transcript ? ' ' : '') + part.trim();
+    startBrowserRecognizer('message', (spoken, isFinal) => {
+      const parsed = detectVoiceSendCommand(spoken);
+      const prefix = voiceBaseDraftRef.current.trim();
+      const combined = parsed.messageBeforeCommand
+        ? (prefix ? `${prefix} ${parsed.messageBeforeCommand}` : parsed.messageBeforeCommand)
+        : prefix;
+      setMessage(combined);
+      if (isFinal) {
+        voiceBaseDraftRef.current = combined;
+        if (parsed.isSendCommand && combined.trim() && platform === 'whatsapp') {
+          const url = buildWhatsAppUrl(recipientRef.current, combined);
+          stopAllVoiceListening();
+          onOpenWhatsAppDirect('Open WhatsApp', url);
+        } else if (combined.trim()) {
+          setVoiceFlowState('waiting_send');
+          voiceFlowRef.current = 'waiting_send';
         }
       }
-      const prefix = voiceBaseDraftRef.current.trim();
-      setMessage(prefix ? `${prefix} ${transcript}`.trim() : transcript);
-    };
-
-    recognition.onerror = (event) => {
-      setIsVoiceTyping(false);
-      if (event.error !== 'aborted') {
-        setComposerHint(`Voice typing stopped: ${event.error}`);
-      }
-    };
-
-    recognition.onend = () => {
-      setIsVoiceTyping(false);
-    };
-
-    webRecognitionRef.current = recognition;
-    setIsVoiceTyping(true);
-    try {
-      recognition.start();
-    } catch {
-      setIsVoiceTyping(false);
-      setComposerHint('Could not access microphone. Check microphone permissions.');
-    }
+    });
   };
 
   const handleDraftWithAi = async () => {
@@ -271,11 +597,7 @@ export function CommsView({
   const buildLaunchUrl = () => {
     const encodedBody = encodeURIComponent(message.trim());
     if (platform === 'whatsapp') {
-      const normalized = normalizeInternationalPhone(recipient);
-      const digits = normalized.replace(/[^\d]/g, '');
-      return digits
-        ? `https://wa.me/${digits}?text=${encodedBody}`
-        : `https://wa.me/?text=${encodedBody}`;
+      return buildWhatsAppUrl(recipient, message);
     }
     if (platform === 'telegram') {
       return `https://t.me/share/url?url=&text=${encodedBody}`;
@@ -287,8 +609,8 @@ export function CommsView({
   const handlePreviewLaunch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!message.trim()) return;
-    if (isVoiceTyping) {
-      stopDraftVoiceTyping();
+    if (isVoiceTyping || voiceFlowState !== 'idle') {
+      stopAllVoiceListening();
     }
     onRequestExternalLaunch(
       `Open ${platform === 'email' ? 'Email Client' : platform === 'whatsapp' ? 'WhatsApp' : 'Telegram'}`,
@@ -296,8 +618,8 @@ export function CommsView({
     );
   };
 
-  const internalNotifications = filterInternalNotifications(notifications);
-  const unreadCount = internalNotifications.filter((n) => n.unread).length;
+  const unreadCount = notifications.filter((n) => n.unread).length;
+  const statusText = VOICE_STATUS_LABELS[voiceFlowState];
 
   return (
     <div className="space-y-6">
@@ -306,7 +628,7 @@ export function CommsView({
           Communications & App Launcher
         </h1>
         <p className="text-sm text-slate-600">
-          Launch connected tools, compose messages with contacts and voice typing, and review JARVIS alerts.
+          Compose WhatsApp messages by voice or contacts, launch connected tools, and read incoming notifications.
         </p>
       </div>
 
@@ -376,6 +698,54 @@ export function CommsView({
               ))}
             </div>
           </div>
+
+          {platform === 'whatsapp' && (
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-800">
+                  Voice-First WhatsApp Flow
+                </p>
+                <p
+                  data-testid="voice-flow-status"
+                  role="status"
+                  className={`text-xs ${
+                    voiceFlowState === 'invalid_name'
+                      ? 'font-medium text-red-700'
+                      : voiceFlowState !== 'idle'
+                        ? 'font-medium text-sky-700'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {statusText || 'Say contact name or number, dictate message, then say "Send".'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  voiceFlowState === 'idle'
+                    ? beginContactListeningStep()
+                    : stopAllVoiceListening()
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  voiceFlowState !== 'idle'
+                    ? 'bg-red-600 text-white hover:bg-red-700'
+                    : 'bg-sky-700 text-white hover:bg-sky-800'
+                }`}
+              >
+                {voiceFlowState !== 'idle' ? (
+                  <>
+                    <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+                    Stop Voice
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                    Voice Send
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           <form onSubmit={handlePreviewLaunch} className="space-y-4">
             {/* Phone / Recipient Field */}
@@ -490,7 +860,10 @@ export function CommsView({
                 id="comm-message"
                 rows={4}
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  voiceBaseDraftRef.current = e.target.value;
+                }}
                 placeholder="Write a rough idea, pick a quick chip, or tap Voice Typing..."
                 className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
@@ -533,15 +906,15 @@ export function CommsView({
           </form>
         </section>
 
-        {/* JARVIS-Internal Notifications Reader (no real WhatsApp chats) */}
+        {/* Notifications Reader (includes real incoming WhatsApp + JARVIS alerts) */}
         <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <BellRing className="w-4 h-4 text-sky-700" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-slate-900">
-                JARVIS Notifications
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <BellRing className="w-4 h-4 text-sky-700 shrink-0" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+                Notifications
               </h2>
-              <span className="text-xs text-slate-500 tabular-nums">
+              <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
                 · {unreadCount} unread
               </span>
             </div>
@@ -555,13 +928,28 @@ export function CommsView({
             </button>
           </div>
 
-          {internalNotifications.length === 0 ? (
+          {nativeAndroid && !notifAccessEnabled && (
+            <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-between gap-3">
+              <p className="text-xs text-slate-700">
+                Allow Notification Access so incoming WhatsApp messages appear here in real time.
+              </p>
+              <button
+                type="button"
+                onClick={() => openNativeNotificationAccessSettings()}
+                className="px-2.5 py-1 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Enable
+              </button>
+            </div>
+          )}
+
+          {notifications.length === 0 ? (
             <p className="text-sm text-slate-500 py-6 text-center">
-              All caught up. No JARVIS system alerts right now.
+              All caught up. No notifications right now.
             </p>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {internalNotifications.map((notif) => (
+              {notifications.map((notif) => (
                 <li
                   key={notif.id}
                   className="py-3.5 flex items-start justify-between gap-3"

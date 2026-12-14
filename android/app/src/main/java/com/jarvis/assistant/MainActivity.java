@@ -46,7 +46,10 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> speechLauncher;
     private ActivityResultLauncher<Intent> contactPickerLauncher;
     private ActivityResultLauncher<String> recordAudioPermissionLauncher;
+    private ActivityResultLauncher<String> contactsPermissionLauncher;
     private SpeechRecognizer draftSpeechRecognizer;
+    private String activeSpeechMode = "message";
+    private boolean pendingContactPickerAfterPermission = false;
 
     private MediaPlayer alarmPlayer;
     private final Handler alarmHandler = new Handler(Looper.getMainLooper());
@@ -105,26 +108,12 @@ public class MainActivity extends BridgeActivity {
             result -> {
                 if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
                     Uri contactUri = result.getData().getData();
-                    String[] projection = new String[] {
-                        ContactsContract.CommonDataKinds.Phone.NUMBER,
-                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                    };
-                    try (Cursor cursor = getContentResolver().query(contactUri, projection, null, null, null)) {
-                        if (cursor != null && cursor.moveToFirst()) {
-                            int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
-                            int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
-                            String rawNumber = numIdx >= 0 ? cursor.getString(numIdx) : "";
-                            String contactName = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
-                            String formatted = normalizePhoneInternational(rawNumber);
-                            if (!formatted.isEmpty()) {
-                                dispatchContactPickedEvent(formatted, contactName, null);
-                                return;
-                            }
-                        }
-                    } catch (Exception ignored) {
-                        // Fall through to error notice
+                    String[] resolved = resolvePhoneFromContactUri(contactUri);
+                    if (resolved != null && !resolved[0].isEmpty()) {
+                        dispatchContactPickedEvent(resolved[0], resolved[1], null);
+                    } else {
+                        dispatchContactPickedEvent(null, null, "no-number");
                     }
-                    dispatchContactPickedEvent(null, null, "no-number");
                 } else {
                     dispatchContactPickedEvent(null, null, "cancelled");
                 }
@@ -135,9 +124,26 @@ public class MainActivity extends BridgeActivity {
             new ActivityResultContracts.RequestPermission(),
             granted -> {
                 if (Boolean.TRUE.equals(granted)) {
-                    startDraftSpeechInternal();
+                    startSpeechRecognizerInternal(activeSpeechMode);
                 } else {
-                    dispatchDraftSpeechEvent(null, true, "permission-denied");
+                    dispatchModeSpeechEvent(activeSpeechMode, null, true, "permission-denied");
+                }
+            }
+        );
+
+        contactsPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            granted -> {
+                if (Boolean.TRUE.equals(granted)) {
+                    if (pendingContactPickerAfterPermission) {
+                        pendingContactPickerAfterPermission = false;
+                        launchContactPickerInternal();
+                    } else {
+                        dispatchContactsPermissionEvent(true);
+                    }
+                } else {
+                    pendingContactPickerAfterPermission = false;
+                    dispatchContactsPermissionEvent(false);
                 }
             }
         );
@@ -178,6 +184,12 @@ public class MainActivity extends BridgeActivity {
             WebView webView = getBridge().getWebView();
             webView.addJavascriptInterface(new JarvisNativeBridge(), "JarvisNative");
         }
+
+        JarvisNotificationListenerService.setCallback(notificationJson -> {
+            if (getBridge() == null || getBridge().getWebView() == null || notificationJson == null) return;
+            final String script = "window.dispatchEvent(new CustomEvent('jarvis-whatsapp-notification', { detail: " + notificationJson.toString() + " }));";
+            runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+        });
     }
 
     private void dispatchSpeechEvent(String text, String error) {
@@ -188,11 +200,12 @@ public class MainActivity extends BridgeActivity {
         runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
     }
 
-    private void dispatchDraftSpeechEvent(String text, boolean isFinal, String error) {
+    private void dispatchModeSpeechEvent(String mode, String text, boolean isFinal, String error) {
         if (getBridge() == null || getBridge().getWebView() == null) return;
+        final String eventName = "contact".equals(mode) ? "jarvis-contact-speech" : "jarvis-draft-speech";
         final String jsText = text != null ? JSONObject.quote(text) : "null";
         final String jsError = error != null ? JSONObject.quote(error) : "null";
-        final String script = "window.dispatchEvent(new CustomEvent('jarvis-draft-speech', { detail: { text: " + jsText + ", isFinal: " + isFinal + ", error: " + jsError + " } }));";
+        final String script = "window.dispatchEvent(new CustomEvent('" + eventName + "', { detail: { text: " + jsText + ", isFinal: " + isFinal + ", error: " + jsError + " } }));";
         runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
     }
 
@@ -203,6 +216,71 @@ public class MainActivity extends BridgeActivity {
         final String jsError = error != null ? JSONObject.quote(error) : "null";
         final String script = "window.dispatchEvent(new CustomEvent('jarvis-contact-picked', { detail: { phone: " + jsPhone + ", name: " + jsName + ", error: " + jsError + " } }));";
         runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+    }
+
+    private void dispatchContactsPermissionEvent(boolean granted) {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        final String script = "window.dispatchEvent(new CustomEvent('jarvis-contacts-permission', { detail: { granted: " + granted + " } }));";
+        runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+    }
+
+    private void launchContactPickerInternal() {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                contactPickerLauncher.launch(intent);
+            } catch (Exception e) {
+                dispatchContactPickedEvent(null, null, "not-available");
+            }
+        });
+    }
+
+    private String[] resolvePhoneFromContactUri(Uri contactUri) {
+        if (contactUri == null) return null;
+        try (Cursor cursor = getContentResolver().query(contactUri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
+                if (numIdx >= 0) {
+                    String formatted = normalizePhoneInternational(cursor.getString(numIdx));
+                    if (!formatted.isEmpty()) {
+                        return new String[] { formatted, name != null ? name : "" };
+                    }
+                }
+                int idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID);
+                if (idIdx >= 0) {
+                    String contactId = cursor.getString(idIdx);
+                    if (contactId != null && !contactId.isEmpty()) {
+                        try (Cursor phoneCursor = getContentResolver().query(
+                            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                            new String[] {
+                                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                            },
+                            ContactsContract.CommonDataKinds.Phone.CONTACT_ID + " = ?",
+                            new String[] { contactId },
+                            null
+                        )) {
+                            if (phoneCursor != null && phoneCursor.moveToFirst()) {
+                                int pNumIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                                int pNameIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                                String rawNum = pNumIdx >= 0 ? phoneCursor.getString(pNumIdx) : "";
+                                String pName = pNameIdx >= 0 ? phoneCursor.getString(pNameIdx) : name;
+                                String formatted = normalizePhoneInternational(rawNum);
+                                if (!formatted.isEmpty()) {
+                                    return new String[] { formatted, pName != null ? pName : "" };
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Ignore URI query error
+        }
+        return null;
     }
 
     private static String normalizePhoneInternational(String rawPhone) {
@@ -225,10 +303,11 @@ public class MainActivity extends BridgeActivity {
         return "+" + digits;
     }
 
-    private void startDraftSpeechInternal() {
+    private void startSpeechRecognizerInternal(String mode) {
+        final String targetMode = "contact".equals(mode) ? "contact" : "message";
         runOnUiThread(() -> {
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                dispatchDraftSpeechEvent(null, true, "not-available");
+                dispatchModeSpeechEvent(targetMode, null, true, "not-available");
                 return;
             }
             if (draftSpeechRecognizer != null) {
@@ -250,14 +329,14 @@ public class MainActivity extends BridgeActivity {
 
                 @Override
                 public void onError(int error) {
-                    dispatchDraftSpeechEvent(null, true, "speech-error-" + error);
+                    dispatchModeSpeechEvent(targetMode, null, true, "speech-error-" + error);
                 }
 
                 @Override
                 public void onPartialResults(Bundle partialResults) {
                     ArrayList<String> matches = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
-                        dispatchDraftSpeechEvent(matches.get(0).trim(), false, null);
+                        dispatchModeSpeechEvent(targetMode, matches.get(0).trim(), false, null);
                     }
                 }
 
@@ -265,9 +344,9 @@ public class MainActivity extends BridgeActivity {
                 public void onResults(Bundle results) {
                     ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
-                        dispatchDraftSpeechEvent(matches.get(0).trim(), true, null);
+                        dispatchModeSpeechEvent(targetMode, matches.get(0).trim(), true, null);
                     } else {
-                        dispatchDraftSpeechEvent(null, true, "no-speech");
+                        dispatchModeSpeechEvent(targetMode, null, true, "no-speech");
                     }
                 }
             });
@@ -347,6 +426,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        JarvisNotificationListenerService.setCallback(null);
         stopAlarmInternal();
         if (draftSpeechRecognizer != null) {
             try {
@@ -394,22 +474,110 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean pickContact() {
-            runOnUiThread(() -> {
-                try {
-                    Intent intent = new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    contactPickerLauncher.launch(intent);
-                } catch (Exception e) {
-                    dispatchContactPickedEvent(null, null, "not-available");
-                }
-            });
+            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                launchContactPickerInternal();
+            } else {
+                pendingContactPickerAfterPermission = true;
+                runOnUiThread(() -> contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS));
+            }
             return true;
         }
 
         @JavascriptInterface
-        public void startDraftVoiceTyping() {
+        public boolean hasContactsPermission() {
+            return ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void requestContactsPermission() {
+            pendingContactPickerAfterPermission = false;
+            runOnUiThread(() -> contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS));
+        }
+
+        @JavascriptInterface
+        public String findContactByName(String queryName) {
+            JSONObject out = new JSONObject();
+            try {
+                out.put("found", false);
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                    out.put("needsPermission", true);
+                    return out.toString();
+                }
+                if (queryName == null || queryName.trim().isEmpty()) {
+                    return out.toString();
+                }
+
+                String queryLower = queryName.trim().toLowerCase(Locale.US);
+                String queryNorm = normalize(queryLower);
+                String bestName = "";
+                String bestPhone = "";
+                int bestScore = 0;
+
+                String[] projection = new String[] {
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                };
+                try (Cursor cursor = getContentResolver().query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    null
+                )) {
+                    if (cursor != null) {
+                        int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                        int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                        while (cursor.moveToNext()) {
+                            String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
+                            String rawNum = numIdx >= 0 ? cursor.getString(numIdx) : "";
+                            String formatted = normalizePhoneInternational(rawNum);
+                            if (name == null || formatted.isEmpty()) continue;
+
+                            String nameLower = name.trim().toLowerCase(Locale.US);
+                            String nameNorm = normalize(nameLower);
+                            int score = 0;
+                            if (nameLower.equals(queryLower) || (!queryNorm.isEmpty() && nameNorm.equals(queryNorm))) {
+                                score = 100;
+                            } else if (nameLower.startsWith(queryLower) || (!queryNorm.isEmpty() && nameNorm.startsWith(queryNorm))) {
+                                score = 85;
+                            } else if (nameLower.contains(queryLower) || (!queryNorm.isEmpty() && nameNorm.contains(queryNorm))) {
+                                score = 70;
+                            }
+                            if (score > bestScore) {
+                                bestScore = score;
+                                bestName = name.trim();
+                                bestPhone = formatted;
+                            }
+                        }
+                    }
+                }
+
+                if (bestScore > 0 && !bestPhone.isEmpty()) {
+                    out.put("found", true);
+                    out.put("name", bestName);
+                    out.put("phone", bestPhone);
+                }
+            } catch (Exception ignored) {
+                // Return found: false
+            }
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public void startContactVoiceInput() {
+            activeSpeechMode = "contact";
             if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                startDraftSpeechInternal();
+                startSpeechRecognizerInternal("contact");
+            } else {
+                runOnUiThread(() -> recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO));
+            }
+        }
+
+        @JavascriptInterface
+        public void startDraftVoiceTyping() {
+            activeSpeechMode = "message";
+            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startSpeechRecognizerInternal("message");
             } else {
                 runOnUiThread(() -> recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO));
             }
@@ -418,6 +586,38 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void stopDraftVoiceTyping() {
             stopDraftSpeechInternal();
+        }
+
+        @JavascriptInterface
+        public boolean isNotificationAccessEnabled() {
+            try {
+                String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+                return flat != null && flat.contains(getPackageName() + "/" + JarvisNotificationListenerService.class.getName());
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openNotificationAccessSettings() {
+            try {
+                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String getIncomingNotifications() {
+            return JarvisNotificationListenerService.getStoredNotificationsJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void markIncomingNotificationRead(String id) {
+            JarvisNotificationListenerService.markStoredNotificationRead(getApplicationContext(), id);
         }
 
         @JavascriptInterface

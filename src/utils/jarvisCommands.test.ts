@@ -4,9 +4,11 @@ import {
   ALARM_MIN_DURATION_MS,
   advanceWorkflowStep,
   buildOfflineFallbackPlan,
-  filterInternalNotifications,
+  detectVoiceSendCommand,
+  extractSpokenPhoneNumber,
   findMatchingAlarm,
   formatAlarmTime,
+  mergeIncomingNotifications,
   normalizeInternationalPhone,
   parseAlarmTime,
   parseLocalCommand,
@@ -204,29 +206,58 @@ test('normalizeInternationalPhone formats local Indian numbers and preserves int
   assert.equal(normalizeInternationalPhone(''), '');
 });
 
-test('filterInternalNotifications excludes WhatsApp and external chat notifications', () => {
-  const filtered = filterInternalNotifications([
-    {
-      id: 'wa-1',
-      app: 'WhatsApp',
-      sender: 'Aarav',
-      preview: 'Secret WhatsApp chat',
-      timeLabel: '2m ago',
-      unread: true,
-    },
-    {
-      id: 'jarvis-1',
-      app: 'JARVIS System',
-      sender: 'Task Scheduler',
-      preview: '3 tasks pending',
-      timeLabel: 'Just now',
-      unread: true,
-    },
-  ]);
-  assert.equal(filtered.length, 1);
-  assert.equal(filtered[0].app, 'JARVIS System');
+test('extractSpokenPhoneNumber and detectVoiceSendCommand handle voice-first flow inputs', () => {
+  assert.equal(extractSpokenPhoneNumber('98765 43210'), '+919876543210');
+  assert.equal(
+    extractSpokenPhoneNumber('nine eight seven six five four three two one zero'),
+    '+919876543210',
+  );
+  assert.equal(extractSpokenPhoneNumber('Aarav Mehta'), null);
+
+  assert.deepEqual(detectVoiceSendCommand('Send message'), {
+    isSendCommand: true,
+    messageBeforeCommand: '',
+  });
+  assert.deepEqual(detectVoiceSendCommand('On my way send it!'), {
+    isSendCommand: true,
+    messageBeforeCommand: 'On my way',
+  });
+  assert.deepEqual(detectVoiceSendCommand('Send'), {
+    isSendCommand: true,
+    messageBeforeCommand: '',
+  });
+  assert.deepEqual(detectVoiceSendCommand('Will send the file tomorrow'), {
+    isSendCommand: false,
+    messageBeforeCommand: 'Will send the file tomorrow',
+  });
+});
+
+test('mergeIncomingNotifications preserves real WhatsApp notifications without duplicates', () => {
+  const merged = mergeIncomingNotifications(
+    baseContext.notifications,
+    [
+      {
+        id: 'wa-live-2',
+        app: 'WhatsApp',
+        sender: 'Mom',
+        preview: 'Call me when free',
+        timeLabel: 'Just now',
+        unread: true,
+      },
+      {
+        id: 'wa-live-1',
+        app: 'WhatsApp',
+        sender: 'Aarav',
+        preview: 'Are we still on for the 5 PM review?',
+        timeLabel: '10m ago',
+        unread: true,
+      },
+    ],
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].sender, 'Mom');
 
   const voicePlan = parseLocalCommand('Jarvis, read notifications', baseContext);
   assert.equal(voicePlan?.actionType, 'READ_NOTIFICATIONS');
-  assert.doesNotMatch(voicePlan?.resultText ?? '', /Aarav|5 PM review/i);
+  assert.match(voicePlan?.resultText ?? '', /WhatsApp from Aarav/i);
 });

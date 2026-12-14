@@ -156,11 +156,72 @@ export function normalizeInternationalPhone(rawPhone: string, defaultCountryCode
   return `+${digits}`;
 }
 
+export function extractSpokenPhoneNumber(spokenText: string, defaultCountryCode = '+91'): string | null {
+  const wordDigits: Record<string, string> = {
+    zero: '0',
+    oh: '0',
+    one: '1',
+    two: '2',
+    three: '3',
+    four: '4',
+    five: '5',
+    six: '6',
+    seven: '7',
+    eight: '8',
+    nine: '9',
+  };
+
+  let normalizedWords = spokenText.toLowerCase().trim();
+  for (const [word, digit] of Object.entries(wordDigits)) {
+    normalizedWords = normalizedWords.replace(new RegExp(`\\b${word}\\b`, 'g'), digit);
+  }
+  const hasPlus = /\bplus\b|\+/i.test(normalizedWords);
+  const digitsOnly = normalizedWords.replace(/[^\d]/g, '');
+  if (digitsOnly.length < 10) {
+    return null;
+  }
+  return normalizeInternationalPhone(hasPlus ? `+${digitsOnly}` : digitsOnly, defaultCountryCode);
+}
+
+export function detectVoiceSendCommand(spokenText: string): {
+  isSendCommand: boolean;
+  messageBeforeCommand: string;
+} {
+  const trimmed = spokenText.trim();
+  if (!trimmed) {
+    return { isSendCommand: false, messageBeforeCommand: '' };
+  }
+  const sendPattern = /^(.*?)(?:[\s,.!?]+)?(?:please\s+)?(?:send\s+message|send\s+it|send\s+now|send\s+karo|message\s+send\s+karo|bhejo|send)[.!?\s]*$/i;
+  const match = trimmed.match(sendPattern);
+  if (!match) {
+    return { isSendCommand: false, messageBeforeCommand: trimmed };
+  }
+  return {
+    isSendCommand: true,
+    messageBeforeCommand: (match[1] ?? '').trim(),
+  };
+}
+
+export function mergeIncomingNotifications(
+  existing: JarvisNotification[],
+  incoming: JarvisNotification[],
+): JarvisNotification[] {
+  const seen = new Set<string>();
+  const merged: JarvisNotification[] = [];
+
+  for (const item of [...incoming, ...existing]) {
+    const dedupeKey = `${item.id}|${item.app}|${item.sender}|${item.preview}|${item.timeLabel}`;
+    const contentKey = `${item.app}|${item.sender}|${item.preview}|${item.timeLabel}`;
+    if (seen.has(dedupeKey) || seen.has(contentKey)) continue;
+    seen.add(dedupeKey);
+    seen.add(contentKey);
+    merged.push(item);
+  }
+  return merged;
+}
+
 export function filterInternalNotifications(notifications: JarvisNotification[]): JarvisNotification[] {
-  return notifications.filter((item) => {
-    const appLower = item.app.trim().toLowerCase();
-    return appLower.startsWith('jarvis') && !appLower.includes('whatsapp');
-  });
+  return notifications;
 }
 
 export function formatJarvisResponse(plan: Pick<JarvisActionPlan, 'acknowledgement' | 'intendedAction' | 'resultText'>): string {
@@ -524,15 +585,14 @@ export function parseLocalCommand(
     };
   }
 
-  // Notifications (JARVIS-internal only; never read WhatsApp chats)
+  // Notifications (includes real incoming WhatsApp + JARVIS alerts)
   if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|notifications)/i.test(lower)) {
-    const internalNotifications = filterInternalNotifications(ctx.notifications);
-    const unread = internalNotifications.filter((n) => n.unread);
+    const unread = ctx.notifications.filter((n) => n.unread);
     if (unread.length === 0) {
       return {
         acknowledgement: 'Checked.',
-        intendedAction: 'Scanning JARVIS internal alerts.',
-        resultText: 'You have no unread JARVIS notifications.',
+        intendedAction: 'Scanning notifications.',
+        resultText: 'You have no unread notifications.',
         actionType: 'READ_NOTIFICATIONS',
         requiresConfirmation: false,
       };
@@ -540,7 +600,7 @@ export function parseLocalCommand(
     const summary = unread.map((n) => `${n.app} from ${n.sender}: "${n.preview}"`).join(' ');
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: `Reading your ${unread.length} unread JARVIS notifications.`,
+      intendedAction: `Reading your ${unread.length} unread notifications.`,
       resultText: summary,
       actionType: 'READ_NOTIFICATIONS',
       requiresConfirmation: false,

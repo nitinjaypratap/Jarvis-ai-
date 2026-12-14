@@ -4,8 +4,10 @@ import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
 import { resolveApiUrl } from './lib/api';
 import {
+  getIncomingNativeNotifications,
   isNativeAndroid,
   launchInstalledApp,
+  markIncomingNativeNotificationRead,
   openExternalUrl,
   speakNativeOrWeb,
   startNativeAlarmSound,
@@ -32,10 +34,10 @@ import {
   ALARM_RING_INTERVAL_MS,
   advanceWorkflowStep,
   buildOfflineFallbackPlan,
-  filterInternalNotifications,
   findMatchingAlarm,
   formatAlarmTime,
   formatJarvisResponse,
+  mergeIncomingNotifications,
   parseLocalCommand,
 } from './utils/jarvisCommands';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -66,7 +68,7 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
         ? parsed.workflows
         : INITIAL_WORKSPACE_STATE.workflows,
       notifications: Array.isArray(parsed.notifications)
-        ? filterInternalNotifications(parsed.notifications)
+        ? parsed.notifications
         : INITIAL_WORKSPACE_STATE.notifications,
       messages:
         Array.isArray(parsed.messages) && parsed.messages.length > 0
@@ -169,6 +171,40 @@ export function AppContent() {
       }
     });
     return unsubscribe;
+  }, []);
+
+  // Live incoming Android WhatsApp notifications sync
+  useEffect(() => {
+    const syncFromNative = () => {
+      if (!isNativeAndroid()) return;
+      const incoming = getIncomingNativeNotifications();
+      if (incoming.length > 0) {
+        setWorkspace((prev) => ({
+          ...prev,
+          notifications: mergeIncomingNotifications(prev.notifications, incoming),
+        }));
+      }
+    };
+
+    const handleLiveNotification = (event: Event) => {
+      const detail = (event as CustomEvent<JarvisWorkspaceState['notifications'][number]>).detail;
+      if (detail && detail.sender && detail.preview) {
+        setWorkspace((prev) => ({
+          ...prev,
+          notifications: mergeIncomingNotifications(prev.notifications, [detail]),
+        }));
+      }
+    };
+
+    syncFromNative();
+    window.addEventListener('jarvis-whatsapp-notification', handleLiveNotification);
+    window.addEventListener('focus', syncFromNative);
+    document.addEventListener('visibilitychange', syncFromNative);
+    return () => {
+      window.removeEventListener('jarvis-whatsapp-notification', handleLiveNotification);
+      window.removeEventListener('focus', syncFromNative);
+      document.removeEventListener('visibilitychange', syncFromNative);
+    };
   }, []);
 
   const speakText = useCallback(
@@ -941,17 +977,22 @@ export function AppContent() {
         {activeTab === 'comms' && (
           <CommsView
             notifications={workspace.notifications}
-            onMarkNotificationRead={(id) =>
+            onMarkNotificationRead={(id) => {
+              markIncomingNativeNotificationRead(id);
               setWorkspace((prev) => ({
                 ...prev,
                 notifications: prev.notifications.map((n) =>
                   n.id === id ? { ...n, unread: false } : n,
                 ),
-              }))
-            }
+              }));
+            }}
             onReadNotificationsAloud={() => {
               void handleSendCommand('Jarvis, read notifications');
               setActiveTab('command');
+            }}
+            onOpenWhatsAppDirect={(label, url) => {
+              setLaunchAction({ label, url });
+              openExternalUrl(url);
             }}
             onRequestExternalLaunch={(label, url) => {
               setPendingConfirmation({
