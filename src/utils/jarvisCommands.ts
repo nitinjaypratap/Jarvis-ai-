@@ -116,6 +116,53 @@ export function findMatchingAlarm(
   return match ? { alarm: match, minuteKey } : null;
 }
 
+export const QUICK_DRAFT_CHIPS = [
+  'Confirm deployment window',
+  'On my way',
+  'Call me',
+  'Will check and update',
+  'Running 10 mins late',
+] as const;
+
+export function normalizeInternationalPhone(rawPhone: string, defaultCountryCode = '+91'): string {
+  const trimmed = rawPhone.trim();
+  if (!trimmed) return '';
+
+  const hasLeadingPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/[^\d]/g, '');
+  if (!digits) return '';
+
+  if (hasLeadingPlus) {
+    return `+${digits}`;
+  }
+
+  if (digits.startsWith('00') && digits.length > 4) {
+    return `+${digits.slice(2)}`;
+  }
+
+  const countryDigits = defaultCountryCode.replace(/[^\d]/g, '') || '91';
+  if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+
+  if (digits.length === 10) {
+    return `+${countryDigits}${digits}`;
+  }
+
+  if (digits.length === 12 && digits.startsWith(countryDigits)) {
+    return `+${digits}`;
+  }
+
+  return `+${digits}`;
+}
+
+export function filterInternalNotifications(notifications: JarvisNotification[]): JarvisNotification[] {
+  return notifications.filter((item) => {
+    const appLower = item.app.trim().toLowerCase();
+    return appLower.startsWith('jarvis') && !appLower.includes('whatsapp');
+  });
+}
+
 export function formatJarvisResponse(plan: Pick<JarvisActionPlan, 'acknowledgement' | 'intendedAction' | 'resultText'>): string {
   const parts = [plan.acknowledgement, plan.intendedAction, plan.resultText]
     .map((p) => p.trim())
@@ -477,14 +524,15 @@ export function parseLocalCommand(
     };
   }
 
-  // Notifications
+  // Notifications (JARVIS-internal only; never read WhatsApp chats)
   if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|notifications)/i.test(lower)) {
-    const unread = ctx.notifications.filter((n) => n.unread);
+    const internalNotifications = filterInternalNotifications(ctx.notifications);
+    const unread = internalNotifications.filter((n) => n.unread);
     if (unread.length === 0) {
       return {
         acknowledgement: 'Checked.',
-        intendedAction: 'Scanning communication channels.',
-        resultText: 'You have no unread notifications.',
+        intendedAction: 'Scanning JARVIS internal alerts.',
+        resultText: 'You have no unread JARVIS notifications.',
         actionType: 'READ_NOTIFICATIONS',
         requiresConfirmation: false,
       };
@@ -492,7 +540,7 @@ export function parseLocalCommand(
     const summary = unread.map((n) => `${n.app} from ${n.sender}: "${n.preview}"`).join(' ');
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: `Reading your ${unread.length} unread notifications.`,
+      intendedAction: `Reading your ${unread.length} unread JARVIS notifications.`,
       resultText: summary,
       actionType: 'READ_NOTIFICATIONS',
       requiresConfirmation: false,

@@ -1,22 +1,31 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   Check,
+  Contact,
   ExternalLink,
   Mail,
   MessageSquare,
+  Mic,
+  MicOff,
   Send,
   Sparkles,
   Volume2,
 } from 'lucide-react';
 import type { JarvisNotification } from '../types/jarvis';
-import { WEBSITES } from '../utils/jarvisCommands';
+import {
+  QUICK_DRAFT_CHIPS,
+  WEBSITES,
+  filterInternalNotifications,
+  normalizeInternationalPhone,
+} from '../utils/jarvisCommands';
 import { resolveApiUrl } from '../lib/api';
 import {
-  isAccessibilityAutoSendEnabled,
   isNativeAndroid,
-  openAccessibilitySettings,
   openExternalUrl,
+  pickNativeContact,
+  startNativeDraftVoiceTyping,
+  stopNativeDraftVoiceTyping,
 } from '../lib/nativeBridge';
 
 interface CommsViewProps {
@@ -24,6 +33,17 @@ interface CommsViewProps {
   onMarkNotificationRead: (id: string) => void;
   onReadNotificationsAloud: () => void;
   onRequestExternalLaunch: (label: string, url: string) => void;
+}
+
+interface DraftSpeechRecognitionInstance {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
 }
 
 export function CommsView({
@@ -34,24 +54,190 @@ export function CommsView({
 }: CommsViewProps) {
   const [platform, setPlatform] = useState<'whatsapp' | 'telegram' | 'email'>('whatsapp');
   const [recipient, setRecipient] = useState('');
+  const [pickedContactLabel, setPickedContactLabel] = useState<string | null>(null);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [autoSendEnabled, setAutoSendEnabled] = useState(() => isAccessibilityAutoSendEnabled());
+  const [isVoiceTyping, setIsVoiceTyping] = useState(false);
+  const [composerHint, setComposerHint] = useState<string | null>(null);
+
+  const webRecognitionRef = useRef<DraftSpeechRecognitionInstance | null>(null);
+  const voiceBaseDraftRef = useRef<string>('');
+
+  const nativeAndroid = isNativeAndroid();
+  const webSpeechSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   useEffect(() => {
-    const refreshStatus = () => {
-      setAutoSendEnabled(isAccessibilityAutoSendEnabled());
+    const handleContactPicked = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ phone?: string | null; name?: string | null; error?: string | null }>
+      ).detail;
+      if (detail?.phone) {
+        const formatted = normalizeInternationalPhone(detail.phone);
+        setRecipient(formatted);
+        setPickedContactLabel(detail.name ? `${detail.name} (${formatted})` : formatted);
+        setComposerHint(null);
+      } else if (detail?.error && detail.error !== 'cancelled') {
+        setComposerHint('No valid phone number was found on the selected contact.');
+      }
     };
-    refreshStatus();
-    window.addEventListener('focus', refreshStatus);
-    document.addEventListener('visibilitychange', refreshStatus);
+
+    const handleNativeDraftSpeech = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ text?: string | null; isFinal?: boolean; error?: string | null }>
+      ).detail;
+      if (detail?.text) {
+        const prefix = voiceBaseDraftRef.current.trim();
+        const combined = prefix ? `${prefix} ${detail.text}` : detail.text;
+        setMessage(combined);
+        if (detail.isFinal) {
+          voiceBaseDraftRef.current = combined;
+          setIsVoiceTyping(false);
+        }
+        setComposerHint(null);
+      } else if (detail?.isFinal) {
+        setIsVoiceTyping(false);
+        if (detail?.error === 'permission-denied') {
+          setComposerHint('Microphone permission is required for Android voice typing.');
+        } else if (detail?.error === 'not-available') {
+          setComposerHint('Android SpeechRecognizer is unavailable on this device.');
+        }
+      }
+    };
+
+    window.addEventListener('jarvis-contact-picked', handleContactPicked);
+    window.addEventListener('jarvis-draft-speech', handleNativeDraftSpeech);
     return () => {
-      window.removeEventListener('focus', refreshStatus);
-      document.removeEventListener('visibilitychange', refreshStatus);
+      window.removeEventListener('jarvis-contact-picked', handleContactPicked);
+      window.removeEventListener('jarvis-draft-speech', handleNativeDraftSpeech);
     };
-  }, [platform]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      webRecognitionRef.current?.stop();
+      stopNativeDraftVoiceTyping();
+    };
+  }, []);
+
+  const handlePickFromContacts = async () => {
+    setComposerHint(null);
+    if (nativeAndroid && pickNativeContact()) {
+      return;
+    }
+
+    const nav = navigator as Navigator & {
+      contacts?: {
+        select: (
+          properties: string[],
+          options?: { multiple?: boolean },
+        ) => Promise<Array<{ name?: string[]; tel?: string[] }>>;
+      };
+    };
+
+    if (nav.contacts && typeof nav.contacts.select === 'function') {
+      try {
+        const contacts = await nav.contacts.select(['name', 'tel'], { multiple: false });
+        const rawPhone = contacts[0]?.tel?.[0];
+        if (rawPhone) {
+          const formatted = normalizeInternationalPhone(rawPhone);
+          setRecipient(formatted);
+          const contactName = contacts[0]?.name?.[0];
+          setPickedContactLabel(contactName ? `${contactName} (${formatted})` : formatted);
+        } else {
+          setComposerHint('Selected contact does not have a phone number.');
+        }
+      } catch {
+        // User dismissed contact picker or browser blocked picker
+      }
+      return;
+    }
+
+    setComposerHint('Contacts picker opens natively on Android APK; enter number manually on desktop.');
+  };
+
+  const stopDraftVoiceTyping = () => {
+    setIsVoiceTyping(false);
+    webRecognitionRef.current?.stop();
+    webRecognitionRef.current = null;
+    if (nativeAndroid) {
+      stopNativeDraftVoiceTyping();
+    }
+  };
+
+  const handleToggleVoiceTyping = () => {
+    if (isVoiceTyping) {
+      stopDraftVoiceTyping();
+      return;
+    }
+
+    setComposerHint(null);
+    voiceBaseDraftRef.current = message;
+
+    if (nativeAndroid && !webSpeechSupported) {
+      setIsVoiceTyping(true);
+      const started = startNativeDraftVoiceTyping();
+      if (!started) {
+        setIsVoiceTyping(false);
+        setComposerHint('Android SpeechRecognizer could not start.');
+      }
+      return;
+    }
+
+    const SpeechCtor =
+      typeof window !== 'undefined'
+        ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+        : undefined;
+
+    if (!SpeechCtor) {
+      if (nativeAndroid && startNativeDraftVoiceTyping()) {
+        setIsVoiceTyping(true);
+        return;
+      }
+      setComposerHint('Voice typing requires Android SpeechRecognizer or a supported browser.');
+      return;
+    }
+
+    const recognition = new SpeechCtor() as DraftSpeechRecognitionInstance;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = 'en-IN';
+
+    recognition.onresult = (event) => {
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const part = event.results[i]?.[0]?.transcript ?? '';
+        if (part) {
+          transcript += (transcript ? ' ' : '') + part.trim();
+        }
+      }
+      const prefix = voiceBaseDraftRef.current.trim();
+      setMessage(prefix ? `${prefix} ${transcript}`.trim() : transcript);
+    };
+
+    recognition.onerror = (event) => {
+      setIsVoiceTyping(false);
+      if (event.error !== 'aborted') {
+        setComposerHint(`Voice typing stopped: ${event.error}`);
+      }
+    };
+
+    recognition.onend = () => {
+      setIsVoiceTyping(false);
+    };
+
+    webRecognitionRef.current = recognition;
+    setIsVoiceTyping(true);
+    try {
+      recognition.start();
+    } catch {
+      setIsVoiceTyping(false);
+      setComposerHint('Could not access microphone. Check microphone permissions.');
+    }
+  };
 
   const handleDraftWithAi = async () => {
     if (!message.trim() && !recipient.trim()) return;
@@ -85,7 +271,8 @@ export function CommsView({
   const buildLaunchUrl = () => {
     const encodedBody = encodeURIComponent(message.trim());
     if (platform === 'whatsapp') {
-      const digits = recipient.replace(/[^\d]/g, '');
+      const normalized = normalizeInternationalPhone(recipient);
+      const digits = normalized.replace(/[^\d]/g, '');
       return digits
         ? `https://wa.me/${digits}?text=${encodedBody}`
         : `https://wa.me/?text=${encodedBody}`;
@@ -100,13 +287,17 @@ export function CommsView({
   const handlePreviewLaunch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!message.trim()) return;
+    if (isVoiceTyping) {
+      stopDraftVoiceTyping();
+    }
     onRequestExternalLaunch(
       `Open ${platform === 'email' ? 'Email Client' : platform === 'whatsapp' ? 'WhatsApp' : 'Telegram'}`,
       buildLaunchUrl(),
     );
   };
 
-  const unreadCount = notifications.filter((n) => n.unread).length;
+  const internalNotifications = filterInternalNotifications(notifications);
+  const unreadCount = internalNotifications.filter((n) => n.unread).length;
 
   return (
     <div className="space-y-6">
@@ -115,7 +306,7 @@ export function CommsView({
           Communications & App Launcher
         </h1>
         <p className="text-sm text-slate-600">
-          Launch connected communication tools, compose messages with confirmation, and review notifications.
+          Launch connected tools, compose messages with contacts and voice typing, and review JARVIS alerts.
         </p>
       </div>
 
@@ -132,7 +323,7 @@ export function CommsView({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => {
-                if (isNativeAndroid()) {
+                if (nativeAndroid) {
                   e.preventDefault();
                   openExternalUrl(site.url);
                 }
@@ -186,34 +377,55 @@ export function CommsView({
             </div>
           </div>
 
-          <form onSubmit={handlePreviewLaunch} className="space-y-3">
+          <form onSubmit={handlePreviewLaunch} className="space-y-4">
+            {/* Phone / Recipient Field */}
             <div>
-              <label htmlFor="comm-recipient" className="block text-xs font-medium text-slate-600 mb-1">
+              <label htmlFor="comm-recipient" className="block text-xs font-medium text-slate-600 mb-1.5">
                 {platform === 'email'
                   ? 'Recipient Email'
                   : platform === 'whatsapp'
                     ? 'Recipient Phone (optional, with country code)'
                     : 'Recipient / Channel'}
               </label>
-              <input
-                id="comm-recipient"
-                type="text"
-                value={recipient}
-                onChange={(e) => setRecipient(e.target.value)}
-                placeholder={
-                  platform === 'email'
-                    ? 'colleague@company.com'
-                    : platform === 'whatsapp'
-                      ? '+919876543210'
-                      : '@username'
-                }
-                className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
-              />
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <input
+                  id="comm-recipient"
+                  type="text"
+                  value={recipient}
+                  onChange={(e) => {
+                    setRecipient(e.target.value);
+                    setPickedContactLabel(null);
+                  }}
+                  placeholder={
+                    platform === 'email'
+                      ? 'colleague@company.com'
+                      : platform === 'whatsapp'
+                        ? '+919876543210'
+                        : '@username'
+                  }
+                  className="flex-1 min-w-[180px] px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+                />
+                {platform === 'whatsapp' && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePickFromContacts()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Contact className="w-3.5 h-3.5" aria-hidden="true" />
+                    Pick from Contacts
+                  </button>
+                )}
+              </div>
+              {pickedContactLabel && platform === 'whatsapp' && (
+                <p className="mt-1 text-xs text-sky-700">
+                  Selected: {pickedContactLabel}
+                </p>
+              )}
             </div>
 
             {platform === 'email' && (
               <div>
-                <label htmlFor="comm-subject" className="block text-xs font-medium text-slate-600 mb-1">
+                <label htmlFor="comm-subject" className="block text-xs font-medium text-slate-600 mb-1.5">
                   Subject
                 </label>
                 <input
@@ -227,19 +439,66 @@ export function CommsView({
               </div>
             )}
 
-            <div>
-              <label htmlFor="comm-message" className="block text-xs font-medium text-slate-600 mb-1">
-                Message Draft
-              </label>
+            {/* Quick Message Chips + Message Draft with Voice Typing */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="comm-message" className="block text-xs font-medium text-slate-600">
+                  Message Draft
+                </label>
+                <button
+                  type="button"
+                  onClick={handleToggleVoiceTyping}
+                  aria-label={isVoiceTyping ? 'Stop voice typing' : 'Start voice typing'}
+                  aria-pressed={isVoiceTyping}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isVoiceTyping
+                      ? 'bg-red-600 text-white border-red-600 hover:bg-red-700'
+                      : 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
+                  }`}
+                >
+                  {isVoiceTyping ? (
+                    <>
+                      <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+                      Listening...
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                      Voice Typing
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick message templates">
+                {QUICK_DRAFT_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      setMessage(chip);
+                      voiceBaseDraftRef.current = chip;
+                    }}
+                    className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-sky-50 hover:text-sky-800 border border-slate-200 hover:border-sky-300 rounded-lg transition-colors cursor-pointer"
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+
               <textarea
                 id="comm-message"
                 rows={4}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Write a rough idea or complete message..."
+                placeholder="Write a rough idea, pick a quick chip, or tap Voice Typing..."
                 className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
             </div>
+
+            {composerHint && (
+              <p className="text-xs text-slate-600">{composerHint}</p>
+            )}
 
             {draftError && (
               <p role="alert" className="text-xs text-red-700">
@@ -261,7 +520,7 @@ export function CommsView({
               <button
                 type="submit"
                 disabled={!message.trim()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:bg-slate-200 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:bg-slate-200 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {platform === 'email' ? (
                   <Mail className="w-4 h-4" aria-hidden="true" />
@@ -271,34 +530,16 @@ export function CommsView({
                 Review & Open
               </button>
             </div>
-            {platform === 'whatsapp' && isNativeAndroid() && (
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
-                <p className="text-xs text-slate-600">
-                  {autoSendEnabled
-                    ? 'Hands-free WhatsApp Auto-Send is active.'
-                    : 'WhatsApp opens pre-filled. Tap Enable Auto-Send and turn ON "JARVIS Auto-Send Assistant" to press Send automatically.'}
-                </p>
-                {!autoSendEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => openAccessibilitySettings()}
-                    className="px-2.5 py-1 text-xs font-medium text-sky-700 bg-white border border-sky-200 hover:bg-sky-50 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Enable Auto-Send
-                  </button>
-                )}
-              </div>
-            )}
           </form>
         </section>
 
-        {/* Notifications Reader */}
+        {/* JARVIS-Internal Notifications Reader (no real WhatsApp chats) */}
         <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <BellRing className="w-4 h-4 text-sky-700" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-slate-900">
-                Notifications
+                JARVIS Notifications
               </h2>
               <span className="text-xs text-slate-500 tabular-nums">
                 · {unreadCount} unread
@@ -314,13 +555,13 @@ export function CommsView({
             </button>
           </div>
 
-          {notifications.length === 0 ? (
+          {internalNotifications.length === 0 ? (
             <p className="text-sm text-slate-500 py-6 text-center">
-              All caught up. No notifications right now.
+              All caught up. No JARVIS system alerts right now.
             </p>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {notifications.map((notif) => (
+              {internalNotifications.map((notif) => (
                 <li
                   key={notif.id}
                   className="py-3.5 flex items-start justify-between gap-3"

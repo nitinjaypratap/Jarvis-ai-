@@ -5,6 +5,9 @@ interface JarvisNativeInterface {
   launchInstalledApp?: (appName: string) => string;
   openExternal?: (url: string) => boolean;
   startVoiceInput?: () => void;
+  startDraftVoiceTyping?: () => void;
+  stopDraftVoiceTyping?: () => void;
+  pickContact?: () => boolean;
   speak?: (text: string) => void;
   stopSpeaking?: () => void;
   startAlarmSound?: () => boolean;
@@ -153,6 +156,42 @@ export function stopNativeAlarmSound(): void {
   if (window.JarvisNative && typeof window.JarvisNative.stopAlarmSound === 'function') {
     try {
       window.JarvisNative.stopAlarmSound();
+    } catch {
+      // Ignore stop errors
+    }
+  }
+}
+
+export function pickNativeContact(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.pickContact === 'function') {
+    try {
+      return Boolean(window.JarvisNative.pickContact());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function startNativeDraftVoiceTyping(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.startDraftVoiceTyping === 'function') {
+    try {
+      window.JarvisNative.startDraftVoiceTyping();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function stopNativeDraftVoiceTyping(): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.stopDraftVoiceTyping === 'function') {
+    try {
+      window.JarvisNative.stopDraftVoiceTyping();
     } catch {
       // Ignore stop errors
     }

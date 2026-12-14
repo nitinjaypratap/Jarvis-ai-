@@ -4,7 +4,6 @@ import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase';
 import { resolveApiUrl } from './lib/api';
 import {
-  isAccessibilityAutoSendEnabled,
   isNativeAndroid,
   launchInstalledApp,
   openExternalUrl,
@@ -33,6 +32,7 @@ import {
   ALARM_RING_INTERVAL_MS,
   advanceWorkflowStep,
   buildOfflineFallbackPlan,
+  filterInternalNotifications,
   findMatchingAlarm,
   formatAlarmTime,
   formatJarvisResponse,
@@ -66,7 +66,7 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
         ? parsed.workflows
         : INITIAL_WORKSPACE_STATE.workflows,
       notifications: Array.isArray(parsed.notifications)
-        ? parsed.notifications
+        ? filterInternalNotifications(parsed.notifications)
         : INITIAL_WORKSPACE_STATE.notifications,
       messages:
         Array.isArray(parsed.messages) && parsed.messages.length > 0
@@ -954,16 +954,11 @@ export function AppContent() {
               setActiveTab('command');
             }}
             onRequestExternalLaunch={(label, url) => {
-              const needsAutoSendHint =
-                isNativeAndroid() &&
-                url.startsWith('https://wa.me/') &&
-                !isAccessibilityAutoSendEnabled();
               setPendingConfirmation({
                 id: `conf_${Date.now()}`,
                 title: `Confirm: ${label}`,
-                description: needsAutoSendHint
-                  ? 'WhatsApp will open with your message pre-filled. Enable "JARVIS Auto-Send Assistant" via Enable Auto-Send for automatic sending.'
-                  : 'Review your composed message before launching the external messaging application.',
+                description:
+                  'Review your composed message before opening WhatsApp with your draft pre-filled.',
                 actionType: 'LAUNCH_EXTERNAL_MESSAGE',
                 metadata: { label, url },
               });

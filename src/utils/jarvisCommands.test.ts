@@ -4,8 +4,10 @@ import {
   ALARM_MIN_DURATION_MS,
   advanceWorkflowStep,
   buildOfflineFallbackPlan,
+  filterInternalNotifications,
   findMatchingAlarm,
   formatAlarmTime,
+  normalizeInternationalPhone,
   parseAlarmTime,
   parseLocalCommand,
   stripWakeWord,
@@ -192,4 +194,39 @@ test('alarm configuration enforces >= 1 minute ringing and prevents duplicate tr
 
   const disabledMatch = findMatchingAlarm(alarms, new Date('2026-12-14T05:05:00'), '');
   assert.equal(disabledMatch, null);
+});
+
+test('normalizeInternationalPhone formats local Indian numbers and preserves international prefixes', () => {
+  assert.equal(normalizeInternationalPhone('98765 43210'), '+919876543210');
+  assert.equal(normalizeInternationalPhone('09876543210'), '+919876543210');
+  assert.equal(normalizeInternationalPhone('+91 62077 39135'), '+916207739135');
+  assert.equal(normalizeInternationalPhone('0014155550199'), '+14155550199');
+  assert.equal(normalizeInternationalPhone(''), '');
+});
+
+test('filterInternalNotifications excludes WhatsApp and external chat notifications', () => {
+  const filtered = filterInternalNotifications([
+    {
+      id: 'wa-1',
+      app: 'WhatsApp',
+      sender: 'Aarav',
+      preview: 'Secret WhatsApp chat',
+      timeLabel: '2m ago',
+      unread: true,
+    },
+    {
+      id: 'jarvis-1',
+      app: 'JARVIS System',
+      sender: 'Task Scheduler',
+      preview: '3 tasks pending',
+      timeLabel: 'Just now',
+      unread: true,
+    },
+  ]);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].app, 'JARVIS System');
+
+  const voicePlan = parseLocalCommand('Jarvis, read notifications', baseContext);
+  assert.equal(voicePlan?.actionType, 'READ_NOTIFICATIONS');
+  assert.doesNotMatch(voicePlan?.resultText ?? '', /Aarav|5 PM review/i);
 });
