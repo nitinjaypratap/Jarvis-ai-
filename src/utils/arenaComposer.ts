@@ -1,0 +1,394 @@
+import type {
+  ArenaAttachment,
+  ArenaAttachmentKind,
+  ArenaLanguage,
+  ArenaModeId,
+  ArenaModeNavItem,
+  ArenaModelOption,
+  ArenaOutputMode,
+  ArenaPromptTemplate,
+} from '../types/arena';
+import type { BrainSettings } from '../types/jarvis';
+
+export const MAX_COMPOSER_ATTACHMENTS = 8;
+export const MAX_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB per file
+export const MAX_TEXT_PREVIEW_CHARS = 6000;
+
+export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
+  {
+    id: 'chat',
+    label: 'AI Chat',
+    shortLabel: 'Chat',
+    description: 'Single-model streaming conversation with attachments, voice & branch controls.',
+    stepTarget: 'Step 4',
+  },
+  {
+    id: 'battle',
+    label: 'AI Battle',
+    shortLabel: 'Battle',
+    description: 'Side-by-side multi-model comparison with blind mode & winner evaluation.',
+    stepTarget: 'Step 5–6',
+  },
+  {
+    id: 'image',
+    label: 'Image Studio',
+    shortLabel: 'Image',
+    description: 'Capability-gated image creation, aspect ratios, presets & asset gallery.',
+    stepTarget: 'Step 8',
+  },
+  {
+    id: 'code',
+    label: 'Code Studio',
+    shortLabel: 'Code',
+    description: 'Generate, debug, refactor, review diffs & confirm patches safely.',
+    stepTarget: 'Step 9',
+  },
+  {
+    id: 'video',
+    label: 'Video Studio',
+    shortLabel: 'Video',
+    description: 'Capability-checked video synthesis & storyboard breakdown.',
+    stepTarget: 'Step 10',
+  },
+  {
+    id: 'prompt',
+    label: 'Prompt Studio',
+    shortLabel: 'Prompt',
+    description: 'Reusable templates, system constraints & structured prompt testing.',
+    stepTarget: 'Step 11',
+  },
+  {
+    id: 'research',
+    label: 'Research Mode',
+    shortLabel: 'Research',
+    description: 'Source-cited synthesis with explicit honesty when citations are absent.',
+    stepTarget: 'Step 11',
+  },
+  {
+    id: 'rankings',
+    label: 'Model Rankings',
+    shortLabel: 'Rankings',
+    description: 'App-local leaderboard tracking user wins, blind votes & latency.',
+    stepTarget: 'Step 7',
+  },
+  {
+    id: 'history',
+    label: 'History & Assets',
+    shortLabel: 'History',
+    description: 'Unified archive across chats, battles, code snippets & generated assets.',
+    stepTarget: 'Step 11',
+  },
+  {
+    id: 'providers',
+    label: 'AI Providers',
+    shortLabel: 'Settings',
+    description: 'Configure cloud endpoints, local Ollama / LM Studio & privacy controls.',
+    stepTarget: 'Step 3 & 11',
+  },
+];
+
+export const ARENA_OUTPUT_MODES: Array<{
+  id: ArenaOutputMode;
+  label: string;
+  description: string;
+}> = [
+  { id: 'balanced', label: 'Balanced', description: 'Clear structured answer with practical detail' },
+  { id: 'concise', label: 'Concise', description: 'Brief, direct response without filler' },
+  { id: 'deep_reasoning', label: 'Deep Reasoning', description: 'Step-by-step analysis and edge cases' },
+  { id: 'code_first', label: 'Code-First', description: 'Production code & diffs ahead of prose' },
+  { id: 'structured_json', label: 'Structured JSON', description: 'Clean typed schema output' },
+  { id: 'bilingual', label: 'EN / HI Mix', description: 'Easy Hinglish / bilingual explanation' },
+];
+
+export const ARENA_LANGUAGES: Array<{
+  id: ArenaLanguage;
+  label: string;
+  speechLocale: string;
+}> = [
+  { id: 'en', label: 'English', speechLocale: 'en-IN' },
+  { id: 'hi', label: 'हिन्दी (Hindi)', speechLocale: 'hi-IN' },
+  { id: 'hinglish', label: 'Hinglish', speechLocale: 'en-IN' },
+];
+
+export const ARENA_PROMPT_TEMPLATES: ArenaPromptTemplate[] = [
+  {
+    id: 'tpl-debug-patch',
+    title: 'Debug & Safe Patch',
+    category: 'code',
+    targetMode: 'code',
+    recommendedOutputMode: 'code_first',
+    language: 'en',
+    prompt:
+      'Analyze the attached code or error trace. Identify the root cause, explain the fix concisely, and output a minimal safe patch without breaking existing APIs.',
+  },
+  {
+    id: 'tpl-battle-arch',
+    title: 'Architecture Trade-off Battle',
+    category: 'battle',
+    targetMode: 'battle',
+    recommendedOutputMode: 'deep_reasoning',
+    language: 'en',
+    prompt:
+      'Compare two architectural approaches for this requirement across latency, security, offline resilience, and maintenance cost. Give a concrete recommendation.',
+  },
+  {
+    id: 'tpl-hinglish-explain',
+    title: 'Hinglish Concept Breakdown',
+    category: 'multilingual',
+    targetMode: 'chat',
+    recommendedOutputMode: 'bilingual',
+    language: 'hinglish',
+    prompt:
+      'Is topic ko simple Hinglish mein samjhao with a practical real-world example and 3 action steps:',
+  },
+  {
+    id: 'tpl-image-concept',
+    title: 'Product Visual Brief',
+    category: 'image',
+    targetMode: 'image',
+    recommendedOutputMode: 'balanced',
+    language: 'en',
+    prompt:
+      'Clean studio photography composition on matte dark slate, dramatic directional rim light, crisp industrial detail, 16:9 widescreen framing:',
+  },
+  {
+    id: 'tpl-research-sources',
+    title: 'Source-Verified Brief',
+    category: 'research',
+    targetMode: 'research',
+    recommendedOutputMode: 'deep_reasoning',
+    language: 'en',
+    prompt:
+      'Summarize verified findings on this topic, highlight conflicting claims, and list explicit citations. If sources are unavailable, state that clearly.',
+  },
+  {
+    id: 'tpl-hindi-draft',
+    title: 'हिन्दी प्रोफेशनल ड्राफ्ट',
+    category: 'multilingual',
+    targetMode: 'chat',
+    recommendedOutputMode: 'concise',
+    language: 'hi',
+    prompt:
+      'कृपया इस विषय पर स्पष्ट, विनम्र और संक्षिप्त हिंदी में उत्तर तैयार करें:',
+  },
+];
+
+export function buildArenaCatalog(brain: BrainSettings): ArenaModelOption[] {
+  return [
+    {
+      id: `gemini:${brain.selectedModels.gemini || 'gemini-2.5-flash'}`,
+      providerId: 'gemini',
+      providerLabel: 'Google Gemini',
+      modelName: brain.selectedModels.gemini || 'gemini-2.5-flash',
+      isLocal: false,
+      capabilities: ['text', 'vision', 'code', 'image', 'research'],
+    },
+    {
+      id: `chatgpt:${brain.selectedModels.chatgpt || 'gpt-4.1'}`,
+      providerId: 'chatgpt',
+      providerLabel: 'ChatGPT / OpenAI',
+      modelName: brain.selectedModels.chatgpt || 'gpt-4.1',
+      isLocal: false,
+      capabilities: ['text', 'vision', 'code', 'image'],
+    },
+    {
+      id: 'claude:claude-sonnet-4',
+      providerId: 'claude',
+      providerLabel: 'Anthropic Claude',
+      modelName: 'claude-sonnet-4',
+      isLocal: false,
+      capabilities: ['text', 'vision', 'code', 'research'],
+    },
+    {
+      id: `grok:${brain.selectedModels.grok || 'grok-3'}`,
+      providerId: 'grok',
+      providerLabel: 'xAI Grok',
+      modelName: brain.selectedModels.grok || 'grok-3',
+      isLocal: false,
+      capabilities: ['text', 'code', 'research'],
+    },
+    {
+      id: 'deepseek:deepseek-r1',
+      providerId: 'deepseek',
+      providerLabel: 'DeepSeek',
+      modelName: 'deepseek-r1',
+      isLocal: false,
+      capabilities: ['text', 'code'],
+    },
+    {
+      id: `copilot:${brain.selectedModels.copilot || 'copilot-enterprise'}`,
+      providerId: 'copilot',
+      providerLabel: 'Microsoft Copilot',
+      modelName: brain.selectedModels.copilot || 'copilot-enterprise',
+      isLocal: false,
+      capabilities: ['text', 'code', 'research'],
+    },
+    {
+      id: `ollama:${brain.selectedModels.ollama || 'qwen2.5:7b'}`,
+      providerId: 'ollama',
+      providerLabel: 'Ollama (Local)',
+      modelName: brain.selectedModels.ollama || 'qwen2.5:7b',
+      isLocal: true,
+      capabilities: ['text', 'code'],
+    },
+    {
+      id: 'lmstudio:local-model',
+      providerId: 'lmstudio',
+      providerLabel: 'LM Studio (Local)',
+      modelName: 'local-model',
+      isLocal: true,
+      capabilities: ['text', 'code'],
+    },
+  ];
+}
+
+const CODE_EXTENSIONS = new Set([
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'py',
+  'java',
+  'kt',
+  'kts',
+  'go',
+  'rs',
+  'cpp',
+  'c',
+  'h',
+  'css',
+  'scss',
+  'html',
+  'xml',
+  'json',
+  'yaml',
+  'yml',
+  'toml',
+  'sql',
+  'sh',
+  'gradle',
+]);
+
+export function classifyAttachmentKind(fileName: string, mimeType: string): ArenaAttachmentKind {
+  const mime = (mimeType || '').toLowerCase();
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime.startsWith('video/')) return 'video';
+
+  const ext = fileName.includes('.') ? fileName.split('.').pop()?.toLowerCase() || '' : '';
+  if (CODE_EXTENSIONS.has(ext)) return 'code';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'heic'].includes(ext)) return 'image';
+  if (['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac'].includes(ext)) return 'audio';
+  if (['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext)) return 'video';
+
+  return 'document';
+}
+
+export function isTextReadableFile(fileName: string, mimeType: string): boolean {
+  const kind = classifyAttachmentKind(fileName, mimeType);
+  if (kind === 'code') return true;
+  const mime = (mimeType || '').toLowerCase();
+  if (mime.startsWith('text/') || mime === 'application/json' || mime === 'application/xml') {
+    return true;
+  }
+  const ext = fileName.includes('.') ? fileName.split('.').pop()?.toLowerCase() || '' : '';
+  return ['txt', 'md', 'markdown', 'csv', 'log', 'env'].includes(ext);
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function validateAttachmentBatch(
+  existingCount: number,
+  candidates: Array<{ name: string; sizeBytes: number }>,
+): { acceptedCount: number; errors: string[] } {
+  const errors: string[] = [];
+  let slotsLeft = Math.max(0, MAX_COMPOSER_ATTACHMENTS - existingCount);
+  let acceptedCount = 0;
+
+  for (const file of candidates) {
+    if (file.sizeBytes > MAX_ATTACHMENT_SIZE_BYTES) {
+      errors.push(
+        `"${file.name}" exceeds the ${formatFileSize(MAX_ATTACHMENT_SIZE_BYTES)} limit.`,
+      );
+      continue;
+    }
+    if (slotsLeft <= 0) {
+      errors.push(`Maximum ${MAX_COMPOSER_ATTACHMENTS} attachments allowed per prompt.`);
+      break;
+    }
+    slotsLeft -= 1;
+    acceptedCount += 1;
+  }
+
+  return { acceptedCount, errors };
+}
+
+export function toggleArenaModelSelection(
+  currentSelected: string[],
+  targetModelId: string,
+  activeMode: ArenaModeId,
+): string[] {
+  const exists = currentSelected.includes(targetModelId);
+
+  if (activeMode !== 'battle') {
+    // Single-model selection in non-battle studios
+    return [targetModelId];
+  }
+
+  // Battle mode allows multi-model selection (preserve at least 1 selected, recommend 2+)
+  if (exists) {
+    if (currentSelected.length <= 1) return currentSelected;
+    return currentSelected.filter((id) => id !== targetModelId);
+  }
+
+  return [...currentSelected, targetModelId];
+}
+
+export function normalizeSelectedModelsForMode(
+  currentSelected: string[],
+  activeMode: ArenaModeId,
+  catalog: ArenaModelOption[],
+): string[] {
+  const validIds = new Set(catalog.map((m) => m.id));
+  const filtered = currentSelected.filter((id) => validIds.has(id));
+
+  if (activeMode === 'battle') {
+    if (filtered.length >= 2) return filtered;
+    const next = [...filtered];
+    for (const model of catalog) {
+      if (!next.includes(model.id)) {
+        next.push(model.id);
+      }
+      if (next.length >= 2) break;
+    }
+    return next;
+  }
+
+  if (filtered.length >= 1) return [filtered[0]];
+  return catalog[0] ? [catalog[0].id] : [];
+}
+
+export function applyPromptTemplate(
+  currentPrompt: string,
+  template: ArenaPromptTemplate,
+): string {
+  const trimmed = currentPrompt.trim();
+  if (!trimmed) return template.prompt;
+  if (trimmed.includes(template.prompt)) return currentPrompt;
+  return `${template.prompt}\n\n${trimmed}`;
+}
+
+export function filterCatalogForPrivacy(
+  catalog: ArenaModelOption[],
+  localOnly: boolean,
+): ArenaModelOption[] {
+  if (!localOnly) return catalog;
+  return catalog.filter((m) => m.isLocal);
+}
