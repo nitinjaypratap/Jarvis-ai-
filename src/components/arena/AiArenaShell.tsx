@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bot,
   Code2,
@@ -13,6 +14,8 @@ import {
   MessageSquare,
   MoreHorizontal,
   Shield,
+  ShieldAlert,
+  Sparkles,
   Swords,
   Trash2,
   Trophy,
@@ -26,10 +29,13 @@ import type {
   ArenaModeId,
   ArenaOutputMode,
   ArenaPrivacyMode,
+  ArenaProviderId,
+  ArenaProviderSummary,
   ArenaQueuedSubmission,
 } from '../../types/arena';
 import type { BrainSettings, JarvisFeelPhase, OrbState } from '../../types/jarvis';
 import {
+  ADMIN_AI_STARTERS,
   ARENA_LANGUAGES,
   ARENA_NAV_ITEMS,
   ARENA_OUTPUT_MODES,
@@ -39,7 +45,14 @@ import {
   normalizeSelectedModelsForMode,
   toggleArenaModelSelection,
 } from '../../utils/arenaComposer';
+import {
+  cancelArenaRequest,
+  fetchArenaProviders,
+  streamArenaResponse,
+  testArenaProviderConnection,
+} from '../../lib/arenaApi';
 import { JarvisOrb } from '../JarvisOrb';
+import { ProvidersPanel } from './ProvidersPanel';
 import { UnifiedPromptComposer } from './UnifiedPromptComposer';
 
 interface AiArenaShellProps {
@@ -77,6 +90,13 @@ export function AiArenaShell({
   const [activeMode, setActiveMode] = useState<ArenaModeId>('chat');
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
+  // Admin "Ask Anything for AI" identity/mode
+  const [adminMode, setAdminMode] = useState(true);
+
+  // Live backend providers status
+  const [serverProviders, setServerProviders] = useState<ArenaProviderSummary[]>([]);
+  const [providersLoading, setProvidersLoading] = useState(true);
+
   // Unified Composer state (preserved across mode switches)
   const [prompt, setPrompt] = useState('');
   const [attachments, setAttachments] = useState<ArenaAttachment[]>([]);
@@ -86,7 +106,34 @@ export function AiArenaShell({
     offlineModeForced ? 'local_only' : 'standard',
   );
 
-  const fullCatalog = useMemo(() => buildArenaCatalog(brain), [brain]);
+  // Pending cloud upload confirmation when privacyMode === 'ask_before_cloud'
+  const [pendingCloudConfirm, setPendingCloudConfirm] = useState<{
+    prompt: string;
+    attachments: ArenaAttachment[];
+    mode: ArenaModeId;
+    modelId: string;
+  } | null>(null);
+
+  const loadProviders = useCallback(async () => {
+    setProvidersLoading(true);
+    try {
+      const list = await fetchArenaProviders();
+      setServerProviders(list);
+    } catch {
+      // Offline or unreachable backend; catalog still uses brain defaults
+    } finally {
+      setProvidersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
+
+  const fullCatalog = useMemo(
+    () => buildArenaCatalog(brain, serverProviders),
+    [brain, serverProviders],
+  );
   const availableCatalog = useMemo(
     () => filterCatalogForPrivacy(fullCatalog, offlineModeForced || privacyMode === 'local_only'),
     [fullCatalog, offlineModeForced, privacyMode],
@@ -104,9 +151,8 @@ export function AiArenaShell({
     mode: ArenaModeId;
   } | null>(null);
 
-  const generationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeAbortRef = useRef<{ requestId: string; controller: AbortController } | null>(null);
 
-  // Re-normalize model selection when activeMode or privacy restrictions change
   useEffect(() => {
     setSelectedModelIds((prev) =>
       normalizeSelectedModelsForMode(prev, activeMode, availableCatalog),
@@ -127,9 +173,7 @@ export function AiArenaShell({
 
   useEffect(() => {
     return () => {
-      if (generationTimerRef.current) {
-        clearTimeout(generationTimerRef.current);
-      }
+      activeAbortRef.current?.controller.abort();
     };
   }, []);
 
@@ -172,23 +216,36 @@ export function AiArenaShell({
     });
   }, []);
 
-  const runDispatch = useCallback(
-    (dispatchPrompt: string, dispatchAttachments: ArenaAttachment[], targetMode: ArenaModeId) => {
-      if (generationTimerRef.current) {
-        clearTimeout(generationTimerRef.current);
+  const executeLiveStream = useCallback(
+    async (
+      dispatchPrompt: string,
+      dispatchAttachments: ArenaAttachment[],
+      targetMode: ArenaModeId,
+      modelIdOverride?: string,
+    ) => {
+      if (activeAbortRef.current) {
+        activeAbortRef.current.controller.abort();
+        void cancelArenaRequest(activeAbortRef.current.requestId);
       }
 
-      const id = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const targetModelId =
+        modelIdOverride || selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
+      const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const controller = new AbortController();
+      activeAbortRef.current = { requestId, controller };
+
       const entry: ArenaQueuedSubmission = {
-        id,
+        id: requestId,
         mode: targetMode,
         prompt: dispatchPrompt,
-        selectedModels: selectedModelIds,
+        selectedModels: modelIdOverride ? [modelIdOverride] : selectedModelIds,
         outputMode,
         language,
         attachments: dispatchAttachments,
         privacyMode,
-        status: 'generating',
+        adminMode,
+        status: 'streaming',
+        responseText: '',
         createdAt: new Date().toLocaleTimeString('en-US', {
           hour: '2-digit',
           minute: '2-digit',
@@ -204,48 +261,162 @@ export function AiArenaShell({
       });
       setIsGenerating(true);
 
-      generationTimerRef.current = setTimeout(() => {
-        setSubmissions((prev) =>
-          prev.map((item) =>
-            item.id === id ? { ...item, status: 'ready_for_backend' } : item,
-          ),
-        );
-        setIsGenerating(false);
-        generationTimerRef.current = null;
-      }, 450);
+      await streamArenaResponse(
+        {
+          requestId,
+          modelId: targetModelId,
+          prompt: dispatchPrompt,
+          outputMode,
+          language,
+          privacyMode,
+          adminMode,
+          attachments: dispatchAttachments,
+        },
+        {
+          onStart: (info) => {
+            setSubmissions((prev) =>
+              prev.map((item) =>
+                item.id === requestId
+                  ? { ...item, providerUsed: info.providerId, modelUsed: info.model }
+                  : item,
+              ),
+            );
+          },
+          onDelta: (chunk) => {
+            setSubmissions((prev) =>
+              prev.map((item) =>
+                item.id === requestId
+                  ? { ...item, responseText: `${item.responseText || ''}${chunk}` }
+                  : item,
+              ),
+            );
+          },
+          onDone: (result) => {
+            setSubmissions((prev) =>
+              prev.map((item) =>
+                item.id === requestId
+                  ? {
+                      ...item,
+                      status: 'completed',
+                      responseText: result.text,
+                      providerUsed: result.providerId,
+                      modelUsed: result.modelUsed,
+                      latencyMs: result.latencyMs,
+                      usageTokens: result.usage?.totalTokens,
+                    }
+                  : item,
+              ),
+            );
+            setIsGenerating(false);
+            if (activeAbortRef.current?.requestId === requestId) {
+              activeAbortRef.current = null;
+            }
+          },
+          onCancelled: () => {
+            setSubmissions((prev) =>
+              prev.map((item) =>
+                item.id === requestId ? { ...item, status: 'stopped' } : item,
+              ),
+            );
+            setIsGenerating(false);
+            if (activeAbortRef.current?.requestId === requestId) {
+              activeAbortRef.current = null;
+            }
+          },
+          onError: (err) => {
+            const geminiConfigured = serverProviders.find((p) => p.id === 'gemini')?.configured;
+            const failedOnNonGemini = !targetModelId.startsWith('gemini:');
+            setSubmissions((prev) =>
+              prev.map((item) =>
+                item.id === requestId
+                  ? {
+                      ...item,
+                      status: 'error',
+                      errorMessage: err.message,
+                      fallbackSuggestionProviderId:
+                        failedOnNonGemini && geminiConfigured && privacyMode !== 'local_only'
+                          ? 'gemini'
+                          : undefined,
+                    }
+                  : item,
+              ),
+            );
+            setIsGenerating(false);
+            if (activeAbortRef.current?.requestId === requestId) {
+              activeAbortRef.current = null;
+            }
+          },
+        },
+        controller.signal,
+      );
     },
-    [language, outputMode, privacyMode, selectedModelIds],
+    [
+      adminMode,
+      availableCatalog,
+      language,
+      outputMode,
+      privacyMode,
+      selectedModelIds,
+      serverProviders,
+    ],
   );
 
   const handleSubmit = useCallback(() => {
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt && attachments.length === 0) return;
-    runDispatch(cleanPrompt || '[Attachment-only prompt]', attachments, activeMode);
+
+    const primaryModelId =
+      selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
+    const primaryModelObj = availableCatalog.find((m) => m.id === primaryModelId);
+
+    if (privacyMode === 'ask_before_cloud' && primaryModelObj && !primaryModelObj.isLocal) {
+      setPendingCloudConfirm({
+        prompt: cleanPrompt || '[Attachment-only prompt]',
+        attachments,
+        mode: activeMode === 'providers' ? 'chat' : activeMode,
+        modelId: primaryModelId,
+      });
+      return;
+    }
+
+    const targetMode = activeMode === 'providers' ? 'chat' : activeMode;
+    if (activeMode === 'providers') {
+      setActiveMode('chat');
+    }
+
+    void executeLiveStream(
+      cleanPrompt || '[Attachment-only prompt]',
+      attachments,
+      targetMode,
+      primaryModelId,
+    );
     setPrompt('');
     setAttachments([]);
-  }, [activeMode, attachments, prompt, runDispatch]);
+  }, [activeMode, attachments, availableCatalog, executeLiveStream, privacyMode, prompt, selectedModelIds]);
 
   const handleStop = useCallback(() => {
-    if (generationTimerRef.current) {
-      clearTimeout(generationTimerRef.current);
-      generationTimerRef.current = null;
+    const active = activeAbortRef.current;
+    if (active) {
+      active.controller.abort();
+      void cancelArenaRequest(active.requestId);
+      activeAbortRef.current = null;
     }
     setIsGenerating(false);
     setSubmissions((prev) =>
       prev.map((item, idx) =>
-        idx === 0 && item.status === 'generating' ? { ...item, status: 'stopped' } : item,
+        idx === 0 && item.status === 'streaming' ? { ...item, status: 'stopped' } : item,
       ),
     );
   }, []);
 
   const handleRegenerate = useCallback(() => {
     if (!lastSubmittedConfig) return;
-    runDispatch(
+    void executeLiveStream(
       lastSubmittedConfig.prompt,
       lastSubmittedConfig.attachments,
       lastSubmittedConfig.mode,
     );
-  }, [lastSubmittedConfig, runDispatch]);
+  }, [executeLiveStream, lastSubmittedConfig]);
 
   const handleClear = useCallback(() => {
     setPrompt('');
@@ -281,13 +452,14 @@ export function AiArenaShell({
     ARENA_OUTPUT_MODES.find((o) => o.id === outputMode)?.label ?? 'Balanced';
   const langLabel = ARENA_LANGUAGES.find((l) => l.id === language)?.label ?? 'English';
 
+  const configuredCount = serverProviders.filter((p) => p.configured).length;
+
   return (
     <div className="min-h-full flex flex-col">
       {/* Compact Sticky Top Header (<= 56px) */}
       <header className="bg-slate-950/90 backdrop-blur-xl border-b border-slate-800 sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-[52px] flex items-center justify-between gap-3">
-          {/* Zone 1: Back to Home + Arena Wordmark */}
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-[52px] flex items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               data-testid="arena-back-home-btn"
@@ -305,35 +477,51 @@ export function AiArenaShell({
             </span>
           </div>
 
-          {/* Zone 2: Active Studio Breadcrumb on Desktop */}
           <div className="hidden md:flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap">
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
             <span className="text-slate-100 font-semibold">{activeNav.label}</span>
           </div>
 
-          {/* Zone 3: Privacy Mode Control */}
-          <button
-            type="button"
-            data-testid="arena-privacy-toggle-btn"
-            onClick={cyclePrivacyMode}
-            disabled={offlineModeForced}
-            aria-label={`Privacy mode: ${privacyLabel}. Click to cycle.`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
-          >
-            {privacyMode === 'local_only' || offlineModeForced ? (
-              <Lock className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-            ) : (
-              <Shield className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-            )}
-            <span>{privacyLabel}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="arena-admin-mode-toggle"
+              aria-pressed={adminMode}
+              onClick={() => setAdminMode((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                adminMode
+                  ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+              <span className="sm:hidden">Admin AI</span>
+              <span className="hidden sm:inline">Admin · Ask Anything</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="arena-privacy-toggle-btn"
+              onClick={cyclePrivacyMode}
+              disabled={offlineModeForced}
+              aria-label={`Privacy mode: ${privacyLabel}. Click to cycle.`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
+            >
+              {privacyMode === 'local_only' || offlineModeForced ? (
+                <Lock className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              ) : (
+                <Shield className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">{privacyLabel}</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Main Arena Body: Desktop Left Sidebar + Workspace Studio */}
+      {/* Main Arena Body */}
       <div className="flex-1 max-w-[1440px] w-full mx-auto flex gap-6 px-3 sm:px-6 py-4 sm:py-6">
-        {/* Desktop Navigation Sidebar (240px) */}
+        {/* Desktop Navigation Sidebar */}
         <aside
           aria-label="AI Arena sections"
           className="hidden md:flex flex-col justify-between w-60 shrink-0 rounded-xl border border-slate-800/90 bg-slate-900/55 p-3 self-start sticky top-[72px]"
@@ -365,7 +553,9 @@ export function AiArenaShell({
                     <span className="truncate">{item.label}</span>
                   </span>
                   <span className="text-[11px] text-slate-500 font-mono shrink-0">
-                    {item.stepTarget}
+                    {item.id === 'providers'
+                      ? `${configuredCount}/${serverProviders.length || 9}`
+                      : item.stepTarget}
                   </span>
                 </button>
               );
@@ -381,9 +571,11 @@ export function AiArenaShell({
               onActivateVoice={onVoiceActivate}
             />
             <div className="min-w-0 text-xs">
-              <div className="font-semibold text-slate-200 truncate">JARVIS Core</div>
-              <div className="text-[11px] text-slate-400 truncate">
-                {brain.primaryBrain.toUpperCase()} · {availableCatalog.length} models
+              <div className="font-semibold text-slate-200 truncate">
+                {adminMode ? 'Admin Session' : 'JARVIS Core'}
+              </div>
+              <div className="text-[11px] text-slate-400 truncate tabular-nums">
+                {configuredCount}/{serverProviders.length || 9} proxies ready
               </div>
             </div>
           </div>
@@ -391,7 +583,7 @@ export function AiArenaShell({
 
         {/* Active Studio Column */}
         <main className="flex-1 min-w-0 flex flex-col gap-5">
-          {/* Active Mode Summary Surface */}
+          {/* Mode Summary Card */}
           <section className="rounded-xl border border-slate-800 bg-slate-900/65 p-4 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
@@ -414,121 +606,245 @@ export function AiArenaShell({
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-2 border-t border-slate-800/80 text-xs text-slate-400">
               <span className="inline-flex items-center gap-1.5 text-slate-200 font-medium">
                 <Bot className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                Step 2 Shell &amp; Multimodal Composer Active
+                {adminMode ? 'Admin Access · Ask Anything for AI' : 'Standard AI Arena Proxy'}
               </span>
               <span className="hidden sm:inline" aria-hidden="true">·</span>
-              <span>Target integration: {activeNav.stepTarget}</span>
+              <span>Backend Proxy: Active</span>
               <span aria-hidden="true">·</span>
               <span>Privacy: {privacyLabel}</span>
             </div>
           </section>
 
-          {/* Studio Workspace Feed / Staged Prompt Packets */}
-          <section
-            aria-label={`${activeNav.label} workspace feed`}
-            className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[240px]"
-          >
-            {activeModeSubmissions.length === 0 ? (
-              <div className="h-full min-h-[190px] flex flex-col items-center justify-center text-center px-4 py-8 space-y-2">
-                <Layers className="w-7 h-7 text-slate-500" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-slate-200">
-                  {activeNav.label} is ready for your prompt
-                </h2>
-                <p className="text-xs text-slate-400 max-w-md leading-relaxed">
-                  {activeMode === 'battle'
-                    ? 'Select 2 or more models in the composer below, attach files or voice input, and queue a side-by-side comparison.'
-                    : activeMode === 'providers'
-                      ? 'Cloud providers (Gemini, ChatGPT, Claude, Grok, DeepSeek, Copilot) and local runtimes (Ollama, LM Studio) wire via secure backend proxy in Step 3.'
-                      : 'Compose text, voice (EN / हिन्दी / Hinglish), pasted images, camera photos, or code files below to stage a request.'}
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3" data-testid="arena-submission-list">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span className="font-medium text-slate-300 tabular-nums">
-                    Staged Requests ({activeModeSubmissions.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSubmissions((prev) =>
-                        activeMode === 'history'
-                          ? []
-                          : prev.filter((item) => item.mode !== activeMode),
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-300 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Clear list</span>
-                  </button>
+          {/* Cloud Upload Confirmation Banner (when Privacy Mode is Ask Before Cloud) */}
+          {pendingCloudConfirm && (
+            <div
+              role="alert"
+              data-testid="cloud-upload-confirm-banner"
+              className="rounded-xl border border-amber-400/40 bg-amber-950/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5 text-xs text-amber-100">
+                <ShieldAlert className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">Cloud Transmission Confirmation</p>
+                  <p className="text-amber-200/90 mt-0.5">
+                    Privacy Mode is set to Ask Before Cloud. Allow sending this prompt
+                    {pendingCloudConfirm.attachments.length > 0
+                      ? ` and ${pendingCloudConfirm.attachments.length} attachment(s)`
+                      : ''}{' '}
+                    to {pendingCloudConfirm.modelId}?
+                  </p>
                 </div>
-
-                {activeModeSubmissions.map((sub) => {
-                  const subOutputLabel =
-                    ARENA_OUTPUT_MODES.find((o) => o.id === sub.outputMode)?.label ?? sub.outputMode;
-                  const subLangLabel =
-                    ARENA_LANGUAGES.find((l) => l.id === sub.language)?.label ?? sub.language;
-                  const subPrivacyLabel =
-                    sub.privacyMode === 'local_only'
-                      ? 'Local Only'
-                      : sub.privacyMode === 'ask_before_cloud'
-                        ? 'Ask Cloud'
-                        : 'Standard';
-
-                  return (
-                    <article
-                      key={sub.id}
-                      data-testid="arena-submission-card"
-                      className="rounded-lg border border-slate-800 bg-slate-950/75 p-3.5 space-y-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 tabular-nums">
-                        <span className="font-medium text-slate-200">
-                          {sub.mode.toUpperCase()} · {sub.selectedModels.join(', ')}
-                        </span>
-                        <span>
-                          {sub.status === 'generating'
-                            ? 'Preparing...'
-                            : sub.status === 'stopped'
-                              ? 'Stopped by user'
-                              : 'Staged (Step 2)'}{' '}
-                          · {sub.createdAt}
-                        </span>
-                      </div>
-
-                      <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">
-                        {sub.prompt}
-                      </p>
-
-                      {sub.attachments.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-400 tabular-nums">
-                          {sub.attachments.map((att, idx) => (
-                            <span key={att.id}>
-                              {idx > 0 ? '· ' : ''}
-                              {att.name} ({formatFileSize(att.sizeBytes)})
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="text-[11px] text-slate-400 pt-1.5 border-t border-slate-900 flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          Output: {subOutputLabel} · Language: {subLangLabel} · Privacy: {subPrivacyLabel}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPrompt(sub.prompt)}
-                          className="text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
-                        >
-                          Load into composer
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
               </div>
-            )}
-          </section>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPendingCloudConfirm(null)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const req = pendingCloudConfirm;
+                    setPendingCloudConfirm(null);
+                    void executeLiveStream(req.prompt, req.attachments, req.mode, req.modelId);
+                    setPrompt('');
+                    setAttachments([]);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-amber-300 hover:bg-amber-200 rounded-lg cursor-pointer"
+                >
+                  Allow &amp; Send
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Mode Viewport Content */}
+          {activeMode === 'providers' ? (
+            <section className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5">
+              <ProvidersPanel
+                providers={serverProviders}
+                loading={providersLoading}
+                onRefresh={() => void loadProviders()}
+                onTestProvider={testArenaProviderConnection}
+              />
+            </section>
+          ) : (
+            <section
+              aria-label={`${activeNav.label} workspace feed`}
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[260px]"
+            >
+              {activeModeSubmissions.length === 0 ? (
+                <div className="h-full min-h-[210px] flex flex-col items-center justify-center text-center px-3 py-6 space-y-4">
+                  <div className="space-y-1.5">
+                    <Layers className="w-7 h-7 text-sky-400/80 mx-auto" aria-hidden="true" />
+                    <h2 className="text-sm sm:text-base font-semibold text-slate-100">
+                      {adminMode
+                        ? 'Admin AI Workspace — Ask anything about AI'
+                        : `${activeNav.label} is ready`}
+                    </h2>
+                    <p className="text-xs text-slate-400 max-w-lg leading-relaxed">
+                      {activeMode === 'battle'
+                        ? 'Multi-model side-by-side comparison cards activate in Step 5. Currently streaming primary selected model via secure backend proxy.'
+                        : 'Live SSE streaming is active via secure backend proxy. Pick a starter below or ask anything using text, voice, images, or code files.'}
+                    </p>
+                  </div>
+
+                  {adminMode && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 max-w-2xl">
+                      {ADMIN_AI_STARTERS.map((starter) => (
+                        <button
+                          key={starter.id}
+                          type="button"
+                          data-testid={`admin-starter-${starter.id}`}
+                          onClick={() => {
+                            setPrompt(starter.prompt);
+                          }}
+                          className="px-3 py-1.5 min-h-[36px] rounded-lg border border-slate-700/80 bg-slate-950/80 hover:border-sky-400/50 hover:text-sky-200 text-xs text-slate-300 transition-colors cursor-pointer"
+                        >
+                          {starter.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3" data-testid="arena-submission-list">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span className="font-medium text-slate-300 tabular-nums">
+                      Responses ({activeModeSubmissions.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSubmissions((prev) =>
+                          activeMode === 'history'
+                            ? []
+                            : prev.filter((item) => item.mode !== activeMode),
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Clear list</span>
+                    </button>
+                  </div>
+
+                  {activeModeSubmissions.map((sub) => {
+                    const subOutputLabel =
+                      ARENA_OUTPUT_MODES.find((o) => o.id === sub.outputMode)?.label ?? sub.outputMode;
+                    const subLangLabel =
+                      ARENA_LANGUAGES.find((l) => l.id === sub.language)?.label ?? sub.language;
+                    const subPrivacyLabel =
+                      sub.privacyMode === 'local_only'
+                        ? 'Local Only'
+                        : sub.privacyMode === 'ask_before_cloud'
+                          ? 'Ask Cloud'
+                          : 'Standard';
+
+                    return (
+                      <article
+                        key={sub.id}
+                        data-testid="arena-submission-card"
+                        className="rounded-lg border border-slate-800 bg-slate-950/80 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 tabular-nums">
+                          <span className="font-medium text-slate-200">
+                            {sub.providerUsed ? sub.providerUsed.toUpperCase() : sub.mode.toUpperCase()}
+                            {' · '}
+                            {sub.modelUsed || sub.selectedModels[0]}
+                            {sub.adminMode ? ' · Admin AI' : ''}
+                          </span>
+                          <span>
+                            {sub.status === 'streaming'
+                              ? 'Streaming live...'
+                              : sub.status === 'stopped'
+                                ? 'Stopped by user'
+                                : sub.status === 'error'
+                                  ? 'Provider error'
+                                  : `Completed${sub.latencyMs ? ` · ${sub.latencyMs} ms` : ''}`}
+                            {' · '}
+                            {sub.createdAt}
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-slate-300 bg-slate-900/70 border border-slate-800/80 rounded-md px-3 py-2 whitespace-pre-wrap">
+                          <span className="text-slate-400 font-medium">Prompt: </span>
+                          {sub.prompt}
+                        </div>
+
+                        {sub.attachments.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
+                            {sub.attachments.map((att, idx) => (
+                              <span key={att.id}>
+                                {idx > 0 ? '· ' : ''}
+                                {att.name} ({formatFileSize(att.sizeBytes)})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {sub.responseText ? (
+                          <div
+                            data-testid="arena-response-text"
+                            className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed"
+                          >
+                            {sub.responseText}
+                          </div>
+                        ) : sub.status === 'streaming' ? (
+                          <p className="text-xs text-sky-300">Waiting for first token...</p>
+                        ) : null}
+
+                        {sub.status === 'error' && sub.errorMessage && (
+                          <div
+                            data-testid="arena-response-error"
+                            className="rounded-md border border-rose-500/35 bg-rose-950/30 p-3 text-xs text-rose-200 space-y-2"
+                          >
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                              <span>{sub.errorMessage}</span>
+                            </div>
+                            {sub.fallbackSuggestionProviderId && (
+                              <button
+                                type="button"
+                                data-testid="arena-explicit-fallback-btn"
+                                onClick={() =>
+                                  void executeLiveStream(
+                                    sub.prompt,
+                                    sub.attachments,
+                                    sub.mode,
+                                    'gemini:gemini-4-hydrogen',
+                                  )
+                                }
+                                className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-md cursor-pointer"
+                              >
+                                Retry with Gemini (gemini-4-hydrogen)
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="text-[11px] text-slate-400 pt-2 border-t border-slate-900 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                          <span>
+                            Output: {subOutputLabel} · Language: {subLangLabel} · Privacy: {subPrivacyLabel}
+                            {sub.usageTokens ? ` · ~${sub.usageTokens} tokens` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPrompt(sub.prompt)}
+                            className="text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
+                          >
+                            Load into composer
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Unified Multimodal Prompt Composer */}
           <UnifiedPromptComposer
@@ -556,7 +872,7 @@ export function AiArenaShell({
         </main>
       </div>
 
-      {/* Mobile Sticky Bottom Quick-Navigation Bar (h-[56px], paired with 52px header = 108px < 15% of 844px) */}
+      {/* Mobile Sticky Bottom Quick-Navigation Bar */}
       <nav
         aria-label="Mobile AI Arena navigation"
         data-no-swipe="true"

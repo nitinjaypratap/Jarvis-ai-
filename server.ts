@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { createArenaRouter } from './server/routes/arenaRoutes';
 
 dotenv.config();
 
@@ -344,7 +345,7 @@ async function queryOptionalExternalBrain(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '6mb' }));
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
@@ -355,6 +356,8 @@ async function startServer() {
     }
     next();
   });
+
+  app.use('/api/arena', createArenaRouter());
 
   app.get('/api/health', (_req, res) => {
     res.json({

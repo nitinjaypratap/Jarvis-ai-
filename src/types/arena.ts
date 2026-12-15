@@ -43,6 +43,7 @@ export interface ArenaAttachment {
   kind: ArenaAttachmentKind;
   previewUrl?: string;
   textPreview?: string;
+  base64Data?: string;
   source: 'picker' | 'drop' | 'paste' | 'camera';
   addedAt: string;
 }
@@ -53,6 +54,7 @@ export interface ArenaModelOption {
   providerLabel: string;
   modelName: string;
   isLocal: boolean;
+  configured?: boolean;
   capabilities: Array<'text' | 'vision' | 'code' | 'image' | 'video' | 'research'>;
 }
 
@@ -66,6 +68,41 @@ export interface ArenaPromptTemplate {
   prompt: string;
 }
 
+export interface ArenaProviderCapabilitiesDto {
+  text: boolean;
+  vision: boolean;
+  code: boolean;
+  imageGeneration: boolean;
+  videoGeneration: boolean;
+  embeddings: boolean;
+  toolCalling: boolean;
+  streaming: boolean;
+  citations: boolean;
+  local: boolean;
+}
+
+export interface ArenaProviderSummary {
+  id: ArenaProviderId;
+  label: string;
+  isLocal: boolean;
+  configured: boolean;
+  statusLabel: string;
+  envHint: string;
+  defaultModel: string;
+  models: string[];
+  capabilities: ArenaProviderCapabilitiesDto;
+}
+
+export interface ArenaProviderTestResponse {
+  ok: boolean;
+  providerId: ArenaProviderId;
+  configured: boolean;
+  reachable: boolean;
+  latencyMs: number;
+  modelTested: string;
+  message: string;
+}
+
 export interface ArenaQueuedSubmission {
   id: string;
   mode: ArenaModeId;
@@ -75,7 +112,15 @@ export interface ArenaQueuedSubmission {
   language: ArenaLanguage;
   attachments: ArenaAttachment[];
   privacyMode: ArenaPrivacyMode;
-  status: 'queued' | 'generating' | 'stopped' | 'ready_for_backend';
+  adminMode: boolean;
+  status: 'streaming' | 'completed' | 'stopped' | 'error';
+  responseText?: string;
+  providerUsed?: ArenaProviderId;
+  modelUsed?: string;
+  latencyMs?: number;
+  usageTokens?: number;
+  errorMessage?: string;
+  fallbackSuggestionProviderId?: ArenaProviderId;
   createdAt: string;
 }
 

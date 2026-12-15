@@ -88,6 +88,19 @@ type SpeechRecognitionCtor = new () => {
   stop: () => void;
 };
 
+function readBlobAsBase64(file: Blob): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : undefined);
+    };
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(file);
+  });
+}
+
 async function fileToAttachment(
   file: File,
   source: ArenaAttachment['source'],
@@ -95,9 +108,15 @@ async function fileToAttachment(
   const kind = classifyAttachmentKind(file.name, file.type);
   let previewUrl: string | undefined;
   let textPreview: string | undefined;
+  let base64Data: string | undefined;
 
-  if (kind === 'image' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-    previewUrl = URL.createObjectURL(file);
+  if (kind === 'image') {
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      previewUrl = URL.createObjectURL(file);
+    }
+    if (file.size <= 1.5 * 1024 * 1024) {
+      base64Data = await readBlobAsBase64(file);
+    }
   } else if (isTextReadableFile(file.name, file.type)) {
     try {
       const content = await file.text();
@@ -115,6 +134,7 @@ async function fileToAttachment(
     kind,
     previewUrl,
     textPreview,
+    base64Data,
     source,
     addedAt: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
   };
@@ -545,6 +565,11 @@ export function UnifiedPromptComposer({
                         <div className="font-semibold truncate">{model.providerLabel}</div>
                         <div className="text-[11px] text-slate-400 truncate font-mono">
                           {model.modelName} · {model.isLocal ? 'Local' : 'Cloud'}
+                          {typeof model.configured === 'boolean'
+                            ? model.configured
+                              ? ' · Ready'
+                              : ' · Unconfigured'
+                            : ''}
                         </div>
                       </div>
                       {selected && <Check className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />}

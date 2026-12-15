@@ -82,8 +82,39 @@ export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
     id: 'providers',
     label: 'AI Providers',
     shortLabel: 'Settings',
-    description: 'Configure cloud endpoints, local Ollama / LM Studio & privacy controls.',
-    stepTarget: 'Step 3 & 11',
+    description: 'Live provider proxy status, capability matrix, local runtimes & connection tests.',
+    stepTarget: 'Active',
+  },
+];
+
+export const ADMIN_AI_STARTERS: Array<{
+  id: string;
+  label: string;
+  prompt: string;
+}> = [
+  {
+    id: 'admin-arch',
+    label: 'Design multi-model AI router',
+    prompt:
+      'As Admin, design an optimal AI routing architecture balancing latency, reasoning quality, cost, and local Ollama fallback.',
+  },
+  {
+    id: 'admin-llm',
+    label: 'Explain KV cache & attention',
+    prompt:
+      'Explain how Transformer KV caching, FlashAttention, and speculative decoding speed up LLM token streaming.',
+  },
+  {
+    id: 'admin-compare',
+    label: 'Compare frontier AI strengths',
+    prompt:
+      'Compare Gemini, ChatGPT, Claude, Grok, DeepSeek, and local open-weights models across coding, reasoning, vision, and privacy.',
+  },
+  {
+    id: 'admin-hinglish',
+    label: 'Ask in Hinglish about AI Agents',
+    prompt:
+      'Simple Hinglish mein samjhao ki multi-agent AI systems aur tool-calling loops production mein kaise reliably kaam karte hain.',
   },
 ];
 
@@ -173,62 +204,81 @@ export const ARENA_PROMPT_TEMPLATES: ArenaPromptTemplate[] = [
   },
 ];
 
-export function buildArenaCatalog(brain: BrainSettings): ArenaModelOption[] {
-  return [
+export function buildArenaCatalog(
+  brain: BrainSettings,
+  serverProviders?: Array<{ id: string; label: string; defaultModel: string; isLocal: boolean; configured: boolean }>,
+): ArenaModelOption[] {
+  const configuredMap = new Map(
+    (serverProviders || []).map((p) => [p.id, p]),
+  );
+
+  const geminiModel =
+    brain.selectedModels.gemini === 'gemini-3.5-flash-lite'
+      ? 'gemini-3.5-flash-lite'
+      : 'gemini-4-hydrogen';
+
+  const base: ArenaModelOption[] = [
     {
-      id: `gemini:${brain.selectedModels.gemini || 'gemini-2.5-flash'}`,
+      id: `gemini:${geminiModel}`,
       providerId: 'gemini',
       providerLabel: 'Google Gemini',
-      modelName: brain.selectedModels.gemini || 'gemini-2.5-flash',
+      modelName: geminiModel,
       isLocal: false,
+      configured: configuredMap.get('gemini')?.configured,
       capabilities: ['text', 'vision', 'code', 'image', 'research'],
     },
     {
-      id: `chatgpt:${brain.selectedModels.chatgpt || 'gpt-4.1'}`,
+      id: `chatgpt:${brain.selectedModels.chatgpt || 'gpt-4o-mini'}`,
       providerId: 'chatgpt',
       providerLabel: 'ChatGPT / OpenAI',
-      modelName: brain.selectedModels.chatgpt || 'gpt-4.1',
+      modelName: brain.selectedModels.chatgpt || 'gpt-4o-mini',
       isLocal: false,
+      configured: configuredMap.get('chatgpt')?.configured,
       capabilities: ['text', 'vision', 'code', 'image'],
     },
     {
-      id: 'claude:claude-sonnet-4',
+      id: 'claude:claude-sonnet-4-20250514',
       providerId: 'claude',
       providerLabel: 'Anthropic Claude',
-      modelName: 'claude-sonnet-4',
+      modelName: 'claude-sonnet-4-20250514',
       isLocal: false,
+      configured: configuredMap.get('claude')?.configured,
       capabilities: ['text', 'vision', 'code', 'research'],
     },
     {
-      id: `grok:${brain.selectedModels.grok || 'grok-3'}`,
+      id: `grok:${brain.selectedModels.grok || 'grok-2-latest'}`,
       providerId: 'grok',
       providerLabel: 'xAI Grok',
-      modelName: brain.selectedModels.grok || 'grok-3',
+      modelName: brain.selectedModels.grok || 'grok-2-latest',
       isLocal: false,
+      configured: configuredMap.get('grok')?.configured,
       capabilities: ['text', 'code', 'research'],
     },
     {
-      id: 'deepseek:deepseek-r1',
+      id: 'deepseek:deepseek-chat',
       providerId: 'deepseek',
       providerLabel: 'DeepSeek',
-      modelName: 'deepseek-r1',
+      modelName: 'deepseek-chat',
       isLocal: false,
+      configured: configuredMap.get('deepseek')?.configured,
       capabilities: ['text', 'code'],
     },
     {
-      id: `copilot:${brain.selectedModels.copilot || 'copilot-enterprise'}`,
+      id: `copilot:${brain.selectedModels.copilot || 'copilot-gpt-4'}`,
       providerId: 'copilot',
       providerLabel: 'Microsoft Copilot',
-      modelName: brain.selectedModels.copilot || 'copilot-enterprise',
+      modelName: brain.selectedModels.copilot || 'copilot-gpt-4',
       isLocal: false,
+      configured: configuredMap.get('copilot')?.configured,
       capabilities: ['text', 'code', 'research'],
     },
     {
-      id: `ollama:${brain.selectedModels.ollama || 'qwen2.5:7b'}`,
+      id: `ollama:${brain.selectedModels.ollama || 'llama3.2:latest'}`,
       providerId: 'ollama',
       providerLabel: 'Ollama (Local)',
-      modelName: brain.selectedModels.ollama || 'qwen2.5:7b',
+      modelName: brain.selectedModels.ollama || 'llama3.2:latest',
       isLocal: true,
+      configured: configuredMap.get('ollama')?.configured,
       capabilities: ['text', 'code'],
     },
     {
@@ -237,9 +287,21 @@ export function buildArenaCatalog(brain: BrainSettings): ArenaModelOption[] {
       providerLabel: 'LM Studio (Local)',
       modelName: 'local-model',
       isLocal: true,
+      configured: configuredMap.get('lmstudio')?.configured,
+      capabilities: ['text', 'code'],
+    },
+    {
+      id: `custom:${configuredMap.get('custom')?.defaultModel || 'custom-model'}`,
+      providerId: 'custom',
+      providerLabel: 'Custom OpenAI Endpoint',
+      modelName: configuredMap.get('custom')?.defaultModel || 'custom-model',
+      isLocal: false,
+      configured: configuredMap.get('custom')?.configured,
       capabilities: ['text', 'code'],
     },
   ];
+
+  return base;
 }
 
 const CODE_EXTENSIONS = new Set([
