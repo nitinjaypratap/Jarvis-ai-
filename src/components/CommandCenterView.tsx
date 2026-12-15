@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Flashlight,
   HardDrive,
+  Layers,
   MessageSquare,
   Mic,
   MicOff,
@@ -28,17 +29,22 @@ import { QUICK_COMMAND_EXAMPLES } from '../data/jarvisSeed';
 import { isNativeAndroid, openExternalUrl, startNativeVoiceInput } from '../lib/nativeBridge';
 import type {
   ActiveCallSession,
+  AgentCollaborationStep,
   ChatMessage,
   ConsoleActivityEvent,
   ContactProfile,
   DeviceHardwareSnapshot,
   JarvisAlarm,
+  JarvisFeelPhase,
   JarvisPreference,
   JarvisTask,
+  OrbState,
   PendingConfirmation,
+  WorkspaceTab,
 } from '../types/jarvis';
 import { toContactProfile } from '../utils/jarvisCommands';
 import { ContactProfileCard } from './ContactProfileCard';
+import { JarvisOrb } from './JarvisOrb';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -83,15 +89,22 @@ interface CommandCenterViewProps {
   autoListenForConfirmation: boolean;
   isProcessing: boolean;
   voiceOutputEnabled: boolean;
+  orbState: OrbState;
+  feelPhase: JarvisFeelPhase;
+  activeProviderLabel: string;
+  agentTrace: AgentCollaborationStep[];
   launchAction?: { label: string; url: string } | null;
   onDismissLaunchAction?: () => void;
   onToggleVoiceOutput: () => void;
+  onListeningChange?: (listening: boolean) => void;
+  onNavigateTab?: (tab: WorkspaceTab) => void;
   onSendCommand: (command: string, options?: { fromVoice?: boolean }) => Promise<void>;
   onSelectConfirmContact: (index: number) => void;
   onSelectConfirmPhone: (index: number) => void;
   onConfirmInlineAction: () => void;
   onCancelInlineAction: () => void;
   onDirectCallFromCard: (phone: string, profile: ContactProfile) => void;
+  onDirectWhatsAppCallFromCard: (phone: string, profile: ContactProfile) => void;
   onDirectVideoFromCard: (phone: string, profile: ContactProfile) => void;
   onDirectMessageFromCard: (phone: string, profile: ContactProfile) => void;
   onAddPreference: (key: string, value: string) => void;
@@ -117,15 +130,22 @@ export function CommandCenterView({
   autoListenForConfirmation,
   isProcessing,
   voiceOutputEnabled,
+  orbState,
+  feelPhase,
+  activeProviderLabel,
+  agentTrace,
   launchAction,
   onDismissLaunchAction,
   onToggleVoiceOutput,
+  onListeningChange,
+  onNavigateTab,
   onSendCommand,
   onSelectConfirmContact,
   onSelectConfirmPhone,
   onConfirmInlineAction,
   onCancelInlineAction,
   onDirectCallFromCard,
+  onDirectWhatsAppCallFromCard,
   onDirectVideoFromCard,
   onDirectMessageFromCard,
   onAddPreference,
@@ -147,9 +167,12 @@ export function CommandCenterView({
   const [prefValue, setPrefValue] = useState('');
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatFeedRef = useRef<HTMLDivElement | null>(null);
   const wakeModeRef = useRef(wakeWordMode);
   wakeModeRef.current = wakeWordMode;
+  const onListeningChangeRef = useRef(onListeningChange);
+  onListeningChangeRef.current = onListeningChange;
+  const prevListeningRef = useRef(isListening);
 
   const nativeAndroid = isNativeAndroid();
   const webSpeechSupported =
@@ -158,12 +181,20 @@ export function CommandCenterView({
   const speechSupported = nativeAndroid || webSpeechSupported;
 
   useEffect(() => {
+    if (prevListeningRef.current === isListening) return;
+    prevListeningRef.current = isListening;
+    onListeningChangeRef.current?.(isListening);
+  }, [isListening]);
+
+  useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (chatFeedRef.current && messages.length > 1) {
+      chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
+    }
   }, [messages.length, inlineConfirmation?.id]);
 
   useEffect(() => {
@@ -281,7 +312,6 @@ export function CommandCenterView({
     }
   };
 
-  // Automatically trigger hands-free confirmation listening after a voice command
   useEffect(() => {
     if (!inlineConfirmation || !autoListenForConfirmation || wakeWordMode || isListening) {
       return;
@@ -336,32 +366,41 @@ export function CommandCenterView({
               : [],
             email: inlineConfirmation.metadata.email,
             photoUri: inlineConfirmation.metadata.photoUri,
+            whatsappAvailable: inlineConfirmation.metadata.whatsappAvailable ?? true,
           }
         : null
     : null;
 
   return (
     <div className="space-y-6">
-      {/* Executive Intro & Voice Controls */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-          <div className="space-y-1.5 max-w-2xl">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
-              Personal AI Operating System
-            </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Voice, console, hardware diagnostics, device control, confirmed calls, WhatsApp, and automation in English & Hindi.
-            </p>
+      {/* JARVIS OS v2 Core Orb & Voice Executive Header */}
+      <section className="glass-panel rounded-xl p-6 space-y-5">
+        <div className="flex flex-col 2xl:flex-row 2xl:items-center 2xl:justify-between gap-5">
+          <div className="flex flex-col md:flex-row md:items-center gap-5 min-w-0">
+            <JarvisOrb
+              orbState={isListening ? 'listening' : orbState}
+              phaseLabel={isListening ? 'Listening' : feelPhase}
+              activeProviderLabel={activeProviderLabel}
+              onActivateVoice={() => (isListening ? stopListening() : startListening(false))}
+            />
+            <div className="space-y-1.5 min-w-0">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
+                JARVIS OS v2
+              </h1>
+              <p className="text-sm text-slate-400 leading-relaxed max-w-xl">
+                Multi-brain reasoning, offline voice pipeline, 3-layer memory, confirmed calling, WhatsApp center, and 7-agent automation.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => (isListening ? stopListening() : startListening(false))}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isListening && !wakeWordMode
-                  ? 'bg-red-600 text-white hover:bg-red-700'
-                  : 'bg-sky-700 text-white hover:bg-sky-800'
+                  ? 'bg-rose-500 text-white hover:bg-rose-400'
+                  : 'bg-sky-400 text-slate-950 hover:bg-sky-300'
               }`}
             >
               {isListening && !wakeWordMode ? (
@@ -380,10 +419,10 @@ export function CommandCenterView({
             <button
               type="button"
               onClick={() => (wakeWordMode ? stopListening() : startListening(true))}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 wakeWordMode
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                  : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-slate-500'
               }`}
             >
               {wakeWordMode ? 'Wake Word Active ("Jarvis")' : 'Enable Wake Word'}
@@ -393,7 +432,7 @@ export function CommandCenterView({
               aria-label="Voice recognition language"
               value={voiceLang}
               onChange={(e) => setVoiceLang(e.target.value as 'en-IN' | 'hi-IN')}
-              className="px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600 cursor-pointer"
+              className="px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400 cursor-pointer"
             >
               <option value="en-IN">EN / Hinglish</option>
               <option value="hi-IN">Hindi (IN)</option>
@@ -403,16 +442,16 @@ export function CommandCenterView({
               type="button"
               onClick={onToggleVoiceOutput}
               aria-pressed={voiceOutputEnabled}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 hover:border-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {voiceOutputEnabled ? (
                 <>
-                  <Volume2 className="w-4 h-4 text-sky-700" aria-hidden="true" />
+                  <Volume2 className="w-4 h-4 text-sky-400" aria-hidden="true" />
                   Voice On
                 </>
               ) : (
                 <>
-                  <VolumeX className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                  <VolumeX className="w-4 h-4 text-slate-400" aria-hidden="true" />
                   Voice Muted
                 </>
               )}
@@ -420,41 +459,95 @@ export function CommandCenterView({
           </div>
         </div>
 
+        {onNavigateTab && (
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800/80 text-xs">
+            <span className="text-slate-400 mr-1">Jump to Center:</span>
+            {(
+              [
+                { id: 'brain', label: 'AI Brain' },
+                { id: 'voice', label: 'Voice' },
+                { id: 'contacts', label: 'Contacts' },
+                { id: 'whatsapp', label: 'WhatsApp' },
+                { id: 'connectivity', label: 'WiFi & Hotspot' },
+                { id: 'hardware', label: 'Hardware' },
+                { id: 'memory', label: 'Memory' },
+                { id: 'activity', label: 'Activity' },
+              ] as Array<{ id: WorkspaceTab; label: string }>
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigateTab(item.id)}
+                className="px-2.5 py-1 text-slate-300 hover:text-sky-300 bg-slate-900/70 hover:bg-slate-800 border border-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {speechHint && (
-          <p className="mt-3 text-xs text-amber-700">{speechHint}</p>
+          <p className="text-xs text-amber-300">{speechHint}</p>
         )}
       </section>
 
-      {/* Live Call & Comms Status Card (Clean White Card Style) */}
+      {/* Multi-Agent Collaboration Trace */}
+      {agentTrace.length > 0 && (
+        <section
+          aria-label="Multi-Agent Collaboration Trace"
+          data-testid="agent-collaboration-trace"
+          className="glass-panel-muted rounded-xl p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-sky-400" aria-hidden="true" />
+              <h2 className="text-xs font-semibold text-slate-200">
+                Multi-Agent Collaboration Pipeline
+              </h2>
+            </div>
+            <span className="text-xs text-slate-400 font-mono tabular-nums">
+              {agentTrace.length} agents coordinated
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
+            {agentTrace.map((step) => (
+              <div
+                key={step.id}
+                className="p-3 rounded-lg bg-slate-950/75 border border-slate-800 space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-sky-300">{step.agentLabel}</span>
+                  <span className="font-mono text-slate-500 tabular-nums">{step.timestamp}</span>
+                </div>
+                <p className="text-xs text-slate-300 leading-snug">{step.summary}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Live Call & Comms Status Card */}
       {(activeCall || consoleEvents.length > 0) && (
         <section
           aria-label="Live Call and Comms Status"
           data-testid="console-live-status"
-          className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+          className="glass-panel rounded-xl p-5 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               {activeCall?.status === 'incoming' ? (
-                <PhoneIncoming className="w-4 h-4 text-amber-600" aria-hidden="true" />
+                <PhoneIncoming className="w-4 h-4 text-amber-400" aria-hidden="true" />
               ) : (
-                <Phone className="w-4 h-4 text-sky-700" aria-hidden="true" />
+                <Phone className="w-4 h-4 text-sky-400" aria-hidden="true" />
               )}
-              <h2 className="text-sm font-semibold text-slate-900">
-                Live Call & Comms Status
+              <h2 className="text-sm font-semibold text-slate-100">
+                Live Call &amp; Comms Status
               </h2>
             </div>
 
             {activeCall && (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span
-                  className={`px-2 py-0.5 font-medium rounded-md border ${
-                    activeCall.status === 'incoming'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200'
-                      : activeCall.status === 'ended'
-                        ? 'bg-slate-100 text-slate-700 border-slate-200'
-                        : 'bg-sky-50 text-sky-800 border-sky-200'
-                  }`}
-                >
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+                <span className="font-medium text-sky-300">
                   {activeCall.status === 'incoming'
                     ? 'Incoming Call'
                     : activeCall.status === 'dialing'
@@ -463,29 +556,27 @@ export function CommandCenterView({
                         ? 'Call Ended'
                         : 'Active Call'}
                 </span>
-                <span className="px-2 py-0.5 font-medium rounded-md border border-slate-200 bg-slate-50 text-slate-700">
-                  Speaker: {activeCall.speakerOn ? 'On' : 'Off'}
-                </span>
-                <span className="px-2 py-0.5 font-medium rounded-md border border-slate-200 bg-slate-50 text-slate-700">
-                  Mic: {activeCall.muted ? 'Muted' : 'Live'}
-                </span>
+                <span aria-hidden="true">·</span>
+                <span>Speaker: {activeCall.speakerOn ? 'On' : 'Off'}</span>
+                <span aria-hidden="true">·</span>
+                <span>Mic: {activeCall.muted ? 'Muted' : 'Live'}</span>
               </div>
             )}
           </div>
 
           {activeCall && (
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="p-4 rounded-xl bg-slate-950/75 border border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-semibold text-slate-900">
+                  <p className="text-sm font-semibold text-slate-100">
                     {activeCall.contactName}
                   </p>
                   {activeCall.contactLabel && (
-                    <span className="px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-sky-800 bg-sky-50 border border-sky-200 rounded-md">
-                      {activeCall.contactLabel}
+                    <span className="text-xs font-medium text-sky-300">
+                      · {activeCall.contactLabel}
                     </span>
                   )}
-                  <span className="text-xs text-slate-500">
+                  <span className="text-xs text-slate-400">
                     ·{' '}
                     {activeCall.channel === 'whatsapp_video'
                       ? 'WhatsApp Video'
@@ -494,9 +585,9 @@ export function CommandCenterView({
                         : 'Phone Call'}
                   </span>
                 </div>
-                <p className="text-xs font-mono text-slate-600">{activeCall.phoneNumber}</p>
+                <p className="text-xs font-mono text-slate-300 tabular-nums">{activeCall.phoneNumber}</p>
                 {activeCall.note && (
-                  <p className="text-xs text-slate-600">{activeCall.note}</p>
+                  <p className="text-xs text-slate-400">{activeCall.note}</p>
                 )}
               </div>
 
@@ -505,7 +596,7 @@ export function CommandCenterView({
                   <button
                     type="button"
                     onClick={() => onCallControl('answer')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors cursor-pointer"
                   >
                     <PhoneIncoming className="w-3.5 h-3.5" aria-hidden="true" />
                     Answer
@@ -517,8 +608,8 @@ export function CommandCenterView({
                   onClick={() => onCallControl(activeCall.muted ? 'unmute' : 'mute')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     activeCall.muted
-                      ? 'bg-amber-50 text-amber-800 border-amber-300'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                      : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
                   }`}
                 >
                   {activeCall.muted ? (
@@ -534,8 +625,8 @@ export function CommandCenterView({
                   onClick={() => onCallControl(activeCall.onHold ? 'resume' : 'hold')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     activeCall.onHold
-                      ? 'bg-sky-50 text-sky-800 border-sky-300'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                      : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
                   }`}
                 >
                   {activeCall.onHold ? (
@@ -553,8 +644,8 @@ export function CommandCenterView({
                   }
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     activeCall.speakerOn
-                      ? 'bg-sky-700 text-white border-sky-700'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-sky-400 text-slate-950 border-sky-400'
+                      : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
                   }`}
                 >
                   <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -564,7 +655,7 @@ export function CommandCenterView({
                 <button
                   type="button"
                   onClick={() => onCallControl('end')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg transition-colors cursor-pointer"
                 >
                   <PhoneOff className="w-3.5 h-3.5" aria-hidden="true" />
                   End Call
@@ -575,8 +666,8 @@ export function CommandCenterView({
 
           {consoleEvents.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-slate-500">Recent Call & WhatsApp Log</p>
-              <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
+              <p className="text-xs font-medium text-slate-400">Recent Call &amp; WhatsApp Log</p>
+              <ul className="divide-y divide-slate-800 border border-slate-800 rounded-lg bg-slate-950/60">
                 {consoleEvents.slice(0, 5).map((ev) => (
                   <li
                     key={ev.id}
@@ -584,22 +675,21 @@ export function CommandCenterView({
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {ev.kind === 'whatsapp_sent' ? (
-                        <MessageSquare className="w-3.5 h-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+                        <MessageSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
                       ) : ev.kind === 'speaker' ? (
-                        <Volume2 className="w-3.5 h-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+                        <Volume2 className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
                       ) : ev.kind === 'incoming_call' ? (
-                        <PhoneIncoming className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                        <PhoneIncoming className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
                       ) : (
-                        <Phone className="w-3.5 h-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+                        <Phone className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
                       )}
-                      <span className="font-semibold text-slate-900">{ev.title}</span>
-                      <span className="text-slate-600 truncate">{ev.detail}</span>
+                      <span className="font-semibold text-slate-100">{ev.title}</span>
+                      <span className="text-slate-400 truncate">{ev.detail}</span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-2 py-0.5 font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded-md">
-                        {ev.statusLabel}
-                      </span>
-                      <span className="text-slate-400 tabular-nums">{ev.timestamp}</span>
+                      <span className="text-sky-300 font-medium">{ev.statusLabel}</span>
+                      <span aria-hidden="true" className="text-slate-600">·</span>
+                      <span className="text-slate-400 font-mono tabular-nums">{ev.timestamp}</span>
                     </div>
                   </li>
                 ))}
@@ -609,25 +699,25 @@ export function CommandCenterView({
         </section>
       )}
 
-      {/* Main Split: Conversation Console + System/Device Control & Memory */}
+      {/* Main Split: Conversation Console + System Diagnostics & Memory */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Conversation & Console (8 cols) */}
         <section
           aria-label="JARVIS Conversation Console"
-          className="lg:col-span-8 bg-white border border-slate-200 rounded-xl flex flex-col"
+          className="lg:col-span-8 glass-panel rounded-xl flex flex-col"
         >
-          <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-4">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Command & Console Stream
+          <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between gap-4">
+            <h2 className="text-sm font-semibold text-slate-100">
+              Command &amp; Console Stream
             </h2>
-            <span className="text-xs text-slate-500 tabular-nums">
+            <span className="text-xs text-slate-400 font-mono tabular-nums">
               {messages.length} {messages.length === 1 ? 'message' : 'messages'}
             </span>
           </div>
 
           <div
+            ref={chatFeedRef}
             data-testid="conversation-feed"
-            className="p-5 space-y-4 max-h-[440px] min-h-[200px] sm:min-h-[300px] overflow-y-auto"
+            className="p-5 space-y-4 max-h-[440px] min-h-[220px] sm:min-h-[300px] overflow-y-auto"
           >
             {messages.map((msg) => (
               <div
@@ -636,8 +726,8 @@ export function CommandCenterView({
                   msg.role === 'user' ? 'items-end' : 'items-start'
                 }`}
               >
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                  <span className="font-medium text-slate-700 whitespace-nowrap">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+                  <span className="font-medium text-slate-200 whitespace-nowrap">
                     {msg.role === 'user' ? 'You' : 'JARVIS'}
                   </span>
                   <span aria-hidden="true">·</span>
@@ -645,15 +735,15 @@ export function CommandCenterView({
                   {msg.actionSummary && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>{msg.actionSummary}</span>
+                      <span className="text-sky-300">{msg.actionSummary}</span>
                     </>
                   )}
                 </div>
                 <div
                   className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-line ${
                     msg.role === 'user'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-50 border border-slate-200 text-slate-800'
+                      ? 'bg-sky-400 text-slate-950 font-medium'
+                      : 'bg-slate-950/75 border border-slate-800 text-slate-100'
                   }`}
                 >
                   {msg.text}
@@ -661,26 +751,23 @@ export function CommandCenterView({
               </div>
             ))}
             {isProcessing && (
-              <div className="text-xs text-slate-500">
-                JARVIS is analyzing your request...
+              <div className="text-xs text-violet-300">
+                JARVIS is reasoning across active brains...
               </div>
             )}
-            <div ref={chatEndRef} />
           </div>
 
           {/* Inline Voice Confirmation Contact Profile Card */}
           {inlineConfirmation && (
             <div
               data-testid="console-inline-confirmation"
-              className="px-5 py-4 border-t border-sky-200 bg-sky-50/50 space-y-3"
+              className="px-5 py-4 border-t border-sky-400/30 bg-sky-500/10 space-y-3"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-sky-800">
-                    {inlineConfirmation.title}
-                  </p>
-                  <p className="text-xs text-slate-600">{inlineConfirmation.description}</p>
-                </div>
+              <div>
+                <p className="text-xs font-semibold text-sky-300">
+                  {inlineConfirmation.title}
+                </p>
+                <p className="text-xs text-slate-300">{inlineConfirmation.description}</p>
               </div>
 
               {confirmContacts.length > 1 && (
@@ -692,8 +779,8 @@ export function CommandCenterView({
                       onClick={() => onSelectConfirmContact(idx)}
                       className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                         idx === selectedConfirmIdx
-                          ? 'bg-sky-700 text-white border-sky-700'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          ? 'bg-sky-400 text-slate-950 border-sky-400'
+                          : 'bg-slate-900 text-slate-200 border-slate-700 hover:border-slate-500'
                       }`}
                     >
                       {contact.name}
@@ -708,12 +795,13 @@ export function CommandCenterView({
                   selectedPhoneIndex={inlineConfirmation.selectedPhoneIndex ?? 0}
                   onSelectPhone={onSelectConfirmPhone}
                   onCall={onDirectCallFromCard}
+                  onWhatsAppCall={onDirectWhatsAppCallFromCard}
                   onVideoCall={onDirectVideoFromCard}
                   onMessage={onDirectMessageFromCard}
                   confirmationPrompt={
                     inlineConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'
                       ? 'Say "Send", "Send message", "Yes", or "Confirm" to open WhatsApp — or "Cancel".'
-                      : 'Say "Yes", "Call", or "Confirm" to place the call — or "Cancel".'
+                      : 'Confirm call? Say "Yes", "Call", or "Confirm" — or select Call / WhatsApp Call / Video Call.'
                   }
                   voiceListeningStatus={
                     isListening
@@ -733,7 +821,7 @@ export function CommandCenterView({
           )}
 
           {/* Quick Command Prompts */}
-          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60">
+          <div className="px-5 py-3 border-t border-slate-800/80 bg-slate-950/40">
             <div className="flex flex-wrap items-center gap-2">
               {QUICK_COMMAND_EXAMPLES.map((cmd) => (
                 <button
@@ -741,7 +829,7 @@ export function CommandCenterView({
                   type="button"
                   disabled={isProcessing}
                   onClick={() => void onSendCommand(cmd, { fromVoice: false })}
-                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-sky-300 hover:text-sky-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 hover:border-sky-400/50 hover:text-sky-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   {cmd}
                 </button>
@@ -749,17 +837,16 @@ export function CommandCenterView({
             </div>
           </div>
 
-          {/* Inline External Destination Action */}
           {launchAction && (
-            <div className="px-4 py-2.5 border-t border-sky-200 bg-sky-50 flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-slate-700 truncate">
-                External link ready: <span className="text-slate-900">{launchAction.label}</span>
+            <div className="px-4 py-2.5 border-t border-sky-400/30 bg-sky-500/10 flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-slate-300 truncate">
+                External link ready: <span className="text-slate-100">{launchAction.label}</span>
               </span>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => openExternalUrl(launchAction.url)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer"
                 >
                   {launchAction.label}
                   <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -769,7 +856,7 @@ export function CommandCenterView({
                     type="button"
                     onClick={onDismissLaunchAction}
                     aria-label="Dismiss launch action"
-                    className="p-1 text-slate-500 hover:text-slate-700 cursor-pointer"
+                    className="p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -781,7 +868,7 @@ export function CommandCenterView({
           {/* Input Form */}
           <form
             onSubmit={(e) => void handleSubmit(e)}
-            className="p-3 sm:p-4 border-t border-slate-200 flex items-center gap-2 sm:gap-3"
+            className="p-3 sm:p-4 border-t border-slate-800/80 flex items-center gap-2 sm:gap-3"
           >
             <label htmlFor="jarvis-command-input" className="sr-only">
               Enter a command or question for JARVIS
@@ -791,8 +878,8 @@ export function CommandCenterView({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Type command (e.g., "call Mom", "speaker on")...'
-              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600 focus:border-sky-600"
+              placeholder='Type command (e.g., "Jarvis, call Rahul", "start coding mode")...'
+              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400 focus:border-sky-400"
             />
             <button
               type="button"
@@ -801,8 +888,8 @@ export function CommandCenterView({
               title={isListening ? 'Stop Listening' : 'Speak Command'}
               className={`p-2.5 rounded-lg border transition-colors shrink-0 cursor-pointer ${
                 isListening
-                  ? 'bg-red-600 text-white border-red-600 hover:bg-red-700'
-                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                  ? 'bg-rose-500 text-white border-rose-500 hover:bg-rose-400'
+                  : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
               }`}
             >
               {isListening ? (
@@ -814,7 +901,7 @@ export function CommandCenterView({
             <button
               type="submit"
               disabled={isProcessing || !input.trim()}
-              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:bg-slate-200 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 text-sm font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-800 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Send className="w-4 h-4" aria-hidden="true" />
               Send
@@ -824,28 +911,28 @@ export function CommandCenterView({
 
         {/* System Diagnostics, Device Controls & Memory (4 cols) */}
         <aside className="lg:col-span-4 space-y-6">
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <section className="glass-panel rounded-xl p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">
-                System & Hardware Snapshot
+              <h2 className="text-sm font-semibold text-slate-100">
+                System &amp; Hardware Snapshot
               </h2>
               <button
                 type="button"
                 onClick={onRefreshHardware}
                 aria-label="Refresh hardware diagnostics"
-                className="p-1.5 text-slate-500 hover:text-sky-700 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-sky-300 rounded-md hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
 
-            <dl className="divide-y divide-slate-100 text-xs sm:text-sm">
+            <dl className="divide-y divide-slate-800/80 text-xs sm:text-sm">
               <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-600">
-                  <Clock className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                <dt className="flex items-center gap-2 text-slate-400">
+                  <Clock className="w-4 h-4 text-slate-500" aria-hidden="true" />
                   Local Time
                 </dt>
-                <dd className="font-mono font-medium text-slate-900 tabular-nums">
+                <dd className="font-mono font-medium text-slate-100 tabular-nums">
                   {now.toLocaleTimeString('en-US', {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -854,20 +941,20 @@ export function CommandCenterView({
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-600">
-                  <Cpu className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                <dt className="flex items-center gap-2 text-slate-400">
+                  <Cpu className="w-4 h-4 text-slate-500" aria-hidden="true" />
                   CPU / Cores
                 </dt>
-                <dd className="font-mono font-medium text-slate-900 tabular-nums text-right truncate">
+                <dd className="font-mono font-medium text-slate-100 tabular-nums text-right truncate">
                   {hardware.cpuCores} cores · {hardware.cpuUsageLabel}
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-600">
-                  <HardDrive className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                <dt className="flex items-center gap-2 text-slate-400">
+                  <HardDrive className="w-4 h-4 text-slate-500" aria-hidden="true" />
                   RAM / Storage
                 </dt>
-                <dd className="font-mono font-medium text-slate-900 tabular-nums text-right">
+                <dd className="font-mono font-medium text-slate-100 tabular-nums text-right">
                   {hardware.ramTotalMb
                     ? `${Math.round((hardware.ramTotalMb / 1024) * 10) / 10} GB RAM`
                     : 'Browser RAM'}
@@ -875,36 +962,36 @@ export function CommandCenterView({
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-600">
-                  <Battery className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                <dt className="flex items-center gap-2 text-slate-400">
+                  <Battery className="w-4 h-4 text-slate-500" aria-hidden="true" />
                   Battery
                 </dt>
-                <dd className="font-mono font-medium text-slate-900 tabular-nums text-right">
+                <dd className="font-mono font-medium text-slate-100 tabular-nums text-right">
                   {hardware.batteryLevel !== null
                     ? `${hardware.batteryLevel}%${hardware.batteryCharging ? ' (Charging)' : ''}${hardware.batteryTempC ? ` · ${hardware.batteryTempC}°C` : ''}`
                     : 'AC / Browser'}
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="text-slate-600">Cameras / Mics</dt>
-                <dd className="font-mono font-medium text-slate-900 tabular-nums">
+                <dt className="text-slate-400">Cameras / Mics</dt>
+                <dd className="font-mono font-medium text-slate-100 tabular-nums">
                   {hardware.camerasCount} cam · {hardware.microphonesCount} mic
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="text-slate-600">Pending Tasks</dt>
+                <dt className="text-slate-400">Pending Tasks</dt>
                 <dd
                   data-testid="pending-task-count"
-                  className="font-mono font-medium text-slate-900 tabular-nums"
+                  className="font-mono font-medium text-sky-300 tabular-nums"
                 >
                   {pendingTasksCount}
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="text-slate-600">Active Alarms</dt>
+                <dt className="text-slate-400">Active Alarms</dt>
                 <dd
                   data-testid="active-alarm-count"
-                  className="font-mono font-medium text-slate-900 tabular-nums"
+                  className="font-mono font-medium text-sky-300 tabular-nums"
                 >
                   {activeAlarmsCount}
                 </dd>
@@ -912,10 +999,9 @@ export function CommandCenterView({
             </dl>
           </section>
 
-          {/* Device & Network Controls */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Device & Network Controls
+          <section className="glass-panel rounded-xl p-5 space-y-4">
+            <h2 className="text-sm font-semibold text-slate-100">
+              Device &amp; Network Controls
             </h2>
 
             <div className="grid grid-cols-2 gap-2">
@@ -924,8 +1010,8 @@ export function CommandCenterView({
                 onClick={() => onToggleFlashlight(!hardware.flashlightOn)}
                 className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                   hardware.flashlightOn
-                    ? 'bg-amber-50 text-amber-800 border-amber-300'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                    : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-slate-500'
                 }`}
               >
                 <Flashlight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -935,34 +1021,34 @@ export function CommandCenterView({
               <button
                 type="button"
                 onClick={() => onOpenDevicePanel('wifi')}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:border-slate-500 border border-slate-700 rounded-lg transition-colors cursor-pointer"
               >
-                <Wifi className="w-3.5 h-3.5 text-sky-700" aria-hidden="true" />
+                <Wifi className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
                 {hardware.wifiSsid ? hardware.wifiSsid : 'WiFi Panel'}
               </button>
 
               <button
                 type="button"
                 onClick={() => onOpenDevicePanel('bluetooth')}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:border-slate-500 border border-slate-700 rounded-lg transition-colors cursor-pointer"
               >
-                <Bluetooth className="w-3.5 h-3.5 text-sky-700" aria-hidden="true" />
+                <Bluetooth className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
                 BT ({hardware.bluetoothDevices.length})
               </button>
 
               <button
                 type="button"
                 onClick={() => onOpenDevicePanel('hotspot')}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:border-slate-500 border border-slate-700 rounded-lg transition-colors cursor-pointer"
               >
                 Hotspot {hardware.hotspotEnabled ? 'On' : 'Panel'}
               </button>
             </div>
 
             <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-xs text-slate-600">
+              <div className="flex items-center justify-between text-xs text-slate-400">
                 <label htmlFor="jarvis-volume-slider">Device Volume</label>
-                <span className="font-mono font-medium text-slate-900 tabular-nums">
+                <span className="font-mono font-medium text-slate-100 tabular-nums">
                   {hardware.volumePercent}%
                 </span>
               </div>
@@ -973,37 +1059,37 @@ export function CommandCenterView({
                 max={100}
                 value={hardware.volumePercent}
                 onChange={(e) => onSetVolumePercent(Number.parseInt(e.target.value, 10))}
-                className="w-full accent-sky-700 cursor-pointer"
+                className="w-full accent-sky-400 cursor-pointer"
               />
             </div>
           </section>
 
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <section className="glass-panel rounded-xl p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Remembered Memory
+              <h2 className="text-sm font-semibold text-slate-100">
+                Quick Memory
               </h2>
-              <span className="text-xs text-slate-500 tabular-nums">
+              <span className="text-xs text-slate-400 font-mono tabular-nums">
                 {preferences.length} saved
               </span>
             </div>
 
             {preferences.length === 0 ? (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-400">
                 No memories stored yet. Say &ldquo;Jarvis remember this: ...&rdquo; or add one below.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100">
+              <ul className="divide-y divide-slate-800/80">
                 {preferences.map((pref) => (
                   <li
                     key={pref.id}
                     className="py-2.5 flex items-start justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-900">
+                      <p className="text-xs font-medium text-slate-100">
                         {pref.key}
                       </p>
-                      <p className="text-xs text-slate-600 break-words">
+                      <p className="text-xs text-slate-400 break-words">
                         {pref.value}
                       </p>
                     </div>
@@ -1011,7 +1097,7 @@ export function CommandCenterView({
                       type="button"
                       onClick={() => onDeletePreference(pref.id)}
                       aria-label={`Remove preference ${pref.key}`}
-                      className="p-1 text-slate-400 hover:text-red-600 transition-colors shrink-0 cursor-pointer"
+                      className="p-1 text-slate-500 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -1020,7 +1106,7 @@ export function CommandCenterView({
               </ul>
             )}
 
-            <form onSubmit={handleAddPref} className="space-y-2 pt-2 border-t border-slate-100">
+            <form onSubmit={handleAddPref} className="space-y-2 pt-2 border-t border-slate-800/80">
               <div className="grid grid-cols-1 gap-2">
                 <label htmlFor="pref-key" className="sr-only">
                   Preference name
@@ -1031,7 +1117,7 @@ export function CommandCenterView({
                   value={prefKey}
                   onChange={(e) => setPrefKey(e.target.value)}
                   placeholder="Memory name (e.g., Frequent Contact)"
-                  className="px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+                  className="px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
                 />
                 <label htmlFor="pref-val" className="sr-only">
                   Preference value
@@ -1042,13 +1128,13 @@ export function CommandCenterView({
                   value={prefValue}
                   onChange={(e) => setPrefValue(e.target.value)}
                   placeholder="Value or shortcut"
-                  className="px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+                  className="px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
                 />
               </div>
               <button
                 type="submit"
                 disabled={!prefKey.trim() || !prefValue.trim()}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200 disabled:bg-slate-50 disabled:text-slate-400 rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 Remember Entry

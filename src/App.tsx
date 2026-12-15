@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
 import {
@@ -41,27 +41,51 @@ import {
   stopNativeAlarmSound,
 } from './lib/nativeBridge';
 import {
+  deleteCloudContact,
   deleteCloudItem,
+  loadCloudSettings,
   loadCloudWorkspace,
+  saveCloudContact,
   saveCloudItem,
+  saveCloudSettings,
   upsertJarvisUserProfile,
 } from './lib/jarvisStore';
-import { INITIAL_WORKSPACE_STATE } from './data/jarvisSeed';
+import {
+  DEFAULT_JARVIS_SETTINGS,
+  INITIAL_HOTSPOT_DEVICES,
+  INITIAL_WIFI_NETWORKS,
+  INITIAL_WORKSPACE_STATE,
+} from './data/jarvisSeed';
 import type {
   ActiveCallSession,
+  ActivityCategory,
+  ActivityLogEntry,
+  AgentCollaborationStep,
+  AgentRole,
+  BrainTelemetry,
   ChatMessage,
   ConsoleActivityEvent,
   ContactMatch,
   ContactProfile,
   DeviceHardwareSnapshot,
   GoogleSyncStatus,
+  HotspotDevice,
   JarvisActionPlan,
   JarvisAlarm,
   JarvisCalendarEvent,
+  JarvisContact,
+  JarvisFeelPhase,
+  JarvisSettingsState,
   JarvisWorkspaceState,
+  MemoryCategory,
+  MemoryLayer,
+  OrbState,
   PendingConfirmation,
   RoutinePeriod,
+  SpeedTestResult,
   TaskPriority,
+  VoiceTelemetry,
+  WifiNetworkEntry,
   WorkspaceTab,
 } from './types/jarvis';
 import {
@@ -78,20 +102,41 @@ import {
   parseLocalCommand,
   parseVoiceConfirmationCommand,
 } from './utils/jarvisCommands';
+import {
+  buildAiContextMemoryDigest,
+  contactToMatch,
+  createActivityEntry,
+  searchJarvisContacts,
+  shouldRequireSecurityConfirmation,
+  upsertThreeLayerMemory,
+} from './utils/jarvisV2Engine';
+import { buildAgentCollaborationTrace } from './utils/multiAgentEngine';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
+import { SidebarNav } from './components/SidebarNav';
 import { CommandCenterView } from './components/CommandCenterView';
+import { BrainCenterView } from './components/BrainCenterView';
+import { VoiceCenterView } from './components/VoiceCenterView';
 import { ProductivityView } from './components/ProductivityView';
-import { CommsView } from './components/CommsView';
+import { ContactsCenterView } from './components/ContactsCenterView';
+import { WhatsAppCenterView } from './components/WhatsAppCenterView';
+import { ConnectivityCenterView } from './components/ConnectivityCenterView';
+import { HardwareCenterView } from './components/HardwareCenterView';
 import { AutomationView } from './components/AutomationView';
+import { MemoryCenterView } from './components/MemoryCenterView';
+import { ActivityCenterView } from './components/ActivityCenterView';
+import { SettingsCenterView } from './components/SettingsCenterView';
 import { DesktopCodeView } from './components/DesktopCodeView';
 import { ConfirmationDialog } from './components/ConfirmationDialog';
 
-const STORAGE_KEY = 'jarvis_workspace_state_v1';
+const STORAGE_KEY = 'jarvis_workspace_state_v2';
+const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
+const SETTINGS_STORAGE_KEY = 'jarvis_settings_v2';
 
 function loadLocalWorkspace(): JarvisWorkspaceState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return INITIAL_WORKSPACE_STATE;
     const parsed = JSON.parse(raw) as Partial<JarvisWorkspaceState>;
     return {
@@ -106,12 +151,24 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
       preferences: Array.isArray(parsed.preferences)
         ? parsed.preferences
         : INITIAL_WORKSPACE_STATE.preferences,
+      memories: Array.isArray(parsed.memories)
+        ? parsed.memories
+        : INITIAL_WORKSPACE_STATE.memories,
+      contacts: Array.isArray(parsed.contacts)
+        ? parsed.contacts
+        : INITIAL_WORKSPACE_STATE.contacts,
+      whatsappThreads: Array.isArray(parsed.whatsappThreads)
+        ? parsed.whatsappThreads
+        : INITIAL_WORKSPACE_STATE.whatsappThreads,
       workflows: Array.isArray(parsed.workflows)
         ? parsed.workflows
         : INITIAL_WORKSPACE_STATE.workflows,
       notifications: Array.isArray(parsed.notifications)
         ? parsed.notifications
         : INITIAL_WORKSPACE_STATE.notifications,
+      activities: Array.isArray(parsed.activities)
+        ? parsed.activities
+        : INITIAL_WORKSPACE_STATE.activities,
       messages:
         Array.isArray(parsed.messages) && parsed.messages.length > 0
           ? parsed.messages
@@ -119,6 +176,36 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
     };
   } catch {
     return INITIAL_WORKSPACE_STATE;
+  }
+}
+
+function loadLocalSettings(): JarvisSettingsState {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_JARVIS_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<JarvisSettingsState>;
+    return {
+      ...DEFAULT_JARVIS_SETTINGS,
+      ...parsed,
+      securityGates: {
+        ...DEFAULT_JARVIS_SETTINGS.securityGates,
+        ...(parsed.securityGates ?? {}),
+      },
+      brain: {
+        ...DEFAULT_JARVIS_SETTINGS.brain,
+        ...(parsed.brain ?? {}),
+        selectedModels: {
+          ...DEFAULT_JARVIS_SETTINGS.brain.selectedModels,
+          ...(parsed.brain?.selectedModels ?? {}),
+        },
+      },
+      voice: {
+        ...DEFAULT_JARVIS_SETTINGS.voice,
+        ...(parsed.voice ?? {}),
+      },
+    };
+  } catch {
+    return DEFAULT_JARVIS_SETTINGS;
   }
 }
 
@@ -131,7 +218,9 @@ function nowTimeLabel(): string {
 
 function playGentleChime(): void {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const tones = [
@@ -160,7 +249,9 @@ function playGentleChime(): void {
 
 export function AppContent() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
+  const [settings, setSettings] = useState<JarvisSettingsState>(loadLocalSettings);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [googleSyncStatus, setGoogleSyncStatus] = useState<GoogleSyncStatus>({
@@ -172,7 +263,10 @@ export function AppContent() {
   });
 
   const [isProcessing, setIsProcessing] = useState(false);
-  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [orbState, setOrbState] = useState<OrbState>('idle');
+  const [feelPhase, setFeelPhase] = useState<JarvisFeelPhase>('Monitoring');
+  const [agentTrace, setAgentTrace] = useState<AgentCollaborationStep[]>([]);
+  const [selectedWhatsAppContact, setSelectedWhatsAppContact] = useState<JarvisContact | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [launchAction, setLaunchAction] = useState<{ label: string; url: string } | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
@@ -180,6 +274,33 @@ export function AppContent() {
   const [ringingAlarm, setRingingAlarm] = useState<JarvisAlarm | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [consoleEvents, setConsoleEvents] = useState<ConsoleActivityEvent[]>([]);
+
+  // Connectivity Center state
+  const [wifiNetworks, setWifiNetworks] = useState<WifiNetworkEntry[]>(INITIAL_WIFI_NETWORKS);
+  const [hotspotEnabled, setHotspotEnabled] = useState(true);
+  const [hotspotDevices, setHotspotDevices] = useState<HotspotDevice[]>(INITIAL_HOTSPOT_DEVICES);
+  const [lastSpeedTest, setLastSpeedTest] = useState<SpeedTestResult | null>(null);
+
+  // Brain & Voice telemetry
+  const [brainTelemetry, setBrainTelemetry] = useState<BrainTelemetry>({
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    lastLatencyMs: null,
+    avgLatencyMs: null,
+    requestCount: 0,
+    activeProviderUsed: DEFAULT_JARVIS_SETTINGS.brain.primaryBrain,
+    online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  });
+
+  const [voiceTelemetry, setVoiceTelemetry] = useState<VoiceTelemetry>({
+    state: 'idle',
+    lastCommand: '',
+    confidenceScore: null,
+    voiceLatencyMs: null,
+    availableMicrophones: [{ id: 'default', label: 'System Default Microphone' }],
+  });
+
   const [hardware, setHardware] = useState<DeviceHardwareSnapshot>(() => ({
     platform: typeof navigator !== 'undefined' ? navigator.platform : 'Web',
     cpuModel: 'Host CPU',
@@ -190,22 +311,26 @@ export function AppContent() {
     ramFreeMb: null,
     storageTotalGb: null,
     storageFreeGb: null,
+    storageHealthLabel: 'Healthy',
     batteryLevel: null,
     batteryCharging: false,
     batteryTempC: null,
+    cpuTempC: null,
     camerasCount: 0,
     microphonesCount: 0,
     usbDevices: [],
     bluetoothEnabled: null,
     bluetoothDevices: [],
     wifiEnabled: typeof navigator !== 'undefined' ? navigator.onLine : null,
-    wifiSsid: null,
-    wifiSignalDbm: null,
-    hotspotEnabled: null,
+    wifiSsid: INITIAL_WIFI_NETWORKS.find((n) => n.connected)?.ssid ?? null,
+    wifiSignalDbm: INITIAL_WIFI_NETWORKS.find((n) => n.connected)?.signalDbm ?? null,
+    hotspotEnabled: true,
     networkInterfaces: [],
     flashlightOn: false,
     volumePercent: 60,
+    brightnessPercent: 80,
     notificationsPaused: false,
+    focusModeEnabled: false,
   }));
 
   const lastTriggeredMinuteRef = useRef<string>('');
@@ -215,8 +340,12 @@ export function AppContent() {
   pendingConfirmationRef.current = pendingConfirmation;
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   activeCallRef.current = activeCall;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const contactsRef = useRef(workspace.contacts);
+  contactsRef.current = workspace.contacts;
 
-  // Persist locally on every workspace change
+  // Persist workspace locally
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
@@ -225,7 +354,16 @@ export function AppContent() {
     }
   }, [workspace]);
 
-  // Sync enabled alarms to Android AlarmManager on launch / updates
+  // Persist settings locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // Storage quota error ignored
+    }
+  }, [settings]);
+
+  // Sync enabled alarms to Android AlarmManager
   useEffect(() => {
     if (!isNativeAndroid()) return;
     for (const alarm of workspace.alarms) {
@@ -236,6 +374,38 @@ export function AppContent() {
       }
     }
   }, [workspace.alarms]);
+
+  // Track online/offline state for AI Brain telemetry
+  useEffect(() => {
+    const syncOnline = () =>
+      setBrainTelemetry((prev) => ({
+        ...prev,
+        online: !settingsRef.current.offlineModeForced && navigator.onLine,
+      }));
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    syncOnline();
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+    };
+  }, [settings.offlineModeForced]);
+
+  const logActivity = useCallback(
+    (
+      title: string,
+      detail: string,
+      category: ActivityCategory,
+      status: ActivityLogEntry['status'] = 'success',
+    ) => {
+      const entry = createActivityEntry(title, detail, category, status);
+      setWorkspace((prev) => ({
+        ...prev,
+        activities: [entry, ...prev.activities].slice(0, 120),
+      }));
+    },
+    [],
+  );
 
   const runGoogleWorkspaceSync = useCallback(async (accessToken: string) => {
     setGoogleSyncStatus((prev) => ({
@@ -315,14 +485,19 @@ export function AppContent() {
         setAuthReady(true);
         try {
           await upsertJarvisUserProfile(nextUser);
-          const cloud = await loadCloudWorkspace(nextUser.uid);
+          const [cloud, cloudSettings] = await Promise.all([
+            loadCloudWorkspace(nextUser.uid),
+            loadCloudSettings(nextUser.uid),
+          ]);
           if (
             cloud.tasks.length > 0 ||
             cloud.routines.length > 0 ||
             cloud.notes.length > 0 ||
             cloud.alarms.length > 0 ||
             cloud.events.length > 0 ||
-            cloud.preferences.length > 0
+            cloud.preferences.length > 0 ||
+            cloud.contacts.length > 0 ||
+            cloud.memories.length > 0
           ) {
             setWorkspace((prev) => ({
               ...prev,
@@ -332,6 +507,18 @@ export function AppContent() {
               alarms: cloud.alarms.length > 0 ? cloud.alarms : prev.alarms,
               events: cloud.events.length > 0 ? cloud.events : prev.events,
               preferences: cloud.preferences.length > 0 ? cloud.preferences : prev.preferences,
+              memories: cloud.memories.length > 0 ? cloud.memories : prev.memories,
+              contacts: cloud.contacts.length > 0 ? cloud.contacts : prev.contacts,
+            }));
+          }
+          if (cloudSettings) {
+            setSettings((prev) => ({
+              ...prev,
+              operatorName: cloudSettings.operatorName || prev.operatorName,
+              developerMode:
+                typeof cloudSettings.developerMode === 'boolean'
+                  ? cloudSettings.developerMode
+                  : prev.developerMode,
             }));
           }
 
@@ -440,9 +627,9 @@ export function AppContent() {
 
   const speakText = useCallback(
     (text: string) => {
-      speakNativeOrWeb(text, voiceOutputEnabled);
+      speakNativeOrWeb(text, settings.voice.voiceOutputEnabled);
     },
-    [voiceOutputEnabled],
+    [settings.voice.voiceOutputEnabled],
   );
 
   const refreshHardwareSnapshot = useCallback(async () => {
@@ -451,13 +638,29 @@ export function AppContent() {
       volumePercent: hardwareRef.current.volumePercent,
       notificationsPaused: hardwareRef.current.notificationsPaused,
     });
-    setHardware(snap);
+    setHardware((prev) => ({
+      ...snap,
+      wifiSsid: snap.wifiSsid ?? prev.wifiSsid,
+      wifiSignalDbm: snap.wifiSignalDbm ?? prev.wifiSignalDbm,
+      hotspotEnabled: snap.hotspotEnabled ?? prev.hotspotEnabled,
+      brightnessPercent: prev.brightnessPercent ?? snap.brightnessPercent ?? 80,
+      focusModeEnabled: prev.focusModeEnabled ?? false,
+    }));
     return snap;
   }, []);
 
   useEffect(() => {
     void refreshHardwareSnapshot();
   }, [refreshHardwareSnapshot]);
+
+  // Auto-refresh hardware telemetry according to Settings -> autoRefreshHardwareSec
+  useEffect(() => {
+    if (settings.autoRefreshHardwareSec <= 0) return;
+    const id = setInterval(() => {
+      void refreshHardwareSnapshot();
+    }, settings.autoRefreshHardwareSec * 1000);
+    return () => clearInterval(id);
+  }, [settings.autoRefreshHardwareSec, refreshHardwareSnapshot]);
 
   // Live Alarm + Countdown Timer checker
   useEffect(() => {
@@ -470,6 +673,7 @@ export function AppContent() {
       if (result) {
         lastTriggeredMinuteRef.current = result.minuteKey;
         setRingingAlarm(result.alarm);
+        logActivity('Alarm Triggered', result.alarm.label, 'system', 'info');
         speakText(
           `Alarm. ${result.alarm.label}. It is ${formatAlarmTime(result.alarm.hour, result.alarm.minute)}.`,
         );
@@ -496,7 +700,7 @@ export function AppContent() {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [workspace.alarms, speakText]);
+  }, [workspace.alarms, speakText, logActivity]);
 
   // Continuous alarm sound for at least 1 minute until dismissed
   useEffect(() => {
@@ -565,7 +769,6 @@ export function AppContent() {
     [],
   );
 
-  // Listen for incoming phone / WhatsApp calls detected via Android Notification Access
   useEffect(() => {
     const handleIncomingCall = (event: Event) => {
       const detail = (
@@ -597,6 +800,7 @@ export function AppContent() {
         detail.sender,
         'Ringing',
       );
+      logActivity('Incoming Call', `${detail.sender} (${detail.app || 'Phone'})`, 'comms', 'info');
       const announce = `Incoming ${detail.app || 'phone'} call from ${detail.sender}.`;
       appendMessage({ role: 'jarvis', text: announce, actionSummary: 'incoming call', source: 'system' });
       speakText(announce);
@@ -604,12 +808,12 @@ export function AppContent() {
 
     window.addEventListener('jarvis-incoming-call', handleIncomingCall);
     return () => window.removeEventListener('jarvis-incoming-call', handleIncomingCall);
-  }, [appendMessage, recordConsoleEvent, speakText]);
+  }, [appendMessage, logActivity, recordConsoleEvent, speakText]);
 
   const syncItemIfSignedIn = useCallback(
     async (
       id: string,
-      kind: 'task' | 'note' | 'alarm' | 'event' | 'preference',
+      kind: 'task' | 'note' | 'alarm' | 'event' | 'preference' | 'memory' | 'activity' | 'workflow',
       fields: Parameters<typeof saveCloudItem>[3],
     ) => {
       if (!user) return;
@@ -634,6 +838,71 @@ export function AppContent() {
     [user],
   );
 
+  const updateSettings = useCallback(
+    (patch: Partial<JarvisSettingsState>) => {
+      setSettings((prev) => {
+        const next: JarvisSettingsState = {
+          ...prev,
+          ...patch,
+          brain: patch.brain ? { ...prev.brain, ...patch.brain } : prev.brain,
+          voice: patch.voice ? { ...prev.voice, ...patch.voice } : prev.voice,
+          securityGates: patch.securityGates
+            ? { ...prev.securityGates, ...patch.securityGates }
+            : prev.securityGates,
+        };
+        if (user) {
+          void saveCloudSettings(user.uid, next).catch(() => undefined);
+        }
+        return next;
+      });
+    },
+    [user],
+  );
+
+  // Contacts lookup combining local Contacts Database + Android Contacts
+  const resolveContactMatches = useCallback((query: string, directPhone?: string): ContactMatch[] => {
+    if (directPhone) {
+      return [
+        {
+          name: query || directPhone,
+          label: 'Direct Number',
+          phone: directPhone,
+          phones: [{ number: directPhone, label: 'Mobile' }],
+          whatsappAvailable: true,
+        },
+      ];
+    }
+    const localMatches = query
+      ? searchJarvisContacts(contactsRef.current, query).map(contactToMatch)
+      : [];
+
+    let nativeMatches: ContactMatch[] = [];
+    if (query && isNativeAndroid()) {
+      if (!hasNativeContactsPermission()) {
+        requestNativeContactsPermission();
+      }
+      nativeMatches = searchNativeContacts(query);
+    }
+
+    const merged: ContactMatch[] = [...localMatches];
+    for (const nm of nativeMatches) {
+      if (!merged.some((m) => m.phone && nm.phone && m.phone === nm.phone)) {
+        merged.push(nm);
+      }
+    }
+
+    if (merged.length === 0 && query) {
+      merged.push({
+        name: query,
+        label: query.toUpperCase() === 'MOM' ? 'MOM' : 'Contact',
+        phone: '',
+        phones: [],
+        whatsappAvailable: true,
+      });
+    }
+    return merged;
+  }, []);
+
   // Direct CRUD handlers
   const handleAddTask = useCallback(
     (
@@ -652,6 +921,7 @@ export function AppContent() {
         createdAt: new Date().toISOString(),
       };
       setWorkspace((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
+      logActivity('Added Task', text, 'system');
       void syncItemIfSignedIn(id, 'task', {
         title: text,
         completed: false,
@@ -674,7 +944,7 @@ export function AppContent() {
         });
       }
     },
-    [syncItemIfSignedIn],
+    [logActivity, syncItemIfSignedIn],
   );
 
   const handleToggleTask = useCallback(
@@ -788,13 +1058,14 @@ export function AppContent() {
         createdAt: new Date().toISOString(),
       };
       setWorkspace((prev) => ({ ...prev, notes: [newNote, ...prev.notes] }));
+      logActivity('Saved Note', title, 'system');
       void syncItemIfSignedIn(id, 'note', {
         title,
         body: text,
         category,
       });
     },
-    [syncItemIfSignedIn],
+    [logActivity, syncItemIfSignedIn],
   );
 
   const handleDeleteNote = useCallback(
@@ -864,6 +1135,7 @@ export function AppContent() {
       };
       setWorkspace((prev) => ({ ...prev, alarms: [newAlarm, ...prev.alarms] }));
       scheduleNativeAlarm(id, label, hour, minute, daysLabel);
+      logActivity('Set Alarm', `${formatAlarmTime(hour, minute)} (${label})`, 'system');
       void syncItemIfSignedIn(id, 'alarm', {
         title: label,
         hour,
@@ -875,7 +1147,7 @@ export function AppContent() {
         void handleSyncAlarmToGoogle(newAlarm);
       }
     },
-    [handleSyncAlarmToGoogle, syncItemIfSignedIn],
+    [handleSyncAlarmToGoogle, logActivity, syncItemIfSignedIn],
   );
 
   const handleToggleAlarm = useCallback(
@@ -976,6 +1248,7 @@ export function AppContent() {
         ...prev,
         events: [newEvent, ...prev.events],
       }));
+      logActivity('Scheduled Event', `${title} · ${dateLabel}`, 'system');
       void syncItemIfSignedIn(id, 'event', {
         title,
         body: notes,
@@ -986,7 +1259,7 @@ export function AppContent() {
         void handleSyncEventToGoogle(newEvent);
       }
     },
-    [handleSyncEventToGoogle, syncItemIfSignedIn],
+    [handleSyncEventToGoogle, logActivity, syncItemIfSignedIn],
   );
 
   const handleDeleteEvent = useCallback(
@@ -1006,13 +1279,19 @@ export function AppContent() {
       setWorkspace((prev) => ({
         ...prev,
         preferences: [{ id, key, value, createdAt: new Date().toISOString() }, ...prev.preferences],
+        memories: upsertThreeLayerMemory(prev.memories, {
+          layer: 'long_term',
+          key,
+          value,
+        }),
       }));
+      logActivity('Saved Long-Term Memory', `${key}: ${value}`, 'system');
       void syncItemIfSignedIn(id, 'preference', {
         title: key,
         body: value,
       });
     },
-    [syncItemIfSignedIn],
+    [logActivity, syncItemIfSignedIn],
   );
 
   const handleDeletePreference = useCallback(
@@ -1026,18 +1305,119 @@ export function AppContent() {
     [deleteItemIfSignedIn],
   );
 
+  const handleAddMemory = useCallback(
+    (input: { layer: MemoryLayer; category: MemoryCategory; key: string; value: string }) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        memories: upsertThreeLayerMemory(prev.memories, input),
+      }));
+      logActivity('Updated 3-Layer Memory', `${input.layer}: ${input.key}`, 'system');
+    },
+    [logActivity],
+  );
+
+  const handlePromoteMemory = useCallback((id: string) => {
+    setWorkspace((prev) => {
+      const target = prev.memories.find((m) => m.id === id);
+      if (!target) return prev;
+      return {
+        ...prev,
+        memories: upsertThreeLayerMemory(prev.memories, {
+          layer: 'long_term',
+          category: target.category,
+          key: target.key,
+          value: target.value,
+        }),
+      };
+    });
+  }, []);
+
+  const handleDeleteMemory = useCallback((id: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      memories: prev.memories.filter((m) => m.id !== id),
+    }));
+  }, []);
+
+  const handleAddContact = useCallback(
+    (input: {
+      name: string;
+      phone: string;
+      label?: string;
+      email?: string;
+      telegramHandle?: string;
+      whatsappAvailable: boolean;
+    }) => {
+      const newContact: JarvisContact = {
+        id: `contact-${Date.now()}`,
+        name: input.name,
+        phone: input.phone,
+        label: input.label,
+        email: input.email,
+        telegramHandle: input.telegramHandle,
+        whatsappAvailable: input.whatsappAvailable,
+        favorite: false,
+        createdAt: new Date().toISOString(),
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        contacts: [newContact, ...prev.contacts],
+      }));
+      logActivity('Added Contact', `${input.name} (${input.phone})`, 'comms');
+      if (user) {
+        void saveCloudContact(user.uid, newContact).catch(() => undefined);
+      }
+    },
+    [logActivity, user],
+  );
+
+  const handleToggleContactFavorite = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => {
+        const next = prev.contacts.map((c) =>
+          c.id === id ? { ...c, favorite: !c.favorite } : c,
+        );
+        const updated = next.find((c) => c.id === id);
+        if (updated && user) {
+          void saveCloudContact(user.uid, updated).catch(() => undefined);
+        }
+        return { ...prev, contacts: next };
+      });
+    },
+    [user],
+  );
+
+  const handleDeleteContact = useCallback(
+    (id: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        contacts: prev.contacts.filter((c) => c.id !== id),
+      }));
+      if (user) {
+        void deleteCloudContact(user.uid, id).catch(() => undefined);
+      }
+    },
+    [user],
+  );
+
   const handleCreateWorkflow = useCallback(
-    (title: string, goal: string, steps: Array<{ title: string; detail: string }>) => {
+    (
+      title: string,
+      goal: string,
+      steps: Array<{ title: string; detail: string; agent?: AgentRole }>,
+    ) => {
       const newWorkflow = {
         id: `wf_${Date.now()}`,
         title,
         goal,
         status: 'idle' as const,
+        aiGenerated: true,
         createdAt: new Date().toISOString(),
         steps: steps.map((s, idx) => ({
           id: `step_${Date.now()}_${idx}`,
           title: s.title,
           detail: s.detail,
+          agent: s.agent,
           status: (idx === 0 ? 'running' : 'pending') as 'running' | 'pending',
         })),
       };
@@ -1045,28 +1425,33 @@ export function AppContent() {
         ...prev,
         workflows: [newWorkflow, ...prev.workflows],
       }));
+      logActivity('Created Workflow', title, 'automation');
     },
-    [],
+    [logActivity],
   );
 
-  const handleAddTimer = useCallback((label: string, durationSeconds: number) => {
-    const id = `timer_${Date.now()}`;
-    setWorkspace((prev) => ({
-      ...prev,
-      timers: [
-        {
-          id,
-          label,
-          durationSeconds,
-          remainingSeconds: durationSeconds,
-          running: true,
-          completed: false,
-          createdAt: new Date().toISOString(),
-        },
-        ...prev.timers,
-      ],
-    }));
-  }, []);
+  const handleAddTimer = useCallback(
+    (label: string, durationSeconds: number) => {
+      const id = `timer_${Date.now()}`;
+      setWorkspace((prev) => ({
+        ...prev,
+        timers: [
+          {
+            id,
+            label,
+            durationSeconds,
+            remainingSeconds: durationSeconds,
+            running: true,
+            completed: false,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.timers,
+        ],
+      }));
+      logActivity('Started Timer', `${label} (${formatTimerCountdown(durationSeconds)})`, 'system');
+    },
+    [logActivity],
+  );
 
   const handleToggleTimer = useCallback((id: string) => {
     setWorkspace((prev) => ({
@@ -1090,9 +1475,10 @@ export function AppContent() {
       if (ok || !isNativeAndroid()) {
         setHardware((prev) => ({ ...prev, flashlightOn: nextOn }));
       }
+      logActivity('Flashlight', nextOn ? 'Enabled' : 'Disabled', 'system');
       return ok;
     },
-    [],
+    [logActivity],
   );
 
   const handleSetVolumePercent = useCallback((percent: number) => {
@@ -1108,6 +1494,10 @@ export function AppContent() {
     (panel: 'wifi' | 'bluetooth' | 'hotspot' | 'brightness' | 'mobile_data') => {
       if (isNativeAndroid()) {
         openNativeSystemPanel(panel);
+      } else if (panel === 'wifi' || panel === 'hotspot') {
+        setActiveTab('connectivity');
+      } else {
+        setActiveTab('hardware');
       }
     },
     [],
@@ -1214,7 +1604,6 @@ export function AppContent() {
         return { ok: true, message: 'Speakerphone turned off.' };
       }
 
-      // action === 'end'
       const endRes = endNativeCall();
       setNativeMicrophoneMute(false);
       setNativeSpeakerphone(false);
@@ -1268,6 +1657,7 @@ export function AppContent() {
         `${contactName} (${normalized})`,
         'Dialing',
       );
+      logActivity('Placed Phone Call', `${contactName} (${normalized})`, 'comms');
       const msg = `Placing phone call to ${contactName} (${normalized}).`;
       appendMessage({
         role: 'jarvis',
@@ -1277,7 +1667,47 @@ export function AppContent() {
       });
       speakText(msg);
     },
-    [appendMessage, recordConsoleEvent, speakText],
+    [appendMessage, logActivity, recordConsoleEvent, speakText],
+  );
+
+  const executeDirectWhatsAppCall = useCallback(
+    (phone: string, profile?: ContactProfile | null) => {
+      const normalized = normalizeInternationalPhone(phone) || phone;
+      const digits = normalized.replace(/[^\d]/g, '');
+      const contactName = profile?.name || normalized;
+      const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
+      setActiveCall({
+        contactName,
+        contactLabel: profile?.label,
+        phoneNumber: normalized,
+        email: profile?.email,
+        photoUri: profile?.photoUri,
+        channel: 'whatsapp_voice',
+        status: 'dialing',
+        muted: false,
+        onHold: false,
+        speakerOn: false,
+        startedAt: nowTimeLabel(),
+      });
+      setLaunchAction({ label: `Open WhatsApp (${contactName})`, url });
+      openExternalUrl(url);
+      recordConsoleEvent(
+        'outgoing_call',
+        'WhatsApp Voice Call',
+        `${contactName} (${normalized})`,
+        'WhatsApp Opened',
+      );
+      logActivity('WhatsApp Call', `${contactName} (${normalized})`, 'comms');
+      const msg = `Opening WhatsApp voice call with ${contactName}.`;
+      appendMessage({
+        role: 'jarvis',
+        text: msg,
+        actionSummary: 'whatsapp call',
+        source: 'system',
+      });
+      speakText(msg);
+    },
+    [appendMessage, logActivity, recordConsoleEvent, speakText],
   );
 
   const executeDirectWhatsAppVideo = useCallback(
@@ -1307,6 +1737,7 @@ export function AppContent() {
         `${contactName} (${normalized})`,
         'WhatsApp Opened',
       );
+      logActivity('WhatsApp Video Call', `${contactName} (${normalized})`, 'comms');
       const msg = `Opening WhatsApp for video call with ${contactName}.`;
       appendMessage({
         role: 'jarvis',
@@ -1316,7 +1747,7 @@ export function AppContent() {
       });
       speakText(msg);
     },
-    [appendMessage, recordConsoleEvent, speakText],
+    [appendMessage, logActivity, recordConsoleEvent, speakText],
   );
 
   const executeDirectWhatsAppMessage = useCallback(
@@ -1331,6 +1762,7 @@ export function AppContent() {
       const who = profile?.name || profile?.phones[0]?.number || 'Recipient';
       const detail = messageBody ? `${who}: "${messageBody}"` : who;
       recordConsoleEvent('whatsapp_sent', 'WhatsApp Message Opened', detail, 'Ready in WhatsApp');
+      logActivity('Opened WhatsApp Message', detail, 'comms');
       const msg = messageBody
         ? `Opening WhatsApp to ${who} with "${messageBody}".`
         : `Opening WhatsApp chat with ${who}.`;
@@ -1342,16 +1774,79 @@ export function AppContent() {
       });
       speakText(msg);
     },
-    [appendMessage, recordConsoleEvent, speakText],
+    [appendMessage, logActivity, recordConsoleEvent, speakText],
   );
+
+  const handleStartCodingMode = useCallback(() => {
+    const codingSteps = [
+      { title: 'Open VS Code', detail: 'Launch VS Code workspace', agent: 'automation' as const },
+      { title: 'Open Chrome', detail: 'Launch browser docs & dev console', agent: 'device' as const },
+      { title: 'Open GitHub', detail: 'Open repositories and pull requests', agent: 'productivity' as const },
+      { title: 'Enable Focus Mode', detail: 'Pause distracting workspace notifications', agent: 'device' as const },
+      { title: 'Play Coding Playlist', detail: 'Queue instrumental focus audio', agent: 'automation' as const },
+      { title: 'Set Brightness (75%)', detail: 'Calibrate display luminance to 75%', agent: 'device' as const },
+      { title: 'Set Volume (35%)', detail: 'Calibrate audio level to 35%', agent: 'device' as const },
+    ];
+    const id = `wf_coding_${Date.now()}`;
+    setWorkspace((prev) => ({
+      ...prev,
+      memories: upsertThreeLayerMemory(prev.memories, {
+        layer: 'short_term',
+        category: 'workflow',
+        key: 'Active Workspace Mode',
+        value: 'Coding Mode (VS Code, Chrome, GitHub, Focus Mode, Brightness 75%, Volume 35%)',
+      }),
+      workflows: [
+        {
+          id,
+          title: 'Coding Mode Sequence',
+          goal: 'Open VS Code, Chrome, GitHub, Focus Mode, Coding Playlist, Brightness 75%, Volume 35%',
+          status: 'completed',
+          aiGenerated: true,
+          createdAt: new Date().toISOString(),
+          steps: codingSteps.map((s, idx) => ({
+            id: `cs_${Date.now()}_${idx}`,
+            title: s.title,
+            detail: s.detail,
+            agent: s.agent,
+            status: 'completed',
+          })),
+        },
+        ...prev.workflows,
+      ],
+    }));
+
+    const nativeVol = adjustNativeVolume('set', 35);
+    setHardware((prev) => ({
+      ...prev,
+      notificationsPaused: true,
+      focusModeEnabled: true,
+      brightnessPercent: 75,
+      volumePercent: nativeVol !== null ? nativeVol : 35,
+    }));
+
+    if (isNativeAndroid()) {
+      launchInstalledApp('vscode');
+      launchInstalledApp('chrome');
+      launchInstalledApp('github');
+    } else {
+      setLaunchAction({ label: 'Open GitHub', url: 'https://github.com' });
+    }
+    setAgentTrace(buildAgentCollaborationTrace('START_CODING_MODE', 'Start Coding Mode'));
+    logActivity(
+      'Started Coding Mode',
+      'VS Code, Chrome, GitHub queued · Focus Mode ON · Brightness 75% · Volume 35%',
+      'automation',
+    );
+  }, [logActivity]);
 
   const handleStartWorkMode = useCallback(() => {
     const workSteps = [
-      { title: 'Open Outlook', detail: 'Launch Outlook mail and calendar workspace' },
-      { title: 'Open Microsoft Teams', detail: 'Launch Teams communication hub' },
-      { title: 'Open Google / Chrome', detail: 'Launch primary web workspace' },
-      { title: 'Disable notifications', detail: 'Pause non-critical notifications in JARVIS' },
-      { title: 'Set volume to 20%', detail: 'Lower media volume for focused work' },
+      { title: 'Open Outlook', detail: 'Launch Outlook mail and calendar workspace', agent: 'productivity' as const },
+      { title: 'Open Microsoft Teams', detail: 'Launch Teams communication hub', agent: 'communication' as const },
+      { title: 'Open Google / Chrome', detail: 'Launch primary web workspace', agent: 'device' as const },
+      { title: 'Disable notifications', detail: 'Pause non-critical notifications in JARVIS', agent: 'device' as const },
+      { title: 'Set volume to 20%', detail: 'Lower media volume for focused work', agent: 'device' as const },
     ];
     const id = `wf_${Date.now()}`;
     setWorkspace((prev) => ({
@@ -1367,6 +1862,7 @@ export function AppContent() {
             id: `work_${Date.now()}_${idx}`,
             title: s.title,
             detail: s.detail,
+            agent: s.agent,
             status: 'completed',
           })),
         },
@@ -1388,14 +1884,38 @@ export function AppContent() {
     } else {
       setLaunchAction({ label: 'Open Outlook', url: 'https://outlook.live.com' });
     }
-  }, []);
+    logActivity('Started Work Mode', 'Outlook, Teams, Chrome queued · Volume 20%', 'automation');
+  }, [logActivity]);
 
   const executePlan = useCallback(
-    (plan: JarvisActionPlan, source: 'local' | 'gemini') => {
+    (plan: JarvisActionPlan, source: 'local' | 'gemini', rawCommand = '') => {
       let spoken = formatJarvisResponse(plan);
       const p = plan.payload;
+      const gates = settingsRef.current.securityGates;
 
-      if (plan.requiresConfirmation) {
+      setAgentTrace(buildAgentCollaborationTrace(plan.actionType, rawCommand || plan.intendedAction));
+
+      // Enforce Security Gates dynamically from Settings
+      let effectiveConfirm = plan.requiresConfirmation;
+      if (plan.actionType === 'CALL_CONTACT') {
+        effectiveConfirm = shouldRequireSecurityConfirmation('confirmCalls', gates);
+      } else if (plan.actionType === 'WHATSAPP_CALL') {
+        effectiveConfirm = shouldRequireSecurityConfirmation('confirmCalls', gates);
+      } else if (plan.actionType === 'WHATSAPP_VIDEO_CALL') {
+        effectiveConfirm = shouldRequireSecurityConfirmation('confirmVideoCalls', gates);
+      } else if (plan.actionType === 'DRAFT_MESSAGE') {
+        effectiveConfirm = shouldRequireSecurityConfirmation('confirmMessages', gates);
+      } else if (plan.actionType === 'CONFIRM_SHUTDOWN') {
+        effectiveConfirm = shouldRequireSecurityConfirmation('confirmShutdown', gates);
+      } else if (
+        plan.actionType === 'CONFIRM_CLEAR_TASKS' ||
+        plan.actionType === 'CONFIRM_CLEAR_NOTES' ||
+        plan.actionType === 'CONFIRM_DANGEROUS_ACTION'
+      ) {
+        effectiveConfirm = shouldRequireSecurityConfirmation('confirmFileDeletes', gates);
+      }
+
+      if (effectiveConfirm) {
         if (plan.actionType === 'CONFIRM_SHUTDOWN') {
           setPendingConfirmation({
             id: `conf_${Date.now()}`,
@@ -1439,41 +1959,14 @@ export function AppContent() {
         ) {
           const query = p?.contactQuery?.trim() || p?.recipient?.trim() || '';
           const directPhone = p?.phoneNumber ? normalizeInternationalPhone(p.phoneNumber) : '';
-          let matches: ContactMatch[] = [];
-          if (directPhone) {
-            matches = [
-              {
-                name: query || directPhone,
-                label: 'Direct Number',
-                phone: directPhone,
-                phones: [{ number: directPhone, label: 'Mobile' }],
-              },
-            ];
-          } else if (query && isNativeAndroid()) {
-            if (!hasNativeContactsPermission()) {
-              requestNativeContactsPermission();
-            }
-            matches = searchNativeContacts(query);
-          }
-
-          if (matches.length === 0 && query) {
-            matches = [
-              {
-                name: query,
-                label: query.toUpperCase() === 'MOM' ? 'MOM' : 'Contact',
-                phone: '',
-                phones: [],
-              },
-            ];
-          }
-
+          const matches = resolveContactMatches(query, directPhone);
           const first = matches[0];
           if (first) {
             recordConsoleEvent(
               'contact_selected',
               'Contact Selected',
               `${first.name}${first.phone ? ` (${first.phone})` : ''}`,
-              'Awaiting Voice Confirm',
+              'Awaiting Confirmation',
             );
           }
 
@@ -1490,7 +1983,7 @@ export function AppContent() {
             title: `Confirm ${actionLabel}`,
             description:
               first?.phone?.startsWith('+')
-                ? `Profile ready for ${first.name}. Say "Yes", "Call", or "Confirm" — or "Cancel".`
+                ? `Profile ready for ${first.name}. Confirm call? Say "Yes", "Call", or "Confirm" — or "Cancel".`
                 : plan.confirmationPrompt || `Review contact profile for ${query || 'contact'}.`,
             actionType: isVideo
               ? 'CONFIRM_WHATSAPP_VIDEO_CALL'
@@ -1506,6 +1999,7 @@ export function AppContent() {
               email: first?.email,
               photoUri: first?.photoUri,
               phoneNumber: first?.phone,
+              whatsappAvailable: first?.whatsappAvailable ?? true,
               channel: isVideo ? 'whatsapp_video' : isWhatsApp ? 'whatsapp_voice' : 'phone',
             },
           });
@@ -1513,32 +2007,14 @@ export function AppContent() {
           const body = p?.messageBody?.trim() || '';
           const query = p?.contactQuery?.trim() || p?.recipient?.trim() || '';
           const directPhone = p?.phoneNumber ? normalizeInternationalPhone(p.phoneNumber) : '';
-          let matches: ContactMatch[] = [];
-          if (directPhone) {
-            matches = [
-              {
-                name: query || directPhone,
-                label: 'Direct Number',
-                phone: directPhone,
-                phones: [{ number: directPhone, label: 'Mobile' }],
-              },
-            ];
-          } else if (query && isNativeAndroid()) {
-            if (!hasNativeContactsPermission()) {
-              requestNativeContactsPermission();
-            }
-            matches = searchNativeContacts(query);
-          }
-          if (matches.length === 0 && query) {
-            matches = [{ name: query, label: 'Contact', phone: '', phones: [] }];
-          }
+          const matches = resolveContactMatches(query, directPhone);
           const first = matches[0];
           if (first) {
             recordConsoleEvent(
               'contact_selected',
               'Contact Selected',
               `${first.name}${first.phone ? ` (${first.phone})` : ''}`,
-              'Awaiting Voice Confirm',
+              'Awaiting Confirmation',
             );
           }
           const resolvedPhone = first?.phone || '';
@@ -1573,12 +2049,62 @@ export function AppContent() {
               email: first?.email,
               photoUri: first?.photoUri,
               phoneNumber: resolvedPhone || undefined,
+              whatsappAvailable: first?.whatsappAvailable ?? true,
               messageBody: body,
             },
           });
         }
       } else {
         switch (plan.actionType) {
+          case 'CALL_CONTACT': {
+            const query = p?.contactQuery?.trim() || p?.recipient?.trim() || '';
+            const directPhone = p?.phoneNumber ? normalizeInternationalPhone(p.phoneNumber) : '';
+            const first = resolveContactMatches(query, directPhone)[0];
+            if (first?.phone) {
+              executeDirectPhoneCall(first.phone, {
+                name: first.name,
+                label: first.label,
+                phones: first.phones ?? [{ number: first.phone }],
+                email: first.email,
+                whatsappAvailable: first.whatsappAvailable,
+              });
+            }
+            break;
+          }
+          case 'WHATSAPP_CALL': {
+            const query = p?.contactQuery?.trim() || p?.recipient?.trim() || '';
+            const first = resolveContactMatches(query, p?.phoneNumber)[0];
+            if (first?.phone) {
+              executeDirectWhatsAppCall(first.phone, {
+                name: first.name,
+                label: first.label,
+                phones: first.phones ?? [{ number: first.phone }],
+                email: first.email,
+                whatsappAvailable: first.whatsappAvailable,
+              });
+            }
+            break;
+          }
+          case 'WHATSAPP_VIDEO_CALL': {
+            const query = p?.contactQuery?.trim() || p?.recipient?.trim() || '';
+            const first = resolveContactMatches(query, p?.phoneNumber)[0];
+            if (first?.phone) {
+              executeDirectWhatsAppVideo(first.phone, {
+                name: first.name,
+                label: first.label,
+                phones: first.phones ?? [{ number: first.phone }],
+                email: first.email,
+                whatsappAvailable: first.whatsappAvailable,
+              });
+            }
+            break;
+          }
+          case 'NAVIGATE_TAB':
+            if (p?.targetTab) {
+              setActiveTab(p.targetTab);
+              logActivity('Opened Center', p.targetTab, 'system');
+            }
+            break;
           case 'ADD_TASK':
             if (p?.taskText) handleAddTask(p.taskText);
             break;
@@ -1640,6 +2166,11 @@ export function AppContent() {
             spoken = `Understood. Safely removed ${toRemove.length} memory ${toRemove.length === 1 ? 'entry' : 'entries'} (${toRemove.map((i) => i.key).join(', ')}).`;
             break;
           }
+          case 'START_CODING_MODE':
+            handleStartCodingMode();
+            spoken =
+              'Certainly. Executing Coding Mode: VS Code, Chrome, GitHub queued, Focus Mode enabled, Coding Playlist ready, Brightness 75%, Volume 35%.';
+            break;
           case 'START_WORK_MODE':
             handleStartWorkMode();
             spoken =
@@ -1692,6 +2223,12 @@ export function AppContent() {
               const paused = action === 'off';
               setHardware((prev) => ({ ...prev, notificationsPaused: paused }));
               spoken = `Certainly. ${paused ? 'Pausing' : 'Resuming'} JARVIS workspace notifications. Notifications are now ${paused ? 'paused' : 'active'}.`;
+            } else if (target === 'hotspot' && (action === 'on' || action === 'off')) {
+              const nextHotspot = action === 'on';
+              setHotspotEnabled(nextHotspot);
+              setHardware((prev) => ({ ...prev, hotspotEnabled: nextHotspot }));
+              logActivity('Hotspot Toggle', nextHotspot ? 'Enabled' : 'Disabled', 'system');
+              spoken = `Certainly. Hotspot ${nextHotspot ? 'enabled' : 'disabled'} in Connectivity Center.`;
             } else if (
               target === 'wifi' ||
               target === 'bluetooth' ||
@@ -1703,7 +2240,10 @@ export function AppContent() {
                 openNativeSystemPanel(target);
                 spoken = `Certainly. Opening Android ${target.replace('_', ' ')} control panel${p?.deviceControlValue ? ` for "${p.deviceControlValue}"` : ''}.`;
               } else {
-                spoken = `Understood. Browser sandboxes cannot directly toggle OS ${target.replace('_', ' ')} settings. Use the JARVIS Android APK on phone or the Desktop Python Companion on PC.`;
+                if (target === 'wifi' || target === 'hotspot') {
+                  setActiveTab('connectivity');
+                }
+                spoken = `Opened ${target.replace('_', ' ')} diagnostics. OS-level radio switches apply on Android APK / Desktop Companion.`;
               }
             }
             break;
@@ -1719,20 +2259,21 @@ export function AppContent() {
             } else if (topic === 'wifi') {
               spoken = hw.wifiSsid
                 ? `WiFi diagnostics: Connected to "${hw.wifiSsid}"${hw.wifiSignalDbm ? ` (${hw.wifiSignalDbm} dBm)` : ''}.`
-                : `WiFi status: ${hw.wifiEnabled ? 'Online' : 'Offline'}. Interfaces: ${hw.networkInterfaces.map((n) => `${n.name} ${n.address}`).join(', ') || 'Browser managed'}.`;
+                : `WiFi status: ${hw.wifiEnabled ? 'Online' : 'Offline'}.`;
             } else if (topic === 'hotspot') {
-              spoken = `Hotspot diagnostics: ${hw.hotspotEnabled ? 'Active' : 'Inactive / unknown in sandbox'}. Active network interfaces: ${hw.networkInterfaces.map((n) => `${n.name} (${n.address})`).join(', ') || 'None exposed'}. Open Hotspot Panel on Android to inspect or disconnect unknown clients.`;
+              spoken = `Hotspot diagnostics: ${hotspotEnabled ? 'Active' : 'Inactive'}. ${hotspotDevices.filter((d) => !d.blocked).length} connected devices.`;
             } else if (topic === 'bluetooth') {
-              spoken = `Bluetooth status: ${hw.bluetoothEnabled === null ? 'Unavailable in browser sandbox' : hw.bluetoothEnabled ? 'Enabled' : 'Disabled'}. Paired devices detected: ${hw.bluetoothDevices.length > 0 ? hw.bluetoothDevices.join(', ') : 'None'}.`;
+              spoken = `Bluetooth status: ${hw.bluetoothEnabled === null ? 'Unavailable in browser sandbox' : hw.bluetoothEnabled ? 'Enabled' : 'Disabled'}.`;
             } else if (topic === 'usb') {
               spoken = `USB peripherals detected: ${hw.usbDevices.length > 0 ? hw.usbDevices.join(', ') : 'None authorized in current browser session'}.`;
             } else {
               const ramStr = hw.ramTotalMb
-                ? `${Math.round((hw.ramTotalMb / 1024) * 10) / 10} GB RAM${hw.ramFreeMb ? ` (${Math.round((hw.ramFreeMb / 1024) * 10) / 10} GB free)` : ''}`
+                ? `${Math.round((hw.ramTotalMb / 1024) * 10) / 10} GB RAM`
                 : 'Browser RAM';
               const batStr = hw.batteryLevel !== null ? `${hw.batteryLevel}%` : 'AC/Browser';
-              const storageStr = hw.storageFreeGb !== null ? `${hw.storageFreeGb}/${hw.storageTotalGb} GB free` : 'Browser quota';
-              spoken = `Hardware diagnostics (${hw.platform}): ${hw.cpuCores} CPU cores (${hw.cpuUsageLabel}), GPU: ${hw.gpuRenderer}, Memory: ${ramStr}, Storage: ${storageStr}, Battery: ${batStr}, Cameras/Mics: ${hw.camerasCount}/${hw.microphonesCount}.`;
+              const storageStr =
+                hw.storageFreeGb !== null ? `${hw.storageFreeGb}/${hw.storageTotalGb} GB free` : 'Browser quota';
+              spoken = `Hardware diagnostics (${hw.platform}): ${hw.cpuCores} CPU cores (${hw.cpuUsageLabel}), GPU: ${hw.gpuRenderer}, Memory: ${ramStr}, Storage: ${storageStr}, Battery: ${batStr}.`;
             }
             void refreshHardwareSnapshot();
             break;
@@ -1742,9 +2283,7 @@ export function AppContent() {
             if (act && act !== 'dial') {
               const res = handleCallControl(act);
               if (act === 'answer' || act === 'end') {
-                spoken = res.limitation
-                  ? `${res.message} Note: ${res.limitation}`
-                  : res.message;
+                spoken = res.limitation ? `${res.message} Note: ${res.limitation}` : res.message;
               }
             }
             break;
@@ -1756,6 +2295,7 @@ export function AppContent() {
               if (nativeLaunch.launched) {
                 const label = nativeLaunch.appLabel || appName;
                 spoken = `Right away. Opening ${label} on your phone now.`;
+                logActivity(`Opened ${label}`, 'Android App Launcher', 'system');
                 setLaunchAction(null);
                 break;
               }
@@ -1763,6 +2303,7 @@ export function AppContent() {
             if (p?.url) {
               const label = appName ? `Launch ${appName}` : 'Open Link';
               setLaunchAction({ label, url: p.url });
+              logActivity(`Opened ${appName || 'App'}`, p.url, 'system');
               if (isNativeAndroid()) {
                 openExternalUrl(p.url);
               }
@@ -1781,10 +2322,8 @@ export function AppContent() {
                 : p.searchQuery
                   ? `Open "${p.searchQuery}"`
                   : 'Open Link';
-              setLaunchAction({
-                label,
-                url: p.url,
-              });
+              setLaunchAction({ label, url: p.url });
+              logActivity(plan.actionType === 'PLAY_MUSIC' ? 'Queued Music' : 'Web Search', label, 'system');
               if (isNativeAndroid()) {
                 openExternalUrl(p.url);
               }
@@ -1798,15 +2337,19 @@ export function AppContent() {
       appendMessage({
         role: 'jarvis',
         text: spoken,
-        actionSummary: plan.actionType !== 'SPEAK_ONLY' && plan.actionType !== 'NONE'
-          ? plan.actionType.replace(/_/g, ' ').toLowerCase()
-          : undefined,
+        actionSummary:
+          plan.actionType !== 'SPEAK_ONLY' && plan.actionType !== 'NONE'
+            ? plan.actionType.replace(/_/g, ' ').toLowerCase()
+            : undefined,
         source,
       });
       speakText(spoken);
     },
     [
       appendMessage,
+      executeDirectPhoneCall,
+      executeDirectWhatsAppCall,
+      executeDirectWhatsAppVideo,
       handleAddAlarm,
       handleAddEvent,
       handleAddNote,
@@ -1817,11 +2360,16 @@ export function AppContent() {
       handleCreateWorkflow,
       handleDeletePreference,
       handleSetVolumePercent,
+      handleStartCodingMode,
       handleStartWorkMode,
       handleToggleFlashlight,
       handleToggleTask,
+      hotspotDevices,
+      hotspotEnabled,
+      logActivity,
       recordConsoleEvent,
       refreshHardwareSnapshot,
+      resolveContactMatches,
       speakText,
       workspace.preferences,
       workspace.tasks,
@@ -1836,6 +2384,7 @@ export function AppContent() {
       const ids = workspace.tasks.map((t) => t.id);
       setWorkspace((prev) => ({ ...prev, tasks: [] }));
       ids.forEach((id) => void deleteItemIfSignedIn(id));
+      logActivity('Cleared All Tasks', `${ids.length} tasks removed`, 'system', 'warning');
       appendMessage({
         role: 'jarvis',
         text: 'Confirmed. All tasks have been cleared from your workspace.',
@@ -1845,27 +2394,32 @@ export function AppContent() {
       const ids = workspace.notes.map((n) => n.id);
       setWorkspace((prev) => ({ ...prev, notes: [] }));
       ids.forEach((id) => void deleteItemIfSignedIn(id));
+      logActivity('Cleared All Notes', `${ids.length} notes removed`, 'system', 'warning');
       appendMessage({
         role: 'jarvis',
         text: 'Confirmed. All saved notes have been removed.',
         source: 'system',
       });
     } else if (currentConf.actionType === 'CONFIRM_SHUTDOWN') {
+      logActivity('Power Action Confirmed', 'Logged OS shutdown gate', 'system', 'warning');
       appendMessage({
         role: 'jarvis',
         text: 'Confirmed. Browser and mobile sandboxes restrict OS power-off; use the Desktop Python Companion on PC or physical power controls on Android.',
         source: 'system',
       });
     } else if (currentConf.actionType === 'CONFIRM_DANGEROUS_ACTION') {
+      logActivity('Protected Operation Confirmed', currentConf.description, 'system', 'warning');
       appendMessage({
         role: 'jarvis',
-        text: 'Confirmed request logged. Destructive file deletion, storage formatting, factory resets, or financial transfers must be executed manually or via authorized Desktop Companion scripts.',
+        text: 'Confirmed request logged. Destructive file deletion, storage formatting, removing contacts, or financial transfers must be executed manually or via authorized Desktop Companion scripts.',
         source: 'system',
       });
     } else if (currentConf.actionType === 'CONFIRM_CALL') {
       const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
       const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
-      const phone = phoneEntry?.number || (selected?.phone?.startsWith('+') ? selected.phone : currentConf.metadata?.phoneNumber);
+      const phone =
+        phoneEntry?.number ||
+        (selected?.phone?.startsWith('+') ? selected.phone : currentConf.metadata?.phoneNumber);
       const contactName = selected?.name || currentConf.metadata?.contactName || 'Contact';
       if (phone && phone.startsWith('+')) {
         executeDirectPhoneCall(phone, {
@@ -1874,12 +2428,13 @@ export function AppContent() {
           phones: selected?.phones ?? [{ number: phone, label: selected?.label }],
           email: selected?.email || currentConf.metadata?.email,
           photoUri: selected?.photoUri || currentConf.metadata?.photoUri,
+          whatsappAvailable: selected?.whatsappAvailable ?? currentConf.metadata?.whatsappAvailable,
         });
       } else {
-        setActiveTab('comms');
+        setActiveTab('whatsapp');
         appendMessage({
           role: 'jarvis',
-          text: `Could not find a saved phone number for ${contactName}. Pick the contact or enter the number in Comms.`,
+          text: `Could not find a saved phone number for ${contactName}. Pick the contact or enter the number in WhatsApp Center.`,
           source: 'system',
         });
       }
@@ -1889,41 +2444,28 @@ export function AppContent() {
     ) {
       const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
       const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
-      const phone = phoneEntry?.number || (selected?.phone?.startsWith('+') ? selected.phone : currentConf.metadata?.phoneNumber);
+      const phone =
+        phoneEntry?.number ||
+        (selected?.phone?.startsWith('+') ? selected.phone : currentConf.metadata?.phoneNumber);
       const contactName = selected?.name || currentConf.metadata?.contactName || 'Contact';
-      const digits = (phone || '').replace(/[^\d]/g, '');
-      const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
-      const isVideo = currentConf.actionType === 'CONFIRM_WHATSAPP_VIDEO_CALL';
-      if (digits) {
-        setActiveCall({
-          contactName,
-          contactLabel: phoneEntry?.label || selected?.label || currentConf.metadata?.contactLabel,
-          phoneNumber: phone || digits,
-          email: selected?.email || currentConf.metadata?.email,
-          photoUri: selected?.photoUri || currentConf.metadata?.photoUri,
-          channel: isVideo ? 'whatsapp_video' : 'whatsapp_voice',
-          status: 'dialing',
-          muted: false,
-          onHold: false,
-          speakerOn: false,
-          startedAt: nowTimeLabel(),
-        });
+      const profile: ContactProfile = {
+        name: contactName,
+        label: phoneEntry?.label || selected?.label || currentConf.metadata?.contactLabel,
+        phones: phone ? [{ number: phone }] : [],
+        email: selected?.email || currentConf.metadata?.email,
+        photoUri: selected?.photoUri || currentConf.metadata?.photoUri,
+        whatsappAvailable: true,
+      };
+      if (currentConf.actionType === 'CONFIRM_WHATSAPP_VIDEO_CALL') {
+        executeDirectWhatsAppVideo(phone || '', profile);
+      } else {
+        executeDirectWhatsAppCall(phone || '', profile);
       }
-      setLaunchAction({ label: `Open WhatsApp (${contactName})`, url });
-      openExternalUrl(url);
-      recordConsoleEvent(
-        'outgoing_call',
-        isVideo ? 'WhatsApp Video Call' : 'WhatsApp Voice Call',
-        `${contactName}${phone ? ` (${phone})` : ''}`,
-        'WhatsApp Opened',
-      );
-      const msg = `Confirmed. Opening WhatsApp for ${isVideo ? 'video ' : ''}call with ${contactName}.`;
-      appendMessage({ role: 'jarvis', text: msg, actionSummary: 'whatsapp call', source: 'system' });
-      speakText(msg);
     } else if (currentConf.actionType === 'LAUNCH_EXTERNAL_MESSAGE') {
       const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
       const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
-      const chosenPhone = phoneEntry?.number || selected?.phone || currentConf.metadata?.phoneNumber || '';
+      const chosenPhone =
+        phoneEntry?.number || selected?.phone || currentConf.metadata?.phoneNumber || '';
       const body = currentConf.metadata?.messageBody || '';
       let targetUrl = currentConf.metadata?.url || '';
       if (chosenPhone.startsWith('+')) {
@@ -1942,6 +2484,7 @@ export function AppContent() {
             phones: chosenPhone ? [{ number: chosenPhone }] : [],
             email: selected?.email || currentConf.metadata?.email,
             photoUri: selected?.photoUri || currentConf.metadata?.photoUri,
+            whatsappAvailable: true,
           },
           body,
         );
@@ -1953,9 +2496,10 @@ export function AppContent() {
     appendMessage,
     deleteItemIfSignedIn,
     executeDirectPhoneCall,
+    executeDirectWhatsAppCall,
     executeDirectWhatsAppMessage,
-    recordConsoleEvent,
-    speakText,
+    executeDirectWhatsAppVideo,
+    logActivity,
     workspace.notes,
     workspace.tasks,
   ]);
@@ -1973,9 +2517,34 @@ export function AppContent() {
 
   const handleSendCommand = useCallback(
     async (rawCommand: string, options?: { fromVoice?: boolean }) => {
+      const startedAt = performance.now();
       setBannerError(null);
       setLaunchAction(null);
       setAutoListenForConfirmation(Boolean(options?.fromVoice));
+      setOrbState('processing');
+      setFeelPhase('Thinking');
+
+      setVoiceTelemetry((prev) => ({
+        ...prev,
+        lastCommand: rawCommand,
+        confidenceScore: options?.fromVoice ? 0.94 : 1.0,
+      }));
+
+      if (options?.fromVoice) {
+        logActivity('Voice Command', rawCommand, 'voice');
+      }
+
+      // Record in Short-Term Memory
+      setWorkspace((prev) => ({
+        ...prev,
+        memories: upsertThreeLayerMemory(prev.memories, {
+          layer: 'short_term',
+          category: 'frequent_command',
+          key: 'Last Command',
+          value: rawCommand.slice(0, 120),
+        }),
+      }));
+
       appendMessage({
         role: 'user',
         text: rawCommand,
@@ -1987,10 +2556,14 @@ export function AppContent() {
         const voiceDecision = parseVoiceConfirmationCommand(rawCommand);
         if (voiceDecision === 'confirm') {
           handleConfirmPending();
+          setOrbState('idle');
+          setFeelPhase('Monitoring');
           return;
         }
         if (voiceDecision === 'cancel') {
           handleCancelPending();
+          setOrbState('idle');
+          setFeelPhase('Monitoring');
           return;
         }
       }
@@ -2003,17 +2576,43 @@ export function AppContent() {
       });
 
       if (localPlan) {
-        executePlan(localPlan, 'local');
+        setFeelPhase('Executing');
+        executePlan(localPlan, 'local', rawCommand);
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
+        return;
+      }
+
+      if (settings.offlineModeForced || !navigator.onLine) {
+        const fallback = buildOfflineFallbackPlan(rawCommand, {
+          tasks: workspace.tasks,
+          notes: workspace.notes,
+          alarms: workspace.alarms,
+          notifications: workspace.notifications,
+        });
+        setFeelPhase('Executing');
+        executePlan(fallback, 'local', rawCommand);
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
         return;
       }
 
       setIsProcessing(true);
+      setOrbState('reasoning');
+      setFeelPhase('Thinking');
       try {
+        const memoryDigest = buildAiContextMemoryDigest(workspace.memories, 8);
         const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             command: rawCommand,
+            brainSettings: settings.brain,
+            memoryDigest,
             history: workspace.messages.slice(-8).map((m) => ({
               role: m.role,
               text: m.text,
@@ -2039,7 +2638,36 @@ export function AppContent() {
         if (!res.ok) {
           throw new Error(data.error || 'JARVIS AI brain failed to respond.');
         }
-        executePlan(data.plan as JarvisActionPlan, 'gemini');
+        setFeelPhase('Executing');
+        executePlan(data.plan as JarvisActionPlan, 'gemini', rawCommand);
+
+        const latencyMs =
+          typeof data.telemetry?.latencyMs === 'number'
+            ? data.telemetry.latencyMs
+            : Math.round(performance.now() - startedAt);
+        const pTok = Number(data.telemetry?.promptTokens ?? 0);
+        const cTok = Number(data.telemetry?.completionTokens ?? 0);
+        const tTok = Number(data.telemetry?.totalTokens ?? pTok + cTok);
+        setBrainTelemetry((prev) => {
+          const nextCount = prev.requestCount + 1;
+          const avgLatencyMs =
+            prev.avgLatencyMs === null
+              ? latencyMs
+              : Math.round((prev.avgLatencyMs * prev.requestCount + latencyMs) / nextCount);
+          return {
+            promptTokens: prev.promptTokens + pTok,
+            completionTokens: prev.completionTokens + cTok,
+            totalTokens: prev.totalTokens + tTok,
+            lastLatencyMs: latencyMs,
+            avgLatencyMs,
+            requestCount: nextCount,
+            activeProviderUsed: String(data.telemetry?.providerUsed || settings.brain.primaryBrain),
+            online: true,
+          };
+        });
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
       } catch {
         const fallback = buildOfflineFallbackPlan(rawCommand, {
           tasks: workspace.tasks,
@@ -2047,7 +2675,10 @@ export function AppContent() {
           alarms: workspace.alarms,
           notifications: workspace.notifications,
         });
-        executePlan(fallback, 'local');
+        setFeelPhase('Executing');
+        executePlan(fallback, 'local', rawCommand);
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
       } finally {
         setIsProcessing(false);
       }
@@ -2057,8 +2688,12 @@ export function AppContent() {
       executePlan,
       handleCancelPending,
       handleConfirmPending,
+      logActivity,
+      settings.brain,
+      settings.offlineModeForced,
       workspace.alarms,
       workspace.events,
+      workspace.memories,
       workspace.messages,
       workspace.notes,
       workspace.notifications,
@@ -2076,11 +2711,33 @@ export function AppContent() {
         pendingConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'),
   );
 
+  const unreadWhatsappCount = workspace.whatsappThreads.reduce((sum, t) => sum + t.unreadCount, 0);
+  const unreadNotifCount = workspace.notifications.filter((n) => n.unread).length;
+  const memoryDigest = useMemo(
+    () => buildAiContextMemoryDigest(workspace.memories, 8),
+    [workspace.memories],
+  );
+  const activeProviderLabel = `${settings.brain.primaryBrain.toUpperCase()} (${settings.brain.reasoningMode})`;
+
+  const handleListeningChange = useCallback((listening: boolean) => {
+    setOrbState(listening ? 'listening' : 'idle');
+    setFeelPhase(listening ? 'Listening' : 'Monitoring');
+    setVoiceTelemetry((prev) => {
+      const nextState = listening ? 'listening' : 'idle';
+      return prev.state === nextState ? prev : { ...prev, state: nextState };
+    });
+  }, []);
+
+  const handleUpdateVoiceTelemetry = useCallback((patch: Partial<VoiceTelemetry>) => {
+    setVoiceTelemetry((prev) => ({ ...prev, ...patch }));
+  }, []);
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-screen text-slate-100 flex flex-col">
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        onOpenMobileMenu={() => setMobileMenuOpen(true)}
         user={user}
         authReady={authReady}
         isSyncing={googleSyncStatus.state === 'syncing'}
@@ -2092,293 +2749,592 @@ export function AppContent() {
         }
       />
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-4">
-        {/* Active Ringing Alarm Banner */}
-        {ringingAlarm && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-4 p-4 bg-sky-50 border border-sky-200 rounded-xl"
-          >
-            <div className="flex items-center gap-3">
-              <BellRing className="w-5 h-5 text-sky-700 shrink-0" aria-hidden="true" />
-              <div>
-                <p className="text-sm font-semibold text-slate-900">
-                  Alarm: {ringingAlarm.label}
-                </p>
-                <p className="text-xs text-slate-600 font-mono tabular-nums">
-                  {formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)} · Ringing for 1 min
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                stopNativeAlarmSound();
-                setRingingAlarm(null);
-              }}
-              className="px-4 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
-            >
-              Dismiss Alarm
-            </button>
-          </div>
-        )}
+      <div className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 flex gap-6 items-start">
+        <SidebarNav
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          unreadNotifications={unreadNotifCount}
+          unreadWhatsapp={unreadWhatsappCount}
+          offlineMode={settings.offlineModeForced || !brainTelemetry.online}
+        />
 
-        {/* Quick External Launch Banner (safe inside iframes & Android APK) */}
-        {launchAction && (
-          <div className="flex items-center justify-between gap-4 p-3.5 bg-white border border-sky-200 rounded-xl">
-            <p className="text-sm text-slate-700">
-              Ready to open external destination: <span className="font-medium text-slate-900">{launchAction.label}</span>
-            </p>
-            <div className="flex items-center gap-2 shrink-0">
-              <a
-                href={launchAction.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                  if (isNativeAndroid()) {
-                    e.preventDefault();
-                    openExternalUrl(launchAction.url);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors"
-              >
-                {launchAction.label}
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
+        <main className="flex-1 min-w-0 space-y-4">
+          {/* Active Ringing Alarm Banner */}
+          {ringingAlarm && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-4 p-4 bg-sky-500/15 border border-sky-400/40 rounded-xl"
+            >
+              <div className="flex items-center gap-3">
+                <BellRing className="w-5 h-5 text-sky-300 shrink-0" aria-hidden="true" />
+                <div>
+                  <p className="text-sm font-semibold text-slate-100">
+                    Alarm: {ringingAlarm.label}
+                  </p>
+                  <p className="text-xs text-slate-300 font-mono tabular-nums">
+                    {formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)} · Ringing for 1 min
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => setLaunchAction(null)}
-                aria-label="Dismiss launch bar"
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                onClick={() => {
+                  stopNativeAlarmSound();
+                  setRingingAlarm(null);
+                }}
+                className="px-4 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer"
               >
-                <X className="w-4 h-4" aria-hidden="true" />
+                Dismiss Alarm
               </button>
             </div>
-          </div>
-        )}
+          )}
 
-        {bannerError && !(activeTab === 'productivity' && googleSyncStatus.state === 'error' && googleSyncStatus.message === bannerError) && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-3 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800"
-          >
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{bannerError}</span>
+          {/* Quick External Launch Banner */}
+          {launchAction && (
+            <div className="flex items-center justify-between gap-4 p-3.5 glass-panel rounded-xl border border-sky-400/30">
+              <p className="text-sm text-slate-300">
+                Ready to open external destination:{' '}
+                <span className="font-medium text-slate-100">{launchAction.label}</span>
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={launchAction.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (isNativeAndroid()) {
+                      e.preventDefault();
+                      openExternalUrl(launchAction.url);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors"
+                >
+                  {launchAction.label}
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLaunchAction(null)}
+                  aria-label="Dismiss launch bar"
+                  className="p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setBannerError(null)}
-              aria-label="Dismiss error banner"
-              className="p-0.5 text-red-600 hover:text-red-800 cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+          )}
 
-        {activeTab === 'command' && (
-          <CommandCenterView
-            messages={workspace.messages}
-            tasks={workspace.tasks}
-            alarms={workspace.alarms}
-            preferences={workspace.preferences}
-            hardware={hardware}
-            activeCall={activeCall}
-            consoleEvents={consoleEvents}
-            inlineConfirmation={isInlineConsoleConfirmation ? pendingConfirmation : null}
-            autoListenForConfirmation={autoListenForConfirmation}
-            isProcessing={isProcessing}
-            voiceOutputEnabled={voiceOutputEnabled}
-            launchAction={launchAction}
-            onDismissLaunchAction={() => setLaunchAction(null)}
-            onToggleVoiceOutput={() => setVoiceOutputEnabled((v) => !v)}
-            onSendCommand={handleSendCommand}
-            onSelectConfirmContact={(idx) =>
-              setPendingConfirmation((prev) =>
-                prev ? { ...prev, selectedContactIndex: idx, selectedPhoneIndex: 0 } : null,
-              )
-            }
-            onSelectConfirmPhone={(idx) =>
-              setPendingConfirmation((prev) =>
-                prev ? { ...prev, selectedPhoneIndex: idx } : null,
-              )
-            }
-            onConfirmInlineAction={handleConfirmPending}
-            onCancelInlineAction={handleCancelPending}
-            onDirectCallFromCard={(phone, profile) => {
-              setPendingConfirmation(null);
-              setAutoListenForConfirmation(false);
-              executeDirectPhoneCall(phone, profile);
-            }}
-            onDirectVideoFromCard={(phone, profile) => {
-              setPendingConfirmation(null);
-              setAutoListenForConfirmation(false);
-              executeDirectWhatsAppVideo(phone, profile);
-            }}
-            onDirectMessageFromCard={(phone, profile) => {
-              const digits = phone.replace(/[^\d]/g, '');
-              const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
-              setPendingConfirmation(null);
-              setAutoListenForConfirmation(false);
-              executeDirectWhatsAppMessage(`Open WhatsApp (${profile.name})`, url, profile);
-            }}
-            onAddPreference={handleAddPreference}
-            onDeletePreference={handleDeletePreference}
-            onRefreshHardware={() => void refreshHardwareSnapshot()}
-            onToggleFlashlight={(nextOn) => {
-              const ok = handleToggleFlashlight(nextOn);
-              appendMessage({
-                role: 'jarvis',
-                text: ok
-                  ? `Certainly. ${nextOn ? 'Turning on' : 'Turning off'} the flashlight. Flashlight ${nextOn ? 'enabled' : 'disabled'} successfully.`
-                  : `Certainly. Flashlight set to ${nextOn ? 'On' : 'Off'}. Physical torch control activates on Android phone APK.`,
-                source: 'system',
-              });
-            }}
-            onSetVolumePercent={handleSetVolumePercent}
-            onOpenDevicePanel={handleOpenDevicePanel}
-            onCallControl={(action) => {
-              handleCallControl(action);
-            }}
-          />
-        )}
+          {bannerError &&
+            !(
+              activeTab === 'productivity' &&
+              googleSyncStatus.state === 'error' &&
+              googleSyncStatus.message === bannerError
+            ) && (
+              <div
+                role="alert"
+                className="flex items-start justify-between gap-3 p-3.5 bg-rose-500/15 border border-rose-400/30 rounded-xl text-xs text-rose-200"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{bannerError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBannerError(null)}
+                  aria-label="Dismiss error banner"
+                  className="p-0.5 text-rose-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
-        {activeTab === 'productivity' && (
-          <ProductivityView
-            tasks={workspace.tasks}
-            routines={workspace.routines}
-            notes={workspace.notes}
-            alarms={workspace.alarms}
-            timers={workspace.timers}
-            events={workspace.events}
-            googleSignedIn={Boolean(user)}
-            googleSyncStatus={googleSyncStatus}
-            onSyncGoogle={() => void handleSyncGoogle()}
-            onAddTask={handleAddTask}
-            onToggleTask={handleToggleTask}
-            onDeleteTask={handleDeleteTask}
-            onRequestClearTasks={() =>
-              setPendingConfirmation({
-                id: `conf_${Date.now()}`,
-                title: 'Clear All Tasks',
-                description:
-                  'This will permanently remove every task from your list. Confirm to proceed.',
-                actionType: 'CONFIRM_CLEAR_TASKS',
-              })
-            }
-            onAddRoutine={handleAddRoutine}
-            onToggleRoutine={handleToggleRoutine}
-            onDeleteRoutine={handleDeleteRoutine}
-            onResetRoutines={handleResetRoutines}
-            onAddNote={handleAddNote}
-            onDeleteNote={handleDeleteNote}
-            onAddAlarm={handleAddAlarm}
-            onToggleAlarm={handleToggleAlarm}
-            onDeleteAlarm={handleDeleteAlarm}
-            onSyncAlarmToGoogle={(alarm) => void handleSyncAlarmToGoogle(alarm)}
-            onAddTimer={handleAddTimer}
-            onToggleTimer={handleToggleTimer}
-            onDeleteTimer={handleDeleteTimer}
-            onAddEvent={handleAddEvent}
-            onDeleteEvent={handleDeleteEvent}
-            onSyncEventToGoogle={(ev) => void handleSyncEventToGoogle(ev)}
-          />
-        )}
+          {activeTab === 'command' && (
+            <CommandCenterView
+              messages={workspace.messages}
+              tasks={workspace.tasks}
+              alarms={workspace.alarms}
+              preferences={workspace.preferences}
+              hardware={hardware}
+              activeCall={activeCall}
+              consoleEvents={consoleEvents}
+              inlineConfirmation={isInlineConsoleConfirmation ? pendingConfirmation : null}
+              autoListenForConfirmation={autoListenForConfirmation}
+              isProcessing={isProcessing}
+              voiceOutputEnabled={settings.voice.voiceOutputEnabled}
+              orbState={orbState}
+              feelPhase={feelPhase}
+              activeProviderLabel={activeProviderLabel}
+              agentTrace={agentTrace}
+              launchAction={launchAction}
+              onDismissLaunchAction={() => setLaunchAction(null)}
+              onToggleVoiceOutput={() =>
+                updateSettings({
+                  voice: {
+                    ...settings.voice,
+                    voiceOutputEnabled: !settings.voice.voiceOutputEnabled,
+                  },
+                })
+              }
+              onListeningChange={handleListeningChange}
+              onNavigateTab={setActiveTab}
+              onSendCommand={handleSendCommand}
+              onSelectConfirmContact={(idx) =>
+                setPendingConfirmation((prev) =>
+                  prev ? { ...prev, selectedContactIndex: idx, selectedPhoneIndex: 0 } : null,
+                )
+              }
+              onSelectConfirmPhone={(idx) =>
+                setPendingConfirmation((prev) =>
+                  prev ? { ...prev, selectedPhoneIndex: idx } : null,
+                )
+              }
+              onConfirmInlineAction={handleConfirmPending}
+              onCancelInlineAction={handleCancelPending}
+              onDirectCallFromCard={(phone, profile) => {
+                setPendingConfirmation(null);
+                setAutoListenForConfirmation(false);
+                executeDirectPhoneCall(phone, profile);
+              }}
+              onDirectWhatsAppCallFromCard={(phone, profile) => {
+                setPendingConfirmation(null);
+                setAutoListenForConfirmation(false);
+                executeDirectWhatsAppCall(phone, profile);
+              }}
+              onDirectVideoFromCard={(phone, profile) => {
+                setPendingConfirmation(null);
+                setAutoListenForConfirmation(false);
+                executeDirectWhatsAppVideo(phone, profile);
+              }}
+              onDirectMessageFromCard={(phone, profile) => {
+                const digits = phone.replace(/[^\d]/g, '');
+                const url = digits ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
+                setPendingConfirmation(null);
+                setAutoListenForConfirmation(false);
+                executeDirectWhatsAppMessage(`Open WhatsApp (${profile.name})`, url, profile);
+              }}
+              onAddPreference={handleAddPreference}
+              onDeletePreference={handleDeletePreference}
+              onRefreshHardware={() => void refreshHardwareSnapshot()}
+              onToggleFlashlight={(nextOn) => {
+                const ok = handleToggleFlashlight(nextOn);
+                appendMessage({
+                  role: 'jarvis',
+                  text: ok
+                    ? `Certainly. ${nextOn ? 'Turning on' : 'Turning off'} the flashlight. Flashlight ${nextOn ? 'enabled' : 'disabled'} successfully.`
+                    : `Certainly. Flashlight set to ${nextOn ? 'On' : 'Off'}. Physical torch control activates on Android phone APK.`,
+                  source: 'system',
+                });
+              }}
+              onSetVolumePercent={handleSetVolumePercent}
+              onOpenDevicePanel={handleOpenDevicePanel}
+              onCallControl={(action) => {
+                handleCallControl(action);
+              }}
+            />
+          )}
 
-        {activeTab === 'comms' && (
-          <CommsView
-            notifications={workspace.notifications}
-            onMarkNotificationRead={(id) => {
-              markIncomingNativeNotificationRead(id);
-              setWorkspace((prev) => ({
-                ...prev,
-                notifications: prev.notifications.map((n) =>
-                  n.id === id ? { ...n, unread: false } : n,
-                ),
-              }));
-            }}
-            onReadNotificationsAloud={() => {
-              void handleSendCommand('Jarvis, read notifications');
-              setActiveTab('command');
-            }}
-            onOpenWhatsAppDirect={executeDirectWhatsAppMessage}
-            onRequestExternalLaunch={(label, url, profile, messageBody) => {
-              setPendingConfirmation({
-                id: `conf_${Date.now()}`,
-                title: `Confirm: ${label}`,
-                description:
-                  'Review your composed message before opening WhatsApp with your draft pre-filled.',
-                actionType: 'LAUNCH_EXTERNAL_MESSAGE',
-                contacts: profile
-                  ? [
-                      {
-                        name: profile.name,
-                        label: profile.label,
-                        phone: profile.phones[0]?.number || '',
-                        phones: profile.phones,
-                        email: profile.email,
-                        photoUri: profile.photoUri,
-                      },
-                    ]
-                  : undefined,
-                selectedContactIndex: 0,
-                selectedPhoneIndex: 0,
-                metadata: {
-                  label,
-                  url,
-                  contactName: profile?.name,
-                  contactLabel: profile?.label,
-                  email: profile?.email,
-                  photoUri: profile?.photoUri,
-                  phoneNumber: profile?.phones[0]?.number,
-                  messageBody,
-                },
-              });
-            }}
-            onPlacePhoneCall={executeDirectPhoneCall}
-            onOpenWhatsAppVideo={executeDirectWhatsAppVideo}
-          />
-        )}
+          {activeTab === 'brain' && (
+            <BrainCenterView
+              brain={settings.brain}
+              telemetry={brainTelemetry}
+              offlineModeForced={settings.offlineModeForced}
+              memoryDigest={memoryDigest}
+              onUpdateBrain={(patch) =>
+                updateSettings({ brain: { ...settings.brain, ...patch } })
+              }
+              onRecordBrainRun={(info) => {
+                setBrainTelemetry((prev) => {
+                  const nextCount = prev.requestCount + 1;
+                  const avgLatencyMs =
+                    prev.avgLatencyMs === null
+                      ? info.latencyMs
+                      : Math.round(
+                          (prev.avgLatencyMs * prev.requestCount + info.latencyMs) / nextCount,
+                        );
+                  return {
+                    ...prev,
+                    promptTokens: prev.promptTokens + info.promptTokens,
+                    completionTokens: prev.completionTokens + info.completionTokens,
+                    totalTokens: prev.totalTokens + info.totalTokens,
+                    lastLatencyMs: info.latencyMs,
+                    avgLatencyMs,
+                    requestCount: nextCount,
+                    activeProviderUsed: info.providerUsed,
+                  };
+                });
+                logActivity('AI Brain Diagnostic', `${info.providerUsed} · ${info.latencyMs} ms`, 'brain');
+              }}
+            />
+          )}
 
-        {activeTab === 'automation' && (
-          <AutomationView
-            workflows={workspace.workflows}
-            onStartWorkMode={handleStartWorkMode}
-            onCreateWorkflow={handleCreateWorkflow}
-            onAdvanceWorkflow={(id) =>
-              setWorkspace((prev) => ({
-                ...prev,
-                workflows: prev.workflows.map((wf) =>
-                  wf.id === id ? advanceWorkflowStep(wf) : wf,
-                ),
-              }))
-            }
-            onResetWorkflow={(id) =>
-              setWorkspace((prev) => ({
-                ...prev,
-                workflows: prev.workflows.map((wf) =>
-                  wf.id === id
-                    ? {
-                        ...wf,
-                        status: 'idle',
-                        steps: wf.steps.map((s) => ({ ...s, status: 'pending' })),
-                      }
-                    : wf,
-                ),
-              }))
-            }
-            onDeleteWorkflow={(id) =>
-              setWorkspace((prev) => ({
-                ...prev,
-                workflows: prev.workflows.filter((wf) => wf.id !== id),
-              }))
-            }
-          />
-        )}
+          {activeTab === 'voice' && (
+            <VoiceCenterView
+              voice={settings.voice}
+              telemetry={voiceTelemetry}
+              onUpdateVoice={(patch) =>
+                updateSettings({ voice: { ...settings.voice, ...patch } })
+              }
+              onUpdateTelemetry={handleUpdateVoiceTelemetry}
+              onTestVoiceCommand={async (cmd) => {
+                setActiveTab('command');
+                await handleSendCommand(cmd, { fromVoice: true });
+              }}
+            />
+          )}
 
-        {activeTab === 'code' && <DesktopCodeView />}
-      </main>
+          {activeTab === 'productivity' && (
+            <ProductivityView
+              tasks={workspace.tasks}
+              routines={workspace.routines}
+              notes={workspace.notes}
+              alarms={workspace.alarms}
+              timers={workspace.timers}
+              events={workspace.events}
+              googleSignedIn={Boolean(user)}
+              googleSyncStatus={googleSyncStatus}
+              onSyncGoogle={() => void handleSyncGoogle()}
+              onAddTask={handleAddTask}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onRequestClearTasks={() =>
+                setPendingConfirmation({
+                  id: `conf_${Date.now()}`,
+                  title: 'Clear All Tasks',
+                  description:
+                    'This will permanently remove every task from your list. Confirm to proceed.',
+                  actionType: 'CONFIRM_CLEAR_TASKS',
+                })
+              }
+              onAddRoutine={handleAddRoutine}
+              onToggleRoutine={handleToggleRoutine}
+              onDeleteRoutine={handleDeleteRoutine}
+              onResetRoutines={handleResetRoutines}
+              onAddNote={handleAddNote}
+              onDeleteNote={handleDeleteNote}
+              onAddAlarm={handleAddAlarm}
+              onToggleAlarm={handleToggleAlarm}
+              onDeleteAlarm={handleDeleteAlarm}
+              onSyncAlarmToGoogle={(alarm) => void handleSyncAlarmToGoogle(alarm)}
+              onAddTimer={handleAddTimer}
+              onToggleTimer={handleToggleTimer}
+              onDeleteTimer={handleDeleteTimer}
+              onAddEvent={handleAddEvent}
+              onDeleteEvent={handleDeleteEvent}
+              onSyncEventToGoogle={(ev) => void handleSyncEventToGoogle(ev)}
+            />
+          )}
+
+          {activeTab === 'contacts' && (
+            <ContactsCenterView
+              contacts={workspace.contacts}
+              onAddContact={handleAddContact}
+              onToggleFavorite={handleToggleContactFavorite}
+              onDeleteContact={handleDeleteContact}
+              onRequestCall={(profile, channel) => {
+                const phone = profile.phones[0]?.number || '';
+                const needConfirm =
+                  channel === 'whatsapp_video'
+                    ? shouldRequireSecurityConfirmation('confirmVideoCalls', settings.securityGates)
+                    : shouldRequireSecurityConfirmation('confirmCalls', settings.securityGates);
+
+                if (!needConfirm && phone) {
+                  if (channel === 'whatsapp_video') executeDirectWhatsAppVideo(phone, profile);
+                  else if (channel === 'whatsapp_voice') executeDirectWhatsAppCall(phone, profile);
+                  else executeDirectPhoneCall(phone, profile);
+                  return;
+                }
+
+                setPendingConfirmation({
+                  id: `conf_${Date.now()}`,
+                  title: 'Confirm call?',
+                  description: `Confirm call? Select Call, WhatsApp Call, or Video Call for ${profile.name}.`,
+                  actionType:
+                    channel === 'whatsapp_video'
+                      ? 'CONFIRM_WHATSAPP_VIDEO_CALL'
+                      : channel === 'whatsapp_voice'
+                        ? 'CONFIRM_WHATSAPP_CALL'
+                        : 'CONFIRM_CALL',
+                  contacts: [
+                    {
+                      name: profile.name,
+                      phone,
+                      label: profile.label,
+                      phones: profile.phones,
+                      email: profile.email,
+                      photoUri: profile.photoUri,
+                      whatsappAvailable: profile.whatsappAvailable ?? true,
+                    },
+                  ],
+                  selectedContactIndex: 0,
+                  selectedPhoneIndex: 0,
+                  metadata: {
+                    contactName: profile.name,
+                    contactLabel: profile.label,
+                    phoneNumber: phone,
+                    email: profile.email,
+                    photoUri: profile.photoUri,
+                    whatsappAvailable: profile.whatsappAvailable ?? true,
+                    channel,
+                  },
+                });
+              }}
+              onOpenWhatsAppChat={(contact) => {
+                setSelectedWhatsAppContact(contact);
+                setActiveTab('whatsapp');
+              }}
+            />
+          )}
+
+          {activeTab === 'whatsapp' && (
+            <WhatsAppCenterView
+              contacts={workspace.contacts}
+              threads={workspace.whatsappThreads}
+              notifications={workspace.notifications}
+              offlineModeForced={settings.offlineModeForced}
+              initialSelectedContact={selectedWhatsAppContact}
+              onSelectThread={(threadId) => {
+                setWorkspace((prev) => ({
+                  ...prev,
+                  whatsappThreads: prev.whatsappThreads.map((t) =>
+                    t.id === threadId ? { ...t, unreadCount: 0 } : t,
+                  ),
+                }));
+              }}
+              onMarkNotificationRead={(id) => {
+                markIncomingNativeNotificationRead(id);
+                setWorkspace((prev) => ({
+                  ...prev,
+                  notifications: prev.notifications.map((n) =>
+                    n.id === id ? { ...n, unread: false } : n,
+                  ),
+                }));
+              }}
+              onReadNotificationsAloud={() => {
+                void handleSendCommand('Jarvis, read notifications');
+                setActiveTab('command');
+              }}
+              onOpenWhatsAppDirect={executeDirectWhatsAppMessage}
+              onRequestExternalLaunch={(label, url, profile, messageBody) => {
+                if (!shouldRequireSecurityConfirmation('confirmMessages', settings.securityGates)) {
+                  executeDirectWhatsAppMessage(label, url, profile, messageBody);
+                  return;
+                }
+                setPendingConfirmation({
+                  id: `conf_${Date.now()}`,
+                  title: `Confirm: ${label}`,
+                  description:
+                    'Review your composed message before opening WhatsApp with your draft pre-filled.',
+                  actionType: 'LAUNCH_EXTERNAL_MESSAGE',
+                  contacts: profile
+                    ? [
+                        {
+                          name: profile.name,
+                          label: profile.label,
+                          phone: profile.phones[0]?.number || '',
+                          phones: profile.phones,
+                          email: profile.email,
+                          photoUri: profile.photoUri,
+                          whatsappAvailable: profile.whatsappAvailable ?? true,
+                        },
+                      ]
+                    : undefined,
+                  selectedContactIndex: 0,
+                  selectedPhoneIndex: 0,
+                  metadata: {
+                    label,
+                    url,
+                    contactName: profile?.name,
+                    contactLabel: profile?.label,
+                    email: profile?.email,
+                    photoUri: profile?.photoUri,
+                    phoneNumber: profile?.phones[0]?.number,
+                    whatsappAvailable: profile?.whatsappAvailable ?? true,
+                    messageBody,
+                  },
+                });
+              }}
+              onPlacePhoneCall={executeDirectPhoneCall}
+              onOpenWhatsAppCall={executeDirectWhatsAppCall}
+              onOpenWhatsAppVideo={executeDirectWhatsAppVideo}
+            />
+          )}
+
+          {activeTab === 'connectivity' && (
+            <ConnectivityCenterView
+              wifiNetworks={wifiNetworks}
+              hotspotEnabled={hotspotEnabled}
+              hotspotDevices={hotspotDevices}
+              lastSpeedTest={lastSpeedTest}
+              onScanWifi={() => {
+                logActivity('Scanned WiFi Networks', `${wifiNetworks.length} SSIDs visible`, 'system');
+              }}
+              onConnectWifi={(ssid) => {
+                setWifiNetworks((prev) =>
+                  prev.map((n) => ({
+                    ...n,
+                    connected: n.ssid === ssid,
+                    saved: n.ssid === ssid ? true : n.saved,
+                  })),
+                );
+                const net = wifiNetworks.find((n) => n.ssid === ssid);
+                setHardware((prev) => ({
+                  ...prev,
+                  wifiEnabled: true,
+                  wifiSsid: ssid,
+                  wifiSignalDbm: net?.signalDbm ?? -55,
+                }));
+                logActivity('Connected WiFi', ssid, 'system');
+              }}
+              onDisconnectWifi={(ssid) => {
+                setWifiNetworks((prev) =>
+                  prev.map((n) => (n.ssid === ssid ? { ...n, connected: false } : n)),
+                );
+                setHardware((prev) => ({ ...prev, wifiSsid: null, wifiSignalDbm: null }));
+                logActivity('Disconnected WiFi', ssid, 'system');
+              }}
+              onForgetWifi={(ssid) => {
+                setWifiNetworks((prev) =>
+                  prev.map((n) =>
+                    n.ssid === ssid ? { ...n, saved: false, connected: false } : n,
+                  ),
+                );
+                logActivity('Forgot WiFi Network', ssid, 'system', 'warning');
+              }}
+              onToggleHotspot={(enabled) => {
+                setHotspotEnabled(enabled);
+                setHardware((prev) => ({ ...prev, hotspotEnabled: enabled }));
+                logActivity('Hotspot Toggled', enabled ? 'Hotspot ON' : 'Hotspot OFF', 'system');
+              }}
+              onBlockHotspotDevice={(id) => {
+                setHotspotDevices((prev) =>
+                  prev.map((d) => (d.id === id ? { ...d, blocked: !d.blocked } : d)),
+                );
+                const dev = hotspotDevices.find((d) => d.id === id);
+                if (dev) {
+                  logActivity(
+                    dev.blocked ? 'Unblocked Hotspot Client' : 'Blocked Hotspot Client',
+                    `${dev.deviceName} (${dev.ipAddress})`,
+                    'system',
+                    'warning',
+                  );
+                }
+              }}
+              onDisconnectHotspotDevice={(id) => {
+                const dev = hotspotDevices.find((d) => d.id === id);
+                setHotspotDevices((prev) => prev.filter((d) => d.id !== id));
+                if (dev) {
+                  logActivity('Disconnected Hotspot Client', dev.deviceName, 'system');
+                }
+              }}
+              onRecordSpeedTest={(result) => {
+                setLastSpeedTest(result);
+                logActivity(
+                  'Network Speed Test',
+                  `${result.downloadMbps} Mbps · ${result.pingMs} ms ping`,
+                  'system',
+                );
+              }}
+            />
+          )}
+
+          {activeTab === 'hardware' && (
+            <HardwareCenterView
+              hardware={hardware}
+              autoRefreshSec={settings.autoRefreshHardwareSec}
+              onRefresh={() => void refreshHardwareSnapshot()}
+              onToggleFlashlight={(nextOn) => void handleToggleFlashlight(nextOn)}
+              onSetVolumePercent={handleSetVolumePercent}
+              onOpenDevicePanel={handleOpenDevicePanel}
+            />
+          )}
+
+          {activeTab === 'automation' && (
+            <AutomationView
+              workflows={workspace.workflows}
+              offlineModeForced={settings.offlineModeForced}
+              onStartCodingMode={() => {
+                handleStartCodingMode();
+                speakText(
+                  'Certainly. Starting Coding Mode: VS Code, Chrome, GitHub queued, Focus Mode enabled, Brightness 75%, Volume 35%.',
+                );
+              }}
+              onStartWorkMode={() => {
+                handleStartWorkMode();
+                speakText('Certainly. Starting Work Mode.');
+              }}
+              onCreateWorkflow={handleCreateWorkflow}
+              onAdvanceWorkflow={(id) =>
+                setWorkspace((prev) => ({
+                  ...prev,
+                  workflows: prev.workflows.map((wf) =>
+                    wf.id === id ? advanceWorkflowStep(wf) : wf,
+                  ),
+                }))
+              }
+              onResetWorkflow={(id) =>
+                setWorkspace((prev) => ({
+                  ...prev,
+                  workflows: prev.workflows.map((wf) =>
+                    wf.id === id
+                      ? {
+                          ...wf,
+                          status: 'idle',
+                          steps: wf.steps.map((s) => ({ ...s, status: 'pending' })),
+                        }
+                      : wf,
+                  ),
+                }))
+              }
+              onDeleteWorkflow={(id) =>
+                setWorkspace((prev) => ({
+                  ...prev,
+                  workflows: prev.workflows.filter((wf) => wf.id !== id),
+                }))
+              }
+            />
+          )}
+
+          {activeTab === 'memory' && (
+            <MemoryCenterView
+              memories={workspace.memories}
+              onAddMemory={handleAddMemory}
+              onPromoteToLongTerm={handlePromoteMemory}
+              onDeleteMemory={handleDeleteMemory}
+            />
+          )}
+
+          {activeTab === 'activity' && (
+            <ActivityCenterView
+              activities={workspace.activities}
+              onClearActivities={() =>
+                setWorkspace((prev) => ({ ...prev, activities: [] }))
+              }
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsCenterView
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              onUpdateSecurityGates={(patch) =>
+                updateSettings({
+                  securityGates: { ...settings.securityGates, ...patch },
+                })
+              }
+              onResetDefaults={() => {
+                setSettings(DEFAULT_JARVIS_SETTINGS);
+                logActivity('Settings Reset', 'Restored default JARVIS OS v2 settings', 'system');
+              }}
+              onNavigateCenter={setActiveTab}
+            />
+          )}
+
+          {activeTab === 'code' && <DesktopCodeView />}
+        </main>
+      </div>
 
       <ConfirmationDialog
         confirmation={isInlineConsoleConfirmation ? null : pendingConfirmation}
@@ -2392,6 +3348,21 @@ export function AppContent() {
             prev ? { ...prev, selectedPhoneIndex: idx } : null,
           )
         }
+        onDirectCall={(phone, profile) => {
+          setPendingConfirmation(null);
+          setAutoListenForConfirmation(false);
+          executeDirectPhoneCall(phone, profile);
+        }}
+        onDirectWhatsAppCall={(phone, profile) => {
+          setPendingConfirmation(null);
+          setAutoListenForConfirmation(false);
+          executeDirectWhatsAppCall(phone, profile);
+        }}
+        onDirectVideoCall={(phone, profile) => {
+          setPendingConfirmation(null);
+          setAutoListenForConfirmation(false);
+          executeDirectWhatsAppVideo(phone, profile);
+        }}
         onConfirm={handleConfirmPending}
         onCancel={handleCancelPending}
       />

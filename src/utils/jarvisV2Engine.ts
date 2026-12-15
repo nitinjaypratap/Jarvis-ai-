@@ -1,0 +1,284 @@
+import type {
+  ActivityCategory,
+  ActivityLogEntry,
+  AgentRole,
+  ContactMatch,
+  JarvisContact,
+  JarvisWorkflow,
+  MemoryCategory,
+  MemoryEntry,
+  MemoryLayer,
+  RewriteTone,
+  SecurityGates,
+} from '../types/jarvis';
+
+export type ActivityFilter = 'all' | 'today' | 'yesterday' | 'system' | 'voice' | 'automation';
+
+export function filterActivityEntries(
+  entries: ActivityLogEntry[],
+  filter: ActivityFilter,
+  now: Date = new Date(),
+): ActivityLogEntry[] {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+
+  return entries.filter((entry) => {
+    const ts = new Date(entry.createdAt).getTime();
+    if (filter === 'today') {
+      return !Number.isNaN(ts) && ts >= startOfToday;
+    }
+    if (filter === 'yesterday') {
+      return !Number.isNaN(ts) && ts >= startOfYesterday && ts < startOfToday;
+    }
+    if (filter === 'system') {
+      return entry.category === 'system' || entry.category === 'brain';
+    }
+    if (filter === 'voice') {
+      return entry.category === 'voice';
+    }
+    if (filter === 'automation') {
+      return entry.category === 'automation';
+    }
+    return true;
+  });
+}
+
+export function createActivityEntry(
+  title: string,
+  detail: string,
+  category: ActivityCategory,
+  status: ActivityLogEntry['status'] = 'success',
+  now: Date = new Date(),
+): ActivityLogEntry {
+  const timeLabel = now.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return {
+    id: `act-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+    title,
+    detail,
+    category,
+    status,
+    timeLabel,
+    createdAt: now.toISOString(),
+  };
+}
+
+export function inferMemoryCategory(key: string, value: string): MemoryCategory {
+  const combined = `${key} ${value}`.toLowerCase();
+  if (/(song|music|playlist|track|album|artist)/i.test(combined)) return 'favorite_song';
+  if (/(manager|mom|dad|brother|sister|friend|colleague|doctor|contact|number)/i.test(combined)) {
+    return 'contact';
+  }
+  if (/(shortcut|alias|command)/i.test(combined)) return 'shortcut';
+  if (/(workflow|mode|routine)/i.test(combined)) return 'workflow';
+  return 'preference';
+}
+
+export function buildAiContextMemoryDigest(memories: MemoryEntry[], maxEntries = 8): string {
+  const ranked = [...memories]
+    .sort((a, b) => {
+      if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    })
+    .slice(0, maxEntries);
+  if (ranked.length === 0) return 'No stored memory context.';
+  return ranked.map((m) => `[${m.category}] ${m.key}: ${m.value}`).join(' | ');
+}
+
+export function upsertThreeLayerMemory(
+  memories: MemoryEntry[],
+  input: {
+    layer: MemoryLayer;
+    category?: MemoryCategory;
+    key: string;
+    value: string;
+  },
+  now: Date = new Date(),
+): MemoryEntry[] {
+  const cleanKey = input.key.trim();
+  const cleanVal = input.value.trim();
+  if (!cleanKey || !cleanVal) return memories;
+
+  const iso = now.toISOString();
+  const category = input.category ?? inferMemoryCategory(cleanKey, cleanVal);
+  const existingIdx = memories.findIndex(
+    (m) => m.layer === input.layer && m.key.toLowerCase() === cleanKey.toLowerCase(),
+  );
+
+  let updated: MemoryEntry[];
+  if (existingIdx >= 0) {
+    const existing = memories[existingIdx];
+    const refreshed: MemoryEntry = {
+      ...existing,
+      value: cleanVal,
+      category,
+      usageCount: existing.usageCount + 1,
+      updatedAt: iso,
+    };
+    updated = [refreshed, ...memories.filter((_, idx) => idx !== existingIdx)];
+  } else {
+    const entry: MemoryEntry = {
+      id: `mem-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+      layer: input.layer,
+      category,
+      key: cleanKey,
+      value: cleanVal,
+      usageCount: 1,
+      createdAt: iso,
+      updatedAt: iso,
+    };
+    updated = [entry, ...memories];
+  }
+
+  // Keep Short Term Memory bounded to latest 12 entries so context stays fast
+  const shortTerm = updated.filter((m) => m.layer === 'short_term').slice(0, 12);
+  const others = updated.filter((m) => m.layer !== 'short_term');
+  return [...shortTerm, ...others];
+}
+
+export function searchJarvisContacts(
+  contacts: JarvisContact[],
+  rawQuery: string,
+): JarvisContact[] {
+  const q = rawQuery.trim().toLowerCase();
+  const digitsQuery = q.replace(/[^\d]/g, '');
+
+  const filtered = q
+    ? contacts.filter((c) => {
+        const nameMatch = c.name.toLowerCase().includes(q);
+        const labelMatch = (c.label || '').toLowerCase().includes(q);
+        const emailMatch = (c.email || '').toLowerCase().includes(q);
+        const phoneDigits = c.phone.replace(/[^\d]/g, '');
+        const phoneMatch =
+          c.phone.toLowerCase().includes(q) || (digitsQuery.length >= 3 && phoneDigits.includes(digitsQuery));
+        return nameMatch || labelMatch || emailMatch || phoneMatch;
+      })
+    : contacts;
+
+  return [...filtered].sort((a, b) => {
+    if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function contactToMatch(contact: JarvisContact): ContactMatch {
+  return {
+    name: contact.name,
+    phone: contact.phone,
+    label: contact.label,
+    phones: [{ number: contact.phone, label: contact.label || 'Mobile' }],
+    email: contact.email,
+    photoUri: contact.photoUri,
+    whatsappAvailable: contact.whatsappAvailable,
+    telegramHandle: contact.telegramHandle,
+  };
+}
+
+export function rewriteMessageOffline(
+  draft: string,
+  tone: RewriteTone,
+  recipientName?: string,
+): { rewritten: string; toneNote: string } {
+  const clean = draft.trim().replace(/\s+/g, ' ');
+  if (!clean) {
+    return { rewritten: '', toneNote: 'Enter a draft first.' };
+  }
+  const capitalized = clean.charAt(0).toUpperCase() + clean.slice(1);
+  const withPeriod = /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`;
+  const greetingName = recipientName ? ` ${recipientName}` : '';
+
+  switch (tone) {
+    case 'formal':
+      return {
+        rewritten: `Dear${greetingName || ' Sir/Madam'}, I hope you are doing well. ${withPeriod} Please let me know your confirmation at your earliest convenience. Best regards.`,
+        toneNote: 'Offline Formal rewrite applied.',
+      };
+    case 'friendly':
+      return {
+        rewritten: `Hey${greetingName}! Just a quick note — ${clean.charAt(0).toLowerCase() + clean.slice(1).replace(/[.!?]+$/, '')}. Catch up soon!`,
+        toneNote: 'Offline Friendly rewrite applied.',
+      };
+    case 'short': {
+      const words = clean.split(' ').slice(0, 14).join(' ');
+      return {
+        rewritten: /[.!?]$/.test(words) ? words : `${words}.`,
+        toneNote: 'Offline Concise rewrite applied.',
+      };
+    }
+    case 'professional':
+    default:
+      return {
+        rewritten: `Hi${greetingName}, ${withPeriod} Thank you—please share any updates when available.`,
+        toneNote: 'Offline Professional rewrite applied.',
+      };
+  }
+}
+
+export function generateOfflineWorkflowPlan(goal: string, now: Date = new Date()): JarvisWorkflow {
+  const lower = goal.toLowerCase();
+  if (/coding\s*mode|dev\s*mode|programming/i.test(lower)) {
+    return {
+      id: `wf-coding-${now.getTime()}`,
+      title: 'Coding Mode Sequence',
+      goal: 'Prepare VS Code, Chrome, GitHub, Focus Mode, Coding Playlist, Brightness 75%, Volume 35%',
+      status: 'idle',
+      aiGenerated: true,
+      createdAt: now.toISOString(),
+      steps: [
+        { id: `cs-1-${now.getTime()}`, title: 'Open VS Code', detail: 'Launch primary code editor workspace', agent: 'automation', status: 'pending' },
+        { id: `cs-2-${now.getTime()}`, title: 'Open Chrome', detail: 'Open developer docs & localhost preview', agent: 'device', status: 'pending' },
+        { id: `cs-3-${now.getTime()}`, title: 'Open GitHub', detail: 'Sync repository issues and pull requests', agent: 'productivity', status: 'pending' },
+        { id: `cs-4-${now.getTime()}`, title: 'Enable Focus Mode', detail: 'Silence non-essential alerts during sprint', agent: 'device', status: 'pending' },
+        { id: `cs-5-${now.getTime()}`, title: 'Play Coding Playlist', detail: 'Queue instrumental focus audio stream', agent: 'automation', status: 'pending' },
+        { id: `cs-6-${now.getTime()}`, title: 'Set Brightness (75%)', detail: 'Calibrate display luminance for code legibility', agent: 'device', status: 'pending' },
+        { id: `cs-7-${now.getTime()}`, title: 'Set Volume (35%)', detail: 'Set non-intrusive background audio level', agent: 'device', status: 'pending' },
+      ],
+    };
+  }
+
+  const parts = goal
+    .split(/\b(?:and|then|,)\b/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const steps = (parts.length > 1 ? parts : [goal.trim(), 'Verify status & log completion']).map(
+    (segment, idx) => {
+      const role: AgentRole = /call|whatsapp|message|email/i.test(segment)
+        ? 'communication'
+        : /alarm|task|note|schedule/i.test(segment)
+          ? 'productivity'
+          : /wifi|hotspot|volume|brightness|flashlight/i.test(segment)
+            ? 'device'
+            : idx === 0
+              ? 'planner'
+              : 'automation';
+      return {
+        id: `wf-step-${now.getTime()}-${idx}`,
+        title: segment.charAt(0).toUpperCase() + segment.slice(1, 56),
+        detail: `Assigned to ${role} agent for execution`,
+        agent: role,
+        status: 'pending' as const,
+      };
+    },
+  );
+
+  return {
+    id: `wf-custom-${now.getTime()}`,
+    title: goal.trim().slice(0, 48) || 'AI Automation Workflow',
+    goal: goal.trim(),
+    status: 'idle',
+    aiGenerated: true,
+    createdAt: now.toISOString(),
+    steps,
+  };
+}
+
+export function shouldRequireSecurityConfirmation(
+  category: keyof SecurityGates,
+  gates: SecurityGates,
+): boolean {
+  return Boolean(gates[category]);
+}

@@ -30,11 +30,27 @@ service cloud.firestore {
     }
 
     function isValidKind(val) {
-      return val in ['task', 'note', 'alarm', 'event', 'preference'];
+      return val in ['task', 'note', 'alarm', 'event', 'preference', 'memory', 'activity', 'workflow'];
     }
 
     function isValidPriority(val) {
       return val in ['high', 'medium', 'low'];
+    }
+
+    function isValidBrainProvider(val) {
+      return val in ['gemini', 'chatgpt', 'copilot', 'grok', 'ollama'];
+    }
+
+    function isValidReasoningMode(val) {
+      return val in ['fast', 'balanced', 'deep', 'multi_agent'];
+    }
+
+    function isValidSttEngine(val) {
+      return val in ['vosk', 'whisper', 'google_stt', 'web_speech'];
+    }
+
+    function isValidTtsEngine(val) {
+      return val in ['edge_tts', 'coqui_tts', 'pyttsx3', 'system_tts'];
     }
 
     function isValidUserProfile(data) {
@@ -110,6 +126,97 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidJarvisContact(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'phone',
+          'whatsappAvailable',
+          'favorite',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'phone',
+          'email',
+          'label',
+          'whatsappAvailable',
+          'telegramHandle',
+          'favorite',
+          'lastContacted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.phone is string
+        && data.phone.size() >= 1
+        && data.phone.size() <= 40
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('label' in data) || (data.label is string && data.label.size() <= 60))
+        && data.whatsappAvailable is bool
+        && (!('telegramHandle' in data) || (data.telegramHandle is string && data.telegramHandle.size() <= 80))
+        && data.favorite is bool
+        && (!('lastContacted' in data) || (data.lastContacted is string && data.lastContacted.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJarvisSettings(data) {
+      return data.keys().hasAll([
+          'uid',
+          'operatorName',
+          'primaryBrain',
+          'fallbackBrain',
+          'reasoningMode',
+          'sttEngine',
+          'ttsEngine',
+          'offlineFirst',
+          'developerMode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'operatorName',
+          'primaryBrain',
+          'fallbackBrain',
+          'reasoningMode',
+          'sttEngine',
+          'ttsEngine',
+          'offlineFirst',
+          'developerMode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.operatorName is string
+        && data.operatorName.size() >= 1
+        && data.operatorName.size() <= 100
+        && data.primaryBrain is string
+        && isValidBrainProvider(data.primaryBrain)
+        && data.fallbackBrain is string
+        && isValidBrainProvider(data.fallbackBrain)
+        && data.reasoningMode is string
+        && isValidReasoningMode(data.reasoningMode)
+        && data.sttEngine is string
+        && isValidSttEngine(data.sttEngine)
+        && data.ttsEngine is string
+        && isValidTtsEngine(data.ttsEngine)
+        && data.offlineFirst is bool
+        && data.developerMode is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -158,6 +265,65 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /jarvisContacts/{contactId} {
+      allow get: if isSignedIn() && isValidId(contactId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(contactId)
+        && isValidJarvisContact(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(contactId)
+        && existing().ownerId == request.auth.uid
+        && isValidJarvisContact(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'phone',
+          'email',
+          'label',
+          'whatsappAvailable',
+          'telegramHandle',
+          'favorite',
+          'lastContacted',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(contactId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /jarvisSettings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidJarvisSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidJarvisSettings(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'operatorName',
+          'primaryBrain',
+          'fallbackBrain',
+          'reasoningMode',
+          'sttEngine',
+          'ttsEngine',
+          'offlineFirst',
+          'developerMode',
+          'updatedAt'
+        ]);
+      allow delete: if false;
     }
   }
 }

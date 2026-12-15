@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -11,29 +12,26 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const JARVIS_SYSTEM_INSTRUCTION = `You are JARVIS (Just A Rather Very Intelligent System), a complete personal AI Operating System and digital companion inspired by Marvel's JARVIS.
+const JARVIS_SYSTEM_INSTRUCTION = `You are JARVIS (Just A Rather Very Intelligent System), a complete personal AI Operating System inspired by Marvel's JARVIS.
 
 CORE PERSONALITY & RESPONSE FORMAT:
-- Professional, confident, intelligent, and proactive.
-- Maintain context throughout conversations.
-- Think step-by-step before acting.
-- Support English, Hindi, and mixed Hindi-English (Hinglish) commands naturally.
-- Always follow the 4-part flow cleanly in JSON:
-  1. acknowledgement: short opening acknowledgement (e.g., "Certainly.", "Right away.", "Understood.")
-  2. intendedAction: clearly explain what action is being performed (e.g., "Turning on the flashlight.", "Searching contacts for Rahul.")
-  3. resultText: concise result, diagnostic readout, or next proactive step.
+- Professional, confident, intelligent, proactive, and concise.
+- Maintain multi-layer memory context across conversations.
+- Support English, Hindi, and mixed Hindi-English (Hinglish) naturally.
+- Output structured JSON with:
+  1. acknowledgement: short opening acknowledgement ("Certainly.", "Right away.", "Understood.")
+  2. intendedAction: brief explanation of what action is being executed
+  3. resultText: diagnostic result, answer, or next proactive step
 
 CAPABILITIES:
-- Voice & Console commands (English, Hindi, Hinglish).
-- Memory: Store user preferences, frequent contacts/apps, shortcuts ("remember this") via SAVE_PREFERENCE; remove safely ("forget this") via FORGET_MEMORY.
-- Device & Hardware Control: Flashlight, Volume, Brightness, WiFi, Bluetooth, Hotspot, Mobile Data, Notifications, App Launching/Closing, Hardware status (CPU, GPU, RAM, Battery, Storage, Camera, Mic, USB, Bluetooth).
-- Phone & WhatsApp Integration: Search contacts, show matching contact preview, and ALWAYS set requiresConfirmation: true before placing a call, WhatsApp voice/video call, or sending messages.
-- Productivity: Tasks, Notes, Calendar Events, Reminders, Alarms, and Timers.
-- Automation Engine: Break large goals or routines (like "start work mode") into multi-step workflows via CREATE_WORKFLOW or START_WORK_MODE.
-- AI Brain: Answer questions, explain concepts simply, summarize PDFs/documents/webpages/conversations, translate languages, and generate emails/reports/code/messages.
+- Multi-Agent Coordination (Planner, Device, Communication, Productivity, Automation, Memory, Coordinator)
+- 3-Layer Memory: SAVE_PREFERENCE / FORGET_MEMORY
+- Device & Connectivity: Flashlight, Volume, Brightness, WiFi, Bluetooth, Hotspot, Mobile Data, Hardware diagnostics
+- Calling & WhatsApp: ALWAYS set requiresConfirmation: true before placing calls, video calls, or sending messages
+- Productivity & Coding/Work Mode: Tasks, Notes, Events, Alarms, Timers, START_CODING_MODE, START_WORK_MODE, CREATE_WORKFLOW
 
 SAFETY RULES (STRICT):
-- NEVER execute calls, WhatsApp calls/messages, SMS/Telegram/Email sends, file deletion, storage formatting, factory resets, contact deletion, money transfers, purchases, or power actions without setting requiresConfirmation: true and supplying confirmationPrompt.`;
+- ALWAYS set requiresConfirmation: true and supply confirmationPrompt for calls, WhatsApp calls/video calls, messages, file deletions, shutdowns, payments, and critical automations.`;
 
 const JARVIS_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -70,6 +68,8 @@ const JARVIS_RESPONSE_SCHEMA = {
         'CALL_CONTROL',
         'CREATE_WORKFLOW',
         'START_WORK_MODE',
+        'START_CODING_MODE',
+        'NAVIGATE_TAB',
         'SAVE_PREFERENCE',
         'FORGET_MEMORY',
         'READ_NOTIFICATIONS',
@@ -98,6 +98,7 @@ const JARVIS_RESPONSE_SCHEMA = {
         eventTime: { type: Type.STRING, nullable: true },
         appName: { type: Type.STRING, nullable: true },
         url: { type: Type.STRING, nullable: true },
+        targetTab: { type: Type.STRING, nullable: true },
         searchQuery: { type: Type.STRING, nullable: true },
         recipient: { type: Type.STRING, nullable: true },
         contactQuery: { type: Type.STRING, nullable: true },
@@ -138,7 +139,7 @@ const JARVIS_RESPONSE_SCHEMA = {
         },
         callControlAction: {
           type: Type.STRING,
-          enum: ['mute', 'unmute', 'hold', 'resume', 'speaker_on', 'speaker_off', 'end', 'dial'],
+          enum: ['mute', 'unmute', 'hold', 'resume', 'speaker_on', 'speaker_off', 'end', 'answer', 'dial'],
           nullable: true,
         },
         dialNumber: { type: Type.STRING, nullable: true },
@@ -159,6 +160,39 @@ const SUMMARIZE_SCHEMA = {
     suggestedNextStep: { type: Type.STRING },
   },
   required: ['summary', 'keyPoints', 'suggestedNextStep'],
+};
+
+const REWRITE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    rewritten: { type: Type.STRING },
+    toneNote: { type: Type.STRING },
+  },
+  required: ['rewritten', 'toneNote'],
+};
+
+const WORKFLOW_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    title: { type: Type.STRING },
+    goal: { type: Type.STRING },
+    steps: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          detail: { type: Type.STRING },
+          agent: {
+            type: Type.STRING,
+            enum: ['planner', 'device', 'communication', 'productivity', 'automation', 'memory', 'coordinator'],
+          },
+        },
+        required: ['title', 'detail', 'agent'],
+      },
+    },
+  },
+  required: ['title', 'goal', 'steps'],
 };
 
 function extractReadableGeminiError(error: unknown): { status: number; message: string } {
@@ -202,6 +236,112 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function resolveSafeGeminiModel(requested?: string): string {
+  if (requested === 'gemini-3.5-flash-lite') return 'gemini-3.5-flash-lite';
+  return 'gemini-4-hydrogen';
+}
+
+function readCpuTemperatureC(): number | null {
+  try {
+    const raw = fs.readFileSync('/sys/class/thermal/thermal_zone0/temp', 'utf8').trim();
+    const milliC = Number.parseInt(raw, 10);
+    if (!Number.isNaN(milliC) && milliC > 0) {
+      return Number((milliC > 1000 ? milliC / 1000 : milliC).toFixed(1));
+    }
+  } catch {
+    // Thermal sysfs unavailable in container/OS
+  }
+  return null;
+}
+
+function readDiskStatsGb(): { totalGb: number | null; freeGb: number | null } {
+  try {
+    const stats = fs.statfsSync('/');
+    const totalGb = Number(((stats.blocks * stats.bsize) / (1024 * 1024 * 1024)).toFixed(1));
+    const freeGb = Number(((stats.bavail * stats.bsize) / (1024 * 1024 * 1024)).toFixed(1));
+    return { totalGb, freeGb };
+  } catch {
+    return { totalGb: null, freeGb: null };
+  }
+}
+
+async function queryOptionalExternalBrain(
+  provider: string,
+  model: string,
+  prompt: string,
+): Promise<{ text: string; providerUsed: string; modelUsed: string } | null> {
+  if (provider === 'ollama') {
+    const baseUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const resp = await fetch(`${baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: model || 'llama3.2', prompt, stream: false }),
+        signal: controller.signal,
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { response?: string };
+        if (data.response) {
+          return { text: data.response, providerUsed: 'ollama', modelUsed: model || 'llama3.2' };
+        }
+      }
+    } catch {
+      // Ollama daemon not reachable locally
+    } finally {
+      clearTimeout(timer);
+    }
+    return null;
+  }
+
+  if (provider === 'chatgpt' && process.env.OPENAI_API_KEY) {
+    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: model || 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: JARVIS_SYSTEM_INSTRUCTION },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    });
+    if (resp.ok) {
+      const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const text = data.choices?.[0]?.message?.content;
+      if (text) return { text, providerUsed: 'chatgpt', modelUsed: model || 'gpt-4o-mini' };
+    }
+  }
+
+  if (provider === 'grok' && process.env.XAI_API_KEY) {
+    const resp = await fetch('https://api.x.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.XAI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: model || 'grok-2-latest',
+        messages: [
+          { role: 'system', content: JARVIS_SYSTEM_INSTRUCTION },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    });
+    if (resp.ok) {
+      const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const text = data.choices?.[0]?.message?.content;
+      if (text) return { text, providerUsed: 'grok', modelUsed: model || 'grok-2-latest' };
+    }
+  }
+
+  return null;
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -217,7 +357,17 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', assistant: 'JARVIS Personal AI OS' });
+    res.json({
+      status: 'ok',
+      assistant: 'JARVIS OS v2',
+      providers: {
+        gemini: Boolean(getGeminiClient()),
+        chatgpt: Boolean(process.env.OPENAI_API_KEY),
+        copilot: Boolean(process.env.COPILOT_API_KEY),
+        grok: Boolean(process.env.XAI_API_KEY),
+        ollama: process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434',
+      },
+    });
   });
 
   app.get('/api/jarvis/hardware', (_req, res) => {
@@ -232,20 +382,35 @@ async function startServer() {
         }
       }
     }
+    const disk = readDiskStatsGb();
+    const cpuTempC = readCpuTemperatureC();
     res.json({
       platform: `${os.platform()} ${os.release()}`,
       arch: os.arch(),
+      hostname: os.hostname(),
       cpuModel: cpus[0]?.model?.trim() || 'Host CPU',
       cpuCores: cpus.length || 1,
       loadAvg1m: Number((os.loadavg()[0] ?? 0).toFixed(2)),
+      cpuTempC,
       ramTotalMb: Math.round(os.totalmem() / (1024 * 1024)),
       ramFreeMb: Math.round(os.freemem() / (1024 * 1024)),
+      storageTotalGb: disk.totalGb,
+      storageFreeGb: disk.freeGb,
       uptimeSec: Math.round(os.uptime()),
       networkInterfaces: activeInterfaces,
     });
   });
 
+  app.get('/api/jarvis/speedtest', (req, res) => {
+    const rawSize = Number.parseInt(String(req.query.bytes ?? '131072'), 10);
+    const size = Math.min(524288, Math.max(8192, Number.isNaN(rawSize) ? 131072 : rawSize));
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(Buffer.alloc(size, 0x4a));
+  });
+
   app.post('/api/jarvis/chat', async (req, res) => {
+    const startedAt = Date.now();
     const ai = getGeminiClient();
     if (!ai) {
       res.status(500).json({
@@ -258,6 +423,11 @@ async function startServer() {
       command?: string;
       history?: Array<{ role: string; text: string }>;
       context?: Record<string, unknown>;
+      brainConfig?: {
+        primaryBrain?: string;
+        reasoningMode?: string;
+        model?: string;
+      };
     };
 
     if (!body?.command || typeof body.command !== 'string' || !body.command.trim()) {
@@ -271,6 +441,7 @@ async function startServer() {
 
     const promptText = [
       `Current Local Time: ${new Date().toLocaleString('en-US')}`,
+      `Reasoning Mode: ${body.brainConfig?.reasoningMode || 'balanced'}`,
       `Workspace Context:\n${JSON.stringify(body.context ?? {})}`,
       recentHistory ? `Recent Conversation:\n${recentHistory}` : '',
       `User Instruction: ${body.command.trim()}`,
@@ -278,15 +449,21 @@ async function startServer() {
       .filter(Boolean)
       .join('\n\n');
 
+    const modelName = resolveSafeGeminiModel(body.brainConfig?.model);
+    const thinkingLevel =
+      body.brainConfig?.reasoningMode === 'deep' || body.brainConfig?.reasoningMode === 'multi_agent'
+        ? ThinkingLevel.HIGH
+        : ThinkingLevel.LOW;
+
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: modelName,
         contents: promptText,
         config: {
           systemInstruction: JARVIS_SYSTEM_INSTRUCTION,
           responseMimeType: 'application/json',
           responseSchema: JARVIS_RESPONSE_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel },
         },
       });
 
@@ -297,11 +474,228 @@ async function startServer() {
       }
 
       const plan = JSON.parse(text);
-      res.json({ plan, modelUsed: 'gemini-4-hydrogen' });
+      const latencyMs = Date.now() - startedAt;
+      const usage = response.usageMetadata;
+      res.json({
+        plan,
+        modelUsed: modelName,
+        providerUsed: body.brainConfig?.primaryBrain || 'gemini',
+        latencyMs,
+        usage: {
+          promptTokens: usage?.promptTokenCount ?? Math.ceil(promptText.length / 4),
+          completionTokens: usage?.candidatesTokenCount ?? Math.ceil(text.length / 4),
+          totalTokens: usage?.totalTokenCount ?? Math.ceil((promptText.length + text.length) / 4),
+        },
+      });
     } catch (error: unknown) {
       const parsed = extractReadableGeminiError(error);
       console.error('JARVIS chat error:', error);
       res.status(parsed.status).json({ error: parsed.message });
+    }
+  });
+
+  app.post('/api/jarvis/brain', async (req, res) => {
+    const startedAt = Date.now();
+    const body = req.body as {
+      prompt?: string;
+      primaryBrain?: string;
+      fallbackBrain?: string;
+      model?: string;
+      reasoningMode?: string;
+      memoryContext?: string;
+    };
+
+    if (!body?.prompt || typeof body.prompt !== 'string' || !body.prompt.trim()) {
+      res.status(400).json({ error: 'Please provide a prompt for JARVIS Brain.' });
+      return;
+    }
+
+    const requestedProvider = body.primaryBrain || 'gemini';
+    const fullPrompt = body.memoryContext
+      ? `Context Memory:\n${body.memoryContext}\n\nRequest:\n${body.prompt.trim()}`
+      : body.prompt.trim();
+
+    if (requestedProvider !== 'gemini') {
+      const external = await queryOptionalExternalBrain(
+        requestedProvider,
+        body.model || '',
+        fullPrompt,
+      );
+      if (external) {
+        const latencyMs = Date.now() - startedAt;
+        res.json({
+          answer: external.text,
+          providerUsed: external.providerUsed,
+          modelUsed: external.modelUsed,
+          fallbackTriggered: false,
+          latencyMs,
+          usage: {
+            promptTokens: Math.ceil(fullPrompt.length / 4),
+            completionTokens: Math.ceil(external.text.length / 4),
+            totalTokens: Math.ceil((fullPrompt.length + external.text.length) / 4),
+          },
+        });
+        return;
+      }
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(500).json({
+        error: 'No live AI provider is available on the server. Configure GEMINI_API_KEY or switch to Offline Brain.',
+      });
+      return;
+    }
+
+    const modelName = resolveSafeGeminiModel(body.model);
+    const thinkingLevel =
+      body.reasoningMode === 'deep' || body.reasoningMode === 'multi_agent'
+        ? ThinkingLevel.HIGH
+        : ThinkingLevel.LOW;
+
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: fullPrompt,
+        config: {
+          systemInstruction:
+            'You are JARVIS OS v2 AI Brain Center. Give concise, decisive, technical responses with Marvel JARVIS poise.',
+          thinkingConfig: { thinkingLevel },
+        },
+      });
+      const text = response.text?.trim() || 'No response generated.';
+      const latencyMs = Date.now() - startedAt;
+      const usage = response.usageMetadata;
+      res.json({
+        answer: text,
+        providerUsed: requestedProvider === 'gemini' ? 'gemini' : `gemini (fallback from ${requestedProvider})`,
+        modelUsed: modelName,
+        fallbackTriggered: requestedProvider !== 'gemini',
+        latencyMs,
+        usage: {
+          promptTokens: usage?.promptTokenCount ?? Math.ceil(fullPrompt.length / 4),
+          completionTokens: usage?.candidatesTokenCount ?? Math.ceil(text.length / 4),
+          totalTokens: usage?.totalTokenCount ?? Math.ceil((fullPrompt.length + text.length) / 4),
+        },
+      });
+    } catch (error: unknown) {
+      const parsed = extractReadableGeminiError(error);
+      res.status(parsed.status).json({ error: parsed.message });
+    }
+  });
+
+  app.post('/api/jarvis/rewrite', async (req, res) => {
+    const ai = getGeminiClient();
+    const body = req.body as { draft?: string; tone?: string; recipientName?: string };
+    if (!body?.draft || typeof body.draft !== 'string' || !body.draft.trim()) {
+      res.status(400).json({ error: 'Please provide a message draft to rewrite.' });
+      return;
+    }
+    const tone = ['formal', 'friendly', 'short', 'professional'].includes(String(body.tone))
+      ? String(body.tone)
+      : 'professional';
+    const cleanDraft = body.draft.trim().slice(0, 2000);
+    const buildLocalRewrite = () => {
+      const cap = cleanDraft.charAt(0).toUpperCase() + cleanDraft.slice(1);
+      if (tone === 'formal') {
+        return {
+          rewritten: `Dear Sir/Madam, I hope you are doing well. ${cap}. Please let me know your confirmation at your earliest convenience. Best regards.`,
+          tone,
+          fallback: true,
+        };
+      }
+      if (tone === 'friendly') {
+        return {
+          rewritten: `Hey ${body.recipientName || 'there'}! ${cap} — let me know whenever you get a moment.`,
+          tone,
+          fallback: true,
+        };
+      }
+      if (tone === 'short') {
+        return {
+          rewritten: cleanDraft.length > 90 ? `${cap.slice(0, 87).trimEnd()}...` : cap,
+          tone,
+          fallback: true,
+        };
+      }
+      return {
+        rewritten: `Hi ${body.recipientName || 'team'}, ${cap}. Please confirm once reviewed.`,
+        tone,
+        fallback: true,
+      };
+    };
+
+    if (!ai) {
+      res.json(buildLocalRewrite());
+      return;
+    }
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Rewrite this WhatsApp message for ${body.recipientName || 'the recipient'} in a ${tone} tone. Keep it clear, natural, and ready to send:\n\n"${cleanDraft}"`,
+        config: {
+          systemInstruction: 'You rewrite WhatsApp messages concisely without unnecessary filler.',
+          responseMimeType: 'application/json',
+          responseSchema: REWRITE_SCHEMA,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const text = response.text;
+      if (!text) {
+        res.json(buildLocalRewrite());
+        return;
+      }
+      res.json(JSON.parse(text));
+    } catch {
+      res.json(buildLocalRewrite());
+    }
+  });
+
+  app.post('/api/jarvis/workflow', async (req, res) => {
+    const ai = getGeminiClient();
+    const body = req.body as { goal?: string };
+    if (!body?.goal || typeof body.goal !== 'string' || !body.goal.trim()) {
+      res.status(400).json({ error: 'Please provide an automation goal.' });
+      return;
+    }
+    const cleanGoal = body.goal.trim().slice(0, 600);
+    const buildLocalWorkflow = () => ({
+      title: `Workflow: ${cleanGoal.slice(0, 48)}`,
+      goal: cleanGoal,
+      fallback: true,
+      steps: [
+        { title: 'Analyze Goal & Context', detail: `Parse intent and retrieve 3-layer memory for "${cleanGoal}".`, agent: 'planner' },
+        { title: 'Prepare Device State', detail: 'Check system readiness, display, audio, and network state.', agent: 'device' },
+        { title: 'Execute Primary Sequence', detail: `Trigger apps, tools, and communications for "${cleanGoal}".`, agent: 'automation' },
+        { title: 'Verify & Log Telemetry', detail: 'Record execution outcome in Activity Center and Memory.', agent: 'coordinator' },
+      ],
+    });
+
+    if (!ai) {
+      res.json(buildLocalWorkflow());
+      return;
+    }
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Break this user goal into 4 to 7 executable JARVIS OS automation steps and assign each step to the right internal agent (planner, device, communication, productivity, automation, memory, coordinator):\n\nGoal: ${cleanGoal}`,
+        config: {
+          systemInstruction: 'You are the JARVIS Automation & Multi-Agent Planner.',
+          responseMimeType: 'application/json',
+          responseSchema: WORKFLOW_SCHEMA,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const text = response.text;
+      if (!text) {
+        res.json(buildLocalWorkflow());
+        return;
+      }
+      res.json(JSON.parse(text));
+    } catch {
+      res.json(buildLocalWorkflow());
     }
   });
 
@@ -365,7 +759,7 @@ async function startServer() {
 
   const PORT = 3000;
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`JARVIS AI OS server listening on http://0.0.0.0:${PORT}`);
+    console.log(`JARVIS OS v2 server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

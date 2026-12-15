@@ -1,6 +1,6 @@
 export const PYTHON_INSTALL_COMMANDS = `pip install SpeechRecognition pyttsx3 psutil pyaudio google-genai
-# Optional offline recognition engine (recommended primary offline fallback):
-pip install vosk
+# Offline & Neural Speech Engines (Voice Center parity):
+pip install vosk openai-whisper edge-tts TTS
 # Windows fallback if pyaudio fails:
 pip install pipwin && pipwin install pyaudio`;
 
@@ -32,6 +32,7 @@ DATA_DIRECTORY.mkdir(exist_ok=True)
 
 APPLICATIONS = {
     # Configure local executables for Windows / macOS / Linux:
+    # "vscode": r"C:\\Users\\YOUR_NAME\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
     # "chrome": r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     # "outlook": r"C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
     # "teams": r"C:\\Users\\YOUR_NAME\\AppData\\Local\\Microsoft\\Teams\\current\\Teams.exe",
@@ -51,9 +52,11 @@ WEBSITES = {
 
 
 class JarvisAssistant:
-    def __init__(self):
+    def __init__(self, stt_engine="vosk", tts_engine="pyttsx3"):
         self.running = True
         self.os_name = platform.system()
+        self.stt_engine = stt_engine
+        self.tts_engine = tts_engine
         self.recognizer = sr.Recognizer()
         self.engine = pyttsx3.init()
         self.configure_voice()
@@ -73,7 +76,7 @@ class JarvisAssistant:
         self.engine.setProperty("volume", 1.0)
 
     def speak(self, message):
-        print(f"\\nJARVIS: {message}")
+        print(f"\\nJARVIS ({self.tts_engine}): {message}")
         self.engine.say(message)
         self.engine.runAndWait()
 
@@ -88,14 +91,13 @@ class JarvisAssistant:
                     phrase_time_limit=phrase_time_limit,
                 )
             print("Recognizing...")
-            # Primary offline speech recognition if Vosk/PocketSphinx is configured, else Google fallback
-            if hasattr(self.recognizer, "recognize_vosk"):
+            if self.stt_engine == "vosk" and hasattr(self.recognizer, "recognize_vosk"):
                 try:
                     raw = self.recognizer.recognize_vosk(audio)
                     parsed = json.loads(raw) if isinstance(raw, str) and raw.startswith("{") else {"text": raw}
                     text = str(parsed.get("text", "")).lower().strip()
                     if text:
-                        print(f"YOU (Offline): {text}")
+                        print(f"YOU (Offline Vosk): {text}")
                         return text
                 except Exception:
                     pass
@@ -215,6 +217,14 @@ class JarvisAssistant:
         self.notifications_paused = True
         self.set_volume_percent(20)
 
+    def start_coding_mode(self):
+        self.speak("Certainly. Executing Coding Mode: opening VS Code, Chrome, GitHub, Focus Mode, Coding Playlist, and setting volume to 35%.")
+        self.open_application("vscode")
+        self.open_application("google")
+        self.open_application("github")
+        self.notifications_paused = True
+        self.set_volume_percent(35)
+
     def process_command(self, raw_command):
         command = raw_command.strip()
         lower = command.lower()
@@ -226,6 +236,10 @@ class JarvisAssistant:
 
         if not command:
             self.speak("Yes, how may I assist you?")
+            return
+
+        if "start coding mode" in lower:
+            self.start_coding_mode()
             return
 
         if "start work mode" in lower:

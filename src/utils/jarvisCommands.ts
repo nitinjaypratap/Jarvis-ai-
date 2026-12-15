@@ -564,6 +564,29 @@ export function parseLocalCommand(
     };
   }
 
+  // Automation Engine: "start coding mode" / "start work mode"
+  if (/(start coding mode|activate coding mode|enable coding mode|coding mode on|coding mode)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Initiating Coding Mode across VS Code, Chrome, GitHub, Focus Mode, Coding Playlist, Brightness 75%, and Volume 35%.',
+      resultText: 'Coding Mode activated.',
+      actionType: 'START_CODING_MODE',
+      requiresConfirmation: false,
+      payload: {
+        workflowGoal: 'Coding Mode Sequence',
+        workflowSteps: [
+          { title: 'Open VS Code', detail: 'Launch primary code editor workspace', agent: 'automation' },
+          { title: 'Open Chrome', detail: 'Open developer docs & localhost preview', agent: 'device' },
+          { title: 'Open GitHub', detail: 'Sync repository issues and pull requests', agent: 'productivity' },
+          { title: 'Enable Focus Mode', detail: 'Silence non-essential alerts during sprint', agent: 'device' },
+          { title: 'Play Coding Playlist', detail: 'Queue instrumental focus audio stream', agent: 'automation' },
+          { title: 'Set Brightness (75%)', detail: 'Calibrate display luminance for code legibility', agent: 'device' },
+          { title: 'Set Volume (35%)', detail: 'Set non-intrusive background audio level', agent: 'device' },
+        ],
+      },
+    };
+  }
+
   // Automation Engine: "start work mode"
   if (/(start work mode|activate work mode|enable work mode|work mode on)/i.test(lower)) {
     return {
@@ -575,11 +598,11 @@ export function parseLocalCommand(
       payload: {
         workflowGoal: 'Work Mode Sequence',
         workflowSteps: [
-          { title: 'Open Outlook', detail: 'Launch Outlook mail and calendar workspace' },
-          { title: 'Open Microsoft Teams', detail: 'Launch Teams communication hub' },
-          { title: 'Open Chrome / Google', detail: 'Open primary browser workspace' },
-          { title: 'Disable notifications', detail: 'Silence distracting incoming alerts' },
-          { title: 'Set volume to 20%', detail: 'Lower media audio volume for focused work' },
+          { title: 'Open Outlook', detail: 'Launch Outlook mail and calendar workspace', agent: 'communication' },
+          { title: 'Open Microsoft Teams', detail: 'Launch Teams communication hub', agent: 'communication' },
+          { title: 'Open Chrome / Google', detail: 'Open primary browser workspace', agent: 'device' },
+          { title: 'Disable notifications', detail: 'Silence distracting incoming alerts', agent: 'device' },
+          { title: 'Set volume to 20%', detail: 'Lower media audio volume for focused work', agent: 'device' },
         ],
       },
     };
@@ -603,7 +626,7 @@ export function parseLocalCommand(
     const value = splitIdx > 0 ? prefText.slice(splitIdx + 4).trim() : prefText;
     return {
       acknowledgement: 'Noted.',
-      intendedAction: `Storing "${key}" in permanent JARVIS memory.`,
+      intendedAction: `Storing "${key}" in 3-layer JARVIS memory.`,
       resultText: `I will remember that ${key} is ${value}.`,
       actionType: 'SAVE_PREFERENCE',
       requiresConfirmation: false,
@@ -1077,6 +1100,40 @@ export function parseLocalCommand(
       actionType: 'CLOSE_APP',
       requiresConfirmation: false,
       payload: { appName },
+    };
+  }
+
+  // Open JARVIS OS v2 Internal Centers
+  const centerNavMatch = lower.match(
+    /^(?:open|show|go to)\s+(ai brain|brain center|voice center|contacts|whatsapp center|hotspot dashboard|hotspot center|wifi center|hardware center|activity center|memory center|memory system|settings center|settings)$/,
+  );
+  if (centerNavMatch) {
+    const label = centerNavMatch[1];
+    const targetTab =
+      label.includes('brain')
+        ? 'brain'
+        : label.includes('voice')
+          ? 'voice'
+          : label.includes('contact')
+            ? 'contacts'
+            : label.includes('whatsapp')
+              ? 'whatsapp'
+              : label.includes('hotspot') || label.includes('wifi')
+                ? 'connectivity'
+                : label.includes('hardware')
+                  ? 'hardware'
+                  : label.includes('activity')
+                    ? 'activity'
+                    : label.includes('memory')
+                      ? 'memory'
+                      : 'settings';
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: `Switching JARVIS viewport to ${label}.`,
+      resultText: `Opened ${label}.`,
+      actionType: 'NAVIGATE_TAB',
+      requiresConfirmation: false,
+      payload: { targetTab },
     };
   }
 

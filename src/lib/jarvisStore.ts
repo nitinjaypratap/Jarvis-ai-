@@ -14,18 +14,34 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
+  ActivityCategory,
+  ActivityLogEntry,
   JarvisAlarm,
   JarvisCalendarEvent,
+  JarvisContact,
   JarvisNote,
   JarvisPreference,
   JarvisRoutineItem,
+  JarvisSettingsState,
   JarvisTask,
+  JarvisWorkflow,
+  MemoryCategory,
+  MemoryEntry,
+  MemoryLayer,
   RoutinePeriod,
   TaskPriority,
 } from '../types/jarvis';
 import { formatEventDateLabel } from '../utils/jarvisCommands';
 
-export type JarvisItemKind = 'task' | 'note' | 'alarm' | 'event' | 'preference';
+export type JarvisItemKind =
+  | 'task'
+  | 'note'
+  | 'alarm'
+  | 'event'
+  | 'preference'
+  | 'memory'
+  | 'activity'
+  | 'workflow';
 
 export interface CloudWorkspaceSnapshot {
   tasks: JarvisTask[];
@@ -34,6 +50,10 @@ export interface CloudWorkspaceSnapshot {
   alarms: JarvisAlarm[];
   events: JarvisCalendarEvent[];
   preferences: JarvisPreference[];
+  memories: MemoryEntry[];
+  activities: ActivityLogEntry[];
+  workflows: JarvisWorkflow[];
+  contacts: JarvisContact[];
 }
 
 function sanitizeId(raw: string): string {
@@ -43,7 +63,7 @@ function sanitizeId(raw: string): string {
 
 function scopedItemId(uid: string, rawItemId: string): string {
   const safeId = sanitizeId(rawItemId);
-  if (/^(task|note|alarm|event|pref|routine)-[0-9]+$/.test(safeId)) {
+  if (/^(task|note|alarm|event|pref|routine|mem|act|wf|contact)-[a-zA-Z0-9_-]+$/.test(safeId)) {
     return `${uid}_${safeId}`.slice(0, 128);
   }
   return safeId;
@@ -76,10 +96,13 @@ export async function upsertJarvisUserProfile(user: User): Promise<void> {
 }
 
 export async function loadCloudWorkspace(uid: string): Promise<CloudWorkspaceSnapshot> {
-  const path = 'jarvisItems';
+  const itemsPath = 'jarvisItems';
+  const contactsPath = 'jarvisContacts';
   try {
-    const q = query(collection(db, path), where('ownerId', '==', uid), limit(150));
-    const snap = await getDocs(q);
+    const [itemsSnap, contactsSnap] = await Promise.all([
+      getDocs(query(collection(db, itemsPath), where('ownerId', '==', uid), limit(200))),
+      getDocs(query(collection(db, contactsPath), where('ownerId', '==', uid), limit(150))),
+    ]);
 
     const tasks: JarvisTask[] = [];
     const routines: JarvisRoutineItem[] = [];
@@ -87,8 +110,11 @@ export async function loadCloudWorkspace(uid: string): Promise<CloudWorkspaceSna
     const alarms: JarvisAlarm[] = [];
     const events: JarvisCalendarEvent[] = [];
     const preferences: JarvisPreference[] = [];
+    const memories: MemoryEntry[] = [];
+    const activities: ActivityLogEntry[] = [];
+    const workflows: JarvisWorkflow[] = [];
 
-    for (const d of snap.docs) {
+    for (const d of itemsSnap.docs) {
       const data = d.data();
       const createdAt =
         typeof data.createdAt?.toDate === 'function'
@@ -167,12 +193,76 @@ export async function loadCloudWorkspace(uid: string): Promise<CloudWorkspaceSna
             createdAt,
           });
           break;
+        case 'memory': {
+          const rawCat = String(data.category ?? 'long_term:preference');
+          const [rawLayer, rawSubCat] = rawCat.split(':');
+          const layer: MemoryLayer =
+            rawLayer === 'short_term' || rawLayer === 'ai_context' ? rawLayer : 'long_term';
+          const category = (rawSubCat || 'preference') as MemoryCategory;
+          memories.push({
+            id: d.id,
+            layer,
+            category,
+            key: String(data.title ?? 'Memory'),
+            value: String(data.body ?? ''),
+            usageCount: Math.max(1, Number(data.hour ?? 1)),
+            createdAt,
+            updatedAt: createdAt,
+          });
+          break;
+        }
+        case 'activity': {
+          const cat = (['system', 'voice', 'automation', 'comms', 'brain'].includes(String(data.category))
+            ? String(data.category)
+            : 'system') as ActivityCategory;
+          activities.push({
+            id: d.id,
+            title: String(data.title ?? 'Action'),
+            detail: String(data.body ?? ''),
+            category: cat,
+            status: 'info',
+            timeLabel: String(data.scheduleLabel ?? ''),
+            createdAt,
+          });
+          break;
+        }
+        case 'workflow':
+          workflows.push({
+            id: d.id,
+            title: String(data.title ?? 'Workflow'),
+            goal: String(data.body ?? ''),
+            status: data.completed ? 'completed' : 'idle',
+            aiGenerated: String(data.category) === 'ai',
+            steps: [],
+            createdAt,
+          });
+          break;
       }
     }
 
-    return { tasks, routines, notes, alarms, events, preferences };
+    const contacts: JarvisContact[] = contactsSnap.docs.map((d) => {
+      const data = d.data();
+      const createdAt =
+        typeof data.createdAt?.toDate === 'function'
+          ? data.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+      return {
+        id: d.id,
+        name: String(data.name ?? 'Contact'),
+        phone: String(data.phone ?? ''),
+        email: data.email ? String(data.email) : undefined,
+        label: data.label ? String(data.label) : undefined,
+        whatsappAvailable: Boolean(data.whatsappAvailable),
+        telegramHandle: data.telegramHandle ? String(data.telegramHandle) : undefined,
+        favorite: Boolean(data.favorite),
+        lastContacted: data.lastContacted ? String(data.lastContacted) : undefined,
+        createdAt,
+      };
+    });
+
+    return { tasks, routines, notes, alarms, events, preferences, memories, activities, workflows, contacts };
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    handleFirestoreError(error, OperationType.LIST, `${itemsPath}/${contactsPath}`);
   }
 }
 
@@ -244,5 +334,111 @@ export async function deleteCloudItem(uid: string, itemId: string): Promise<void
     await deleteDoc(ref);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveCloudContact(uid: string, contact: JarvisContact): Promise<void> {
+  const safeId = scopedItemId(uid, contact.id);
+  const path = `jarvisContacts/${safeId}`;
+  const ref = doc(db, 'jarvisContacts', safeId);
+
+  const payload = {
+    ownerId: uid,
+    name: contact.name.slice(0, 120) || 'Contact',
+    phone: contact.phone.slice(0, 40) || '+910000000000',
+    whatsappAvailable: Boolean(contact.whatsappAvailable),
+    favorite: Boolean(contact.favorite),
+    ...(contact.email ? { email: contact.email.slice(0, 200) } : {}),
+    ...(contact.label ? { label: contact.label.slice(0, 60) } : {}),
+    ...(contact.telegramHandle ? { telegramHandle: contact.telegramHandle.slice(0, 80) } : {}),
+    ...(contact.lastContacted ? { lastContacted: contact.lastContacted.slice(0, 80) } : {}),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        name: payload.name,
+        phone: payload.phone,
+        whatsappAvailable: payload.whatsappAvailable,
+        favorite: payload.favorite,
+        ...(payload.email ? { email: payload.email } : {}),
+        ...(payload.label ? { label: payload.label } : {}),
+        ...(payload.telegramHandle ? { telegramHandle: payload.telegramHandle } : {}),
+        ...(payload.lastContacted ? { lastContacted: payload.lastContacted } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCloudContact(uid: string, contactId: string): Promise<void> {
+  const safeId = scopedItemId(uid, contactId);
+  const path = `jarvisContacts/${safeId}`;
+  const ref = doc(db, 'jarvisContacts', safeId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveCloudSettings(uid: string, settings: JarvisSettingsState): Promise<void> {
+  const path = `jarvisSettings/${uid}`;
+  const ref = doc(db, 'jarvisSettings', uid);
+  const payload = {
+    uid,
+    operatorName: settings.operatorName.slice(0, 100) || 'Operator',
+    primaryBrain: settings.brain.primaryBrain,
+    fallbackBrain: settings.brain.fallbackBrain,
+    reasoningMode: settings.brain.reasoningMode,
+    sttEngine: settings.voice.sttEngine,
+    ttsEngine: settings.voice.ttsEngine,
+    offlineFirst: Boolean(settings.voice.offlineFirst),
+    developerMode: Boolean(settings.developerMode),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function loadCloudSettings(uid: string): Promise<Partial<JarvisSettingsState> | null> {
+  const path = `jarvisSettings/${uid}`;
+  const ref = doc(db, 'jarvisSettings', uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      operatorName: String(d.operatorName || 'Operator'),
+      developerMode: Boolean(d.developerMode),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }

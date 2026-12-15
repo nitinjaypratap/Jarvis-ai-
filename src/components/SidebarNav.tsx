@@ -1,0 +1,190 @@
+import {
+  Activity,
+  Brain,
+  CalendarCheck,
+  Code2,
+  Cpu,
+  Database,
+  MessageCircle,
+  Mic,
+  Settings,
+  Terminal,
+  Users,
+  Wifi,
+  Workflow,
+  X,
+} from 'lucide-react';
+import type { WorkspaceTab } from '../types/jarvis';
+
+interface SidebarNavProps {
+  activeTab: WorkspaceTab;
+  onSelectTab: (tab: WorkspaceTab) => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  unreadNotifications: number;
+  unreadWhatsapp: number;
+  offlineMode: boolean;
+}
+
+interface NavGroup {
+  title: string;
+  items: Array<{
+    id: WorkspaceTab;
+    label: string;
+    icon: typeof Terminal;
+    badge?: number;
+  }>;
+}
+
+export function SidebarNav({
+  activeTab,
+  onSelectTab,
+  mobileOpen,
+  onCloseMobile,
+  unreadNotifications,
+  unreadWhatsapp,
+  offlineMode,
+}: SidebarNavProps) {
+  const groups: NavGroup[] = [
+    {
+      title: 'Core OS',
+      items: [
+        { id: 'command', label: 'Console & Orb', icon: Terminal },
+        { id: 'brain', label: 'AI Brain Center', icon: Brain },
+        { id: 'voice', label: 'Voice Center', icon: Mic },
+      ],
+    },
+    {
+      title: 'Productivity & Comms',
+      items: [
+        { id: 'productivity', label: 'Productivity Suite', icon: CalendarCheck },
+        { id: 'contacts', label: 'Contacts Database', icon: Users },
+        {
+          id: 'whatsapp',
+          label: 'WhatsApp Center',
+          icon: MessageCircle,
+          badge: unreadWhatsapp + unreadNotifications,
+        },
+      ],
+    },
+    {
+      title: 'System & Memory',
+      items: [
+        { id: 'connectivity', label: 'WiFi & Hotspot', icon: Wifi },
+        { id: 'hardware', label: 'Hardware Center', icon: Cpu },
+        { id: 'automation', label: 'Automation v2', icon: Workflow },
+        { id: 'memory', label: '3-Layer Memory', icon: Database },
+        { id: 'activity', label: 'Activity Center', icon: Activity },
+      ],
+    },
+    {
+      title: 'System Config',
+      items: [
+        { id: 'settings', label: 'Settings Center', icon: Settings },
+        { id: 'code', label: 'Desktop Python', icon: Code2 },
+      ],
+    },
+  ];
+
+  const renderLinks = (isMobile: boolean) => (
+    <div className="space-y-5">
+      {groups.map((group) => (
+        <div key={group.title} className="space-y-1">
+          <p className="px-3 text-xs font-medium text-slate-400">
+            {group.title}
+          </p>
+          <ul className="space-y-0.5">
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTab(item.id);
+                      if (isMobile) onCloseMobile();
+                    }}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800/60 border border-transparent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive ? 'text-sky-400' : 'text-slate-400'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.badge === 'number' && item.badge > 0 && (
+                      <span className="text-xs font-mono tabular-nums text-sky-300 shrink-0">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+
+      <div className="pt-3 border-t border-slate-800/80 px-3 text-xs text-slate-400 space-y-1">
+        <p>Runtime Mode</p>
+        <p className="font-medium text-slate-200">
+          {offlineMode ? 'Offline Rule Engine Active' : 'Hybrid Online + Local'}
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop persistent 240px glassmorphism sidebar */}
+      <aside
+        aria-label="JARVIS OS Modules"
+        className="hidden lg:block w-60 shrink-0 glass-panel rounded-xl p-4 self-start sticky top-20"
+      >
+        {renderLinks(false)}
+      </aside>
+
+      {/* Mobile slide-over drawer */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden bg-slate-950/80 backdrop-blur-sm flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="JARVIS OS Navigation Menu"
+        >
+          <div className="w-72 max-w-[84vw] h-full bg-slate-950 border-r border-slate-800 p-4 overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
+              <span className="font-display text-base font-bold text-slate-100">
+                JARVIS OS v2
+              </span>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label="Close navigation menu"
+                className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            {renderLinks(true)}
+          </div>
+          <button
+            type="button"
+            aria-label="Close overlay"
+            onClick={onCloseMobile}
+            className="flex-1 cursor-pointer"
+          />
+        </div>
+      )}
+    </>
+  );
+}

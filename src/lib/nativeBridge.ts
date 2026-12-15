@@ -550,8 +550,11 @@ export async function collectHardwareSnapshot(
     cpuModel?: string;
     cpuCores?: number;
     loadAvg1m?: number;
+    cpuTempC?: number | null;
     ramTotalMb?: number;
     ramFreeMb?: number;
+    storageTotalGb?: number | null;
+    storageFreeGb?: number | null;
     networkInterfaces?: Array<{ name: string; address: string }>;
   } | null = null;
 
@@ -578,8 +581,8 @@ export async function collectHardwareSnapshot(
     }
   }
 
-  let storageTotalGb = nativeData?.storageTotalGb ?? null;
-  let storageFreeGb = nativeData?.storageFreeGb ?? null;
+  let storageTotalGb = nativeData?.storageTotalGb ?? serverHw?.storageTotalGb ?? null;
+  let storageFreeGb = nativeData?.storageFreeGb ?? serverHw?.storageFreeGb ?? null;
   if (storageTotalGb === null && nav?.storage?.estimate) {
     try {
       const est = await nav.storage.estimate();
@@ -632,9 +635,11 @@ export async function collectHardwareSnapshot(
     ramFreeMb: nativeData?.ramFreeMb ?? serverHw?.ramFreeMb ?? null,
     storageTotalGb,
     storageFreeGb,
+    storageHealthLabel: storageFreeGb !== null && storageFreeGb < 2 ? 'Low Space Warning' : 'Healthy',
     batteryLevel,
     batteryCharging,
     batteryTempC: nativeData?.batteryTempC ?? null,
+    cpuTempC: nativeData?.cpuTempC ?? serverHw?.cpuTempC ?? null,
     camerasCount,
     microphonesCount,
     usbDevices,
@@ -647,6 +652,7 @@ export async function collectHardwareSnapshot(
     networkInterfaces: nativeData?.networkInterfaces ?? serverHw?.networkInterfaces ?? [],
     flashlightOn: currentState.flashlightOn,
     volumePercent: nativeData?.volumePercent ?? currentState.volumePercent,
+    brightnessPercent: nativeData?.brightnessPercent ?? 80,
     notificationsPaused: currentState.notificationsPaused,
   };
 }

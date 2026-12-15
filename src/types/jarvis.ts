@@ -1,4 +1,21 @@
-export type WorkspaceTab = 'command' | 'productivity' | 'comms' | 'automation' | 'code';
+export type WorkspaceTab =
+  | 'command'
+  | 'brain'
+  | 'voice'
+  | 'productivity'
+  | 'contacts'
+  | 'whatsapp'
+  | 'connectivity'
+  | 'hardware'
+  | 'automation'
+  | 'memory'
+  | 'activity'
+  | 'settings'
+  | 'code';
+
+export type OrbState = 'idle' | 'listening' | 'processing' | 'reasoning' | 'error';
+
+export type JarvisFeelPhase = 'Listening' | 'Thinking' | 'Executing' | 'Monitoring' | 'Waiting';
 
 export type TaskPriority = 'high' | 'medium' | 'low';
 
@@ -78,10 +95,51 @@ export interface JarvisPreference {
   createdAt: string;
 }
 
+export type MemoryLayer = 'short_term' | 'long_term' | 'ai_context';
+
+export type MemoryCategory =
+  | 'preference'
+  | 'contact'
+  | 'frequent_command'
+  | 'favorite_song'
+  | 'workflow'
+  | 'shortcut'
+  | 'context';
+
+export interface MemoryEntry {
+  id: string;
+  layer: MemoryLayer;
+  category: MemoryCategory;
+  key: string;
+  value: string;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AgentRole =
+  | 'planner'
+  | 'device'
+  | 'communication'
+  | 'productivity'
+  | 'automation'
+  | 'memory'
+  | 'coordinator';
+
+export interface AgentCollaborationStep {
+  id: string;
+  agent: AgentRole;
+  agentLabel: string;
+  summary: string;
+  status: 'pending' | 'active' | 'completed';
+  timestamp: string;
+}
+
 export interface WorkflowStep {
   id: string;
   title: string;
   detail: string;
+  agent?: AgentRole;
   status: 'pending' | 'running' | 'completed';
 }
 
@@ -91,6 +149,7 @@ export interface JarvisWorkflow {
   goal: string;
   steps: WorkflowStep[];
   status: 'idle' | 'running' | 'completed';
+  aiGenerated?: boolean;
   createdAt: string;
 }
 
@@ -109,7 +168,9 @@ export interface ChatMessage {
   text: string;
   actionSummary?: string;
   timestamp: string;
-  source: 'local' | 'gemini' | 'system';
+  source: 'local' | 'gemini' | 'system' | 'multi_brain';
+  providerLabel?: string;
+  latencyMs?: number;
 }
 
 export interface ContactPhoneEntry {
@@ -123,6 +184,23 @@ export interface ContactProfile {
   phones: ContactPhoneEntry[];
   email?: string;
   photoUri?: string;
+  whatsappAvailable?: boolean;
+  telegramHandle?: string;
+}
+
+export interface JarvisContact {
+  id: string;
+  name: string;
+  phone: string;
+  label?: string;
+  email?: string;
+  photoUri?: string;
+  whatsappAvailable: boolean;
+  telegramHandle?: string;
+  favorite: boolean;
+  lastContacted?: string;
+  notes?: string;
+  createdAt: string;
 }
 
 export interface ContactMatch {
@@ -132,7 +210,22 @@ export interface ContactMatch {
   phones?: ContactPhoneEntry[];
   email?: string;
   photoUri?: string;
+  whatsappAvailable?: boolean;
+  telegramHandle?: string;
 }
+
+export interface WhatsAppChatThread {
+  id: string;
+  contactId?: string;
+  contactName: string;
+  phone: string;
+  lastMessage: string;
+  timeLabel: string;
+  unreadCount: number;
+  photoUri?: string;
+}
+
+export type RewriteTone = 'formal' | 'friendly' | 'short' | 'professional';
 
 export interface ActiveCallSession {
   contactName: string;
@@ -166,6 +259,117 @@ export interface ConsoleActivityEvent {
   timestamp: string;
 }
 
+export type ActivityCategory = 'system' | 'voice' | 'automation' | 'comms' | 'brain';
+
+export interface ActivityLogEntry {
+  id: string;
+  title: string;
+  detail: string;
+  category: ActivityCategory;
+  status: 'success' | 'warning' | 'error' | 'info';
+  timeLabel: string;
+  createdAt: string;
+}
+
+export type AiBrainProviderId = 'gemini' | 'chatgpt' | 'copilot' | 'grok' | 'ollama';
+
+export type ReasoningMode = 'fast' | 'balanced' | 'deep' | 'multi_agent';
+
+export interface BrainSettings {
+  primaryBrain: AiBrainProviderId;
+  fallbackBrain: AiBrainProviderId;
+  offlineBrain: 'ollama' | 'local_rules';
+  reasoningMode: ReasoningMode;
+  memorySizeTokens: number;
+  selectedModels: Record<AiBrainProviderId, string>;
+}
+
+export interface BrainTelemetry {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  lastLatencyMs: number | null;
+  avgLatencyMs: number | null;
+  requestCount: number;
+  activeProviderUsed: string;
+  online: boolean;
+}
+
+export type SttEngineId = 'vosk' | 'whisper' | 'google_stt' | 'web_speech';
+export type TtsEngineId = 'edge_tts' | 'coqui_tts' | 'pyttsx3' | 'system_tts';
+
+export interface VoiceSettings {
+  wakeWordsEnabled: boolean;
+  wakeWords: string[];
+  offlineFirst: boolean;
+  sttEngine: SttEngineId;
+  ttsEngine: TtsEngineId;
+  selectedMicId: string;
+  selectedMicLabel: string;
+  language: 'en-IN' | 'hi-IN';
+  voiceOutputEnabled: boolean;
+}
+
+export interface VoiceTelemetry {
+  state: 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
+  lastCommand: string;
+  confidenceScore: number | null;
+  voiceLatencyMs: number | null;
+  availableMicrophones: Array<{ id: string; label: string }>;
+}
+
+export interface HotspotDevice {
+  id: string;
+  deviceName: string;
+  ipAddress: string;
+  macAddress: string;
+  connectedSince: string;
+  durationMinutes: number;
+  dataUsageMb: number;
+  blocked: boolean;
+}
+
+export interface WifiNetworkEntry {
+  ssid: string;
+  bssid: string;
+  signalDbm: number;
+  security: 'WPA3' | 'WPA2' | 'Open';
+  frequencyBand: '5 GHz' | '2.4 GHz';
+  saved: boolean;
+  connected: boolean;
+}
+
+export interface SpeedTestResult {
+  downloadMbps: number;
+  pingMs: number;
+  testedAt: string;
+  serverLabel: string;
+}
+
+export interface SecurityGates {
+  confirmCalls: boolean;
+  confirmVideoCalls: boolean;
+  confirmMessages: boolean;
+  confirmFileDeletes: boolean;
+  confirmShutdown: boolean;
+  confirmPayments: boolean;
+  confirmCriticalAutomation: boolean;
+}
+
+export interface JarvisSettingsState {
+  operatorName: string;
+  offlineModeForced: boolean;
+  autoRefreshHardwareSec: number;
+  developerMode: boolean;
+  privacyStrictPii: boolean;
+  notificationsEnabled: boolean;
+  notificationsSound: boolean;
+  automationAutoRunSafe: boolean;
+  securityGates: SecurityGates;
+  brain: BrainSettings;
+  voice: VoiceSettings;
+}
+
 export interface DeviceHardwareSnapshot {
   platform: string;
   cpuModel: string;
@@ -176,9 +380,11 @@ export interface DeviceHardwareSnapshot {
   ramFreeMb: number | null;
   storageTotalGb: number | null;
   storageFreeGb: number | null;
+  storageHealthLabel?: string;
   batteryLevel: number | null;
   batteryCharging: boolean;
   batteryTempC: number | null;
+  cpuTempC?: number | null;
   camerasCount: number;
   microphonesCount: number;
   usbDevices: string[];
@@ -191,7 +397,9 @@ export interface DeviceHardwareSnapshot {
   networkInterfaces: Array<{ name: string; address: string }>;
   flashlightOn: boolean;
   volumePercent: number;
+  brightnessPercent?: number;
   notificationsPaused: boolean;
+  focusModeEnabled?: boolean;
 }
 
 export type JarvisActionType =
@@ -221,6 +429,8 @@ export type JarvisActionType =
   | 'CALL_CONTROL'
   | 'CREATE_WORKFLOW'
   | 'START_WORK_MODE'
+  | 'START_CODING_MODE'
+  | 'NAVIGATE_TAB'
   | 'SAVE_PREFERENCE'
   | 'FORGET_MEMORY'
   | 'READ_NOTIFICATIONS'
@@ -250,6 +460,7 @@ export interface JarvisActionPlan {
     eventTime?: string;
     appName?: string;
     url?: string;
+    targetTab?: WorkspaceTab;
     searchQuery?: string;
     recipient?: string;
     contactQuery?: string;
@@ -257,9 +468,10 @@ export interface JarvisActionPlan {
     platform?: 'whatsapp' | 'telegram' | 'email' | 'sms';
     messageBody?: string;
     workflowGoal?: string;
-    workflowSteps?: Array<{ title: string; detail: string }>;
+    workflowSteps?: Array<{ title: string; detail: string; agent?: AgentRole }>;
     preferenceKey?: string;
     preferenceValue?: string;
+    memoryCategory?: MemoryCategory;
     forgetTarget?: string;
     deviceControlTarget?:
       | 'flashlight'
@@ -305,6 +517,7 @@ export interface PendingConfirmation {
     contactLabel?: string;
     email?: string;
     photoUri?: string;
+    whatsappAvailable?: boolean;
     channel?: 'phone' | 'whatsapp_voice' | 'whatsapp_video' | 'whatsapp' | 'telegram' | 'email' | 'sms';
     messageBody?: string;
   };
@@ -318,7 +531,11 @@ export interface JarvisWorkspaceState {
   timers: JarvisTimer[];
   events: JarvisCalendarEvent[];
   preferences: JarvisPreference[];
+  memories: MemoryEntry[];
+  contacts: JarvisContact[];
+  whatsappThreads: WhatsAppChatThread[];
   workflows: JarvisWorkflow[];
   notifications: JarvisNotification[];
+  activities: ActivityLogEntry[];
   messages: ChatMessage[];
 }

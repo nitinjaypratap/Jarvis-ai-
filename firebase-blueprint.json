@@ -38,7 +38,7 @@
     },
     "JarvisItem": {
       "title": "JarvisItem",
-      "description": "Persisted productivity, alarm, preference, or schedule record owned by a user",
+      "description": "Persisted productivity, alarm, preference, workflow, memory, or activity record owned by a user",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -49,7 +49,7 @@
         },
         "kind": {
           "type": "string",
-          "enum": ["task", "note", "alarm", "event", "preference"]
+          "enum": ["task", "note", "alarm", "event", "preference", "memory", "activity", "workflow"]
         },
         "title": {
           "type": "string",
@@ -104,6 +104,133 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "JarvisContact": {
+      "title": "JarvisContact",
+      "description": "Owner-isolated contact record with phone, email, WhatsApp, Telegram, and favorite metadata",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "whatsappAvailable": {
+          "type": "boolean"
+        },
+        "telegramHandle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "lastContacted": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "phone",
+        "whatsappAvailable",
+        "favorite",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "JarvisSettings": {
+      "title": "JarvisSettings",
+      "description": "Per-user AI Brain, Voice Center, Security confirmation gates, and OS configuration",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "primaryBrain": {
+          "type": "string",
+          "enum": ["gemini", "chatgpt", "copilot", "grok", "ollama"]
+        },
+        "fallbackBrain": {
+          "type": "string",
+          "enum": ["gemini", "chatgpt", "copilot", "grok", "ollama"]
+        },
+        "reasoningMode": {
+          "type": "string",
+          "enum": ["fast", "balanced", "deep", "multi_agent"]
+        },
+        "sttEngine": {
+          "type": "string",
+          "enum": ["vosk", "whisper", "google_stt", "web_speech"]
+        },
+        "ttsEngine": {
+          "type": "string",
+          "enum": ["edge_tts", "coqui_tts", "pyttsx3", "system_tts"]
+        },
+        "offlineFirst": {
+          "type": "boolean"
+        },
+        "developerMode": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "operatorName",
+        "primaryBrain",
+        "fallbackBrain",
+        "reasoningMode",
+        "sttEngine",
+        "ttsEngine",
+        "offlineFirst",
+        "developerMode",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -113,7 +240,15 @@
     },
     "/jarvisItems/{itemId}": {
       "schema": { "$ref": "#/entities/JarvisItem" },
-      "description": "User tasks, notes, alarms, calendar events, and remembered preferences"
+      "description": "User tasks, notes, alarms, calendar events, preferences, 3-layer memory, workflows, and activity logs"
+    },
+    "/jarvisContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/JarvisContact" },
+      "description": "Owner-isolated contacts directory with PII protection"
+    },
+    "/jarvisSettings/{userId}": {
+      "schema": { "$ref": "#/entities/JarvisSettings" },
+      "description": "Owner-isolated AI Brain, Voice, Security, and OS settings"
     }
   }
 }

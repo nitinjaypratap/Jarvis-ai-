@@ -1,18 +1,24 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
     --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-sans: 'DM Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    color-scheme: dark;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #030712;
+    color: #f1f5f9;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    background-image:
+      radial-gradient(900px 420px at 18% -10%, rgba(14, 165, 233, 0.12), transparent 65%),
+      radial-gradient(700px 380px at 88% 0%, rgba(56, 189, 248, 0.08), transparent 60%);
+    background-attachment: fixed;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -23,8 +29,97 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  select option {
+    background-color: #0f172a;
+    color: #f1f5f9;
+  }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.glass-panel {
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+}
+
+.glass-panel-muted {
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+@keyframes orb-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes orb-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orb-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes orb-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+.animate-orb-breathe {
+  animation: orb-breathe 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-orb-spin {
+  animation: orb-spin 11s linear infinite;
+}
+
+.animate-orb-spin-fast {
+  animation: orb-spin 2.4s linear infinite;
+}
+
+.animate-orb-spin-reverse {
+  animation: orb-spin-reverse 7s linear infinite;
+}
+
+.animate-orb-ripple {
+  animation: orb-ripple 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-orb-breathe,
+  .animate-orb-spin,
+  .animate-orb-spin-fast,
+  .animate-orb-spin-reverse,
+  .animate-orb-ripple {
+    animation: none;
+  }
 }
