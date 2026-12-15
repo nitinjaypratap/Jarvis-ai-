@@ -33,6 +33,7 @@ import {
   requestNativeContactsPermission,
   scheduleNativeAlarm,
   searchNativeContacts,
+  setNativeArenaActive,
   setNativeFlashlight,
   setNativeMicrophoneMute,
   setNativeSpeakerphone,
@@ -62,6 +63,7 @@ import type {
   ActivityLogEntry,
   AgentCollaborationStep,
   AgentRole,
+  AppMode,
   BrainTelemetry,
   ChatMessage,
   ConsoleActivityEvent,
@@ -128,6 +130,8 @@ import { ActivityCenterView } from './components/ActivityCenterView';
 import { SettingsCenterView } from './components/SettingsCenterView';
 import { DesktopCodeView } from './components/DesktopCodeView';
 import { ConfirmationDialog } from './components/ConfirmationDialog';
+import { HorizontalModeDeck } from './components/HorizontalModeDeck';
+import { AiArenaEntryView } from './components/AiArenaEntryView';
 
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
@@ -248,6 +252,7 @@ function playGentleChime(): void {
 }
 
 export function AppContent() {
+  const [appMode, setAppMode] = useState<AppMode>('home');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
@@ -2732,12 +2737,69 @@ export function AppContent() {
     setVoiceTelemetry((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  return (
-    <div className="min-h-screen text-slate-100 flex flex-col">
+  const appModeRef = useRef(appMode);
+  appModeRef.current = appMode;
+  const pushedArenaHistoryRef = useRef(false);
+
+  const navigateAppMode = useCallback(
+    (nextMode: AppMode, opts?: { fromHistory?: boolean }) => {
+      if (nextMode === appModeRef.current) return;
+
+      setAppMode(nextMode);
+      setNativeArenaActive(nextMode === 'arena');
+
+      if (typeof window !== 'undefined' && !opts?.fromHistory) {
+        try {
+          if (nextMode === 'arena') {
+            window.history.pushState({ jarvisMode: 'arena' }, '');
+            pushedArenaHistoryRef.current = true;
+          } else if (pushedArenaHistoryRef.current) {
+            pushedArenaHistoryRef.current = false;
+            if (window.history.state?.jarvisMode === 'arena') {
+              window.history.back();
+            }
+          }
+        } catch {
+          // Ignore browser history restrictions
+        }
+      }
+    },
+    [],
+  );
+
+  // Browser history + Android Back navigation: return from AI Arena to Home Page
+  useEffect(() => {
+    const handlePopState = () => {
+      if (appModeRef.current === 'arena') {
+        pushedArenaHistoryRef.current = false;
+        navigateAppMode('home', { fromHistory: true });
+      }
+    };
+
+    const handleAndroidBack = () => {
+      if (appModeRef.current === 'arena') {
+        pushedArenaHistoryRef.current = false;
+        navigateAppMode('home', { fromHistory: true });
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('jarvis-android-back', handleAndroidBack);
+    document.addEventListener('backbutton', handleAndroidBack);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('jarvis-android-back', handleAndroidBack);
+      document.removeEventListener('backbutton', handleAndroidBack);
+    };
+  }, [navigateAppMode]);
+
+  const homeScreen = (
+    <div className="min-h-full text-slate-100 flex flex-col">
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        onOpenAiArena={() => navigateAppMode('arena')}
         user={user}
         authReady={authReady}
         isSyncing={googleSyncStatus.state === 'syncing'}
@@ -2755,6 +2817,7 @@ export function AppContent() {
           onSelectTab={setActiveTab}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
+          onOpenAiArena={() => navigateAppMode('arena')}
           unreadNotifications={unreadNotifCount}
           unreadWhatsapp={unreadWhatsappCount}
           offlineMode={settings.offlineModeForced || !brainTelemetry.online}
@@ -3367,6 +3430,27 @@ export function AppContent() {
         onCancel={handleCancelPending}
       />
     </div>
+  );
+
+  return (
+    <HorizontalModeDeck
+      mode={appMode}
+      onChangeMode={(next) => navigateAppMode(next)}
+      hasBlockingOverlay={
+        mobileMenuOpen || Boolean(pendingConfirmation && !isInlineConsoleConfirmation)
+      }
+      homeScreen={homeScreen}
+      arenaScreen={
+        <AiArenaEntryView
+          onReturnHome={() => navigateAppMode('home')}
+          orbState={orbState}
+          feelPhase={feelPhase}
+          brain={settings.brain}
+          offlineModeForced={settings.offlineModeForced || !brainTelemetry.online}
+          onVoiceActivate={() => navigateAppMode('home')}
+        />
+      }
+    />
   );
 }
 

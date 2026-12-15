@@ -1,3 +1,5 @@
+export type AppMode = 'home' | 'arena';
+
 export type WorkspaceTab =
   | 'command'
   | 'brain'

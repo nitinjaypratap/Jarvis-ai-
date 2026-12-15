@@ -8,6 +8,7 @@ import {
   MessageCircle,
   Mic,
   Settings,
+  Sparkles,
   Terminal,
   Users,
   Wifi,
@@ -21,6 +22,7 @@ interface SidebarNavProps {
   onSelectTab: (tab: WorkspaceTab) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  onOpenAiArena?: () => void;
   unreadNotifications: number;
   unreadWhatsapp: number;
   offlineMode: boolean;
@@ -41,6 +43,7 @@ export function SidebarNav({
   onSelectTab,
   mobileOpen,
   onCloseMobile,
+  onOpenAiArena,
   unreadNotifications,
   unreadWhatsapp,
   offlineMode,
@@ -88,6 +91,22 @@ export function SidebarNav({
 
   const renderLinks = (isMobile: boolean) => (
     <div className="space-y-5">
+      {onOpenAiArena && (
+        <button
+          type="button"
+          onClick={() => {
+            onOpenAiArena();
+            if (isMobile) onCloseMobile();
+          }}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-violet-200 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 rounded-lg transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-violet-300" aria-hidden="true" />
+            <span>JARVIS AI Arena</span>
+          </span>
+          <span className="text-[11px] font-mono text-violet-300">Swipe →</span>
+        </button>
+      )}
       {groups.map((group) => (
         <div key={group.title} className="space-y-1">
           <p className="px-3 text-xs font-medium text-slate-400">

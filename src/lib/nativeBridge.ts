@@ -42,6 +42,7 @@ interface JarvisNativeInterface {
   setMicrophoneMute?: (muted: boolean) => boolean;
   openSystemPanel?: (panel: string) => boolean;
   getDeviceHardwareSnapshot?: () => string;
+  setArenaActive?: (active: boolean) => void;
 }
 
 declare global {
@@ -136,6 +137,15 @@ export function startNativeVoiceInput(): boolean {
     }
   }
   return false;
+}
+
+export function setNativeArenaActive(active: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.JarvisNative?.setArenaActive?.(active);
+  } catch {
+    // Ignore native bridge call errors
+  }
 }
 
 export function speakNativeOrWeb(text: string, enabled: boolean): void {

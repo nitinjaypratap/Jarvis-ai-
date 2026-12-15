@@ -43,6 +43,7 @@ import android.telecom.TelecomManager;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
@@ -81,6 +82,8 @@ public class MainActivity extends BridgeActivity {
     private String activeSpeechMode = "message";
     private boolean pendingContactPickerAfterPermission = false;
     private String pendingCallNumberAfterPermission = null;
+    private volatile boolean arenaActive = false;
+    private OnBackPressedCallback arenaBackCallback;
 
     private MediaPlayer alarmPlayer;
     private final Handler alarmHandler = new Handler(Looper.getMainLooper());
@@ -257,6 +260,23 @@ public class MainActivity extends BridgeActivity {
             final String script = "window.dispatchEvent(new CustomEvent('jarvis-incoming-call', { detail: " + callJson.toString() + " }));";
             runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
         });
+
+        arenaBackCallback = new OnBackPressedCallback(false) {
+            @Override
+            public void handleOnBackPressed() {
+                if (arenaActive) {
+                    arenaActive = false;
+                    setEnabled(false);
+                    if (getBridge() != null && getBridge().getWebView() != null) {
+                        getBridge().getWebView().evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('jarvis-android-back'));",
+                            null
+                        );
+                    }
+                }
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, arenaBackCallback);
     }
 
     private void dispatchSpeechEvent(String text, String error) {
@@ -612,6 +632,16 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean isNativeAndroid() {
             return true;
+        }
+
+        @JavascriptInterface
+        public void setArenaActive(boolean active) {
+            arenaActive = active;
+            runOnUiThread(() -> {
+                if (arenaBackCallback != null) {
+                    arenaBackCallback.setEnabled(active);
+                }
+            });
         }
 
         @JavascriptInterface
