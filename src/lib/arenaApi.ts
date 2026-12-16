@@ -190,3 +190,30 @@ export async function streamArenaResponse(
     }
   }
 }
+
+export interface ArenaImageGenerateResponse {
+  ok: boolean;
+  providerId?: ArenaProviderId;
+  modelUsed?: string;
+  mimeType?: string;
+  dataUrl?: string;
+  revisedPrompt?: string;
+  latencyMs?: number;
+  code?: string;
+  error?: string;
+}
+
+export async function generateArenaImage(payload: {
+  providerId: ArenaProviderId;
+  prompt: string;
+  aspectRatio: string;
+  privacyMode: ArenaPrivacyMode;
+}): Promise<ArenaImageGenerateResponse> {
+  const resp = await fetch(resolveApiUrl('/api/arena/image'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await resp.json()) as ArenaImageGenerateResponse;
+}
+

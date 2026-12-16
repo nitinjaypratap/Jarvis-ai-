@@ -97,12 +97,16 @@ export function HorizontalModeDeck({
         ['INPUT', 'TEXTAREA', 'SELECT', 'OPTION'].includes(tag) ||
         activeEl?.getAttribute('role') === 'slider';
 
+      const domHasModal = Boolean(
+        document.querySelector('[role="dialog"][aria-modal="true"]'),
+      );
+
       const next = resolveKeyboardModeTransition(
         modeRef.current,
         e.key,
         e.altKey,
         isEditable,
-        overlayRef.current,
+        overlayRef.current || domHasModal,
       );
       if (next) {
         e.preventDefault();

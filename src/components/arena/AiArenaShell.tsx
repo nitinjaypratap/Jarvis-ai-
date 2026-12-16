@@ -25,8 +25,16 @@ import {
 } from 'lucide-react';
 import type {
   ArenaAttachment,
+  ArenaBattleContender,
+  ArenaBattleCriterion,
+  ArenaBattleRun,
+  ArenaBattleVoteType,
   ArenaChatMessage,
   ArenaChatSession,
+  ArenaImageAspectRatio,
+  ArenaImageAsset,
+  ArenaImageResolution,
+  ArenaImageStylePreset,
   ArenaLanguage,
   ArenaModeId,
   ArenaOutputMode,
@@ -58,14 +66,36 @@ import {
   savePersistedChatSessions,
 } from '../../utils/arenaChat';
 import {
+  applyBattleVote,
+  createBattleId,
+  createBattleRun,
+  loadPersistedBattleRuns,
+  revealBattleIdentities,
+  savePersistedBattleRuns,
+  updateBattleVoteCriteria,
+} from '../../utils/arenaBattle';
+import {
+  buildImagePromptSpec,
+  buildVisualBriefInstructionPrompt,
+  createImageAssetId,
+  deriveImageAssetTitle,
+  imageAssetToComposerAttachment,
+  loadPersistedImageAssets,
+  savePersistedImageAssets,
+} from '../../utils/arenaImage';
+import {
   cancelArenaRequest,
   fetchArenaProviders,
+  generateArenaImage,
   streamArenaResponse,
   testArenaProviderConnection,
 } from '../../lib/arenaApi';
 import { JarvisOrb } from '../JarvisOrb';
+import { AiBattleWorkspace } from './AiBattleWorkspace';
 import { AiChatWorkspace } from './AiChatWorkspace';
+import { ImageStudioWorkspace } from './ImageStudioWorkspace';
 import { MarkdownMessage } from './MarkdownMessage';
+import { ModelRankingsWorkspace } from './ModelRankingsWorkspace';
 import { ProvidersPanel } from './ProvidersPanel';
 import { UnifiedPromptComposer } from './UnifiedPromptComposer';
 
@@ -164,6 +194,21 @@ export function AiArenaShell({
   });
   const [activeChatId, setActiveChatId] = useState<string>(() => chatSessions[0]?.id || '');
 
+  const [battleRuns, setBattleRuns] = useState<ArenaBattleRun[]>(() => loadPersistedBattleRuns());
+  const [activeBattleId, setActiveBattleId] = useState<string | null>(
+    () => battleRuns[0]?.id ?? null,
+  );
+  const [battleBlindMode, setBattleBlindMode] = useState<boolean>(false);
+
+  // Image Studio state
+  const [imageAssets, setImageAssets] = useState<ArenaImageAsset[]>(() => loadPersistedImageAssets());
+  const [imageAspectRatio, setImageAspectRatio] = useState<ArenaImageAspectRatio>('16:9');
+  const [imageStylePreset, setImageStylePreset] = useState<ArenaImageStylePreset>('cybernetic_hud');
+  const [imageResolution, setImageResolution] = useState<ArenaImageResolution>('1K');
+  const [imageNegativePrompt, setImageNegativePrompt] = useState('');
+  const [imageStudioActionMode, setImageStudioActionMode] = useState<'brief' | 'generate'>('brief');
+  const [imageError, setImageError] = useState<string | null>(null);
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [lastSubmittedConfig, setLastSubmittedConfig] = useState<{
     prompt: string;
@@ -172,15 +217,29 @@ export function AiArenaShell({
   } | null>(null);
 
   const activeAbortRef = useRef<{ requestId: string; controller: AbortController } | null>(null);
+  const activeBattleAbortsRef = useRef<Map<string, AbortController>>(new Map());
 
   const activeChatSession = useMemo(
     () => chatSessions.find((s) => s.id === activeChatId) ?? chatSessions[0],
     [chatSessions, activeChatId],
   );
 
+  const activeBattleRun = useMemo(
+    () => (activeBattleId ? battleRuns.find((r) => r.id === activeBattleId) ?? null : null),
+    [battleRuns, activeBattleId],
+  );
+
   useEffect(() => {
     savePersistedChatSessions(chatSessions);
   }, [chatSessions]);
+
+  useEffect(() => {
+    savePersistedBattleRuns(battleRuns);
+  }, [battleRuns]);
+
+  useEffect(() => {
+    savePersistedImageAssets(imageAssets);
+  }, [imageAssets]);
 
   useEffect(() => {
     setSelectedModelIds((prev) =>
@@ -203,6 +262,8 @@ export function AiArenaShell({
   useEffect(() => {
     return () => {
       activeAbortRef.current?.controller.abort();
+      activeBattleAbortsRef.current.forEach((ctrl) => ctrl.abort());
+      activeBattleAbortsRef.current.clear();
     };
   }, []);
 
@@ -648,30 +709,354 @@ export function AiArenaShell({
     ],
   );
 
+  const streamBattleContender = useCallback(
+    async (
+      runId: string,
+      contender: ArenaBattleContender,
+      battlePrompt: string,
+      battleAttachments: ArenaAttachment[],
+      battleOutputMode: ArenaOutputMode,
+      battleLanguage: ArenaLanguage,
+      battlePrivacyMode: ArenaPrivacyMode,
+      battleAdminMode: boolean,
+    ) => {
+      const requestId = createBattleId('breq');
+      const controller = new AbortController();
+      activeBattleAbortsRef.current.set(requestId, controller);
+
+      const updateContender = (updater: (c: ArenaBattleContender) => ArenaBattleContender) => {
+        setBattleRuns((prev) =>
+          prev.map((run) =>
+            run.id !== runId
+              ? run
+              : {
+                  ...run,
+                  updatedAt: new Date().toISOString(),
+                  contenders: run.contenders.map((c) => (c.id === contender.id ? updater(c) : c)),
+                },
+          ),
+        );
+      };
+
+      try {
+        await streamArenaResponse(
+          {
+            requestId,
+            modelId: contender.modelId,
+            prompt: battlePrompt,
+            outputMode: battleOutputMode,
+            language: battleLanguage,
+            privacyMode: battlePrivacyMode,
+            adminMode: battleAdminMode,
+            attachments: battleAttachments,
+          },
+          {
+            onStart: (info) => {
+              updateContender((c) => ({
+                ...c,
+                providerId: info.providerId,
+                modelName: info.model || c.modelName,
+                status: 'streaming',
+                errorMessage: undefined,
+              }));
+            },
+            onDelta: (chunk) => {
+              updateContender((c) => ({
+                ...c,
+                responseText: `${c.responseText}${chunk}`,
+              }));
+            },
+            onDone: (result) => {
+              updateContender((c) => ({
+                ...c,
+                status: 'completed',
+                responseText: result.text,
+                providerId: result.providerId,
+                modelName: result.modelUsed || c.modelName,
+                latencyMs: result.latencyMs,
+                usageTokens: result.usage?.totalTokens,
+              }));
+            },
+            onCancelled: () => {
+              updateContender((c) => ({
+                ...c,
+                status: 'stopped',
+              }));
+            },
+            onError: (err) => {
+              updateContender((c) => ({
+                ...c,
+                status: 'error',
+                errorMessage: err.message,
+              }));
+            },
+          },
+          controller.signal,
+        );
+      } finally {
+        activeBattleAbortsRef.current.delete(requestId);
+        if (activeBattleAbortsRef.current.size === 0 && !activeAbortRef.current) {
+          setIsGenerating(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const executeBattleRun = useCallback(
+    async (opts: {
+      prompt: string;
+      attachments: ArenaAttachment[];
+      modelIds: string[];
+      blindMode: boolean;
+    }) => {
+      if (activeAbortRef.current) {
+        activeAbortRef.current.controller.abort();
+        void cancelArenaRequest(activeAbortRef.current.requestId);
+        activeAbortRef.current = null;
+      }
+      if (activeBattleAbortsRef.current.size > 0) {
+        activeBattleAbortsRef.current.forEach((ctrl, reqId) => {
+          ctrl.abort();
+          void cancelArenaRequest(reqId);
+        });
+        activeBattleAbortsRef.current.clear();
+      }
+
+      const targetModels =
+        opts.modelIds.length >= 2
+          ? opts.modelIds
+          : normalizeSelectedModelsForMode(opts.modelIds, 'battle', availableCatalog);
+
+      const newRun = createBattleRun({
+        prompt: opts.prompt,
+        attachments: opts.attachments,
+        modelIds: targetModels,
+        outputMode,
+        language,
+        privacyMode,
+        adminMode,
+        blindMode: opts.blindMode,
+      });
+
+      setBattleRuns((prev) => [newRun, ...prev].slice(0, 25));
+      setActiveBattleId(newRun.id);
+      setLastSubmittedConfig({
+        prompt: opts.prompt,
+        attachments: opts.attachments,
+        mode: 'battle',
+      });
+      setIsGenerating(true);
+
+      await Promise.allSettled(
+        newRun.contenders.map((contender) =>
+          streamBattleContender(
+            newRun.id,
+            contender,
+            opts.prompt,
+            opts.attachments,
+            outputMode,
+            language,
+            privacyMode,
+            adminMode,
+          ),
+        ),
+      );
+      setIsGenerating(false);
+    },
+    [adminMode, availableCatalog, language, outputMode, privacyMode, streamBattleContender],
+  );
+
+  const executeImageGeneration = useCallback(
+    async (rawPrompt: string, modelIdOverride: string) => {
+      const providerId = (modelIdOverride.split(':')[0] || 'chatgpt') as ArenaProviderId;
+      setImageError(null);
+      setIsGenerating(true);
+
+      const fullPrompt = buildImagePromptSpec({
+        prompt: rawPrompt,
+        aspectRatio: imageAspectRatio,
+        stylePreset: imageStylePreset,
+        resolution: imageResolution,
+        negativePrompt: imageNegativePrompt,
+      });
+
+      try {
+        const resp = await generateArenaImage({
+          providerId,
+          prompt: fullPrompt,
+          aspectRatio: imageAspectRatio,
+          privacyMode,
+        });
+
+        if (!resp.ok || !resp.dataUrl) {
+          setImageError(
+            resp.error || 'Image synthesis could not complete with the selected provider.',
+          );
+          return false;
+        }
+
+        const timeLabel = new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+
+        const asset: ArenaImageAsset = {
+          id: createImageAssetId('gen'),
+          title: deriveImageAssetTitle(rawPrompt),
+          prompt: rawPrompt,
+          negativePrompt: imageNegativePrompt.trim() || undefined,
+          aspectRatio: imageAspectRatio,
+          stylePreset: imageStylePreset,
+          resolution: imageResolution,
+          providerId: resp.providerId ?? providerId,
+          modelUsed: resp.modelUsed ?? 'dall-e-3',
+          mimeType: resp.mimeType ?? 'image/png',
+          dataUrl: resp.dataUrl,
+          source: 'generated',
+          revisedPrompt: resp.revisedPrompt,
+          latencyMs: resp.latencyMs,
+          createdAt: timeLabel,
+        };
+        setImageAssets((prev) => [asset, ...prev].slice(0, 18));
+        return true;
+      } catch (err) {
+        setImageError(err instanceof Error ? err.message : 'Image generation request failed.');
+        return false;
+      } finally {
+        setIsGenerating(false);
+      }
+    },
+    [
+      imageAspectRatio,
+      imageNegativePrompt,
+      imageResolution,
+      imageStylePreset,
+      privacyMode,
+    ],
+  );
+
+  const handleImportLocalImages = useCallback(
+    (files: FileList | File[]) => {
+      const incoming = Array.from(files).filter((f) => f.type.startsWith('image/'));
+      if (incoming.length === 0) {
+        setImageError('Please choose valid PNG, JPEG, or WebP image files.');
+        return;
+      }
+
+      setImageError(null);
+      incoming.slice(0, 6).forEach((file) => {
+        if (file.size > 650_000) {
+          setImageError(`"${file.name}" exceeds 650 KB local gallery storage limit.`);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl) return;
+          const timeLabel = new Date().toLocaleTimeString('en-US', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+          const asset: ArenaImageAsset = {
+            id: createImageAssetId('ref'),
+            title: file.name.replace(/\.[^.]+$/, ''),
+            prompt: `Imported local reference (${file.name})`,
+            aspectRatio: imageAspectRatio,
+            stylePreset: imageStylePreset,
+            resolution: imageResolution,
+            providerId: 'local_upload',
+            modelUsed: 'local-upload',
+            mimeType: file.type || 'image/png',
+            dataUrl,
+            source: 'uploaded',
+            createdAt: timeLabel,
+          };
+          setImageAssets((prev) => [asset, ...prev].slice(0, 18));
+        };
+        reader.readAsDataURL(file);
+      });
+    },
+    [imageAspectRatio, imageResolution, imageStylePreset],
+  );
+
+  const handleDeleteImageAsset = useCallback((id: string) => {
+    setImageAssets((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleSendImageAssetToChat = useCallback((asset: ArenaImageAsset) => {
+    const attachment = imageAssetToComposerAttachment(asset);
+    setAttachments((prev) => [attachment, ...prev.filter((a) => a.id !== attachment.id)].slice(0, 8));
+    setPrompt((prev) => prev.trim() || `Analyze this visual asset (${asset.title}) and suggest refinements.`);
+    setActiveMode('chat');
+  }, []);
+
   const handleSubmit = useCallback(() => {
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt && attachments.length === 0) return;
 
     const primaryModelId =
       selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
-    const primaryModelObj = availableCatalog.find((m) => m.id === primaryModelId);
-    const targetMode = activeMode === 'providers' ? 'chat' : activeMode;
+    const targetMode =
+      activeMode === 'providers' || activeMode === 'rankings' ? 'chat' : activeMode;
 
-    if (privacyMode === 'ask_before_cloud' && primaryModelObj && !primaryModelObj.isLocal) {
+    const selectedObjects = availableCatalog.filter((m) => selectedModelIds.includes(m.id));
+    const hasCloudSelected =
+      targetMode === 'battle'
+        ? selectedObjects.some((m) => !m.isLocal)
+        : Boolean(selectedObjects.find((m) => m.id === primaryModelId && !m.isLocal));
+
+    if (privacyMode === 'ask_before_cloud' && hasCloudSelected) {
       setPendingCloudConfirm({
         prompt: cleanPrompt || '[Attachment-only prompt]',
         attachments,
         mode: targetMode,
-        modelId: primaryModelId,
+        modelId: targetMode === 'battle' ? selectedModelIds.join(', ') : primaryModelId,
       });
       return;
     }
 
-    if (activeMode === 'providers') {
+    if (activeMode === 'providers' || activeMode === 'rankings') {
       setActiveMode('chat');
     }
 
-    if (targetMode === 'chat' && activeChatSession) {
+    if (targetMode === 'image') {
+      if (imageStudioActionMode === 'generate') {
+        void executeImageGeneration(cleanPrompt || 'Studio visual concept', primaryModelId).then(
+          (ok) => {
+            if (ok) {
+              setPrompt('');
+              setAttachments([]);
+            }
+          },
+        );
+        return;
+      }
+
+      const briefPrompt = buildVisualBriefInstructionPrompt({
+        prompt: cleanPrompt || '[Attachment-only visual brief]',
+        aspectRatio: imageAspectRatio,
+        stylePreset: imageStylePreset,
+        resolution: imageResolution,
+        negativePrompt: imageNegativePrompt,
+      });
+      setImageError(null);
+      void executeLiveStream(briefPrompt, attachments, 'image', primaryModelId);
+      setPrompt('');
+      setAttachments([]);
+      return;
+    }
+
+    if (targetMode === 'battle') {
+      void executeBattleRun({
+        prompt: cleanPrompt || '[Attachment-only prompt]',
+        attachments,
+        modelIds: selectedModelIds,
+        blindMode: battleBlindMode,
+      });
+    } else if (targetMode === 'chat' && activeChatSession) {
       void executeChatStream({
         sessionId: activeChatSession.id,
         prompt: cleanPrompt || '[Attachment-only prompt]',
@@ -694,8 +1079,16 @@ export function AiArenaShell({
     activeMode,
     attachments,
     availableCatalog,
+    battleBlindMode,
+    executeBattleRun,
     executeChatStream,
+    executeImageGeneration,
     executeLiveStream,
+    imageAspectRatio,
+    imageNegativePrompt,
+    imageResolution,
+    imageStudioActionMode,
+    imageStylePreset,
     privacyMode,
     prompt,
     selectedModelIds,
@@ -708,6 +1101,13 @@ export function AiArenaShell({
       void cancelArenaRequest(active.requestId);
       activeAbortRef.current = null;
     }
+    if (activeBattleAbortsRef.current.size > 0) {
+      activeBattleAbortsRef.current.forEach((ctrl, reqId) => {
+        ctrl.abort();
+        void cancelArenaRequest(reqId);
+      });
+      activeBattleAbortsRef.current.clear();
+    }
     setIsGenerating(false);
     setSubmissions((prev) =>
       prev.map((item, idx) =>
@@ -719,6 +1119,14 @@ export function AiArenaShell({
         ...sess,
         messages: sess.messages.map((m) =>
           m.status === 'streaming' ? { ...m, status: 'stopped' } : m,
+        ),
+      })),
+    );
+    setBattleRuns((prev) =>
+      prev.map((run) => ({
+        ...run,
+        contenders: run.contenders.map((c) =>
+          c.status === 'streaming' ? { ...c, status: 'stopped' } : c,
         ),
       })),
     );
@@ -817,7 +1225,161 @@ export function AiArenaShell({
     [activeChatSession, executeChatStream],
   );
 
+  const handleVoteBattle = useCallback(
+    (
+      runId: string,
+      vote: ArenaBattleVoteType,
+      winnerContenderId?: string,
+      criteria?: ArenaBattleCriterion[],
+    ) => {
+      setBattleRuns((prev) =>
+        prev.map((run) =>
+          run.id === runId ? applyBattleVote(run, vote, winnerContenderId, criteria) : run,
+        ),
+      );
+    },
+    [],
+  );
+
+  const handleUpdateBattleCriteria = useCallback(
+    (runId: string, criteria: ArenaBattleCriterion[]) => {
+      setBattleRuns((prev) =>
+        prev.map((run) => (run.id === runId ? updateBattleVoteCriteria(run, criteria) : run)),
+      );
+    },
+    [],
+  );
+
+  const handleClearAllBattles = useCallback(() => {
+    setBattleRuns([]);
+    setActiveBattleId(null);
+  }, []);
+
+  const handleRevealBattle = useCallback((runId: string) => {
+    setBattleRuns((prev) =>
+      prev.map((run) => (run.id === runId ? revealBattleIdentities(run) : run)),
+    );
+  }, []);
+
+  const handleDeleteBattle = useCallback(
+    (runId: string) => {
+      setBattleRuns((prev) => {
+        const remaining = prev.filter((r) => r.id !== runId);
+        if (activeBattleId === runId) {
+          setActiveBattleId(remaining[0]?.id ?? null);
+        }
+        return remaining;
+      });
+    },
+    [activeBattleId],
+  );
+
+  const handleRematchBattle = useCallback(
+    (run: ArenaBattleRun) => {
+      void executeBattleRun({
+        prompt: run.prompt,
+        attachments: run.attachments,
+        modelIds: run.contenders.map((c) => c.modelId),
+        blindMode: run.blindMode,
+      });
+    },
+    [executeBattleRun],
+  );
+
+  const handleRetryBattleContender = useCallback(
+    (runId: string, contenderId: string) => {
+      const targetRun = battleRuns.find((r) => r.id === runId);
+      const targetContender = targetRun?.contenders.find((c) => c.id === contenderId);
+      if (!targetRun || !targetContender) return;
+
+      setBattleRuns((prev) =>
+        prev.map((run) =>
+          run.id !== runId
+            ? run
+            : {
+                ...run,
+                contenders: run.contenders.map((c) =>
+                  c.id === contenderId
+                    ? { ...c, status: 'streaming', responseText: '', errorMessage: undefined }
+                    : c,
+                ),
+              },
+        ),
+      );
+      setIsGenerating(true);
+
+      void streamBattleContender(
+        runId,
+        targetContender,
+        targetRun.prompt,
+        targetRun.attachments,
+        targetRun.outputMode,
+        targetRun.language,
+        targetRun.privacyMode,
+        targetRun.adminMode,
+      ).finally(() => {
+        if (activeBattleAbortsRef.current.size === 0 && !activeAbortRef.current) {
+          setIsGenerating(false);
+        }
+      });
+    },
+    [battleRuns, streamBattleContender],
+  );
+
+  const handleContinueBattleInChat = useCallback(
+    (battlePrompt: string, contender: ArenaBattleContender) => {
+      const freshSession = createEmptyChatSession(false);
+      const timeLabel = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const userMsgId = createChatId('msg_u');
+      const assistantMsgId = createChatId('msg_a');
+
+      const seededSession: ArenaChatSession = {
+        ...freshSession,
+        title: deriveChatTitle(battlePrompt),
+        activeLeafId: assistantMsgId,
+        messages: [
+          {
+            id: userMsgId,
+            parentId: null,
+            role: 'user',
+            content: battlePrompt,
+            createdAt: timeLabel,
+          },
+          {
+            id: assistantMsgId,
+            parentId: userMsgId,
+            role: 'assistant',
+            content: contender.responseText,
+            createdAt: timeLabel,
+            providerId: contender.providerId,
+            modelUsed: contender.modelName,
+            outputMode,
+            language,
+            privacyMode,
+            adminMode,
+            status: 'completed',
+            latencyMs: contender.latencyMs,
+            usageTokens: contender.usageTokens,
+          },
+        ],
+      };
+
+      setChatSessions((prev) => [seededSession, ...prev]);
+      setActiveChatId(seededSession.id);
+      setActiveMode('chat');
+    },
+    [adminMode, language, outputMode, privacyMode],
+  );
+
   const handleRegenerate = useCallback(() => {
+    if (activeMode === 'battle' && activeBattleRun) {
+      handleRematchBattle(activeBattleRun);
+      return;
+    }
     if (activeMode === 'chat' && activeChatSession) {
       const thread = getActiveBranchThread(
         activeChatSession.messages,
@@ -835,7 +1397,15 @@ export function AiArenaShell({
       lastSubmittedConfig.attachments,
       lastSubmittedConfig.mode,
     );
-  }, [activeChatSession, activeMode, executeLiveStream, handleRegenerateBranch, lastSubmittedConfig]);
+  }, [
+    activeBattleRun,
+    activeChatSession,
+    activeMode,
+    executeLiveStream,
+    handleRegenerateBranch,
+    handleRematchBattle,
+    lastSubmittedConfig,
+  ]);
 
   const handleClear = useCallback(() => {
     setPrompt('');
@@ -1072,7 +1642,15 @@ export function AiArenaShell({
                   onClick={() => {
                     const req = pendingCloudConfirm;
                     setPendingCloudConfirm(null);
-                    if (req.mode === 'chat' && activeChatSession) {
+                    if (req.mode === 'battle') {
+                      setActiveMode('battle');
+                      void executeBattleRun({
+                        prompt: req.prompt,
+                        attachments: req.attachments,
+                        modelIds: req.modelId.split(',').map((s) => s.trim()).filter(Boolean),
+                        blindMode: battleBlindMode,
+                      });
+                    } else if (req.mode === 'chat' && activeChatSession) {
                       setActiveMode('chat');
                       void executeChatStream({
                         sessionId: activeChatSession.id,
@@ -1081,6 +1659,25 @@ export function AiArenaShell({
                         modelIdOverride: req.modelId,
                         mode: 'append',
                       });
+                    } else if (req.mode === 'image') {
+                      if (imageStudioActionMode === 'generate') {
+                        void executeImageGeneration(req.prompt, req.modelId).then((ok) => {
+                          if (ok) {
+                            setPrompt('');
+                            setAttachments([]);
+                          }
+                        });
+                        return;
+                      }
+                      const briefPrompt = buildVisualBriefInstructionPrompt({
+                        prompt: req.prompt,
+                        aspectRatio: imageAspectRatio,
+                        stylePreset: imageStylePreset,
+                        resolution: imageResolution,
+                        negativePrompt: imageNegativePrompt,
+                      });
+                      setImageError(null);
+                      void executeLiveStream(briefPrompt, req.attachments, 'image', req.modelId);
                     } else {
                       void executeLiveStream(req.prompt, req.attachments, req.mode, req.modelId);
                     }
@@ -1105,10 +1702,85 @@ export function AiArenaShell({
                 onTestProvider={testArenaProviderConnection}
               />
             </section>
+          ) : activeMode === 'battle' ? (
+            <section
+              aria-label="AI Battle workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <AiBattleWorkspace
+                runs={battleRuns}
+                activeRun={activeBattleRun}
+                blindMode={battleBlindMode}
+                adminMode={adminMode}
+                isGenerating={isGenerating}
+                selectedModelCount={selectedModelIds.length}
+                onToggleBlindMode={() => setBattleBlindMode((prev) => !prev)}
+                onSelectRun={(runId) => setActiveBattleId(runId)}
+                onDeleteRun={handleDeleteBattle}
+                onNewBattle={() => setActiveBattleId(null)}
+                onRevealIdentities={handleRevealBattle}
+                onVote={handleVoteBattle}
+                onUpdateCriteria={handleUpdateBattleCriteria}
+                onOpenRankings={() => setActiveMode('rankings')}
+                onRematch={handleRematchBattle}
+                onRetryContender={handleRetryBattleContender}
+                onContinueInChat={handleContinueBattleInChat}
+                onFillPrompt={(text) => setPrompt(text)}
+              />
+            </section>
+          ) : activeMode === 'rankings' ? (
+            <section
+              aria-label="Model Rankings workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <ModelRankingsWorkspace
+                runs={battleRuns}
+                onOpenBattle={() => setActiveMode('battle')}
+                onSelectBattleRun={(runId) => {
+                  setActiveBattleId(runId);
+                  setActiveMode('battle');
+                }}
+                onClearAllBattles={handleClearAllBattles}
+              />
+            </section>
+          ) : activeMode === 'image' ? (
+            <section
+              aria-label="Image Studio workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <ImageStudioWorkspace
+                assets={imageAssets}
+                briefSubmissions={activeModeSubmissions}
+                serverProviders={serverProviders}
+                localOnly={offlineModeForced || privacyMode === 'local_only'}
+                adminMode={adminMode}
+                isGenerating={isGenerating}
+                aspectRatio={imageAspectRatio}
+                onAspectRatioChange={setImageAspectRatio}
+                stylePreset={imageStylePreset}
+                onStylePresetChange={setImageStylePreset}
+                resolution={imageResolution}
+                onResolutionChange={setImageResolution}
+                negativePrompt={imageNegativePrompt}
+                onNegativePromptChange={setImageNegativePrompt}
+                studioActionMode={imageStudioActionMode}
+                onStudioActionModeChange={setImageStudioActionMode}
+                imageError={imageError}
+                onDismissError={() => setImageError(null)}
+                onImportLocalFiles={handleImportLocalImages}
+                onDeleteAsset={handleDeleteImageAsset}
+                onSendAssetToChat={handleSendImageAssetToChat}
+                onFillPrompt={(text, ratio, style) => {
+                  setPrompt(text);
+                  if (ratio) setImageAspectRatio(ratio);
+                  if (style) setImageStylePreset(style);
+                }}
+              />
+            </section>
           ) : activeMode === 'chat' && activeChatSession ? (
             <section
               aria-label="AI Chat workspace"
-              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px]"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
             >
               <AiChatWorkspace
                 sessions={chatSessions}
@@ -1143,9 +1815,7 @@ export function AiArenaShell({
                         : `${activeNav.label} is ready`}
                     </h2>
                     <p className="text-xs text-slate-400 max-w-lg leading-relaxed">
-                      {activeMode === 'battle'
-                        ? 'Multi-model side-by-side comparison cards activate in Step 5. Currently streaming primary selected model via secure backend proxy.'
-                        : 'Live SSE streaming is active via secure backend proxy. Pick a starter below or ask anything using text, voice, images, or code files.'}
+                      Live SSE streaming is active via secure backend proxy. Pick a starter below or ask anything using text, voice, images, or code files.
                     </p>
                   </div>
 
@@ -1316,15 +1986,17 @@ export function AiArenaShell({
             onLanguageChange={setLanguage}
             isGenerating={isGenerating}
             canRegenerate={
-              activeMode === 'chat'
-                ? Boolean(
-                    activeChatSession &&
-                      getActiveBranchThread(
-                        activeChatSession.messages,
-                        activeChatSession.activeLeafId,
-                      ).some((m) => m.role === 'assistant'),
-                  )
-                : Boolean(lastSubmittedConfig)
+              activeMode === 'battle'
+                ? Boolean(activeBattleRun)
+                : activeMode === 'chat'
+                  ? Boolean(
+                      activeChatSession &&
+                        getActiveBranchThread(
+                          activeChatSession.messages,
+                          activeChatSession.activeLeafId,
+                        ).some((m) => m.role === 'assistant'),
+                    )
+                  : Boolean(lastSubmittedConfig)
             }
             onSubmit={handleSubmit}
             onStop={handleStop}

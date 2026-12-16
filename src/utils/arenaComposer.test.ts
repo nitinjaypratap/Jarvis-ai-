@@ -88,6 +88,14 @@ test('normalizeSelectedModelsForMode promotes 2 models when entering battle mode
   assert.equal(normalized.length, 2);
   assert.equal(normalized[0], catalog[0].id);
   assert.equal(normalized[1], catalog[1].id);
+
+  const configuredCatalog = buildArenaCatalog(DEFAULT_JARVIS_SETTINGS.brain, [
+    { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-4-hydrogen', isLocal: false, configured: true },
+    { id: 'chatgpt', label: 'OpenAI', defaultModel: 'gpt-4o-mini', isLocal: false, configured: false },
+    { id: 'grok', label: 'xAI Grok', defaultModel: 'grok-2-latest', isLocal: false, configured: true },
+  ]);
+  const battlePair = normalizeSelectedModelsForMode(['gemini:gemini-4-hydrogen'], 'battle', configuredCatalog);
+  assert.deepEqual(battlePair, ['gemini:gemini-4-hydrogen', 'grok:grok-2-latest']);
 });
 
 test('applyPromptTemplate fills empty drafts and prepends once to existing text', () => {

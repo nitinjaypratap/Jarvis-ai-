@@ -27,14 +27,14 @@ export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
     label: 'AI Battle',
     shortLabel: 'Battle',
     description: 'Side-by-side multi-model comparison with blind mode & winner evaluation.',
-    stepTarget: 'Step 5–6',
+    stepTarget: 'Active',
   },
   {
     id: 'image',
     label: 'Image Studio',
     shortLabel: 'Image',
-    description: 'Capability-gated image creation, aspect ratios, presets & asset gallery.',
-    stepTarget: 'Step 8',
+    description: 'Capability-gated image creation, art-direction briefs, presets & asset gallery.',
+    stepTarget: 'Active',
   },
   {
     id: 'code',
@@ -69,7 +69,7 @@ export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
     label: 'Model Rankings',
     shortLabel: 'Rankings',
     description: 'App-local leaderboard tracking user wins, blind votes & latency.',
-    stepTarget: 'Step 7',
+    stepTarget: 'Active',
   },
   {
     id: 'history',
@@ -420,11 +420,15 @@ export function normalizeSelectedModelsForMode(
 ): string[] {
   const validIds = new Set(catalog.map((m) => m.id));
   const filtered = currentSelected.filter((id) => validIds.has(id));
+  const prioritized = [
+    ...catalog.filter((m) => m.configured === true),
+    ...catalog.filter((m) => m.configured !== true),
+  ];
 
   if (activeMode === 'battle') {
     if (filtered.length >= 2) return filtered;
     const next = [...filtered];
-    for (const model of catalog) {
+    for (const model of prioritized) {
       if (!next.includes(model.id)) {
         next.push(model.id);
       }
@@ -434,7 +438,7 @@ export function normalizeSelectedModelsForMode(
   }
 
   if (filtered.length >= 1) return [filtered[0]];
-  return catalog[0] ? [catalog[0].id] : [];
+  return prioritized[0] ? [prioritized[0].id] : [];
 }
 
 export function applyPromptTemplate(

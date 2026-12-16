@@ -161,3 +161,107 @@ export interface ArenaChatSession {
   activeLeafId: string | null;
   messages: ArenaChatMessage[];
 }
+
+export type ArenaBattleVoteType = 'winner' | 'tie' | 'both_bad';
+
+export type ArenaBattleCriterion =
+  | 'accuracy'
+  | 'clarity'
+  | 'speed'
+  | 'code_quality'
+  | 'reasoning';
+
+export interface ArenaBattleContender {
+  id: string;
+  slotLabel: string; // e.g. 'Contender A', 'Contender B'
+  modelId: string;
+  providerId: ArenaProviderId;
+  modelName: string;
+  status: 'streaming' | 'completed' | 'stopped' | 'error';
+  responseText: string;
+  latencyMs?: number;
+  usageTokens?: number;
+  errorMessage?: string;
+  fallbackSuggestionProviderId?: ArenaProviderId;
+}
+
+export interface ArenaBattleRun {
+  id: string;
+  prompt: string;
+  attachments: ArenaAttachment[];
+  outputMode: ArenaOutputMode;
+  language: ArenaLanguage;
+  privacyMode: ArenaPrivacyMode;
+  adminMode: boolean;
+  blindMode: boolean;
+  revealed: boolean;
+  vote?: ArenaBattleVoteType;
+  voteCriteria?: ArenaBattleCriterion[];
+  winnerContenderId?: string;
+  winnerModelId?: string;
+  createdAt: string;
+  updatedAt: string;
+  contenders: ArenaBattleContender[];
+}
+
+export interface ArenaBattleStanding {
+  modelId: string;
+  providerId: ArenaProviderId;
+  modelName: string;
+  wins: number;
+  ties: number;
+  losses: number;
+  bothBad: number;
+  matches: number;
+  winRatePct: number;
+  avgLatencyMs: number;
+}
+
+export interface ArenaRankedModelRow extends ArenaBattleStanding {
+  rank: number;
+  elo: number;
+  blindWins: number;
+  blindMatches: number;
+  avgTokens: number;
+  topCriteria: ArenaBattleCriterion[];
+}
+
+export interface ArenaRankingsSummary {
+  totalBattles: number;
+  votedBattles: number;
+  blindBattles: number;
+  rankedModelsCount: number;
+}
+
+export type ArenaImageAspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+
+export type ArenaImageStylePreset =
+  | 'photorealistic'
+  | 'cybernetic_hud'
+  | 'product_studio'
+  | 'architectural'
+  | 'concept_art'
+  | 'minimal_vector';
+
+export type ArenaImageResolution = '1K' | '2K' | '4K';
+
+export interface ArenaImageAsset {
+  id: string;
+  title: string;
+  prompt: string;
+  negativePrompt?: string;
+  aspectRatio: ArenaImageAspectRatio;
+  stylePreset: ArenaImageStylePreset;
+  resolution: ArenaImageResolution;
+  providerId: ArenaProviderId | 'local_upload';
+  modelUsed: string;
+  mimeType: string;
+  dataUrl: string;
+  source: 'generated' | 'uploaded';
+  revisedPrompt?: string;
+  latencyMs?: number;
+  createdAt: string;
+}
+
+
+

@@ -238,6 +238,137 @@ export function createArenaRouter(): Router {
     }
   });
 
+  router.post('/image', async (req, res) => {
+    const startedAt = Date.now();
+    const record = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+
+    const rawProvider = String(record.providerId || record.modelId || 'chatgpt').trim().toLowerCase();
+    const providerId = rawProvider.includes(':') ? rawProvider.split(':')[0] : rawProvider;
+    const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+    const aspectRatio = ['1:1', '16:9', '9:16', '4:3', '3:4'].includes(String(record.aspectRatio))
+      ? String(record.aspectRatio)
+      : '1:1';
+    const privacyMode = String(record.privacyMode || 'standard');
+
+    if (!prompt) {
+      res.status(400).json({ ok: false, error: 'Image prompt cannot be empty.' });
+      return;
+    }
+    if (prompt.length > 4000) {
+      res.status(400).json({ ok: false, error: 'Image prompt exceeds 4,000 characters.' });
+      return;
+    }
+    if (privacyMode === 'local_only') {
+      res.status(403).json({
+        ok: false,
+        code: 'LOCAL_ONLY_BLOCKED',
+        error: 'Local-only privacy mode blocks cloud image synthesis.',
+      });
+      return;
+    }
+
+    if (providerId === 'gemini') {
+      res.status(402).json({
+        ok: false,
+        code: 'PAID_KEY_DECLINED',
+        error:
+          'Gemini image generation models require a billing-enabled Gemini API key, and paid key setup was declined. Use Visual Brief Mode with Gemini text or configure OPENAI_API_KEY.',
+      });
+      return;
+    }
+
+    if (providerId !== 'chatgpt') {
+      const provider = getArenaProvider(providerId as ServerArenaProviderId);
+      res.status(400).json({
+        ok: false,
+        code: 'CAPABILITY_UNSUPPORTED',
+        error: `${provider?.label || providerId} does not support direct raster image generation in this workspace.`,
+      });
+      return;
+    }
+
+    const openaiKey = process.env.OPENAI_API_KEY?.trim();
+    const openaiBase = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    if (!openaiKey) {
+      res.status(424).json({
+        ok: false,
+        code: 'PROVIDER_NOT_CONFIGURED',
+        error: 'ChatGPT / OpenAI image generation requires OPENAI_API_KEY on the server.',
+      });
+      return;
+    }
+
+    const sizeMap: Record<string, string> = {
+      '1:1': '1024x1024',
+      '16:9': '1792x1024',
+      '4:3': '1792x1024',
+      '9:16': '1024x1792',
+      '3:4': '1024x1792',
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      const resp = await fetch(`${openaiBase}/images/generations`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${openaiKey}`,
+        },
+        body: JSON.stringify({
+          model: 'dall-e-3',
+          prompt,
+          size: sizeMap[aspectRatio] || '1024x1024',
+          response_format: 'b64_json',
+          n: 1,
+        }),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        res.status(resp.status >= 400 && resp.status < 600 ? resp.status : 502).json({
+          ok: false,
+          error: sanitizeErrorMessage(`OpenAI Images HTTP ${resp.status}: ${errText}`),
+        });
+        return;
+      }
+
+      const data = (await resp.json()) as {
+        data?: Array<{ b64_json?: string; revised_prompt?: string }>;
+      };
+      const first = data.data?.[0];
+      if (!first?.b64_json) {
+        res.status(502).json({ ok: false, error: 'Image API returned no image payload.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        providerId: 'chatgpt',
+        modelUsed: 'dall-e-3',
+        mimeType: 'image/png',
+        dataUrl: `data:image/png;base64,${first.b64_json}`,
+        revisedPrompt: first.revised_prompt,
+        latencyMs: Date.now() - startedAt,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: sanitizeErrorMessage(err),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   router.post('/cancel', (req, res) => {
     const requestId = String((req.body as { requestId?: string })?.requestId || '').trim();
     if (!requestId) {
