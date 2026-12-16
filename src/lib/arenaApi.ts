@@ -217,3 +217,29 @@ export async function generateArenaImage(payload: {
   return (await resp.json()) as ArenaImageGenerateResponse;
 }
 
+export interface ArenaVideoGenerateResponse {
+  ok: boolean;
+  providerId?: ArenaProviderId;
+  modelUsed?: string;
+  mimeType?: string;
+  videoUrl?: string;
+  latencyMs?: number;
+  code?: string;
+  error?: string;
+}
+
+export async function generateArenaVideo(payload: {
+  providerId: ArenaProviderId;
+  prompt: string;
+  aspectRatio: string;
+  duration: string;
+  resolution: string;
+  privacyMode: ArenaPrivacyMode;
+}): Promise<ArenaVideoGenerateResponse> {
+  const resp = await fetch(resolveApiUrl('/api/arena/video'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await resp.json()) as ArenaVideoGenerateResponse;
+}

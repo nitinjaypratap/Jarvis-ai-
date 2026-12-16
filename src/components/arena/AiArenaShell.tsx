@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ArenaArchiveCategory,
   ArenaAttachment,
   ArenaBattleContender,
   ArenaBattleCriterion,
@@ -43,9 +44,14 @@ import type {
   ArenaModeId,
   ArenaOutputMode,
   ArenaPrivacyMode,
+  ArenaPromptStudioTemplate,
   ArenaProviderId,
   ArenaProviderSummary,
   ArenaQueuedSubmission,
+  ArenaResearchCitationPolicy,
+  ArenaResearchDepth,
+  ArenaResearchSource,
+  ArenaVideoStudioState,
 } from '../../types/arena';
 import type { BrainSettings, JarvisFeelPhase, OrbState } from '../../types/jarvis';
 import {
@@ -97,9 +103,22 @@ import {
   savePersistedCodeWorkspace,
 } from '../../utils/arenaCode';
 import {
+  buildVideoStoryboardInstructionPrompt,
+  loadPersistedVideoStudio,
+  savePersistedVideoStudio,
+} from '../../utils/arenaVideo';
+import {
+  buildResearchInstructionPrompt,
+  loadPersistedPromptTemplates,
+  loadPersistedResearchSources,
+  savePersistedPromptTemplates,
+  savePersistedResearchSources,
+} from '../../utils/arenaResearchAndArchive';
+import {
   cancelArenaRequest,
   fetchArenaProviders,
   generateArenaImage,
+  generateArenaVideo,
   streamArenaResponse,
   testArenaProviderConnection,
 } from '../../lib/arenaApi';
@@ -107,11 +126,15 @@ import { JarvisOrb } from '../JarvisOrb';
 import { AiBattleWorkspace } from './AiBattleWorkspace';
 import { AiChatWorkspace } from './AiChatWorkspace';
 import { CodeStudioWorkspace } from './CodeStudioWorkspace';
+import { HistoryArchiveWorkspace } from './HistoryArchiveWorkspace';
 import { ImageStudioWorkspace } from './ImageStudioWorkspace';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ModelRankingsWorkspace } from './ModelRankingsWorkspace';
+import { PromptStudioWorkspace } from './PromptStudioWorkspace';
 import { ProvidersPanel } from './ProvidersPanel';
+import { ResearchModeWorkspace } from './ResearchModeWorkspace';
 import { UnifiedPromptComposer } from './UnifiedPromptComposer';
+import { VideoStudioWorkspace } from './VideoStudioWorkspace';
 
 interface AiArenaShellProps {
   onReturnHome: () => void;
@@ -228,6 +251,33 @@ export function AiArenaShell({
     loadPersistedCodeWorkspace(),
   );
 
+  // Video Studio state
+  const [videoState, setVideoState] = useState<ArenaVideoStudioState>(() =>
+    loadPersistedVideoStudio(),
+  );
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [renderedClips, setRenderedClips] = useState<
+    Array<{
+      id: string;
+      prompt: string;
+      videoUrl: string;
+      modelUsed: string;
+      latencyMs?: number;
+      createdAt: string;
+    }>
+  >([]);
+
+  // Prompt Studio & Research Mode state
+  const [promptTemplates, setPromptTemplates] = useState<ArenaPromptStudioTemplate[]>(() =>
+    loadPersistedPromptTemplates(),
+  );
+  const [researchSources, setResearchSources] = useState<ArenaResearchSource[]>(() =>
+    loadPersistedResearchSources(),
+  );
+  const [researchDepth, setResearchDepth] = useState<ArenaResearchDepth>('deep_synthesis');
+  const [researchCitationPolicy, setResearchCitationPolicy] =
+    useState<ArenaResearchCitationPolicy>('open_with_flags');
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [lastSubmittedConfig, setLastSubmittedConfig] = useState<{
     prompt: string;
@@ -265,6 +315,18 @@ export function AiArenaShell({
   }, [codeWorkspace]);
 
   useEffect(() => {
+    savePersistedVideoStudio(videoState);
+  }, [videoState]);
+
+  useEffect(() => {
+    savePersistedPromptTemplates(promptTemplates);
+  }, [promptTemplates]);
+
+  useEffect(() => {
+    savePersistedResearchSources(researchSources);
+  }, [researchSources]);
+
+  useEffect(() => {
     setSelectedModelIds((prev) =>
       normalizeSelectedModelsForMode(prev, activeMode, availableCatalog),
     );
@@ -296,10 +358,7 @@ export function AiArenaShell({
   );
 
   const activeModeSubmissions = useMemo(
-    () =>
-      activeMode === 'history'
-        ? submissions
-        : submissions.filter((sub) => sub.mode === activeMode),
+    () => submissions.filter((sub) => sub.mode === activeMode),
     [activeMode, submissions],
   );
 
@@ -1092,6 +1151,274 @@ export function AiArenaShell({
     reader.readAsText(file);
   }, []);
 
+  const executeVideoSynthesis = useCallback(
+    async (rawPrompt: string, modelIdOverride: string) => {
+      const providerId = (modelIdOverride.split(':')[0] || 'gemini') as ArenaProviderId;
+      setVideoError(null);
+      setIsGenerating(true);
+
+      try {
+        const resp = await generateArenaVideo({
+          providerId,
+          prompt: rawPrompt,
+          aspectRatio: videoState.aspectRatio,
+          duration: videoState.duration,
+          resolution: videoState.resolution,
+          privacyMode,
+        });
+        if (!resp.ok || !resp.videoUrl) {
+          setVideoError(
+            resp.error || 'Direct video synthesis could not complete with the selected provider.',
+          );
+          return false;
+        }
+
+        const createdAt = new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        setRenderedClips((prev) => [
+          {
+            id: `vclip_${Date.now()}`,
+            prompt: rawPrompt,
+            videoUrl: resp.videoUrl!,
+            modelUsed: resp.modelUsed || modelIdOverride,
+            latencyMs: resp.latencyMs,
+            createdAt,
+          },
+          ...prev,
+        ]);
+        return true;
+      } catch (err) {
+        setVideoError(err instanceof Error ? err.message : 'Video synthesis request failed.');
+        return false;
+      } finally {
+        setIsGenerating(false);
+      }
+    },
+    [privacyMode, videoState.aspectRatio, videoState.duration, videoState.resolution],
+  );
+
+  const handleImportVideoFrame = useCallback((file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setVideoError('Please choose a valid PNG, JPEG, or WebP reference frame.');
+      return;
+    }
+    if (file.size > 650_000) {
+      setVideoError(`"${file.name}" exceeds 650 KB local reference frame limit.`);
+      return;
+    }
+    setVideoError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      setVideoState((prev) => ({
+        ...prev,
+        referenceImageTitle: file.name.replace(/\.[^.]+$/, ''),
+        referenceImageDataUrl: dataUrl,
+      }));
+    };
+    reader.readAsDataURL(file);
+  }, []);
+
+  const handleSendShotSheetToChat = useCallback((markdown: string) => {
+    setPrompt(
+      `Refine pacing, camera transitions, and sound design for this JARVIS Video Studio shot sheet:\n\n${markdown}`,
+    );
+    setActiveMode('chat');
+  }, []);
+
+  const handleSavePromptTemplate = useCallback(
+    (
+      tpl: Omit<ArenaPromptStudioTemplate, 'id' | 'createdAt'> & { id?: string },
+    ): string => {
+      const existing = tpl.id ? promptTemplates.find((t) => t.id === tpl.id) : undefined;
+      if (existing && !existing.isBuiltin) {
+        setPromptTemplates((prev) =>
+          prev.map((item) =>
+            item.id === existing.id
+              ? {
+                  ...item,
+                  title: tpl.title,
+                  category: tpl.category,
+                  systemConstraint: tpl.systemConstraint,
+                  templateBody: tpl.templateBody,
+                  outputFormat: tpl.outputFormat,
+                  pinned: tpl.pinned ?? item.pinned,
+                }
+              : item,
+          ),
+        );
+        return existing.id;
+      }
+
+      const newId = `pt_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const created: ArenaPromptStudioTemplate = {
+        id: newId,
+        title: tpl.title,
+        category: tpl.category,
+        systemConstraint: tpl.systemConstraint,
+        templateBody: tpl.templateBody,
+        outputFormat: tpl.outputFormat,
+        pinned: tpl.pinned ?? false,
+        isBuiltin: false,
+        createdAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      };
+      setPromptTemplates((prev) => [created, ...prev].slice(0, 40));
+      return newId;
+    },
+    [promptTemplates],
+  );
+
+  const handleTogglePinPromptTemplate = useCallback((id: string) => {
+    setPromptTemplates((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)),
+    );
+  }, []);
+
+  const handleDeletePromptTemplate = useCallback((id: string) => {
+    setPromptTemplates((prev) => prev.filter((t) => t.id !== id || t.isBuiltin));
+  }, []);
+
+  const handleRunPromptTest = useCallback(
+    (compiledPrompt: string) => {
+      const primaryModelId =
+        selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
+      const selectedModelObj = availableCatalog.find((m) => m.id === primaryModelId);
+      const isCloud = Boolean(selectedModelObj && !selectedModelObj.isLocal);
+
+      if (privacyMode === 'ask_before_cloud' && isCloud) {
+        setPendingCloudConfirm({
+          prompt: compiledPrompt,
+          attachments: [],
+          mode: 'prompt',
+          modelId: primaryModelId,
+        });
+        return;
+      }
+
+      void executeLiveStream(compiledPrompt, [], 'prompt', primaryModelId);
+    },
+    [availableCatalog, executeLiveStream, privacyMode, selectedModelIds],
+  );
+
+  const handleAddResearchSource = useCallback((src: Omit<ArenaResearchSource, 'id'>) => {
+    const newSrc: ArenaResearchSource = {
+      ...src,
+      id: `src_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    };
+    setResearchSources((prev) => [newSrc, ...prev].slice(0, 20));
+  }, []);
+
+  const handleRemoveResearchSource = useCallback((id: string) => {
+    setResearchSources((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
+  const handleContinueResearchInChat = useCallback(
+    (
+      queryPrompt: string,
+      responseText: string,
+      modelUsed?: string,
+      providerId?: ArenaProviderId,
+    ) => {
+      const freshSession = createEmptyChatSession(false);
+      const timeLabel = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const userMsgId = createChatId('msg_u');
+      const assistantMsgId = createChatId('msg_a');
+
+      const seeded: ArenaChatSession = {
+        ...freshSession,
+        title: deriveChatTitle(queryPrompt),
+        activeLeafId: assistantMsgId,
+        messages: [
+          {
+            id: userMsgId,
+            parentId: null,
+            role: 'user',
+            content: queryPrompt,
+            createdAt: timeLabel,
+          },
+          {
+            id: assistantMsgId,
+            parentId: userMsgId,
+            role: 'assistant',
+            content: responseText,
+            createdAt: timeLabel,
+            providerId,
+            modelUsed,
+            outputMode,
+            language,
+            privacyMode,
+            adminMode,
+            status: 'completed',
+          },
+        ],
+      };
+
+      setChatSessions((prev) => [seeded, ...prev]);
+      setActiveChatId(seeded.id);
+      setActiveMode('chat');
+    },
+    [adminMode, language, outputMode, privacyMode],
+  );
+
+  const handleNavigateFromArchive = useCallback(
+    (category: Exclude<ArenaArchiveCategory, 'all'>, sourceId: string) => {
+      if (category === 'chat') {
+        if (chatSessions.some((s) => s.id === sourceId)) {
+          setActiveChatId(sourceId);
+        }
+        setActiveMode('chat');
+        return;
+      }
+      if (category === 'battle') {
+        if (battleRuns.some((r) => r.id === sourceId)) {
+          setActiveBattleId(sourceId);
+        }
+        setActiveMode('battle');
+        return;
+      }
+      if (category === 'image') {
+        setActiveMode('image');
+        return;
+      }
+      if (category === 'code') {
+        const snippet = codeWorkspace.snippets.find((s) => s.id === sourceId);
+        if (snippet) {
+          setCodeWorkspace((prev) => ({
+            ...prev,
+            language: snippet.language,
+            taskMode: snippet.taskMode,
+            workingCode: snippet.code,
+          }));
+        }
+        setActiveMode('code');
+        return;
+      }
+      if (category === 'video') {
+        setActiveMode('video');
+        return;
+      }
+      const matchedSub = submissions.find((s) => s.id === sourceId);
+      if (matchedSub && matchedSub.mode === 'research') {
+        setActiveMode('research');
+        return;
+      }
+      setActiveMode('prompt');
+    },
+    [battleRuns, chatSessions, codeWorkspace.snippets, submissions],
+  );
+
   const handleSubmit = useCallback(() => {
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt && attachments.length === 0) return;
@@ -1099,7 +1426,9 @@ export function AiArenaShell({
     const primaryModelId =
       selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
     const targetMode =
-      activeMode === 'providers' || activeMode === 'rankings' ? 'chat' : activeMode;
+      activeMode === 'providers' || activeMode === 'rankings' || activeMode === 'history'
+        ? 'chat'
+        : activeMode;
 
     const selectedObjects = availableCatalog.filter((m) => selectedModelIds.includes(m.id));
     const hasCloudSelected =
@@ -1162,6 +1491,49 @@ export function AiArenaShell({
       return;
     }
 
+    if (targetMode === 'video') {
+      if (videoState.actionMode === 'generate') {
+        void executeVideoSynthesis(cleanPrompt || 'Studio motion clip', primaryModelId).then(
+          (ok) => {
+            if (ok) {
+              setPrompt('');
+              setAttachments([]);
+            }
+          },
+        );
+        return;
+      }
+
+      const storyboardPrompt = buildVideoStoryboardInstructionPrompt({
+        prompt: cleanPrompt || '[Attachment-only storyboard brief]',
+        aspectRatio: videoState.aspectRatio,
+        duration: videoState.duration,
+        resolution: videoState.resolution,
+        fps: videoState.fps,
+        cameraPreset: videoState.cameraPreset,
+        audioDirection: videoState.audioDirection,
+        referenceImageTitle: videoState.referenceImageTitle,
+      });
+      setVideoError(null);
+      void executeLiveStream(storyboardPrompt, attachments, 'video', primaryModelId);
+      setPrompt('');
+      setAttachments([]);
+      return;
+    }
+
+    if (targetMode === 'research') {
+      const researchPrompt = buildResearchInstructionPrompt({
+        prompt: cleanPrompt || '[Attachment-only research query]',
+        depth: researchDepth,
+        citationPolicy: researchCitationPolicy,
+        sources: researchSources,
+      });
+      void executeLiveStream(researchPrompt, attachments, 'research', primaryModelId);
+      setPrompt('');
+      setAttachments([]);
+      return;
+    }
+
     if (targetMode === 'battle') {
       void executeBattleRun({
         prompt: cleanPrompt || '[Attachment-only prompt]',
@@ -1201,6 +1573,7 @@ export function AiArenaShell({
     executeChatStream,
     executeImageGeneration,
     executeLiveStream,
+    executeVideoSynthesis,
     imageAspectRatio,
     imageNegativePrompt,
     imageResolution,
@@ -1208,7 +1581,18 @@ export function AiArenaShell({
     imageStylePreset,
     privacyMode,
     prompt,
+    researchCitationPolicy,
+    researchDepth,
+    researchSources,
     selectedModelIds,
+    videoState.actionMode,
+    videoState.aspectRatio,
+    videoState.audioDirection,
+    videoState.cameraPreset,
+    videoState.duration,
+    videoState.fps,
+    videoState.referenceImageTitle,
+    videoState.resolution,
   ]);
 
   const handleStop = useCallback(() => {
@@ -1804,6 +2188,36 @@ export function AiArenaShell({
                         proposedCode: codeWorkspace.proposedCode,
                       });
                       void executeLiveStream(codePrompt, req.attachments, 'code', req.modelId);
+                    } else if (req.mode === 'video') {
+                      if (videoState.actionMode === 'generate') {
+                        void executeVideoSynthesis(req.prompt, req.modelId).then((ok) => {
+                          if (ok) {
+                            setPrompt('');
+                            setAttachments([]);
+                          }
+                        });
+                        return;
+                      }
+                      const storyboardPrompt = buildVideoStoryboardInstructionPrompt({
+                        prompt: req.prompt,
+                        aspectRatio: videoState.aspectRatio,
+                        duration: videoState.duration,
+                        resolution: videoState.resolution,
+                        fps: videoState.fps,
+                        cameraPreset: videoState.cameraPreset,
+                        audioDirection: videoState.audioDirection,
+                        referenceImageTitle: videoState.referenceImageTitle,
+                      });
+                      setVideoError(null);
+                      void executeLiveStream(storyboardPrompt, req.attachments, 'video', req.modelId);
+                    } else if (req.mode === 'research') {
+                      const researchPrompt = buildResearchInstructionPrompt({
+                        prompt: req.prompt,
+                        depth: researchDepth,
+                        citationPolicy: researchCitationPolicy,
+                        sources: researchSources,
+                      });
+                      void executeLiveStream(researchPrompt, req.attachments, 'research', req.modelId);
                     } else {
                       void executeLiveStream(req.prompt, req.attachments, req.mode, req.modelId);
                     }
@@ -1944,6 +2358,40 @@ export function AiArenaShell({
                 }}
               />
             </section>
+          ) : activeMode === 'video' ? (
+            <section
+              aria-label="Video Studio workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <VideoStudioWorkspace
+                videoState={videoState}
+                videoSubmissions={activeModeSubmissions}
+                renderedClips={renderedClips}
+                imageAssets={imageAssets}
+                serverProviders={serverProviders}
+                localOnly={offlineModeForced || privacyMode === 'local_only'}
+                adminMode={adminMode}
+                isGenerating={isGenerating}
+                videoError={videoError}
+                onDismissError={() => setVideoError(null)}
+                onUpdateState={(patch) => setVideoState((prev) => ({ ...prev, ...patch }))}
+                onImportReferenceFrame={handleImportVideoFrame}
+                onSendShotSheetToChat={handleSendShotSheetToChat}
+                onFillPrompt={(nextPrompt, opts) => {
+                  setPrompt(nextPrompt);
+                  if (opts) {
+                    setVideoState((prev) => ({
+                      ...prev,
+                      aspectRatio: opts.aspectRatio ?? prev.aspectRatio,
+                      duration: opts.duration ?? prev.duration,
+                      cameraPreset: opts.cameraPreset ?? prev.cameraPreset,
+                      audioDirection: opts.audioDirection ?? prev.audioDirection,
+                      shots: opts.seedShots ?? prev.shots,
+                    }));
+                  }
+                }}
+              />
+            </section>
           ) : activeMode === 'chat' && activeChatSession ? (
             <section
               aria-label="AI Chat workspace"
@@ -1965,6 +2413,63 @@ export function AiArenaShell({
                   handleRegenerateBranch(assistantId, modelId)
                 }
                 onFillPrompt={(text) => setPrompt(text)}
+              />
+            </section>
+          ) : activeMode === 'prompt' ? (
+            <section
+              aria-label="Prompt Studio workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <PromptStudioWorkspace
+                templates={promptTemplates}
+                submissions={activeModeSubmissions}
+                adminMode={adminMode}
+                isGenerating={isGenerating}
+                onSaveTemplate={handleSavePromptTemplate}
+                onTogglePinTemplate={handleTogglePinPromptTemplate}
+                onDeleteTemplate={handleDeletePromptTemplate}
+                onLoadIntoComposer={(compiled) => setPrompt(compiled)}
+                onRunPromptTest={handleRunPromptTest}
+              />
+            </section>
+          ) : activeMode === 'research' ? (
+            <section
+              aria-label="Research Mode workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <ResearchModeWorkspace
+                sources={researchSources}
+                submissions={activeModeSubmissions}
+                depth={researchDepth}
+                citationPolicy={researchCitationPolicy}
+                adminMode={adminMode}
+                onAddSource={handleAddResearchSource}
+                onRemoveSource={handleRemoveResearchSource}
+                onDepthChange={setResearchDepth}
+                onPolicyChange={setResearchCitationPolicy}
+                onFillPrompt={(text, nextDepth, nextPolicy) => {
+                  setPrompt(text);
+                  if (nextDepth) setResearchDepth(nextDepth);
+                  if (nextPolicy) setResearchCitationPolicy(nextPolicy);
+                }}
+                onContinueInChat={handleContinueResearchInChat}
+              />
+            </section>
+          ) : activeMode === 'history' ? (
+            <section
+              aria-label="History and Assets workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <HistoryArchiveWorkspace
+                chatSessions={chatSessions}
+                battleRuns={battleRuns}
+                imageAssets={imageAssets}
+                codeSnippets={codeWorkspace.snippets}
+                videoShots={videoState.shots}
+                promptTemplates={promptTemplates}
+                submissions={submissions}
+                onNavigateToRecord={handleNavigateFromArchive}
+                onLoadTextIntoComposer={(text) => setPrompt(text)}
               />
             </section>
           ) : (
@@ -2013,11 +2518,7 @@ export function AiArenaShell({
                     <button
                       type="button"
                       onClick={() =>
-                        setSubmissions((prev) =>
-                          activeMode === 'history'
-                            ? []
-                            : prev.filter((item) => item.mode !== activeMode),
-                        )
+                        setSubmissions((prev) => prev.filter((item) => item.mode !== activeMode))
                       }
                       className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-300 cursor-pointer"
                     >

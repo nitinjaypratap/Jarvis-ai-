@@ -309,3 +309,86 @@ export interface ArenaCodeWorkspaceState {
   proposedCode: string;
   snippets: ArenaCodeSnippet[];
 }
+
+export type ArenaVideoAspectRatio = '16:9' | '9:16' | '1:1' | '21:9';
+
+export type ArenaVideoDuration = '4s' | '8s' | '12s' | '15s';
+
+export type ArenaVideoResolution = '720p' | '1080p' | '4K';
+
+export type ArenaVideoFps = '24fps' | '30fps' | '60fps';
+
+export type ArenaVideoCameraPreset =
+  | 'cinematic_dolly'
+  | 'fpv_drone'
+  | 'orbital_track'
+  | 'static_tripod'
+  | 'handheld_doc'
+  | 'macro_push';
+
+export interface ArenaVideoShot {
+  id: string;
+  title: string;
+  durationSec: number;
+  cameraMove: ArenaVideoCameraPreset;
+  visualPrompt: string;
+  audioCue?: string;
+}
+
+export interface ArenaVideoStudioState {
+  actionMode: 'storyboard' | 'generate';
+  aspectRatio: ArenaVideoAspectRatio;
+  duration: ArenaVideoDuration;
+  resolution: ArenaVideoResolution;
+  fps: ArenaVideoFps;
+  cameraPreset: ArenaVideoCameraPreset;
+  audioDirection: string;
+  referenceImageTitle?: string;
+  referenceImageDataUrl?: string;
+  shots: ArenaVideoShot[];
+}
+
+export type ArenaPromptConstraintFormat = 'markdown' | 'json' | 'checklist' | 'concise_bullets';
+
+export interface ArenaPromptStudioTemplate {
+  id: string;
+  title: string;
+  category: 'architecture' | 'coding' | 'research' | 'multilingual' | 'custom';
+  systemConstraint: string;
+  templateBody: string;
+  outputFormat: ArenaPromptConstraintFormat;
+  pinned?: boolean;
+  isBuiltin?: boolean;
+  createdAt: string;
+}
+
+export type ArenaResearchDepth = 'quick_brief' | 'deep_synthesis' | 'fact_check';
+
+export type ArenaResearchCitationPolicy = 'strict_sources' | 'open_with_flags';
+
+export interface ArenaResearchSource {
+  id: string;
+  title: string;
+  url?: string;
+  excerpt: string;
+}
+
+export type ArenaArchiveCategory =
+  | 'all'
+  | 'chat'
+  | 'battle'
+  | 'image'
+  | 'code'
+  | 'video'
+  | 'prompt';
+
+export interface ArenaArchiveEntry {
+  id: string;
+  category: Exclude<ArenaArchiveCategory, 'all'>;
+  title: string;
+  subtitle: string;
+  timestamp: string;
+  previewText?: string;
+  thumbnailUrl?: string;
+  sourceId: string;
+}

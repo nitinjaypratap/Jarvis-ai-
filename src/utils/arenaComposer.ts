@@ -48,21 +48,21 @@ export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
     label: 'Video Studio',
     shortLabel: 'Video',
     description: 'Capability-checked video synthesis & storyboard breakdown.',
-    stepTarget: 'Step 10',
+    stepTarget: 'Active',
   },
   {
     id: 'prompt',
     label: 'Prompt Studio',
     shortLabel: 'Prompt',
     description: 'Reusable templates, system constraints & structured prompt testing.',
-    stepTarget: 'Step 11',
+    stepTarget: 'Active',
   },
   {
     id: 'research',
     label: 'Research Mode',
     shortLabel: 'Research',
     description: 'Source-cited synthesis with explicit honesty when citations are absent.',
-    stepTarget: 'Step 11',
+    stepTarget: 'Active',
   },
   {
     id: 'rankings',
@@ -76,7 +76,7 @@ export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
     label: 'History & Assets',
     shortLabel: 'History',
     description: 'Unified archive across chats, battles, code snippets & generated assets.',
-    stepTarget: 'Step 11',
+    stepTarget: 'Active',
   },
   {
     id: 'providers',

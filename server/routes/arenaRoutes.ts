@@ -369,6 +369,141 @@ export function createArenaRouter(): Router {
     }
   });
 
+  router.post('/video', async (req, res) => {
+    const startedAt = Date.now();
+    const record = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+
+    const rawProvider = String(record.providerId || record.modelId || 'gemini')
+      .trim()
+      .toLowerCase();
+    const providerId = rawProvider.includes(':') ? rawProvider.split(':')[0] : rawProvider;
+    const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+    const aspectRatio = ['16:9', '9:16', '1:1', '21:9'].includes(String(record.aspectRatio))
+      ? String(record.aspectRatio)
+      : '16:9';
+    const duration = ['4s', '8s', '12s', '15s'].includes(String(record.duration))
+      ? String(record.duration)
+      : '8s';
+    const resolution = ['720p', '1080p', '4K'].includes(String(record.resolution))
+      ? String(record.resolution)
+      : '1080p';
+    const privacyMode = String(record.privacyMode || 'standard');
+
+    if (!prompt) {
+      res.status(400).json({ ok: false, error: 'Video prompt cannot be empty.' });
+      return;
+    }
+    if (prompt.length > 4000) {
+      res.status(400).json({ ok: false, error: 'Video prompt exceeds 4,000 characters.' });
+      return;
+    }
+    if (privacyMode === 'local_only') {
+      res.status(403).json({
+        ok: false,
+        code: 'LOCAL_ONLY_BLOCKED',
+        error: 'Local-only privacy mode blocks cloud video synthesis.',
+      });
+      return;
+    }
+
+    if (providerId === 'gemini') {
+      res.status(402).json({
+        ok: false,
+        code: 'PAID_KEY_DECLINED',
+        error:
+          'Gemini Omni video synthesis requires a billing-enabled Gemini API key, and paid key setup was declined. Use Storyboard Breakdown with Gemini text or configure ARENA_VIDEO_ENDPOINT.',
+      });
+      return;
+    }
+
+    const customEndpoint = process.env.ARENA_VIDEO_ENDPOINT?.trim();
+    if (!['custom', 'ollama', 'lmstudio'].includes(providerId) && !customEndpoint) {
+      const provider = getArenaProvider(providerId as ServerArenaProviderId);
+      res.status(400).json({
+        ok: false,
+        code: 'CAPABILITY_UNSUPPORTED',
+        error: `${provider?.label || providerId} does not support direct raster video synthesis in this workspace.`,
+      });
+      return;
+    }
+
+    if (!customEndpoint) {
+      res.status(424).json({
+        ok: false,
+        code: 'VIDEO_ENDPOINT_NOT_CONFIGURED',
+        error:
+          'No video synthesis worker endpoint is configured on the server (set ARENA_VIDEO_ENDPOINT to enable direct video rendering).',
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const workerKey = process.env.ARENA_VIDEO_API_KEY?.trim();
+      if (workerKey) {
+        headers.Authorization = `Bearer ${workerKey}`;
+      }
+
+      const upstream = await fetch(customEndpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify({
+          prompt,
+          aspectRatio,
+          duration,
+          resolution,
+        }),
+      });
+
+      if (!upstream.ok) {
+        const errText = await upstream.text().catch(() => '');
+        res.status(upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502).json({
+          ok: false,
+          error: sanitizeErrorMessage(`Video worker HTTP ${upstream.status}: ${errText}`),
+        });
+        return;
+      }
+
+      const data = (await upstream.json()) as {
+        videoUrl?: string;
+        dataUrl?: string;
+        mimeType?: string;
+        modelUsed?: string;
+      };
+      const videoUrl = data.dataUrl || data.videoUrl;
+      if (!videoUrl) {
+        res.status(502).json({ ok: false, error: 'Video worker returned no playable output.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        providerId,
+        modelUsed: data.modelUsed || 'arena-video-worker',
+        mimeType: data.mimeType || 'video/mp4',
+        videoUrl,
+        latencyMs: Date.now() - startedAt,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: sanitizeErrorMessage(err),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   router.post('/cancel', (req, res) => {
     const requestId = String((req.body as { requestId?: string })?.requestId || '').trim();
     if (!requestId) {
