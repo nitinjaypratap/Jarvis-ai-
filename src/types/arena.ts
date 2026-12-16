@@ -263,5 +263,49 @@ export interface ArenaImageAsset {
   createdAt: string;
 }
 
+export type ArenaCodeTaskMode =
+  | 'generate'
+  | 'debug'
+  | 'refactor'
+  | 'explain'
+  | 'review'
+  | 'tests';
 
+export type ArenaCodeLanguage =
+  | 'typescript'
+  | 'python'
+  | 'javascript'
+  | 'kotlin'
+  | 'sql'
+  | 'bash';
 
+export interface ArenaCodeDiffLine {
+  type: 'unchanged' | 'added' | 'removed';
+  oldLineNo: number | null;
+  newLineNo: number | null;
+  text: string;
+}
+
+export interface ArenaCodeDiffSummary {
+  added: number;
+  removed: number;
+  unchanged: number;
+  lines: ArenaCodeDiffLine[];
+}
+
+export interface ArenaCodeSnippet {
+  id: string;
+  title: string;
+  language: ArenaCodeLanguage;
+  taskMode: ArenaCodeTaskMode;
+  code: string;
+  createdAt: string;
+}
+
+export interface ArenaCodeWorkspaceState {
+  language: ArenaCodeLanguage;
+  taskMode: ArenaCodeTaskMode;
+  workingCode: string;
+  proposedCode: string;
+  snippets: ArenaCodeSnippet[];
+}

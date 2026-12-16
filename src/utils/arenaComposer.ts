@@ -41,7 +41,7 @@ export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
     label: 'Code Studio',
     shortLabel: 'Code',
     description: 'Generate, debug, refactor, review diffs & confirm patches safely.',
-    stepTarget: 'Step 9',
+    stepTarget: 'Active',
   },
   {
     id: 'video',

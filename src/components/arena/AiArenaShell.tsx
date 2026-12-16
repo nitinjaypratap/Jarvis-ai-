@@ -31,6 +31,10 @@ import type {
   ArenaBattleVoteType,
   ArenaChatMessage,
   ArenaChatSession,
+  ArenaCodeLanguage,
+  ArenaCodeSnippet,
+  ArenaCodeTaskMode,
+  ArenaCodeWorkspaceState,
   ArenaImageAspectRatio,
   ArenaImageAsset,
   ArenaImageResolution,
@@ -84,6 +88,15 @@ import {
   savePersistedImageAssets,
 } from '../../utils/arenaImage';
 import {
+  buildCodeStudioInstructionPrompt,
+  codeSnippetToAttachment,
+  createCodeSnippetId,
+  deriveCodeSnippetTitle,
+  inferLanguageFromFilename,
+  loadPersistedCodeWorkspace,
+  savePersistedCodeWorkspace,
+} from '../../utils/arenaCode';
+import {
   cancelArenaRequest,
   fetchArenaProviders,
   generateArenaImage,
@@ -93,6 +106,7 @@ import {
 import { JarvisOrb } from '../JarvisOrb';
 import { AiBattleWorkspace } from './AiBattleWorkspace';
 import { AiChatWorkspace } from './AiChatWorkspace';
+import { CodeStudioWorkspace } from './CodeStudioWorkspace';
 import { ImageStudioWorkspace } from './ImageStudioWorkspace';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ModelRankingsWorkspace } from './ModelRankingsWorkspace';
@@ -209,6 +223,11 @@ export function AiArenaShell({
   const [imageStudioActionMode, setImageStudioActionMode] = useState<'brief' | 'generate'>('brief');
   const [imageError, setImageError] = useState<string | null>(null);
 
+  // Code Studio state
+  const [codeWorkspace, setCodeWorkspace] = useState<ArenaCodeWorkspaceState>(() =>
+    loadPersistedCodeWorkspace(),
+  );
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [lastSubmittedConfig, setLastSubmittedConfig] = useState<{
     prompt: string;
@@ -240,6 +259,10 @@ export function AiArenaShell({
   useEffect(() => {
     savePersistedImageAssets(imageAssets);
   }, [imageAssets]);
+
+  useEffect(() => {
+    savePersistedCodeWorkspace(codeWorkspace);
+  }, [codeWorkspace]);
 
   useEffect(() => {
     setSelectedModelIds((prev) =>
@@ -993,6 +1016,82 @@ export function AiArenaShell({
     setActiveMode('chat');
   }, []);
 
+  const handleApplyCodePatch = useCallback(() => {
+    setCodeWorkspace((prev) => {
+      if (!prev.proposedCode.trim() || prev.proposedCode === prev.workingCode) return prev;
+      return {
+        ...prev,
+        workingCode: prev.proposedCode,
+        proposedCode: '',
+      };
+    });
+  }, []);
+
+  const handleDiscardCodePatch = useCallback(() => {
+    setCodeWorkspace((prev) => ({ ...prev, proposedCode: '' }));
+  }, []);
+
+  const handleSaveCodeSnippet = useCallback((customTitle?: string) => {
+    setCodeWorkspace((prev) => {
+      if (!prev.workingCode.trim()) return prev;
+      const snippet: ArenaCodeSnippet = {
+        id: createCodeSnippetId(),
+        title: customTitle?.trim() || deriveCodeSnippetTitle(prev.workingCode, prev.language),
+        language: prev.language,
+        taskMode: prev.taskMode,
+        code: prev.workingCode,
+        createdAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      };
+      return {
+        ...prev,
+        snippets: [snippet, ...prev.snippets].slice(0, 30),
+      };
+    });
+  }, []);
+
+  const handleLoadCodeSnippet = useCallback((snippet: ArenaCodeSnippet) => {
+    setCodeWorkspace((prev) => ({
+      ...prev,
+      language: snippet.language,
+      taskMode: snippet.taskMode,
+      workingCode: snippet.code,
+    }));
+  }, []);
+
+  const handleDeleteCodeSnippet = useCallback((id: string) => {
+    setCodeWorkspace((prev) => ({
+      ...prev,
+      snippets: prev.snippets.filter((s) => s.id !== id),
+    }));
+  }, []);
+
+  const handleSendCodeSnippetToChat = useCallback((snippet: ArenaCodeSnippet) => {
+    const attachment = codeSnippetToAttachment(snippet);
+    setAttachments((prev) => [attachment, ...prev.filter((a) => a.id !== attachment.id)].slice(0, 8));
+    setPrompt(
+      (prev) => prev.trim() || `Review this ${snippet.language} snippet (${snippet.title}) and suggest edge-case improvements.`,
+    );
+    setActiveMode('chat');
+  }, []);
+
+  const handleImportCodeFile = useCallback((file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      const inferredLang = inferLanguageFromFilename(file.name);
+      setCodeWorkspace((prev) => ({
+        ...prev,
+        language: inferredLang ?? prev.language,
+        workingCode: content.slice(0, 40_000),
+      }));
+    };
+    reader.readAsText(file);
+  }, []);
+
   const handleSubmit = useCallback(() => {
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt && attachments.length === 0) return;
@@ -1049,6 +1148,20 @@ export function AiArenaShell({
       return;
     }
 
+    if (targetMode === 'code') {
+      const codePrompt = buildCodeStudioInstructionPrompt({
+        prompt: cleanPrompt || 'Review and improve the active code buffer.',
+        taskMode: codeWorkspace.taskMode,
+        language: codeWorkspace.language,
+        workingCode: codeWorkspace.workingCode,
+        proposedCode: codeWorkspace.proposedCode,
+      });
+      void executeLiveStream(codePrompt, attachments, 'code', primaryModelId);
+      setPrompt('');
+      setAttachments([]);
+      return;
+    }
+
     if (targetMode === 'battle') {
       void executeBattleRun({
         prompt: cleanPrompt || '[Attachment-only prompt]',
@@ -1080,6 +1193,10 @@ export function AiArenaShell({
     attachments,
     availableCatalog,
     battleBlindMode,
+    codeWorkspace.language,
+    codeWorkspace.proposedCode,
+    codeWorkspace.taskMode,
+    codeWorkspace.workingCode,
     executeBattleRun,
     executeChatStream,
     executeImageGeneration,
@@ -1678,6 +1795,15 @@ export function AiArenaShell({
                       });
                       setImageError(null);
                       void executeLiveStream(briefPrompt, req.attachments, 'image', req.modelId);
+                    } else if (req.mode === 'code') {
+                      const codePrompt = buildCodeStudioInstructionPrompt({
+                        prompt: req.prompt,
+                        taskMode: codeWorkspace.taskMode,
+                        language: codeWorkspace.language,
+                        workingCode: codeWorkspace.workingCode,
+                        proposedCode: codeWorkspace.proposedCode,
+                      });
+                      void executeLiveStream(codePrompt, req.attachments, 'code', req.modelId);
                     } else {
                       void executeLiveStream(req.prompt, req.attachments, req.mode, req.modelId);
                     }
@@ -1774,6 +1900,47 @@ export function AiArenaShell({
                   setPrompt(text);
                   if (ratio) setImageAspectRatio(ratio);
                   if (style) setImageStylePreset(style);
+                }}
+              />
+            </section>
+          ) : activeMode === 'code' ? (
+            <section
+              aria-label="Code Studio workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px] min-w-0"
+            >
+              <CodeStudioWorkspace
+                codeWorkspace={codeWorkspace}
+                codeSubmissions={activeModeSubmissions}
+                adminMode={adminMode}
+                isGenerating={isGenerating}
+                onTaskModeChange={(taskMode: ArenaCodeTaskMode) =>
+                  setCodeWorkspace((prev) => ({ ...prev, taskMode }))
+                }
+                onLanguageChange={(language: ArenaCodeLanguage) =>
+                  setCodeWorkspace((prev) => ({ ...prev, language }))
+                }
+                onWorkingCodeChange={(workingCode) =>
+                  setCodeWorkspace((prev) => ({ ...prev, workingCode }))
+                }
+                onProposedCodeChange={(proposedCode) =>
+                  setCodeWorkspace((prev) => ({ ...prev, proposedCode }))
+                }
+                onApplyPatch={handleApplyCodePatch}
+                onDiscardPatch={handleDiscardCodePatch}
+                onSaveSnippet={handleSaveCodeSnippet}
+                onLoadSnippet={handleLoadCodeSnippet}
+                onDeleteSnippet={handleDeleteCodeSnippet}
+                onSendSnippetToChat={handleSendCodeSnippetToChat}
+                onImportCodeFile={handleImportCodeFile}
+                onFillPrompt={(nextPrompt, lang, task, working, proposed) => {
+                  setPrompt(nextPrompt);
+                  setCodeWorkspace((prev) => ({
+                    ...prev,
+                    language: lang ?? prev.language,
+                    taskMode: task ?? prev.taskMode,
+                    workingCode: working !== undefined ? working : prev.workingCode,
+                    proposedCode: proposed !== undefined ? proposed : prev.proposedCode,
+                  }));
                 }}
               />
             </section>
