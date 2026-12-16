@@ -41,6 +41,7 @@ export function HorizontalModeDeck({
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
   const [isDraggingHorizontal, setIsDraggingHorizontal] = useState(false);
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const homePaneRef = useRef<HTMLDivElement | null>(null);
   const arenaPaneRef = useRef<HTMLDivElement | null>(null);
   const gestureRef = useRef<ActiveGestureState | null>(null);
@@ -62,7 +63,7 @@ export function HorizontalModeDeck({
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  // Keep inactive pane non-focusable via native HTML inert attribute
+  // Keep inactive pane non-focusable via native HTML inert attribute and guard viewport scrollLeft
   useEffect(() => {
     if (homePaneRef.current) {
       homePaneRef.current.inert = mode !== 'home';
@@ -70,7 +71,20 @@ export function HorizontalModeDeck({
     if (arenaPaneRef.current) {
       arenaPaneRef.current.inert = mode !== 'arena';
     }
+    if (viewportRef.current && viewportRef.current.scrollLeft !== 0) {
+      viewportRef.current.scrollLeft = 0;
+    }
   }, [mode]);
+
+  useEffect(() => {
+    const resetViewportScroll = () => {
+      if (viewportRef.current && viewportRef.current.scrollLeft !== 0) {
+        viewportRef.current.scrollLeft = 0;
+      }
+    };
+    window.addEventListener('resize', resetViewportScroll);
+    return () => window.removeEventListener('resize', resetViewportScroll);
+  }, []);
 
   // Global keyboard navigation (Alt+Right, Alt+Left, Escape, or Left/Right outside form inputs)
   useEffect(() => {
@@ -281,8 +295,14 @@ export function HorizontalModeDeck({
 
   return (
     <div
+      ref={viewportRef}
       data-testid="mode-deck-viewport"
       data-app-mode={mode}
+      onScroll={(e) => {
+        if (e.currentTarget.scrollLeft !== 0) {
+          e.currentTarget.scrollLeft = 0;
+        }
+      }}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
@@ -293,7 +313,7 @@ export function HorizontalModeDeck({
       }}
       onMouseDown={handleMouseDown}
       onWheel={handleWheel}
-      className="relative w-full h-dvh overflow-hidden"
+      className="relative w-full h-dvh overflow-clip"
     >
       {/* Subtle swipe direction feedback badge during horizontal drag */}
       {isDraggingHorizontal && Math.abs(dragOffsetPx) > 12 && (
@@ -331,7 +351,7 @@ export function HorizontalModeDeck({
           ref={homePaneRef}
           data-testid="jarvis-home-screen"
           aria-hidden={mode !== 'home'}
-          className="w-1/2 h-dvh overflow-y-auto overflow-x-hidden"
+          className="w-1/2 shrink-0 min-w-0 h-dvh overflow-y-auto overflow-x-hidden"
         >
           {homeScreen}
         </div>
@@ -341,7 +361,7 @@ export function HorizontalModeDeck({
           ref={arenaPaneRef}
           data-testid="jarvis-ai-arena-screen"
           aria-hidden={mode !== 'arena'}
-          className="w-1/2 h-dvh overflow-y-auto overflow-x-hidden"
+          className="w-1/2 shrink-0 min-w-0 h-dvh overflow-y-auto overflow-x-hidden"
         >
           {arenaScreen}
         </div>

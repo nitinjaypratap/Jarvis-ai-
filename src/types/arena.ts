@@ -131,3 +131,33 @@ export interface ArenaModeNavItem {
   description: string;
   stepTarget: string;
 }
+
+export interface ArenaChatMessage {
+  id: string;
+  parentId: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  providerId?: ArenaProviderId;
+  modelUsed?: string;
+  outputMode?: ArenaOutputMode;
+  language?: ArenaLanguage;
+  privacyMode?: ArenaPrivacyMode;
+  adminMode?: boolean;
+  attachments?: ArenaAttachment[];
+  status?: 'streaming' | 'completed' | 'stopped' | 'error';
+  errorMessage?: string;
+  fallbackSuggestionProviderId?: ArenaProviderId;
+  latencyMs?: number;
+  usageTokens?: number;
+}
+
+export interface ArenaChatSession {
+  id: string;
+  title: string;
+  isTemporary: boolean;
+  createdAt: string;
+  updatedAt: string;
+  activeLeafId: string | null;
+  messages: ArenaChatMessage[];
+}

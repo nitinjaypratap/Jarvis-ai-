@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import type {
   ArenaAttachment,
+  ArenaChatMessage,
+  ArenaChatSession,
   ArenaLanguage,
   ArenaModeId,
   ArenaOutputMode,
@@ -46,12 +48,24 @@ import {
   toggleArenaModelSelection,
 } from '../../utils/arenaComposer';
 import {
+  buildMultiTurnPrompt,
+  createChatId,
+  createEmptyChatSession,
+  deriveChatTitle,
+  findDeepestLeafForBranch,
+  getActiveBranchThread,
+  loadPersistedChatSessions,
+  savePersistedChatSessions,
+} from '../../utils/arenaChat';
+import {
   cancelArenaRequest,
   fetchArenaProviders,
   streamArenaResponse,
   testArenaProviderConnection,
 } from '../../lib/arenaApi';
 import { JarvisOrb } from '../JarvisOrb';
+import { AiChatWorkspace } from './AiChatWorkspace';
+import { MarkdownMessage } from './MarkdownMessage';
 import { ProvidersPanel } from './ProvidersPanel';
 import { UnifiedPromptComposer } from './UnifiedPromptComposer';
 
@@ -144,6 +158,12 @@ export function AiArenaShell({
   );
 
   const [submissions, setSubmissions] = useState<ArenaQueuedSubmission[]>([]);
+  const [chatSessions, setChatSessions] = useState<ArenaChatSession[]>(() => {
+    const persisted = loadPersistedChatSessions();
+    return persisted.length > 0 ? persisted : [createEmptyChatSession(false)];
+  });
+  const [activeChatId, setActiveChatId] = useState<string>(() => chatSessions[0]?.id || '');
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [lastSubmittedConfig, setLastSubmittedConfig] = useState<{
     prompt: string;
@@ -152,6 +172,15 @@ export function AiArenaShell({
   } | null>(null);
 
   const activeAbortRef = useRef<{ requestId: string; controller: AbortController } | null>(null);
+
+  const activeChatSession = useMemo(
+    () => chatSessions.find((s) => s.id === activeChatId) ?? chatSessions[0],
+    [chatSessions, activeChatId],
+  );
+
+  useEffect(() => {
+    savePersistedChatSessions(chatSessions);
+  }, [chatSessions]);
 
   useEffect(() => {
     setSelectedModelIds((prev) =>
@@ -215,6 +244,264 @@ export function AiArenaShell({
       return prev.filter((a) => a.id !== id);
     });
   }, []);
+
+  const executeChatStream = useCallback(
+    async (opts: {
+      sessionId: string;
+      prompt: string;
+      attachments: ArenaAttachment[];
+      modelIdOverride?: string;
+      mode: 'append' | 'regenerate_branch' | 'edit_branch';
+      targetParentUserId?: string;
+      editOrigUserParentId?: string | null;
+    }) => {
+      if (activeAbortRef.current) {
+        activeAbortRef.current.controller.abort();
+        void cancelArenaRequest(activeAbortRef.current.requestId);
+      }
+
+      const targetModelId =
+        opts.modelIdOverride ||
+        selectedModelIds[0] ||
+        availableCatalog[0]?.id ||
+        'gemini:gemini-4-hydrogen';
+      const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const controller = new AbortController();
+      activeAbortRef.current = { requestId, controller };
+
+      const timeLabel = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      const assistantMsgId = createChatId('msg_a');
+      let promptWithContext = opts.prompt;
+
+      setChatSessions((prev) =>
+        prev.map((sess) => {
+          if (sess.id !== opts.sessionId) return sess;
+          const nowIso = new Date().toISOString();
+
+          if (opts.mode === 'regenerate_branch' && opts.targetParentUserId) {
+            const branchThread = getActiveBranchThread(sess.messages, opts.targetParentUserId);
+            const priorWithoutCurrentUser = branchThread.slice(0, -1);
+            promptWithContext = buildMultiTurnPrompt(priorWithoutCurrentUser, opts.prompt);
+            const assistantMsg: ArenaChatMessage = {
+              id: assistantMsgId,
+              parentId: opts.targetParentUserId,
+              role: 'assistant',
+              content: '',
+              createdAt: timeLabel,
+              providerId: targetModelId.split(':')[0] as ArenaProviderId,
+              modelUsed: targetModelId.split(':')[1] || targetModelId,
+              outputMode,
+              language,
+              privacyMode,
+              adminMode,
+              status: 'streaming',
+            };
+            return {
+              ...sess,
+              updatedAt: nowIso,
+              activeLeafId: assistantMsgId,
+              messages: [...sess.messages, assistantMsg],
+            };
+          }
+
+          const parentForUser =
+            opts.mode === 'edit_branch'
+              ? opts.editOrigUserParentId ?? null
+              : sess.activeLeafId;
+          const priorThread = parentForUser
+            ? getActiveBranchThread(sess.messages, parentForUser)
+            : [];
+          promptWithContext = buildMultiTurnPrompt(priorThread, opts.prompt);
+
+          const userMsgId = createChatId('msg_u');
+          const userMsg: ArenaChatMessage = {
+            id: userMsgId,
+            parentId: parentForUser,
+            role: 'user',
+            content: opts.prompt,
+            createdAt: timeLabel,
+            attachments: opts.attachments,
+          };
+          const assistantMsg: ArenaChatMessage = {
+            id: assistantMsgId,
+            parentId: userMsgId,
+            role: 'assistant',
+            content: '',
+            createdAt: timeLabel,
+            providerId: targetModelId.split(':')[0] as ArenaProviderId,
+            modelUsed: targetModelId.split(':')[1] || targetModelId,
+            outputMode,
+            language,
+            privacyMode,
+            adminMode,
+            status: 'streaming',
+          };
+
+          const shouldRetitle = sess.messages.length === 0 && !sess.isTemporary;
+          return {
+            ...sess,
+            title: shouldRetitle ? deriveChatTitle(opts.prompt) : sess.title,
+            updatedAt: nowIso,
+            activeLeafId: assistantMsgId,
+            messages: [...sess.messages, userMsg, assistantMsg],
+          };
+        }),
+      );
+
+      setLastSubmittedConfig({
+        prompt: opts.prompt,
+        attachments: opts.attachments,
+        mode: 'chat',
+      });
+      setIsGenerating(true);
+
+      await streamArenaResponse(
+        {
+          requestId,
+          modelId: targetModelId,
+          prompt: promptWithContext,
+          outputMode,
+          language,
+          privacyMode,
+          adminMode,
+          attachments: opts.attachments,
+        },
+        {
+          onStart: (info) => {
+            setChatSessions((prev) =>
+              prev.map((sess) =>
+                sess.id !== opts.sessionId
+                  ? sess
+                  : {
+                      ...sess,
+                      messages: sess.messages.map((m) =>
+                        m.id === assistantMsgId
+                          ? { ...m, providerId: info.providerId, modelUsed: info.model }
+                          : m,
+                      ),
+                    },
+              ),
+            );
+          },
+          onDelta: (chunk) => {
+            setChatSessions((prev) =>
+              prev.map((sess) =>
+                sess.id !== opts.sessionId
+                  ? sess
+                  : {
+                      ...sess,
+                      messages: sess.messages.map((m) =>
+                        m.id === assistantMsgId ? { ...m, content: `${m.content}${chunk}` } : m,
+                      ),
+                    },
+              ),
+            );
+          },
+          onDone: (result) => {
+            setChatSessions((prev) =>
+              prev.map((sess) =>
+                sess.id !== opts.sessionId
+                  ? sess
+                  : {
+                      ...sess,
+                      updatedAt: new Date().toISOString(),
+                      messages: sess.messages.map((m) =>
+                        m.id === assistantMsgId
+                          ? {
+                              ...m,
+                              status: 'completed',
+                              content: result.text,
+                              providerId: result.providerId,
+                              modelUsed: result.modelUsed,
+                              latencyMs: result.latencyMs,
+                              usageTokens: result.usage?.totalTokens,
+                            }
+                          : m,
+                      ),
+                    },
+              ),
+            );
+            setIsGenerating(false);
+            if (activeAbortRef.current?.requestId === requestId) {
+              activeAbortRef.current = null;
+            }
+          },
+          onCancelled: () => {
+            setChatSessions((prev) =>
+              prev.map((sess) =>
+                sess.id !== opts.sessionId
+                  ? sess
+                  : {
+                      ...sess,
+                      messages: sess.messages.map((m) =>
+                        m.id === assistantMsgId ? { ...m, status: 'stopped' } : m,
+                      ),
+                    },
+              ),
+            );
+            setIsGenerating(false);
+            if (activeAbortRef.current?.requestId === requestId) {
+              activeAbortRef.current = null;
+            }
+          },
+          onError: (err) => {
+            const geminiConfigured = serverProviders.find((p) => p.id === 'gemini')?.configured;
+            const grokConfigured = serverProviders.find((p) => p.id === 'grok')?.configured;
+            const isGemini = targetModelId.startsWith('gemini:');
+            const fallbackId: ArenaProviderId | undefined =
+              privacyMode === 'local_only'
+                ? undefined
+                : isGemini
+                  ? grokConfigured
+                    ? 'grok'
+                    : undefined
+                  : geminiConfigured
+                    ? 'gemini'
+                    : undefined;
+
+            setChatSessions((prev) =>
+              prev.map((sess) =>
+                sess.id !== opts.sessionId
+                  ? sess
+                  : {
+                      ...sess,
+                      messages: sess.messages.map((m) =>
+                        m.id === assistantMsgId
+                          ? {
+                              ...m,
+                              status: 'error',
+                              errorMessage: err.message,
+                              fallbackSuggestionProviderId: fallbackId,
+                            }
+                          : m,
+                      ),
+                    },
+              ),
+            );
+            setIsGenerating(false);
+            if (activeAbortRef.current?.requestId === requestId) {
+              activeAbortRef.current = null;
+            }
+          },
+        },
+        controller.signal,
+      );
+    },
+    [
+      adminMode,
+      availableCatalog,
+      language,
+      outputMode,
+      privacyMode,
+      selectedModelIds,
+      serverProviders,
+    ],
+  );
 
   const executeLiveStream = useCallback(
     async (
@@ -368,31 +655,51 @@ export function AiArenaShell({
     const primaryModelId =
       selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
     const primaryModelObj = availableCatalog.find((m) => m.id === primaryModelId);
+    const targetMode = activeMode === 'providers' ? 'chat' : activeMode;
 
     if (privacyMode === 'ask_before_cloud' && primaryModelObj && !primaryModelObj.isLocal) {
       setPendingCloudConfirm({
         prompt: cleanPrompt || '[Attachment-only prompt]',
         attachments,
-        mode: activeMode === 'providers' ? 'chat' : activeMode,
+        mode: targetMode,
         modelId: primaryModelId,
       });
       return;
     }
 
-    const targetMode = activeMode === 'providers' ? 'chat' : activeMode;
     if (activeMode === 'providers') {
       setActiveMode('chat');
     }
 
-    void executeLiveStream(
-      cleanPrompt || '[Attachment-only prompt]',
-      attachments,
-      targetMode,
-      primaryModelId,
-    );
+    if (targetMode === 'chat' && activeChatSession) {
+      void executeChatStream({
+        sessionId: activeChatSession.id,
+        prompt: cleanPrompt || '[Attachment-only prompt]',
+        attachments,
+        modelIdOverride: primaryModelId,
+        mode: 'append',
+      });
+    } else {
+      void executeLiveStream(
+        cleanPrompt || '[Attachment-only prompt]',
+        attachments,
+        targetMode,
+        primaryModelId,
+      );
+    }
     setPrompt('');
     setAttachments([]);
-  }, [activeMode, attachments, availableCatalog, executeLiveStream, privacyMode, prompt, selectedModelIds]);
+  }, [
+    activeChatSession,
+    activeMode,
+    attachments,
+    availableCatalog,
+    executeChatStream,
+    executeLiveStream,
+    privacyMode,
+    prompt,
+    selectedModelIds,
+  ]);
 
   const handleStop = useCallback(() => {
     const active = activeAbortRef.current;
@@ -407,16 +714,128 @@ export function AiArenaShell({
         idx === 0 && item.status === 'streaming' ? { ...item, status: 'stopped' } : item,
       ),
     );
+    setChatSessions((prev) =>
+      prev.map((sess) => ({
+        ...sess,
+        messages: sess.messages.map((m) =>
+          m.status === 'streaming' ? { ...m, status: 'stopped' } : m,
+        ),
+      })),
+    );
   }, []);
 
+  const handleNewChat = useCallback((isTemporary = false) => {
+    const fresh = createEmptyChatSession(isTemporary);
+    setChatSessions((prev) => [fresh, ...prev]);
+    setActiveChatId(fresh.id);
+    setActiveMode('chat');
+  }, []);
+
+  const handleToggleTemporaryChat = useCallback(() => {
+    if (!activeChatSession) return;
+    if (activeChatSession.messages.length === 0) {
+      setChatSessions((prev) =>
+        prev.map((s) =>
+          s.id === activeChatSession.id
+            ? {
+                ...s,
+                isTemporary: !s.isTemporary,
+                title: !s.isTemporary ? 'Temporary Chat' : 'New AI Chat',
+              }
+            : s,
+        ),
+      );
+      return;
+    }
+    handleNewChat(!activeChatSession.isTemporary);
+  }, [activeChatSession, handleNewChat]);
+
+  const handleDeleteChatSession = useCallback(
+    (sessionId: string) => {
+      setChatSessions((prev) => {
+        const remaining = prev.filter((s) => s.id !== sessionId);
+        if (remaining.length === 0) {
+          const fresh = createEmptyChatSession(false);
+          setActiveChatId(fresh.id);
+          return [fresh];
+        }
+        if (activeChatId === sessionId) {
+          setActiveChatId(remaining[0].id);
+        }
+        return remaining;
+      });
+    },
+    [activeChatId],
+  );
+
+  const handleSwitchBranch = useCallback(
+    (targetMessageId: string) => {
+      if (!activeChatSession) return;
+      const nextLeafId = findDeepestLeafForBranch(activeChatSession.messages, targetMessageId);
+      setChatSessions((prev) =>
+        prev.map((s) => (s.id === activeChatSession.id ? { ...s, activeLeafId: nextLeafId } : s)),
+      );
+    },
+    [activeChatSession],
+  );
+
+  const handleRegenerateBranch = useCallback(
+    (assistantMessageId: string, modelIdOverride?: string) => {
+      if (!activeChatSession) return;
+      const assistantMsg = activeChatSession.messages.find((m) => m.id === assistantMessageId);
+      const parentUser = assistantMsg?.parentId
+        ? activeChatSession.messages.find((m) => m.id === assistantMsg.parentId)
+        : undefined;
+      if (!parentUser) return;
+
+      void executeChatStream({
+        sessionId: activeChatSession.id,
+        prompt: parentUser.content,
+        attachments: parentUser.attachments || [],
+        modelIdOverride,
+        mode: 'regenerate_branch',
+        targetParentUserId: parentUser.id,
+      });
+    },
+    [activeChatSession, executeChatStream],
+  );
+
+  const handleEditAndBranchPrompt = useCallback(
+    (userMessageId: string, updatedPrompt: string) => {
+      if (!activeChatSession) return;
+      const origUser = activeChatSession.messages.find((m) => m.id === userMessageId);
+      if (!origUser) return;
+
+      void executeChatStream({
+        sessionId: activeChatSession.id,
+        prompt: updatedPrompt,
+        attachments: origUser.attachments || [],
+        mode: 'edit_branch',
+        editOrigUserParentId: origUser.parentId,
+      });
+    },
+    [activeChatSession, executeChatStream],
+  );
+
   const handleRegenerate = useCallback(() => {
+    if (activeMode === 'chat' && activeChatSession) {
+      const thread = getActiveBranchThread(
+        activeChatSession.messages,
+        activeChatSession.activeLeafId,
+      );
+      const lastAssistant = [...thread].reverse().find((m) => m.role === 'assistant');
+      if (lastAssistant) {
+        handleRegenerateBranch(lastAssistant.id);
+        return;
+      }
+    }
     if (!lastSubmittedConfig) return;
     void executeLiveStream(
       lastSubmittedConfig.prompt,
       lastSubmittedConfig.attachments,
       lastSubmittedConfig.mode,
     );
-  }, [executeLiveStream, lastSubmittedConfig]);
+  }, [activeChatSession, activeMode, executeLiveStream, handleRegenerateBranch, lastSubmittedConfig]);
 
   const handleClear = useCallback(() => {
     setPrompt('');
@@ -653,7 +1072,18 @@ export function AiArenaShell({
                   onClick={() => {
                     const req = pendingCloudConfirm;
                     setPendingCloudConfirm(null);
-                    void executeLiveStream(req.prompt, req.attachments, req.mode, req.modelId);
+                    if (req.mode === 'chat' && activeChatSession) {
+                      setActiveMode('chat');
+                      void executeChatStream({
+                        sessionId: activeChatSession.id,
+                        prompt: req.prompt,
+                        attachments: req.attachments,
+                        modelIdOverride: req.modelId,
+                        mode: 'append',
+                      });
+                    } else {
+                      void executeLiveStream(req.prompt, req.attachments, req.mode, req.modelId);
+                    }
                     setPrompt('');
                     setAttachments([]);
                   }}
@@ -673,6 +1103,29 @@ export function AiArenaShell({
                 loading={providersLoading}
                 onRefresh={() => void loadProviders()}
                 onTestProvider={testArenaProviderConnection}
+              />
+            </section>
+          ) : activeMode === 'chat' && activeChatSession ? (
+            <section
+              aria-label="AI Chat workspace"
+              className="flex-1 rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 sm:p-5 space-y-4 min-h-[280px]"
+            >
+              <AiChatWorkspace
+                sessions={chatSessions}
+                activeSession={activeChatSession}
+                adminMode={adminMode}
+                isGenerating={isGenerating}
+                onSelectSession={(sessionId) => setActiveChatId(sessionId)}
+                onNewChat={handleNewChat}
+                onToggleTemporaryChat={handleToggleTemporaryChat}
+                onDeleteSession={handleDeleteChatSession}
+                onSwitchBranch={handleSwitchBranch}
+                onRegenerateBranch={(assistantId) => handleRegenerateBranch(assistantId)}
+                onEditAndBranchPrompt={handleEditAndBranchPrompt}
+                onRetryWithProvider={(assistantId, modelId) =>
+                  handleRegenerateBranch(assistantId, modelId)
+                }
+                onFillPrompt={(text) => setPrompt(text)}
               />
             </section>
           ) : (
@@ -791,12 +1244,7 @@ export function AiArenaShell({
                         )}
 
                         {sub.responseText ? (
-                          <div
-                            data-testid="arena-response-text"
-                            className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed"
-                          >
-                            {sub.responseText}
-                          </div>
+                          <MarkdownMessage content={sub.responseText} testId="arena-response-text" />
                         ) : sub.status === 'streaming' ? (
                           <p className="text-xs text-sky-300">Waiting for first token...</p>
                         ) : null}
@@ -867,7 +1315,17 @@ export function AiArenaShell({
             language={language}
             onLanguageChange={setLanguage}
             isGenerating={isGenerating}
-            canRegenerate={Boolean(lastSubmittedConfig)}
+            canRegenerate={
+              activeMode === 'chat'
+                ? Boolean(
+                    activeChatSession &&
+                      getActiveBranchThread(
+                        activeChatSession.messages,
+                        activeChatSession.activeLeafId,
+                      ).some((m) => m.role === 'assistant'),
+                  )
+                : Boolean(lastSubmittedConfig)
+            }
             onSubmit={handleSubmit}
             onStop={handleStop}
             onRegenerate={handleRegenerate}

@@ -20,7 +20,7 @@ export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
     label: 'AI Chat',
     shortLabel: 'Chat',
     description: 'Single-model streaming conversation with attachments, voice & branch controls.',
-    stepTarget: 'Step 4',
+    stepTarget: 'Active',
   },
   {
     id: 'battle',
