@@ -452,7 +452,12 @@ export function AiArenaShell({
     ARENA_OUTPUT_MODES.find((o) => o.id === outputMode)?.label ?? 'Balanced';
   const langLabel = ARENA_LANGUAGES.find((l) => l.id === language)?.label ?? 'English';
 
-  const configuredCount = serverProviders.filter((p) => p.configured).length;
+  const coreProviders = serverProviders.filter(
+    (p) => p.id === 'gemini' || p.id === 'grok',
+  );
+  const coreConnectedCount = coreProviders.filter((p) => p.configured).length;
+  const geminiReady = coreProviders.find((p) => p.id === 'gemini')?.configured ?? false;
+  const grokReady = coreProviders.find((p) => p.id === 'grok')?.configured ?? false;
 
   return (
     <div className="min-h-full flex flex-col">
@@ -554,7 +559,7 @@ export function AiArenaShell({
                   </span>
                   <span className="text-[11px] text-slate-500 font-mono shrink-0">
                     {item.id === 'providers'
-                      ? `${configuredCount}/${serverProviders.length || 9}`
+                      ? `${coreConnectedCount}/2`
                       : item.stepTarget}
                   </span>
                 </button>
@@ -575,7 +580,7 @@ export function AiArenaShell({
                 {adminMode ? 'Admin Session' : 'JARVIS Core'}
               </div>
               <div className="text-[11px] text-slate-400 truncate tabular-nums">
-                {configuredCount}/{serverProviders.length || 9} proxies ready
+                Gemini {geminiReady ? '✅' : '❌'} · Grok {grokReady ? '✅' : '❌'}
               </div>
             </div>
           </div>

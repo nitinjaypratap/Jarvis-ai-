@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildArenaSystemInstruction,
+  buildProviderPublicInfo,
   formatPromptWithAttachmentText,
+  hasPrimaryProviderConfigured,
   parseProviderSelection,
   sanitizeErrorMessage,
   validateArenaRequestBody,
 } from './validation';
+import type { AIProvider } from './types';
 
 const isLocal = (id: string) => id === 'ollama' || id === 'lmstudio';
 
@@ -96,4 +99,62 @@ test('sanitizeErrorMessage redacts secret tokens and Bearer credentials', () => 
   assert.equal(clean.includes('sk-abc1234567890xyz'), false);
   assert.equal(clean.includes('AIzaSyD_1234567890abcdefg'), false);
   assert.match(clean, /REDACTED/);
+});
+
+test('hasPrimaryProviderConfigured returns true when either GEMINI_API_KEY or XAI_API_KEY is set', () => {
+  assert.equal(hasPrimaryProviderConfigured({}), false);
+  assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'MY_GEMINI_API_KEY' }), false);
+  assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'real-gemini-key' }), true);
+  assert.equal(hasPrimaryProviderConfigured({ XAI_API_KEY: 'real-xai-key' }), true);
+  assert.equal(
+    hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'real-gemini-key', XAI_API_KEY: 'real-xai-key' }),
+    true,
+  );
+});
+
+test('buildProviderPublicInfo uses exact Connected / Not Connected status labels', () => {
+  const mkProvider = (id: 'gemini' | 'grok', configured: boolean): AIProvider => ({
+    id,
+    label: id === 'gemini' ? 'Google Gemini' : 'xAI Grok',
+    isLocal: false,
+    defaultModel: id === 'gemini' ? 'gemini-4-hydrogen' : 'grok-2-latest',
+    models: [id === 'gemini' ? 'gemini-4-hydrogen' : 'grok-2-latest'],
+    envHint: id === 'gemini' ? 'GEMINI_API_KEY' : 'XAI_API_KEY',
+    supportsVision: id === 'gemini',
+    supportsImageGeneration: false,
+    supportsVideoGeneration: false,
+    supportsEmbeddings: false,
+    supportsToolCalling: true,
+    capabilities: {
+      text: true,
+      vision: id === 'gemini',
+      code: true,
+      imageGeneration: false,
+      videoGeneration: false,
+      embeddings: false,
+      toolCalling: true,
+      streaming: true,
+      citations: true,
+      local: false,
+    },
+    isConfigured: () => configured,
+    testConnection: async () => ({
+      ok: configured,
+      providerId: id,
+      configured,
+      reachable: configured,
+      latencyMs: 1,
+      modelTested: 'test',
+      message: 'ok',
+    }),
+    generateText: async () => {
+      throw new Error('unused');
+    },
+    streamText: async () => {
+      throw new Error('unused');
+    },
+  });
+
+  assert.equal(buildProviderPublicInfo(mkProvider('gemini', true)).statusLabel, '✅ Connected');
+  assert.equal(buildProviderPublicInfo(mkProvider('grok', false)).statusLabel, '❌ Not Connected');
 });

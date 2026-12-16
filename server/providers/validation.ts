@@ -207,6 +207,14 @@ export function sanitizeErrorMessage(err: unknown): string {
     .slice(0, 400);
 }
 
+export function hasPrimaryProviderConfigured(env: Record<string, string | undefined>): boolean {
+  const geminiKey = (env.GEMINI_API_KEY || '').trim();
+  const grokKey = (env.XAI_API_KEY || '').trim();
+  const hasGemini = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
+  const hasGrok = Boolean(grokKey);
+  return hasGemini || hasGrok;
+}
+
 export function buildProviderPublicInfo(provider: AIProvider): ProviderPublicInfo {
   const configured = provider.isConfigured();
   return {
@@ -214,11 +222,7 @@ export function buildProviderPublicInfo(provider: AIProvider): ProviderPublicInf
     label: provider.label,
     isLocal: provider.isLocal,
     configured,
-    statusLabel: configured
-      ? provider.isLocal
-        ? 'Local Endpoint Configured'
-        : 'Server Secret Configured'
-      : 'Not Configured',
+    statusLabel: configured ? '✅ Connected' : '❌ Not Connected',
     envHint: provider.envHint,
     defaultModel: provider.defaultModel,
     models: provider.models,

@@ -9,12 +9,15 @@ import { buildProviderPublicInfo } from './validation';
 
 const PROVIDER_LIST: AIProvider[] = [
   new GeminiArenaProvider(),
+  ...createOpenAICompatibleProviders().filter((p) => p.id === 'grok'),
   ...createOpenAICompatibleProviders().filter((p) => p.id === 'chatgpt'),
   new ClaudeArenaProvider(),
-  ...createOpenAICompatibleProviders().filter((p) => p.id === 'grok' || p.id === 'deepseek' || p.id === 'copilot'),
+  ...createOpenAICompatibleProviders().filter((p) => p.id === 'deepseek' || p.id === 'copilot'),
   new OllamaArenaProvider(),
   ...createOpenAICompatibleProviders().filter((p) => p.id === 'lmstudio' || p.id === 'custom'),
 ];
+
+export const CORE_SUPPORTED_PROVIDERS: ServerArenaProviderId[] = ['gemini', 'grok'];
 
 const PROVIDER_MAP = new Map<ServerArenaProviderId, AIProvider>(
   PROVIDER_LIST.map((provider) => [provider.id, provider]),
@@ -38,6 +41,7 @@ export function isLocalArenaProvider(id: ServerArenaProviderId): boolean {
 
 export function getArenaCapabilityMatrix() {
   return {
+    supportedCoreProviders: CORE_SUPPORTED_PROVIDERS,
     providers: PROVIDER_LIST.map((p) => ({
       id: p.id,
       label: p.label,

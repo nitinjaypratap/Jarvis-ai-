@@ -360,15 +360,24 @@ async function startServer() {
   app.use('/api/arena', createArenaRouter());
 
   app.get('/api/health', (_req, res) => {
+    const geminiConnected = Boolean(getGeminiClient());
+    const grokConnected = Boolean(process.env.XAI_API_KEY?.trim());
     res.json({
       status: 'ok',
       assistant: 'JARVIS OS v2',
+      anyPrimaryConfigured: geminiConnected || grokConnected,
       providers: {
-        gemini: Boolean(getGeminiClient()),
-        chatgpt: Boolean(process.env.OPENAI_API_KEY),
-        copilot: Boolean(process.env.COPILOT_API_KEY),
-        grok: Boolean(process.env.XAI_API_KEY),
-        ollama: process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434',
+        gemini: geminiConnected,
+        grok: grokConnected,
+        chatgpt: Boolean(process.env.OPENAI_API_KEY?.trim()),
+        claude: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
+        deepseek: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
+        copilot: Boolean(process.env.COPILOT_API_KEY?.trim()),
+        ollama: Boolean(process.env.OLLAMA_BASE_URL?.trim()),
+      },
+      providerStatuses: {
+        gemini: geminiConnected ? '✅ Connected' : '❌ Not Connected',
+        grok: grokConnected ? '✅ Connected' : '❌ Not Connected',
       },
     });
   });
@@ -415,9 +424,10 @@ async function startServer() {
   app.post('/api/jarvis/chat', async (req, res) => {
     const startedAt = Date.now();
     const ai = getGeminiClient();
-    if (!ai) {
+    const hasGrok = Boolean(process.env.XAI_API_KEY?.trim());
+    if (!ai && !hasGrok) {
       res.status(500).json({
-        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to enable full AI reasoning.',
+        error: 'Neither GEMINI_API_KEY nor XAI_API_KEY is configured. Add one in Settings > Secrets to enable AI reasoning.',
       });
       return;
     }
@@ -457,6 +467,48 @@ async function startServer() {
       body.brainConfig?.reasoningMode === 'deep' || body.brainConfig?.reasoningMode === 'multi_agent'
         ? ThinkingLevel.HIGH
         : ThinkingLevel.LOW;
+
+    if (!ai || body.brainConfig?.primaryBrain === 'grok') {
+      if (hasGrok) {
+        const grokResp = await queryOptionalExternalBrain(
+          'grok',
+          'grok-2-latest',
+          `${promptText}\n\nReturn ONLY valid JSON matching keys: acknowledgement, intendedAction, resultText, actionType, requiresConfirmation, confirmationPrompt, payload.`,
+        );
+        if (grokResp) {
+          try {
+            const jsonMatch = grokResp.text.match(/\{[\s\S]*\}/);
+            const plan = jsonMatch
+              ? JSON.parse(jsonMatch[0])
+              : {
+                  acknowledgement: 'Understood.',
+                  intendedAction: 'Respond via Grok AI',
+                  resultText: grokResp.text,
+                  actionType: 'SPEAK_ONLY',
+                  requiresConfirmation: false,
+                };
+            res.json({
+              plan,
+              modelUsed: grokResp.modelUsed,
+              providerUsed: 'grok',
+              latencyMs: Date.now() - startedAt,
+              usage: {
+                promptTokens: Math.ceil(promptText.length / 4),
+                completionTokens: Math.ceil(grokResp.text.length / 4),
+                totalTokens: Math.ceil((promptText.length + grokResp.text.length) / 4),
+              },
+            });
+            return;
+          } catch {
+            // Fall through to Gemini if available or error cleanly
+          }
+        }
+      }
+      if (!ai) {
+        res.status(502).json({ error: 'Grok request failed and GEMINI_API_KEY is not configured.' });
+        return;
+      }
+    }
 
     try {
       const response = await ai.models.generateContent({
@@ -544,8 +596,27 @@ async function startServer() {
 
     const ai = getGeminiClient();
     if (!ai) {
+      if (process.env.XAI_API_KEY?.trim()) {
+        const grokExternal = await queryOptionalExternalBrain('grok', 'grok-2-latest', fullPrompt);
+        if (grokExternal) {
+          const latencyMs = Date.now() - startedAt;
+          res.json({
+            answer: grokExternal.text,
+            providerUsed: 'grok',
+            modelUsed: grokExternal.modelUsed,
+            fallbackTriggered: requestedProvider !== 'grok',
+            latencyMs,
+            usage: {
+              promptTokens: Math.ceil(fullPrompt.length / 4),
+              completionTokens: Math.ceil(grokExternal.text.length / 4),
+              totalTokens: Math.ceil((fullPrompt.length + grokExternal.text.length) / 4),
+            },
+          });
+          return;
+        }
+      }
       res.status(500).json({
-        error: 'No live AI provider is available on the server. Configure GEMINI_API_KEY or switch to Offline Brain.',
+        error: 'No primary AI provider is available. Configure either GEMINI_API_KEY or XAI_API_KEY.',
       });
       return;
     }
@@ -762,7 +833,10 @@ async function startServer() {
 
   const PORT = 3000;
   app.listen(PORT, '0.0.0.0', () => {
+    const geminiState = getGeminiClient() ? '✅ Connected' : '❌ Not Connected';
+    const grokState = process.env.XAI_API_KEY?.trim() ? '✅ Connected' : '❌ Not Connected';
     console.log(`JARVIS OS v2 server listening on http://0.0.0.0:${PORT}`);
+    console.log(`AI Providers -> Gemini: ${geminiState} | Grok: ${grokState}`);
   });
 }
 

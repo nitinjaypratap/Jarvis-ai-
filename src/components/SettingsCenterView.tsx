@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bell,
   Brain,
@@ -12,6 +12,7 @@ import {
   Wifi,
   Workflow,
 } from 'lucide-react';
+import { resolveApiUrl } from '../lib/api';
 import type {
   JarvisSettingsState,
   SecurityGates,
@@ -61,6 +62,28 @@ export function SettingsCenterView({
   onNavigateCenter,
 }: SettingsCenterViewProps) {
   const [section, setSection] = useState<SettingsSectionId>('general');
+  const [providerStatus, setProviderStatus] = useState<{
+    gemini: boolean;
+    grok: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(resolveApiUrl('/api/health'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.providers) {
+          setProviderStatus({
+            gemini: Boolean(data.providers.gemini),
+            grok: Boolean(data.providers.grok),
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const renderToggleRow = (
     title: string,
@@ -197,12 +220,28 @@ export function SettingsCenterView({
           )}
 
           {section === 'brain' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <p className="text-sm text-slate-300">
                 Primary Brain: <span className="text-sky-300 font-medium">{settings.brain.primaryBrain}</span> ·
                 Fallback: <span className="text-slate-100">{settings.brain.fallbackBrain}</span> ·
                 Mode: <span className="text-slate-100">{settings.brain.reasoningMode}</span>
               </p>
+              <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
+                <p className="text-xs font-semibold text-slate-200">
+                  AI Provider Settings (Starts with either GEMINI_API_KEY or XAI_API_KEY)
+                </p>
+                <div className="flex flex-wrap gap-4 text-xs">
+                  <span className={providerStatus?.gemini ? 'text-emerald-300 font-medium' : 'text-rose-300 font-medium'}>
+                    Gemini (GEMINI_API_KEY): {providerStatus ? (providerStatus.gemini ? '✅ Connected' : '❌ Not Connected') : 'Checking...'}
+                  </span>
+                  <span className={providerStatus?.grok ? 'text-emerald-300 font-medium' : 'text-rose-300 font-medium'}>
+                    Grok (XAI_API_KEY): {providerStatus ? (providerStatus.grok ? '✅ Connected' : '❌ Not Connected') : 'Checking...'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  OpenAI, Claude, DeepSeek, Copilot, and other providers are optional and not required.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => onNavigateCenter('brain')}

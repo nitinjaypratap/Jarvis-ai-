@@ -26,37 +26,47 @@ interface BrainCenterViewProps {
 const PROVIDERS: Array<{
   id: AiBrainProviderId;
   name: string;
+  envVar: string;
+  optional?: boolean;
   description: string;
   models: string[];
 }> = [
   {
     id: 'gemini',
     name: 'Gemini',
-    description: 'Primary cloud reasoning engine with multimodal and structured agent tools.',
+    envVar: 'GEMINI_API_KEY',
+    description: 'Primary Google Gemini cloud engine via GEMINI_API_KEY.',
     models: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
-  },
-  {
-    id: 'chatgpt',
-    name: 'ChatGPT',
-    description: 'OpenAI GPT route when OPENAI_API_KEY is configured server-side.',
-    models: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
-  },
-  {
-    id: 'copilot',
-    name: 'Microsoft Copilot',
-    description: 'Enterprise productivity & Microsoft 365 reasoning bridge.',
-    models: ['copilot-gpt-4', 'copilot-work'],
   },
   {
     id: 'grok',
     name: 'Grok',
-    description: 'xAI conversational model via server-side XAI_API_KEY.',
+    envVar: 'XAI_API_KEY',
+    description: 'xAI Grok conversational engine via server-side XAI_API_KEY.',
     models: ['grok-2-latest', 'grok-2-mini'],
   },
   {
+    id: 'chatgpt',
+    name: 'ChatGPT (Optional)',
+    envVar: 'OPENAI_API_KEY',
+    optional: true,
+    description: 'Optional OpenAI route (not required to run JARVIS).',
+    models: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
+  },
+  {
+    id: 'copilot',
+    name: 'Microsoft Copilot (Optional)',
+    envVar: 'COPILOT_API_KEY',
+    optional: true,
+    description: 'Optional enterprise bridge (not required to run JARVIS).',
+    models: ['copilot-gpt-4', 'copilot-work'],
+  },
+  {
     id: 'ollama',
-    name: 'Ollama',
-    description: 'Local offline LLM daemon on localhost:11434 with zero cloud dependency.',
+    name: 'Ollama (Optional Local)',
+    envVar: 'OLLAMA_BASE_URL',
+    optional: true,
+    description: 'Optional local offline LLM daemon (not required).',
     models: ['llama3.2:latest', 'qwen2.5:7b', 'mistral:latest', 'deepseek-r1:8b'],
   },
 ];
@@ -355,25 +365,30 @@ export function BrainCenterView({
             <ul className="divide-y divide-slate-800/80">
               {PROVIDERS.map((provider) => {
                 const isPrimary = brain.primaryBrain === provider.id;
-                const serverFlag = serverProviders?.[provider.id];
-                const availabilityText =
-                  provider.id === 'ollama'
-                    ? 'Local endpoint'
-                    : serverFlag
-                      ? 'Configured on server'
-                      : 'Routes via Gemini fallback';
+                const isConnected = Boolean(serverProviders?.[provider.id]);
+                const availabilityText = isConnected ? '✅ Connected' : '❌ Not Connected';
                 return (
                   <li
                     key={provider.id}
+                    data-testid={`brain-provider-row-${provider.id}`}
                     className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 text-sm">
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
                         <span className="font-semibold text-slate-100">{provider.name}</span>
                         {isPrimary && (
                           <span className="text-xs font-medium text-sky-300">· Primary</span>
                         )}
-                        <span className="text-xs text-slate-400">· {availabilityText}</span>
+                        <span
+                          className={`text-xs font-semibold ${
+                            isConnected ? 'text-emerald-300' : 'text-rose-300'
+                          }`}
+                        >
+                          · {availabilityText}
+                        </span>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          ({provider.envVar})
+                        </span>
                       </div>
                       <p className="text-xs text-slate-400">{provider.description}</p>
                     </div>

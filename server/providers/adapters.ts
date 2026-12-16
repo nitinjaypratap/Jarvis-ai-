@@ -753,7 +753,7 @@ export class OllamaArenaProvider implements AIProvider {
   }
 
   isConfigured(): boolean {
-    return Boolean(this.getBaseUrl());
+    return Boolean(process.env.OLLAMA_BASE_URL?.trim());
   }
 
   async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
@@ -1007,8 +1007,8 @@ export function createOpenAICompatibleProviders(): AIProvider[] {
       isLocal: true,
       defaultModel: 'local-model',
       models: ['local-model'],
-      envHint: 'LMSTUDIO_BASE_URL (default http://127.0.0.1:1234/v1)',
-      getBaseUrl: () => process.env.LMSTUDIO_BASE_URL || 'http://127.0.0.1:1234/v1',
+      envHint: 'LMSTUDIO_BASE_URL (optional)',
+      getBaseUrl: () => process.env.LMSTUDIO_BASE_URL || '',
       getApiKey: () => process.env.LMSTUDIO_API_KEY,
       capabilities: {
         text: true,
