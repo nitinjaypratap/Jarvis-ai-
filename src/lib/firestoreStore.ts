@@ -84,7 +84,7 @@ export async function listExecutionRuns(uid: string): Promise<ExecutionRunRecord
         isTerminalStep: Boolean(data.isTerminalStep),
         actionSequence: Array.isArray(data.actionSequence) ? data.actionSequence : [],
         latencyMs: Number(data.latencyMs ?? 0),
-        modelUsed: String(data.modelUsed ?? 'gemini-4-hydrogen'),
+        modelUsed: String(data.modelUsed ?? 'gemini-1.5-flash'),
         createdAtMs,
       };
     });
@@ -134,7 +134,7 @@ export async function saveExecutionRun(
       isTerminalStep: Boolean(plan.is_terminal_step),
       actionSequence: cleanSteps,
       latencyMs: Math.max(0, Math.min(120000, Math.round(latencyMs))),
-      modelUsed: clampString(modelUsed, 80, 'gemini-4-hydrogen'),
+      modelUsed: clampString(modelUsed, 80, 'gemini-1.5-flash'),
       createdAt: serverTimestamp(),
     });
     return docRef.id;

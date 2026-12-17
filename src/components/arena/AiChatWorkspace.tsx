@@ -161,7 +161,7 @@ export function AiChatWorkspace({
     if (failedProvider === 'gemini') {
       return { modelId: 'grok:grok-2-latest', label: 'Retry with Grok (grok-2-latest)' };
     }
-    return { modelId: 'gemini:gemini-4-hydrogen', label: 'Retry with Gemini (gemini-4-hydrogen)' };
+    return { modelId: 'gemini:gemini-1.5-flash', label: 'Retry with Gemini (gemini-1.5-flash)' };
   };
 
   return (
@@ -449,9 +449,30 @@ export function AiChatWorkspace({
                 </div>
 
                 {msg.content ? (
-                  <MarkdownMessage content={msg.content} testId="arena-response-text" />
+                  <div className="space-y-2">
+                    <MarkdownMessage content={msg.content} testId="arena-response-text" />
+                    {msg.status === 'streaming' && (
+                      <div
+                        data-testid="arena-streaming-indicator"
+                        role="status"
+                        aria-live="polite"
+                        className="inline-flex items-center gap-2 text-xs text-sky-300 tabular-nums"
+                      >
+                        <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" aria-hidden="true" />
+                        <span>Streaming tokens live... · {msg.content.length} chars</span>
+                      </div>
+                    )}
+                  </div>
                 ) : msg.status === 'streaming' ? (
-                  <p className="text-xs text-sky-300">Waiting for first token...</p>
+                  <div
+                    data-testid="arena-streaming-indicator"
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-2 text-xs text-sky-300"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" aria-hidden="true" />
+                    <span>Streaming live... Waiting for response...</span>
+                  </div>
                 ) : null}
 
                 {msg.status === 'error' && msg.errorMessage && (

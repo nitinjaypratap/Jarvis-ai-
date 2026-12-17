@@ -82,20 +82,31 @@ test('toggleArenaModelSelection allows multi-select in battle mode and single-se
   ]);
 });
 
-test('normalizeSelectedModelsForMode promotes 2 models when entering battle mode', () => {
+test('buildArenaCatalog lists all 4 supported Gemini models with gemini-1.5-flash first by default', () => {
+  const catalog = buildArenaCatalog(DEFAULT_JARVIS_SETTINGS.brain);
+  const geminiModels = catalog.filter((m) => m.providerId === 'gemini').map((m) => m.modelName);
+  assert.deepEqual(geminiModels, [
+    'gemini-1.5-flash',
+    'gemini-1.5-pro',
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-exp',
+  ]);
+});
+
+test('normalizeSelectedModelsForMode promotes 2 distinct providers when entering battle mode', () => {
   const catalog = buildArenaCatalog(DEFAULT_JARVIS_SETTINGS.brain);
   const normalized = normalizeSelectedModelsForMode([catalog[0].id], 'battle', catalog);
   assert.equal(normalized.length, 2);
-  assert.equal(normalized[0], catalog[0].id);
-  assert.equal(normalized[1], catalog[1].id);
+  assert.equal(normalized[0], 'gemini:gemini-1.5-flash');
+  assert.equal(normalized[1], 'chatgpt:gpt-4o-mini');
 
   const configuredCatalog = buildArenaCatalog(DEFAULT_JARVIS_SETTINGS.brain, [
-    { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-4-hydrogen', isLocal: false, configured: true },
+    { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-1.5-flash', isLocal: false, configured: true },
     { id: 'chatgpt', label: 'OpenAI', defaultModel: 'gpt-4o-mini', isLocal: false, configured: false },
     { id: 'grok', label: 'xAI Grok', defaultModel: 'grok-2-latest', isLocal: false, configured: true },
   ]);
-  const battlePair = normalizeSelectedModelsForMode(['gemini:gemini-4-hydrogen'], 'battle', configuredCatalog);
-  assert.deepEqual(battlePair, ['gemini:gemini-4-hydrogen', 'grok:grok-2-latest']);
+  const battlePair = normalizeSelectedModelsForMode(['gemini:gemini-1.5-flash'], 'battle', configuredCatalog);
+  assert.deepEqual(battlePair, ['gemini:gemini-1.5-flash', 'grok:grok-2-latest']);
 });
 
 test('applyPromptTemplate fills empty drafts and prepends once to existing text', () => {

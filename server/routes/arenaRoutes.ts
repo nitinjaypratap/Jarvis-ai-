@@ -24,19 +24,25 @@ function writeSseEvent(
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
-export function createArenaRouter(): Router {
+export function createArenaRouter(deps?: {
+  resolveProvider?: typeof getArenaProvider;
+}): Router {
+  const resolveProvider = deps?.resolveProvider ?? getArenaProvider;
   const router = Router();
   const activeControllers = new Map<string, AbortController>();
 
   const registerController = (requestId: string) => {
     const controller = new AbortController();
+    let timedOut = false;
     activeControllers.set(requestId, controller);
     const timeout = setTimeout(() => {
+      timedOut = true;
       controller.abort();
     }, REQUEST_TIMEOUT_MS);
 
     return {
       controller,
+      didTimeout: () => timedOut,
       cleanup: () => {
         clearTimeout(timeout);
         activeControllers.delete(requestId);
@@ -68,7 +74,7 @@ export function createArenaRouter(): Router {
       return;
     }
 
-    const provider = getArenaProvider(rawProvider);
+    const provider = resolveProvider(rawProvider);
     if (!provider) {
       res.status(404).json({ ok: false, error: 'Provider adapter not found.' });
       return;
@@ -106,7 +112,7 @@ export function createArenaRouter(): Router {
     }
 
     const payload = validated.value;
-    const provider = getArenaProvider(payload.providerId);
+    const provider = resolveProvider(payload.providerId);
     if (!provider) {
       res.status(404).json({ ok: false, error: 'Provider not found.' });
       return;
@@ -117,12 +123,15 @@ export function createArenaRouter(): Router {
         ok: false,
         code: 'PROVIDER_NOT_CONFIGURED',
         providerId: provider.id,
-        error: `${provider.label} is not configured on the server (${provider.envHint}).`,
+        error:
+          provider.id === 'gemini'
+            ? 'Gemini API Key missing or invalid. Add it in settings.'
+            : `${provider.label} is not configured on the server (${provider.envHint}).`,
       });
       return;
     }
 
-    const { controller, cleanup } = registerController(payload.requestId);
+    const { controller, didTimeout, cleanup } = registerController(payload.requestId);
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();
     });
@@ -146,8 +155,12 @@ export function createArenaRouter(): Router {
         ok: false,
         requestId: payload.requestId,
         providerId: payload.providerId,
-        cancelled: controller.signal.aborted,
-        error: controller.signal.aborted ? 'Generation stopped by user.' : msg,
+        cancelled: controller.signal.aborted && !didTimeout(),
+        error: didTimeout()
+          ? 'Request timed out waiting for AI response. Please retry.'
+          : controller.signal.aborted
+            ? 'Generation stopped by user.'
+            : msg,
       });
     } finally {
       cleanup();
@@ -162,7 +175,7 @@ export function createArenaRouter(): Router {
     }
 
     const payload = validated.value;
-    const provider = getArenaProvider(payload.providerId);
+    const provider = resolveProvider(payload.providerId);
     if (!provider) {
       res.status(404).json({ ok: false, error: 'Provider not found.' });
       return;
@@ -173,7 +186,10 @@ export function createArenaRouter(): Router {
         ok: false,
         code: 'PROVIDER_NOT_CONFIGURED',
         providerId: provider.id,
-        error: `${provider.label} is not configured on the server (${provider.envHint}).`,
+        error:
+          provider.id === 'gemini'
+            ? 'Gemini API Key missing or invalid. Add it in settings.'
+            : `${provider.label} is not configured on the server (${provider.envHint}).`,
       });
       return;
     }
@@ -181,9 +197,10 @@ export function createArenaRouter(): Router {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    const { controller, cleanup } = registerController(payload.requestId);
+    const { controller, didTimeout, cleanup } = registerController(payload.requestId);
     let clientDisconnected = false;
     res.on('close', () => {
       if (!res.writableEnded) {
@@ -217,7 +234,13 @@ export function createArenaRouter(): Router {
       }
     } catch (err) {
       if (!clientDisconnected) {
-        if (controller.signal.aborted) {
+        if (didTimeout()) {
+          writeSseEvent(res, 'error', {
+            requestId: payload.requestId,
+            providerId: provider.id,
+            error: 'Request timed out waiting for AI response. Please retry.',
+          });
+        } else if (controller.signal.aborted) {
           writeSseEvent(res, 'cancelled', {
             requestId: payload.requestId,
             message: 'Generation stopped by user.',
@@ -281,7 +304,7 @@ export function createArenaRouter(): Router {
     }
 
     if (providerId !== 'chatgpt') {
-      const provider = getArenaProvider(providerId as ServerArenaProviderId);
+      const provider = resolveProvider(providerId as ServerArenaProviderId);
       res.status(400).json({
         ok: false,
         code: 'CAPABILITY_UNSUPPORTED',
@@ -421,7 +444,7 @@ export function createArenaRouter(): Router {
 
     const customEndpoint = process.env.ARENA_VIDEO_ENDPOINT?.trim();
     if (!['custom', 'ollama', 'lmstudio'].includes(providerId) && !customEndpoint) {
-      const provider = getArenaProvider(providerId as ServerArenaProviderId);
+      const provider = resolveProvider(providerId as ServerArenaProviderId);
       res.status(400).json({
         ok: false,
         code: 'CAPABILITY_UNSUPPORTED',

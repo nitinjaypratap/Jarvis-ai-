@@ -4,9 +4,14 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import { createArenaRouter } from './server/routes/arenaRoutes';
+import {
+  DEFAULT_GEMINI_MODEL,
+  formatGeminiUserError,
+  resolveGeminiModel,
+} from './server/providers/validation';
 
 dotenv.config();
 
@@ -197,34 +202,34 @@ const WORKFLOW_SCHEMA = {
 };
 
 function extractReadableGeminiError(error: unknown): { status: number; message: string } {
-  const raw = error instanceof Error ? error.message : 'Failed to execute Gemini reasoning.';
+  const friendly = formatGeminiUserError(error);
+  const raw = error instanceof Error ? error.message : String(error || 'Failed to execute Gemini reasoning.');
+  if (friendly.includes('Gemini API Key missing or invalid')) {
+    return { status: 401, message: friendly };
+  }
+  if (friendly.includes('Model not available')) {
+    return { status: 400, message: friendly };
+  }
+  if (friendly.includes('quota exceeded')) {
+    return { status: 429, message: friendly };
+  }
+  if (friendly.includes('503')) {
+    return { status: 503, message: friendly };
+  }
   try {
     const parsed = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
     if (parsed?.error) {
       const code = Number(parsed.error.code ?? 500);
-      const msg = parsed.error.message ?? raw;
-      if (code === 503 || parsed.error.status === 'UNAVAILABLE') {
-        return {
-          status: 503,
-          message: 'JARVIS AI brain is temporarily under high demand (503). Please retry in a moment.',
-        };
-      }
-      if (code === 429 || parsed.error.status === 'RESOURCE_EXHAUSTED') {
-        return {
-          status: 429,
-          message: 'Gemini API quota exhausted (429). Check your key in Settings > Secrets or retry later.',
-        };
-      }
-      return { status: code >= 400 && code < 600 ? code : 500, message: msg };
+      return { status: code >= 400 && code < 600 ? code : 500, message: friendly };
     }
   } catch {
     // Non-JSON error
   }
-  return { status: 500, message: raw };
+  return { status: 500, message: friendly };
 }
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
   return new GoogleGenAI({
     apiKey,
@@ -238,8 +243,8 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function resolveSafeGeminiModel(requested?: string): string {
-  if (requested === 'gemini-3.5-flash-lite') return 'gemini-3.5-flash-lite';
-  return 'gemini-4-hydrogen';
+  const resolved = resolveGeminiModel(requested);
+  return resolved.ok ? resolved.model : DEFAULT_GEMINI_MODEL;
 }
 
 function readCpuTemperatureC(): number | null {
@@ -463,10 +468,6 @@ async function startServer() {
       .join('\n\n');
 
     const modelName = resolveSafeGeminiModel(body.brainConfig?.model);
-    const thinkingLevel =
-      body.brainConfig?.reasoningMode === 'deep' || body.brainConfig?.reasoningMode === 'multi_agent'
-        ? ThinkingLevel.HIGH
-        : ThinkingLevel.LOW;
 
     if (!ai || body.brainConfig?.primaryBrain === 'grok') {
       if (hasGrok) {
@@ -518,7 +519,6 @@ async function startServer() {
           systemInstruction: JARVIS_SYSTEM_INSTRUCTION,
           responseMimeType: 'application/json',
           responseSchema: JARVIS_RESPONSE_SCHEMA,
-          thinkingConfig: { thinkingLevel },
         },
       });
 
@@ -622,10 +622,6 @@ async function startServer() {
     }
 
     const modelName = resolveSafeGeminiModel(body.model);
-    const thinkingLevel =
-      body.reasoningMode === 'deep' || body.reasoningMode === 'multi_agent'
-        ? ThinkingLevel.HIGH
-        : ThinkingLevel.LOW;
 
     try {
       const response = await ai.models.generateContent({
@@ -634,7 +630,6 @@ async function startServer() {
         config: {
           systemInstruction:
             'You are JARVIS OS v2 AI Brain Center. Give concise, decisive, technical responses with Marvel JARVIS poise.',
-          thinkingConfig: { thinkingLevel },
         },
       });
       const text = response.text?.trim() || 'No response generated.';
@@ -706,13 +701,12 @@ async function startServer() {
 
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: DEFAULT_GEMINI_MODEL,
         contents: `Rewrite this WhatsApp message for ${body.recipientName || 'the recipient'} in a ${tone} tone. Keep it clear, natural, and ready to send:\n\n"${cleanDraft}"`,
         config: {
           systemInstruction: 'You rewrite WhatsApp messages concisely without unnecessary filler.',
           responseMimeType: 'application/json',
           responseSchema: REWRITE_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       });
       const text = response.text;
@@ -753,13 +747,12 @@ async function startServer() {
 
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: DEFAULT_GEMINI_MODEL,
         contents: `Break this user goal into 4 to 7 executable JARVIS OS automation steps and assign each step to the right internal agent (planner, device, communication, productivity, automation, memory, coordinator):\n\nGoal: ${cleanGoal}`,
         config: {
           systemInstruction: 'You are the JARVIS Automation & Multi-Agent Planner.',
           responseMimeType: 'application/json',
           responseSchema: WORKFLOW_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       });
       const text = response.text;
@@ -792,13 +785,12 @@ async function startServer() {
 
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: DEFAULT_GEMINI_MODEL,
         contents: `Summarize this ${mode} concisely like JARVIS, extracting key points and a clear suggested next step:\n\n${body.text.trim().slice(0, 12000)}`,
         config: {
           systemInstruction: JARVIS_SYSTEM_INSTRUCTION,
           responseMimeType: 'application/json',
           responseSchema: SUMMARIZE_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       });
 

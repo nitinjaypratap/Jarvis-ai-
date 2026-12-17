@@ -544,38 +544,47 @@ export function UnifiedPromptComposer({
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </div>
-                {catalog.map((model) => {
-                  const selected = selectedModelIds.includes(model.id);
-                  return (
-                    <button
-                      key={model.id}
-                      type="button"
-                      data-testid={`model-option-${model.providerId}`}
-                      onClick={() => {
-                        onToggleModel(model.id);
-                        if (!isBattleMode) setShowModelPicker(false);
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
-                        selected
-                          ? 'bg-sky-500/15 text-slate-100 border border-sky-400/35'
-                          : 'text-slate-300 hover:bg-slate-900 border border-transparent'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold truncate">{model.providerLabel}</div>
-                        <div className="text-[11px] text-slate-400 truncate font-mono">
-                          {model.modelName} · {model.isLocal ? 'Local' : 'Cloud'}
-                          {typeof model.configured === 'boolean'
-                            ? model.configured
-                              ? ' · Ready'
-                              : ' · Unconfigured'
-                            : ''}
+                {(() => {
+                  const seenProviders = new Set<string>();
+                  return catalog.map((model) => {
+                    const selected = selectedModelIds.includes(model.id);
+                    const isFirstForProvider = !seenProviders.has(model.providerId);
+                    seenProviders.add(model.providerId);
+                    return (
+                      <button
+                        key={model.id}
+                        type="button"
+                        data-testid={
+                          isFirstForProvider
+                            ? `model-option-${model.providerId}`
+                            : `model-option-${model.id}`
+                        }
+                        onClick={() => {
+                          onToggleModel(model.id);
+                          if (!isBattleMode) setShowModelPicker(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-sky-500/15 text-slate-100 border border-sky-400/35'
+                            : 'text-slate-300 hover:bg-slate-900 border border-transparent'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">{model.providerLabel}</div>
+                          <div className="text-[11px] text-slate-400 truncate font-mono">
+                            {model.modelName} · {model.isLocal ? 'Local' : 'Cloud'}
+                            {typeof model.configured === 'boolean'
+                              ? model.configured
+                                ? ' · Ready'
+                                : ' · Unconfigured'
+                              : ''}
+                          </div>
                         </div>
-                      </div>
-                      {selected && <Check className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />}
-                    </button>
-                  );
-                })}
+                        {selected && <Check className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />}
+                      </button>
+                    );
+                  });
+                })()}
               </div>
             )}
           </div>

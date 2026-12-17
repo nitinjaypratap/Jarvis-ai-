@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_GEMINI_MODEL,
+  SUPPORTED_GEMINI_MODELS,
   buildArenaSystemInstruction,
   buildProviderPublicInfo,
+  formatGeminiUserError,
   formatPromptWithAttachmentText,
   hasPrimaryProviderConfigured,
   parseProviderSelection,
+  resolveGeminiModel,
   sanitizeErrorMessage,
   validateArenaRequestBody,
 } from './validation';
@@ -14,15 +18,50 @@ import type { AIProvider } from './types';
 const isLocal = (id: string) => id === 'ollama' || id === 'lmstudio';
 
 test('parseProviderSelection handles provider:model pairs and bare provider IDs', () => {
-  assert.deepEqual(parseProviderSelection('gemini:gemini-4-hydrogen'), {
+  assert.deepEqual(parseProviderSelection('gemini:gemini-1.5-flash'), {
     providerId: 'gemini',
-    model: 'gemini-4-hydrogen',
+    model: 'gemini-1.5-flash',
   });
   assert.deepEqual(parseProviderSelection('ollama', 'qwen2.5:7b'), {
     providerId: 'ollama',
     model: 'qwen2.5:7b',
   });
   assert.deepEqual(parseProviderSelection('unknown_provider'), { providerId: null });
+});
+
+test('resolveGeminiModel accepts supported models, defaults empty, and rejects invalid names', () => {
+  assert.deepEqual(resolveGeminiModel(''), { ok: true, model: DEFAULT_GEMINI_MODEL });
+  for (const model of SUPPORTED_GEMINI_MODELS) {
+    assert.deepEqual(resolveGeminiModel(model), { ok: true, model });
+    assert.deepEqual(resolveGeminiModel(`models/${model}`), { ok: true, model });
+  }
+  assert.deepEqual(resolveGeminiModel('gemini-4-hydrogen'), {
+    ok: false,
+    error: 'Model not available. Try gemini-1.5-flash',
+  });
+  assert.deepEqual(resolveGeminiModel('gemini-unknown-99'), {
+    ok: false,
+    error: 'Model not available. Try gemini-1.5-flash',
+  });
+});
+
+test('formatGeminiUserError maps auth, quota, model-not-found, and network failures cleanly', () => {
+  assert.equal(
+    formatGeminiUserError(new Error('401 UNAUTHENTICATED: API_KEY_INVALID')),
+    'Gemini API Key missing or invalid. Add it in settings.',
+  );
+  assert.equal(
+    formatGeminiUserError(new Error('429 RESOURCE_EXHAUSTED quota exceeded')),
+    'Gemini API quota exceeded. Check billing or retry in a few moments.',
+  );
+  assert.equal(
+    formatGeminiUserError(new Error('404 NOT_FOUND is not found for api version')),
+    'Model not available. Try gemini-1.5-flash',
+  );
+  assert.equal(
+    formatGeminiUserError(new Error('fetch failed: ENOTFOUND generativelanguage.googleapis.com')),
+    'Network error contacting Gemini API. Check your internet connection and retry.',
+  );
 });
 
 test('validateArenaRequestBody enforces privacyMode local_only and non-empty prompts', () => {
@@ -38,6 +77,25 @@ test('validateArenaRequestBody enforces privacyMode local_only and non-empty pro
   if (cloudBlocked.ok === false) {
     assert.equal(cloudBlocked.status, 403);
     assert.match(cloudBlocked.error, /Local-only privacy mode/i);
+  }
+
+  const invalidGeminiModel = validateArenaRequestBody(
+    { providerId: 'gemini:gemini-4-hydrogen', prompt: 'Explain photosynthesis' },
+    isLocal,
+  );
+  assert.equal(invalidGeminiModel.ok, false);
+  if (invalidGeminiModel.ok === false) {
+    assert.equal(invalidGeminiModel.status, 400);
+    assert.equal(invalidGeminiModel.error, 'Model not available. Try gemini-1.5-flash');
+  }
+
+  const validGemini = validateArenaRequestBody(
+    { providerId: 'gemini', prompt: 'Explain photosynthesis' },
+    isLocal,
+  );
+  assert.equal(validGemini.ok, true);
+  if (validGemini.ok) {
+    assert.equal(validGemini.value.model, 'gemini-1.5-flash');
   }
 
   const localAllowed = validateArenaRequestBody(
@@ -117,8 +175,8 @@ test('buildProviderPublicInfo uses exact Connected / Not Connected status labels
     id,
     label: id === 'gemini' ? 'Google Gemini' : 'xAI Grok',
     isLocal: false,
-    defaultModel: id === 'gemini' ? 'gemini-4-hydrogen' : 'grok-2-latest',
-    models: [id === 'gemini' ? 'gemini-4-hydrogen' : 'grok-2-latest'],
+    defaultModel: id === 'gemini' ? 'gemini-1.5-flash' : 'grok-2-latest',
+    models: [id === 'gemini' ? 'gemini-1.5-flash' : 'grok-2-latest'],
     envHint: id === 'gemini' ? 'GEMINI_API_KEY' : 'XAI_API_KEY',
     supportsVision: id === 'gemini',
     supportsImageGeneration: false,

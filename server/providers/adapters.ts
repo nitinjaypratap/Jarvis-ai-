@@ -8,8 +8,12 @@ import type {
   ServerArenaProviderId,
 } from './types';
 import {
+  DEFAULT_GEMINI_MODEL,
+  SUPPORTED_GEMINI_MODELS,
   buildArenaSystemInstruction,
+  formatGeminiUserError,
   formatPromptWithAttachmentText,
+  resolveGeminiModel,
   sanitizeErrorMessage,
 } from './validation';
 
@@ -24,7 +28,7 @@ function estimateUsage(promptText: string, responseText: string) {
 }
 
 function createGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
   return new GoogleGenAI({
     apiKey,
@@ -37,17 +41,12 @@ function createGeminiClient(): GoogleGenAI | null {
   });
 }
 
-function resolveSafeGeminiArenaModel(requested?: string): string {
-  if (requested === 'gemini-3.5-flash-lite') return 'gemini-3.5-flash-lite';
-  return 'gemini-4-hydrogen';
-}
-
 export class GeminiArenaProvider implements AIProvider {
   readonly id: ServerArenaProviderId = 'gemini';
   readonly label = 'Google Gemini';
   readonly isLocal = false;
-  readonly defaultModel = 'gemini-4-hydrogen';
-  readonly models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  readonly defaultModel = DEFAULT_GEMINI_MODEL;
+  readonly models = [...SUPPORTED_GEMINI_MODELS];
   readonly envHint = 'GEMINI_API_KEY';
   readonly supportsVision = true;
   readonly supportsImageGeneration = true;
@@ -71,18 +70,19 @@ export class GeminiArenaProvider implements AIProvider {
     return Boolean(createGeminiClient());
   }
 
-  private buildInteractionInput(req: ArenaGenerateRequest) {
+  private buildContents(req: ArenaGenerateRequest) {
     const promptBody = formatPromptWithAttachmentText(req);
     const imageParts = (req.attachments || [])
       .filter((att) => att.kind === 'image' && att.base64Data && att.mimeType.startsWith('image/'))
       .map((att) => ({
-        type: 'image' as const,
-        mime_type: att.mimeType,
-        data: att.base64Data!,
+        inlineData: {
+          mimeType: att.mimeType,
+          data: att.base64Data!,
+        },
       }));
 
     if (imageParts.length > 0) {
-      return [...imageParts, { type: 'text' as const, text: promptBody }];
+      return [...imageParts, { text: promptBody }];
     }
     return promptBody;
   }
@@ -98,22 +98,18 @@ export class GeminiArenaProvider implements AIProvider {
         reachable: false,
         latencyMs: Date.now() - startedAt,
         modelTested: this.defaultModel,
-        message: 'GEMINI_API_KEY is missing on the server. Add it in Settings > Secrets.',
+        message: 'Gemini API Key missing or invalid. Add it in settings.',
       };
     }
 
     try {
-      const interaction = await ai.interactions.create(
-        {
-          model: this.defaultModel,
-          input: 'Reply with OK.',
-          generation_config: { thinking_level: 'low' },
-          store: false,
-        },
-        { signal },
-      );
+      const response = await ai.models.generateContent({
+        model: this.defaultModel,
+        contents: 'Reply with OK.',
+        config: { abortSignal: signal },
+      });
       return {
-        ok: Boolean(interaction.output_text),
+        ok: Boolean(response.text),
         providerId: this.id,
         configured: true,
         reachable: true,
@@ -129,7 +125,7 @@ export class GeminiArenaProvider implements AIProvider {
         reachable: false,
         latencyMs: Date.now() - startedAt,
         modelTested: this.defaultModel,
-        message: sanitizeErrorMessage(err),
+        message: formatGeminiUserError(err),
       };
     }
   }
@@ -138,44 +134,57 @@ export class GeminiArenaProvider implements AIProvider {
     const startedAt = Date.now();
     const ai = createGeminiClient();
     if (!ai) {
-      throw new Error('GEMINI_API_KEY is not configured on the server.');
+      throw new Error('Gemini API Key missing or invalid. Add it in settings.');
     }
 
-    const modelUsed = resolveSafeGeminiArenaModel(req.model);
+    const resolvedModel = resolveGeminiModel(req.model);
+    if (resolvedModel.ok === false) {
+      throw new Error(resolvedModel.error);
+    }
+
+    const modelUsed = resolvedModel.model;
     const systemInstruction = buildArenaSystemInstruction(req);
-    const input = this.buildInteractionInput(req);
-    const thinkingLevel = req.outputMode === 'deep_reasoning' ? 'high' : 'low';
+    const contents = this.buildContents(req);
+    const promptString = typeof contents === 'string' ? contents : req.prompt;
 
-    const interaction = await ai.interactions.create(
-      {
+    try {
+      const response = await ai.models.generateContent({
         model: modelUsed,
-        input,
-        system_instruction: systemInstruction,
-        generation_config:
-          modelUsed === 'gemini-4-hydrogen' ? { thinking_level: thinkingLevel } : undefined,
-        response_format:
-          req.outputMode === 'structured_json'
-            ? { type: 'text', mime_type: 'application/json' }
-            : undefined,
-        store: false,
-      },
-      { signal },
-    );
+        contents,
+        config: {
+          systemInstruction,
+          abortSignal: signal,
+          ...(req.outputMode === 'structured_json'
+            ? { responseMimeType: 'application/json' }
+            : {}),
+        },
+      });
 
-    const text = interaction.output_text?.trim() || '';
-    if (!text) {
-      throw new Error('Gemini returned an empty response.');
+      const text = response.text?.trim() || '';
+      if (!text) {
+        throw new Error('Gemini returned an empty response.');
+      }
+
+      const usageMeta = response.usageMetadata;
+      const fallbackUsage = estimateUsage(promptString, text);
+      return {
+        providerId: this.id,
+        modelUsed,
+        text,
+        latencyMs: Date.now() - startedAt,
+        usage: {
+          promptTokens: usageMeta?.promptTokenCount ?? fallbackUsage.promptTokens,
+          completionTokens: usageMeta?.candidatesTokenCount ?? fallbackUsage.completionTokens,
+          totalTokens: usageMeta?.totalTokenCount ?? fallbackUsage.totalTokens,
+        },
+        citations: [],
+      };
+    } catch (err) {
+      if (signal.aborted) {
+        throw new Error('Request cancelled.');
+      }
+      throw new Error(formatGeminiUserError(err));
     }
-
-    const promptString = typeof input === 'string' ? input : req.prompt;
-    return {
-      providerId: this.id,
-      modelUsed,
-      text,
-      latencyMs: Date.now() - startedAt,
-      usage: estimateUsage(promptString, text),
-      citations: [],
-    };
   }
 
   async streamText(
@@ -186,53 +195,72 @@ export class GeminiArenaProvider implements AIProvider {
     const startedAt = Date.now();
     const ai = createGeminiClient();
     if (!ai) {
-      throw new Error('GEMINI_API_KEY is not configured on the server.');
+      throw new Error('Gemini API Key missing or invalid. Add it in settings.');
     }
 
-    const modelUsed = resolveSafeGeminiArenaModel(req.model);
-    const systemInstruction = buildArenaSystemInstruction(req);
-    const input = this.buildInteractionInput(req);
-    const thinkingLevel = req.outputMode === 'deep_reasoning' ? 'high' : 'low';
+    const resolvedModel = resolveGeminiModel(req.model);
+    if (resolvedModel.ok === false) {
+      throw new Error(resolvedModel.error);
+    }
 
-    const stream = await ai.interactions.create(
-      {
-        model: modelUsed,
-        input,
-        system_instruction: systemInstruction,
-        generation_config:
-          modelUsed === 'gemini-4-hydrogen' ? { thinking_level: thinkingLevel } : undefined,
-        response_format:
-          req.outputMode === 'structured_json'
-            ? { type: 'text', mime_type: 'application/json' }
-            : undefined,
-        stream: true,
-        store: false,
-      },
-      { signal },
-    );
+    const modelUsed = resolvedModel.model;
+    const systemInstruction = buildArenaSystemInstruction(req);
+    const contents = this.buildContents(req);
+    const promptString = typeof contents === 'string' ? contents : req.prompt;
 
     let fullText = '';
-    for await (const event of stream) {
+    let usageMeta:
+      | { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number }
+      | undefined;
+
+    try {
+      const stream = await ai.models.generateContentStream({
+        model: modelUsed,
+        contents,
+        config: {
+          systemInstruction,
+          abortSignal: signal,
+          ...(req.outputMode === 'structured_json'
+            ? { responseMimeType: 'application/json' }
+            : {}),
+        },
+      });
+
+      for await (const chunk of stream) {
+        if (signal.aborted) {
+          throw new Error('Request cancelled.');
+        }
+        const deltaText = chunk.text;
+        if (deltaText) {
+          fullText += deltaText;
+          onDelta(deltaText);
+        }
+        if (chunk.usageMetadata) {
+          usageMeta = chunk.usageMetadata;
+        }
+      }
+    } catch (err) {
       if (signal.aborted) {
         throw new Error('Request cancelled.');
       }
-      if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
-        fullText += event.delta.text;
-        onDelta(event.delta.text);
-      }
+      throw new Error(formatGeminiUserError(err));
     }
 
     if (!fullText.trim()) {
       throw new Error('Gemini stream completed without output.');
     }
 
-    const promptString = typeof input === 'string' ? input : req.prompt;
+    const fallbackUsage = estimateUsage(promptString, fullText);
     return {
       providerId: this.id,
       modelUsed,
       text: fullText,
       latencyMs: Date.now() - startedAt,
-      usage: estimateUsage(promptString, fullText),
+      usage: {
+        promptTokens: usageMeta?.promptTokenCount ?? fallbackUsage.promptTokens,
+        completionTokens: usageMeta?.candidatesTokenCount ?? fallbackUsage.completionTokens,
+        totalTokens: usageMeta?.totalTokenCount ?? fallbackUsage.totalTokens,
+      },
       citations: [],
     };
   }

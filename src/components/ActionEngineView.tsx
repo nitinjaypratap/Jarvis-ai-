@@ -161,7 +161,7 @@ export function ActionEngineView({
         throw new Error(data.error || `Request failed with status ${response.status}`);
       }
       onChangePlan(data.plan as AltoActionPlan, {
-        modelUsed: String(data.modelUsed ?? 'gemini-4-hydrogen'),
+        modelUsed: String(data.modelUsed ?? 'gemini-1.5-flash'),
         latencyMs: Number(data.latencyMs ?? 0),
       });
       if (liveVoiceTts && data.plan?.spoken_response) {

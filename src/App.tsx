@@ -188,6 +188,18 @@ function loadLocalSettings(): JarvisSettingsState {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_JARVIS_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<JarvisSettingsState>;
+    const rawGeminiModel = parsed.brain?.selectedModels?.gemini;
+    const validGeminiModels = new Set([
+      'gemini-1.5-flash',
+      'gemini-1.5-pro',
+      'gemini-2.0-flash',
+      'gemini-2.0-flash-exp',
+    ]);
+    const normalizedGeminiModel =
+      rawGeminiModel && validGeminiModels.has(rawGeminiModel)
+        ? rawGeminiModel
+        : DEFAULT_JARVIS_SETTINGS.brain.selectedModels.gemini;
+
     return {
       ...DEFAULT_JARVIS_SETTINGS,
       ...parsed,
@@ -201,6 +213,7 @@ function loadLocalSettings(): JarvisSettingsState {
         selectedModels: {
           ...DEFAULT_JARVIS_SETTINGS.brain.selectedModels,
           ...(parsed.brain?.selectedModels ?? {}),
+          gemini: normalizedGeminiModel,
         },
       },
       voice: {

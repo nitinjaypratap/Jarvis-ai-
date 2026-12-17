@@ -91,7 +91,7 @@ export function parseModelIdParts(modelId: string): {
 } {
   const colonIndex = modelId.indexOf(':');
   if (colonIndex <= 0) {
-    return { providerId: 'gemini', modelName: modelId || 'gemini-4-hydrogen' };
+    return { providerId: 'gemini', modelName: modelId || 'gemini-1.5-flash' };
   }
   return {
     providerId: modelId.slice(0, colonIndex) as ArenaProviderId,

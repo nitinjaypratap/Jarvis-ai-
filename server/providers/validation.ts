@@ -18,6 +18,31 @@ export const ALLOWED_SERVER_PROVIDERS = new Set<ServerArenaProviderId>([
   'custom',
 ]);
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-1.5-flash';
+
+export const SUPPORTED_GEMINI_MODELS = [
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-exp',
+] as const;
+
+export function resolveGeminiModel(
+  requested?: string,
+): { ok: true; model: string } | { ok: false; error: string } {
+  const cleaned = (requested || '').trim().replace(/^models\//i, '');
+  if (!cleaned) {
+    return { ok: true, model: DEFAULT_GEMINI_MODEL };
+  }
+  if ((SUPPORTED_GEMINI_MODELS as readonly string[]).includes(cleaned)) {
+    return { ok: true, model: cleaned };
+  }
+  return {
+    ok: false,
+    error: 'Model not available. Try gemini-1.5-flash',
+  };
+}
+
 const VALID_OUTPUT_MODES = new Set([
   'balanced',
   'concise',
@@ -70,6 +95,15 @@ export function validateArenaRequestBody(
 
   if (!parsedProvider.providerId) {
     return { ok: false, status: 400, error: 'A supported AI providerId is required.' };
+  }
+
+  let validatedModel = parsedProvider.model;
+  if (parsedProvider.providerId === 'gemini') {
+    const geminiCheck = resolveGeminiModel(parsedProvider.model);
+    if (geminiCheck.ok === false) {
+      return { ok: false, status: 400, error: geminiCheck.error };
+    }
+    validatedModel = geminiCheck.model;
   }
 
   const privacyMode = VALID_PRIVACY_MODES.has(String(record.privacyMode || ''))
@@ -135,7 +169,7 @@ export function validateArenaRequestBody(
     value: {
       requestId,
       providerId: parsedProvider.providerId,
-      model: parsedProvider.model,
+      model: validatedModel,
       prompt: prompt || 'Analyze the attached file(s).',
       outputMode,
       language,
@@ -205,6 +239,58 @@ export function sanitizeErrorMessage(err: unknown): string {
     .replace(/sk-[0-9A-Za-z_-]{12,}/g, '[REDACTED_KEY]')
     .replace(/xai-[0-9A-Za-z_-]{12,}/g, '[REDACTED_KEY]')
     .slice(0, 400);
+}
+
+export function formatGeminiUserError(err: unknown): string {
+  const clean = sanitizeErrorMessage(err);
+  const lower = clean.toLowerCase();
+
+  if (lower.includes('model not available')) {
+    return 'Model not available. Try gemini-1.5-flash';
+  }
+  if (
+    lower.includes('401') ||
+    lower.includes('403') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('permission_denied') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('access_token_type_unsupported') ||
+    lower.includes('gemini_api_key is missing') ||
+    lower.includes('gemini_api_key is not configured')
+  ) {
+    return 'Gemini API Key missing or invalid. Add it in settings.';
+  }
+  if (
+    lower.includes('429') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit')
+  ) {
+    return 'Gemini API quota exceeded. Check billing or retry in a few moments.';
+  }
+  if (
+    lower.includes('404') ||
+    lower.includes('not_found') ||
+    lower.includes('is not found for api version')
+  ) {
+    return 'Model not available. Try gemini-1.5-flash';
+  }
+  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('overloaded')) {
+    return 'Gemini service is temporarily busy (503). Please retry shortly.';
+  }
+  if (
+    lower.includes('fetch failed') ||
+    lower.includes('enotfound') ||
+    lower.includes('econnrefused') ||
+    lower.includes('etimedout') ||
+    lower.includes('econnreset') ||
+    lower.includes('network') ||
+    lower.includes('socket')
+  ) {
+    return 'Network error contacting Gemini API. Check your internet connection and retry.';
+  }
+  return clean;
 }
 
 export function hasPrimaryProviderConfigured(env: Record<string, string | undefined>): boolean {

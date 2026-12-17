@@ -407,7 +407,7 @@ export function AiArenaShell({
         opts.modelIdOverride ||
         selectedModelIds[0] ||
         availableCatalog[0]?.id ||
-        'gemini:gemini-4-hydrogen';
+        'gemini:gemini-1.5-flash';
       const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const controller = new AbortController();
       activeAbortRef.current = { requestId, controller };
@@ -503,137 +503,144 @@ export function AiArenaShell({
       });
       setIsGenerating(true);
 
-      await streamArenaResponse(
-        {
-          requestId,
-          modelId: targetModelId,
-          prompt: promptWithContext,
-          outputMode,
-          language,
-          privacyMode,
-          adminMode,
-          attachments: opts.attachments,
-        },
-        {
-          onStart: (info) => {
-            setChatSessions((prev) =>
-              prev.map((sess) =>
-                sess.id !== opts.sessionId
-                  ? sess
-                  : {
-                      ...sess,
-                      messages: sess.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? { ...m, providerId: info.providerId, modelUsed: info.model }
-                          : m,
-                      ),
-                    },
-              ),
-            );
+      try {
+        await streamArenaResponse(
+          {
+            requestId,
+            modelId: targetModelId,
+            prompt: promptWithContext,
+            outputMode,
+            language,
+            privacyMode,
+            adminMode,
+            attachments: opts.attachments,
           },
-          onDelta: (chunk) => {
-            setChatSessions((prev) =>
-              prev.map((sess) =>
-                sess.id !== opts.sessionId
-                  ? sess
-                  : {
-                      ...sess,
-                      messages: sess.messages.map((m) =>
-                        m.id === assistantMsgId ? { ...m, content: `${m.content}${chunk}` } : m,
-                      ),
-                    },
-              ),
-            );
-          },
-          onDone: (result) => {
-            setChatSessions((prev) =>
-              prev.map((sess) =>
-                sess.id !== opts.sessionId
-                  ? sess
-                  : {
-                      ...sess,
-                      updatedAt: new Date().toISOString(),
-                      messages: sess.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                              ...m,
-                              status: 'completed',
-                              content: result.text,
-                              providerId: result.providerId,
-                              modelUsed: result.modelUsed,
-                              latencyMs: result.latencyMs,
-                              usageTokens: result.usage?.totalTokens,
-                            }
-                          : m,
-                      ),
-                    },
-              ),
-            );
-            setIsGenerating(false);
-            if (activeAbortRef.current?.requestId === requestId) {
-              activeAbortRef.current = null;
-            }
-          },
-          onCancelled: () => {
-            setChatSessions((prev) =>
-              prev.map((sess) =>
-                sess.id !== opts.sessionId
-                  ? sess
-                  : {
-                      ...sess,
-                      messages: sess.messages.map((m) =>
-                        m.id === assistantMsgId ? { ...m, status: 'stopped' } : m,
-                      ),
-                    },
-              ),
-            );
-            setIsGenerating(false);
-            if (activeAbortRef.current?.requestId === requestId) {
-              activeAbortRef.current = null;
-            }
-          },
-          onError: (err) => {
-            const geminiConfigured = serverProviders.find((p) => p.id === 'gemini')?.configured;
-            const grokConfigured = serverProviders.find((p) => p.id === 'grok')?.configured;
-            const isGemini = targetModelId.startsWith('gemini:');
-            const fallbackId: ArenaProviderId | undefined =
-              privacyMode === 'local_only'
-                ? undefined
-                : isGemini
-                  ? grokConfigured
-                    ? 'grok'
-                    : undefined
-                  : geminiConfigured
-                    ? 'gemini'
-                    : undefined;
+          {
+            onStart: (info) => {
+              setChatSessions((prev) =>
+                prev.map((sess) =>
+                  sess.id !== opts.sessionId
+                    ? sess
+                    : {
+                        ...sess,
+                        messages: sess.messages.map((m) =>
+                          m.id === assistantMsgId
+                            ? { ...m, providerId: info.providerId, modelUsed: info.model }
+                            : m,
+                        ),
+                      },
+                ),
+              );
+            },
+            onDelta: (chunk) => {
+              setChatSessions((prev) =>
+                prev.map((sess) =>
+                  sess.id !== opts.sessionId
+                    ? sess
+                    : {
+                        ...sess,
+                        messages: sess.messages.map((m) =>
+                          m.id === assistantMsgId ? { ...m, content: `${m.content}${chunk}` } : m,
+                        ),
+                      },
+                ),
+              );
+            },
+            onDone: (result) => {
+              setChatSessions((prev) =>
+                prev.map((sess) =>
+                  sess.id !== opts.sessionId
+                    ? sess
+                    : {
+                        ...sess,
+                        updatedAt: new Date().toISOString(),
+                        messages: sess.messages.map((m) =>
+                          m.id === assistantMsgId
+                            ? {
+                                ...m,
+                                status: 'completed',
+                                content: result.text,
+                                providerId: result.providerId,
+                                modelUsed: result.modelUsed,
+                                latencyMs: result.latencyMs,
+                                usageTokens: result.usage?.totalTokens,
+                              }
+                            : m,
+                        ),
+                      },
+                ),
+              );
+              if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+                setIsGenerating(false);
+                activeAbortRef.current = null;
+              }
+            },
+            onCancelled: () => {
+              setChatSessions((prev) =>
+                prev.map((sess) =>
+                  sess.id !== opts.sessionId
+                    ? sess
+                    : {
+                        ...sess,
+                        messages: sess.messages.map((m) =>
+                          m.id === assistantMsgId ? { ...m, status: 'stopped' } : m,
+                        ),
+                      },
+                ),
+              );
+              if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+                setIsGenerating(false);
+                activeAbortRef.current = null;
+              }
+            },
+            onError: (err) => {
+              const geminiConfigured = serverProviders.find((p) => p.id === 'gemini')?.configured;
+              const grokConfigured = serverProviders.find((p) => p.id === 'grok')?.configured;
+              const isGemini = targetModelId.startsWith('gemini:');
+              const fallbackId: ArenaProviderId | undefined =
+                privacyMode === 'local_only'
+                  ? undefined
+                  : isGemini
+                    ? grokConfigured
+                      ? 'grok'
+                      : undefined
+                    : geminiConfigured
+                      ? 'gemini'
+                      : undefined;
 
-            setChatSessions((prev) =>
-              prev.map((sess) =>
-                sess.id !== opts.sessionId
-                  ? sess
-                  : {
-                      ...sess,
-                      messages: sess.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                              ...m,
-                              status: 'error',
-                              errorMessage: err.message,
-                              fallbackSuggestionProviderId: fallbackId,
-                            }
-                          : m,
-                      ),
-                    },
-              ),
-            );
-            setIsGenerating(false);
-            if (activeAbortRef.current?.requestId === requestId) {
-              activeAbortRef.current = null;
-            }
+              setChatSessions((prev) =>
+                prev.map((sess) =>
+                  sess.id !== opts.sessionId
+                    ? sess
+                    : {
+                        ...sess,
+                        messages: sess.messages.map((m) =>
+                          m.id === assistantMsgId
+                            ? {
+                                ...m,
+                                status: 'error',
+                                errorMessage: err.message,
+                                fallbackSuggestionProviderId: fallbackId,
+                              }
+                            : m,
+                        ),
+                      },
+                ),
+              );
+              if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+                setIsGenerating(false);
+                activeAbortRef.current = null;
+              }
+            },
           },
-        },
-        controller.signal,
-      );
+          controller.signal,
+        );
+      } finally {
+        if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+          setIsGenerating(false);
+          activeAbortRef.current = null;
+        }
+      }
     },
     [
       adminMode,
@@ -659,7 +666,7 @@ export function AiArenaShell({
       }
 
       const targetModelId =
-        modelIdOverride || selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
+        modelIdOverride || selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-1.5-flash';
       const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const controller = new AbortController();
       activeAbortRef.current = { requestId, controller };
@@ -691,94 +698,101 @@ export function AiArenaShell({
       });
       setIsGenerating(true);
 
-      await streamArenaResponse(
-        {
-          requestId,
-          modelId: targetModelId,
-          prompt: dispatchPrompt,
-          outputMode,
-          language,
-          privacyMode,
-          adminMode,
-          attachments: dispatchAttachments,
-        },
-        {
-          onStart: (info) => {
-            setSubmissions((prev) =>
-              prev.map((item) =>
-                item.id === requestId
-                  ? { ...item, providerUsed: info.providerId, modelUsed: info.model }
-                  : item,
-              ),
-            );
+      try {
+        await streamArenaResponse(
+          {
+            requestId,
+            modelId: targetModelId,
+            prompt: dispatchPrompt,
+            outputMode,
+            language,
+            privacyMode,
+            adminMode,
+            attachments: dispatchAttachments,
           },
-          onDelta: (chunk) => {
-            setSubmissions((prev) =>
-              prev.map((item) =>
-                item.id === requestId
-                  ? { ...item, responseText: `${item.responseText || ''}${chunk}` }
-                  : item,
-              ),
-            );
+          {
+            onStart: (info) => {
+              setSubmissions((prev) =>
+                prev.map((item) =>
+                  item.id === requestId
+                    ? { ...item, providerUsed: info.providerId, modelUsed: info.model }
+                    : item,
+                ),
+              );
+            },
+            onDelta: (chunk) => {
+              setSubmissions((prev) =>
+                prev.map((item) =>
+                  item.id === requestId
+                    ? { ...item, responseText: `${item.responseText || ''}${chunk}` }
+                    : item,
+                ),
+              );
+            },
+            onDone: (result) => {
+              setSubmissions((prev) =>
+                prev.map((item) =>
+                  item.id === requestId
+                    ? {
+                        ...item,
+                        status: 'completed',
+                        responseText: result.text,
+                        providerUsed: result.providerId,
+                        modelUsed: result.modelUsed,
+                        latencyMs: result.latencyMs,
+                        usageTokens: result.usage?.totalTokens,
+                      }
+                    : item,
+                ),
+              );
+              if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+                setIsGenerating(false);
+                activeAbortRef.current = null;
+              }
+            },
+            onCancelled: () => {
+              setSubmissions((prev) =>
+                prev.map((item) =>
+                  item.id === requestId ? { ...item, status: 'stopped' } : item,
+                ),
+              );
+              if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+                setIsGenerating(false);
+                activeAbortRef.current = null;
+              }
+            },
+            onError: (err) => {
+              const geminiConfigured = serverProviders.find((p) => p.id === 'gemini')?.configured;
+              const failedOnNonGemini = !targetModelId.startsWith('gemini:');
+              setSubmissions((prev) =>
+                prev.map((item) =>
+                  item.id === requestId
+                    ? {
+                        ...item,
+                        status: 'error',
+                        errorMessage: err.message,
+                        fallbackSuggestionProviderId:
+                          failedOnNonGemini && geminiConfigured && privacyMode !== 'local_only'
+                            ? 'gemini'
+                            : undefined,
+                      }
+                    : item,
+                ),
+              );
+              if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+                setIsGenerating(false);
+                activeAbortRef.current = null;
+              }
+            },
           },
-          onDone: (result) => {
-            setSubmissions((prev) =>
-              prev.map((item) =>
-                item.id === requestId
-                  ? {
-                      ...item,
-                      status: 'completed',
-                      responseText: result.text,
-                      providerUsed: result.providerId,
-                      modelUsed: result.modelUsed,
-                      latencyMs: result.latencyMs,
-                      usageTokens: result.usage?.totalTokens,
-                    }
-                  : item,
-              ),
-            );
-            setIsGenerating(false);
-            if (activeAbortRef.current?.requestId === requestId) {
-              activeAbortRef.current = null;
-            }
-          },
-          onCancelled: () => {
-            setSubmissions((prev) =>
-              prev.map((item) =>
-                item.id === requestId ? { ...item, status: 'stopped' } : item,
-              ),
-            );
-            setIsGenerating(false);
-            if (activeAbortRef.current?.requestId === requestId) {
-              activeAbortRef.current = null;
-            }
-          },
-          onError: (err) => {
-            const geminiConfigured = serverProviders.find((p) => p.id === 'gemini')?.configured;
-            const failedOnNonGemini = !targetModelId.startsWith('gemini:');
-            setSubmissions((prev) =>
-              prev.map((item) =>
-                item.id === requestId
-                  ? {
-                      ...item,
-                      status: 'error',
-                      errorMessage: err.message,
-                      fallbackSuggestionProviderId:
-                        failedOnNonGemini && geminiConfigured && privacyMode !== 'local_only'
-                          ? 'gemini'
-                          : undefined,
-                    }
-                  : item,
-              ),
-            );
-            setIsGenerating(false);
-            if (activeAbortRef.current?.requestId === requestId) {
-              activeAbortRef.current = null;
-            }
-          },
-        },
-        controller.signal,
-      );
+          controller.signal,
+        );
+      } finally {
+        if (!activeAbortRef.current || activeAbortRef.current.requestId === requestId) {
+          setIsGenerating(false);
+          activeAbortRef.current = null;
+        }
+      }
     },
     [
       adminMode,
@@ -1289,7 +1303,7 @@ export function AiArenaShell({
   const handleRunPromptTest = useCallback(
     (compiledPrompt: string) => {
       const primaryModelId =
-        selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
+        selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-1.5-flash';
       const selectedModelObj = availableCatalog.find((m) => m.id === primaryModelId);
       const isCloud = Boolean(selectedModelObj && !selectedModelObj.isLocal);
 
@@ -1424,7 +1438,7 @@ export function AiArenaShell({
     if (!cleanPrompt && attachments.length === 0) return;
 
     const primaryModelId =
-      selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-4-hydrogen';
+      selectedModelIds[0] || availableCatalog[0]?.id || 'gemini:gemini-1.5-flash';
     const targetMode =
       activeMode === 'providers' || activeMode === 'rankings' || activeMode === 'history'
         ? 'chat'
@@ -2582,9 +2596,30 @@ export function AiArenaShell({
                         )}
 
                         {sub.responseText ? (
-                          <MarkdownMessage content={sub.responseText} testId="arena-response-text" />
+                          <div className="space-y-2">
+                            <MarkdownMessage content={sub.responseText} testId="arena-response-text" />
+                            {sub.status === 'streaming' && (
+                              <div
+                                data-testid="arena-streaming-indicator"
+                                role="status"
+                                aria-live="polite"
+                                className="inline-flex items-center gap-2 text-xs text-sky-300 tabular-nums"
+                              >
+                                <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" aria-hidden="true" />
+                                <span>Streaming tokens live... · {sub.responseText.length} chars</span>
+                              </div>
+                            )}
+                          </div>
                         ) : sub.status === 'streaming' ? (
-                          <p className="text-xs text-sky-300">Waiting for first token...</p>
+                          <div
+                            data-testid="arena-streaming-indicator"
+                            role="status"
+                            aria-live="polite"
+                            className="inline-flex items-center gap-2 text-xs text-sky-300"
+                          >
+                            <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" aria-hidden="true" />
+                            <span>Streaming live... Waiting for response...</span>
+                          </div>
                         ) : null}
 
                         {sub.status === 'error' && sub.errorMessage && (
@@ -2605,12 +2640,12 @@ export function AiArenaShell({
                                     sub.prompt,
                                     sub.attachments,
                                     sub.mode,
-                                    'gemini:gemini-4-hydrogen',
+                                    'gemini:gemini-1.5-flash',
                                   )
                                 }
                                 className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-md cursor-pointer"
                               >
-                                Retry with Gemini (gemini-4-hydrogen)
+                                Retry with Gemini (gemini-1.5-flash)
                               </button>
                             )}
                           </div>

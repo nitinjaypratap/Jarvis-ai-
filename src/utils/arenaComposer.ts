@@ -14,6 +14,14 @@ export const MAX_COMPOSER_ATTACHMENTS = 8;
 export const MAX_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB per file
 export const MAX_TEXT_PREVIEW_CHARS = 6000;
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-1.5-flash';
+export const SUPPORTED_GEMINI_MODELS = [
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-exp',
+] as const;
+
 export const ARENA_NAV_ITEMS: ArenaModeNavItem[] = [
   {
     id: 'chat',
@@ -212,21 +220,29 @@ export function buildArenaCatalog(
     (serverProviders || []).map((p) => [p.id, p]),
   );
 
-  const geminiModel =
-    brain.selectedModels.gemini === 'gemini-3.5-flash-lite'
-      ? 'gemini-3.5-flash-lite'
-      : 'gemini-4-hydrogen';
+  const preferredGeminiModel = (SUPPORTED_GEMINI_MODELS as readonly string[]).includes(
+    brain.selectedModels.gemini,
+  )
+    ? brain.selectedModels.gemini
+    : DEFAULT_GEMINI_MODEL;
+
+  const orderedGeminiModels = [
+    preferredGeminiModel,
+    ...SUPPORTED_GEMINI_MODELS.filter((m) => m !== preferredGeminiModel),
+  ];
+
+  const geminiEntries: ArenaModelOption[] = orderedGeminiModels.map((modelName) => ({
+    id: `gemini:${modelName}`,
+    providerId: 'gemini',
+    providerLabel: 'Google Gemini',
+    modelName,
+    isLocal: false,
+    configured: configuredMap.get('gemini')?.configured,
+    capabilities: ['text', 'vision', 'code', 'image', 'research'],
+  }));
 
   const base: ArenaModelOption[] = [
-    {
-      id: `gemini:${geminiModel}`,
-      providerId: 'gemini',
-      providerLabel: 'Google Gemini',
-      modelName: geminiModel,
-      isLocal: false,
-      configured: configuredMap.get('gemini')?.configured,
-      capabilities: ['text', 'vision', 'code', 'image', 'research'],
-    },
+    ...geminiEntries,
     {
       id: `chatgpt:${brain.selectedModels.chatgpt || 'gpt-4o-mini'}`,
       providerId: 'chatgpt',
@@ -428,11 +444,27 @@ export function normalizeSelectedModelsForMode(
   if (activeMode === 'battle') {
     if (filtered.length >= 2) return filtered;
     const next = [...filtered];
+    const selectedProviders = new Set(
+      next
+        .map((id) => catalog.find((m) => m.id === id)?.providerId)
+        .filter((pid): pid is ArenaModelOption['providerId'] => Boolean(pid)),
+    );
+
     for (const model of prioritized) {
-      if (!next.includes(model.id)) {
+      if (!next.includes(model.id) && !selectedProviders.has(model.providerId)) {
         next.push(model.id);
+        selectedProviders.add(model.providerId);
       }
       if (next.length >= 2) break;
+    }
+
+    if (next.length < 2) {
+      for (const model of prioritized) {
+        if (!next.includes(model.id)) {
+          next.push(model.id);
+        }
+        if (next.length >= 2) break;
+      }
     }
     return next;
   }
