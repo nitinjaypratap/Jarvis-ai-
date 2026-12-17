@@ -1,64 +1,68 @@
 import {
-  ClaudeArenaProvider,
-  GeminiArenaProvider,
-  OllamaArenaProvider,
-  createOpenAICompatibleProviders,
+  GeminiFreeProvider,
+  OllamaLocalProvider,
+  createLocalCompatibleProviders,
 } from './adapters';
-import type { AIProvider, ProviderPublicInfo, ServerArenaProviderId } from './types';
+import type { AIProvider, DiscoveredModelInfo, ProviderPublicInfo, ServerAiProviderId } from './types';
 import { buildProviderPublicInfo } from './validation';
 
+const geminiProvider = new GeminiFreeProvider();
+const ollamaProvider = new OllamaLocalProvider();
+
 const PROVIDER_LIST: AIProvider[] = [
-  new GeminiArenaProvider(),
-  ...createOpenAICompatibleProviders().filter((p) => p.id === 'grok'),
-  ...createOpenAICompatibleProviders().filter((p) => p.id === 'chatgpt'),
-  new ClaudeArenaProvider(),
-  ...createOpenAICompatibleProviders().filter((p) => p.id === 'deepseek' || p.id === 'copilot'),
-  new OllamaArenaProvider(),
-  ...createOpenAICompatibleProviders().filter((p) => p.id === 'lmstudio' || p.id === 'custom'),
+  geminiProvider,
+  ollamaProvider,
+  ...createLocalCompatibleProviders(),
 ];
 
-export const CORE_SUPPORTED_PROVIDERS: ServerArenaProviderId[] = ['gemini', 'grok'];
+export const CORE_SUPPORTED_PROVIDERS: ServerAiProviderId[] = ['gemini', 'ollama', 'lmstudio'];
 
-const PROVIDER_MAP = new Map<ServerArenaProviderId, AIProvider>(
+const PROVIDER_MAP = new Map<ServerAiProviderId, AIProvider>(
   PROVIDER_LIST.map((provider) => [provider.id, provider]),
 );
 
-export function getArenaProvider(id: ServerArenaProviderId): AIProvider | undefined {
+export function getAiProvider(id: ServerAiProviderId): AIProvider | undefined {
   return PROVIDER_MAP.get(id);
 }
 
-export function listArenaProviders(): AIProvider[] {
+export function getDiscoveredGeminiModelSet(): Set<string> {
+  return geminiProvider.getKnownFreeModels();
+}
+
+export function listAiProviders(): AIProvider[] {
   return PROVIDER_LIST;
 }
 
-export function listArenaProviderSummaries(): ProviderPublicInfo[] {
+export function listAiProviderSummaries(): ProviderPublicInfo[] {
   return PROVIDER_LIST.map(buildProviderPublicInfo);
 }
 
-export function isLocalArenaProvider(id: ServerArenaProviderId): boolean {
+export function isLocalAiProvider(id: ServerAiProviderId): boolean {
   return Boolean(PROVIDER_MAP.get(id)?.isLocal);
 }
 
-export function getArenaCapabilityMatrix() {
+export async function discoverAllFreeAndLocalModels(signal?: AbortSignal): Promise<{
+  gemini: { configured: boolean; discoveredLive: boolean; models: DiscoveredModelInfo[]; error?: string };
+  local: { ollamaReachable: boolean; lmStudioReachable: boolean; models: DiscoveredModelInfo[] };
+}> {
+  const [gemRes, ollamaRes, lmRes] = await Promise.all([
+    geminiProvider.discoverModels(signal),
+    ollamaProvider.discoverModels(signal),
+    PROVIDER_MAP.get('lmstudio')?.discoverModels?.(signal) ??
+      Promise.resolve({ discoveredLive: false, models: [] as DiscoveredModelInfo[] }),
+  ]);
+
   return {
-    supportedCoreProviders: CORE_SUPPORTED_PROVIDERS,
-    providers: PROVIDER_LIST.map((p) => ({
-      id: p.id,
-      label: p.label,
-      isLocal: p.isLocal,
-      configured: p.isConfigured(),
-      capabilities: p.capabilities,
-      models: p.models,
-    })),
-    supportedOutputModes: [
-      'balanced',
-      'concise',
-      'deep_reasoning',
-      'code_first',
-      'structured_json',
-      'bilingual',
-    ],
-    supportedLanguages: ['en', 'hi', 'hinglish'],
-    maxAttachments: 8,
+    gemini: {
+      configured: geminiProvider.isConfigured(),
+      discoveredLive: gemRes.discoveredLive,
+      models: gemRes.models,
+      error: gemRes.error,
+    },
+    local: {
+      ollamaReachable: ollamaRes.discoveredLive,
+      lmStudioReachable: lmRes.discoveredLive,
+      models: [...ollamaRes.models, ...lmRes.models],
+    },
   };
 }

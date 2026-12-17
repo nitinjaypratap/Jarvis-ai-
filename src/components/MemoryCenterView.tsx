@@ -1,13 +1,28 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpRight, Database, Plus, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Check,
+  Database,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { MemoryCategory, MemoryEntry, MemoryLayer } from '../types/jarvis';
-import { buildAiContextMemoryDigest } from '../utils/jarvisV2Engine';
+import {
+  buildAiContextMemoryDigest,
+  containsSensitiveMemoryContent,
+} from '../utils/jarvisV2Engine';
 
 interface MemoryCenterViewProps {
   memories: MemoryEntry[];
   onAddMemory: (input: { layer: MemoryLayer; category: MemoryCategory; key: string; value: string }) => void;
+  onEditMemory?: (id: string, patch: { key: string; value: string; category: MemoryCategory }) => void;
   onPromoteToLongTerm: (id: string) => void;
   onDeleteMemory: (id: string) => void;
+  onClearAllMemories?: () => void;
 }
 
 const LAYERS: Array<{ id: MemoryLayer; title: string; subtitle: string }> = [
@@ -19,62 +34,147 @@ const LAYERS: Array<{ id: MemoryLayer; title: string; subtitle: string }> = [
   {
     id: 'long_term',
     title: 'Long Term Memory',
-    subtitle: 'Durable user facts: favorite browser, contacts, songs, and recurring workflows',
+    subtitle: 'User preferences, favorite apps, important information, and custom commands',
   },
   {
     id: 'ai_context',
     title: 'AI Context Memory',
-    subtitle: 'Compressed prompt directives injected directly into JARVIS reasoning brains',
+    subtitle: 'Conversation summaries and pinned context passed to JARVIS AI',
   },
 ];
 
 const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
-  { id: 'preference', label: 'Preference' },
+  { id: 'preference', label: 'User Preferences' },
+  { id: 'important_info', label: 'Important Information' },
+  { id: 'favorite_apps', label: 'Favorite Apps' },
+  { id: 'custom_commands', label: 'Custom Commands' },
+  { id: 'tasks', label: 'Tasks' },
+  { id: 'notes', label: 'Notes' },
+  { id: 'conversation_summaries', label: 'Conversation Summaries' },
   { id: 'contact', label: 'Contact Role' },
-  { id: 'frequent_command', label: 'Frequent Command' },
   { id: 'favorite_song', label: 'Favorite Song / Playlist' },
   { id: 'workflow', label: 'Workflow' },
-  { id: 'shortcut', label: 'Custom Shortcut' },
-  { id: 'context', label: 'AI Context Directive' },
 ];
 
 export function MemoryCenterView({
   memories,
   onAddMemory,
+  onEditMemory,
   onPromoteToLongTerm,
   onDeleteMemory,
+  onClearAllMemories,
 }: MemoryCenterViewProps) {
   const [activeLayer, setActiveLayer] = useState<MemoryLayer>('long_term');
   const [category, setCategory] = useState<MemoryCategory>('preference');
+  const [categoryFilter, setCategoryFilter] = useState<MemoryCategory | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [keyInput, setKeyInput] = useState('');
   const [valueInput, setValueInput] = useState('');
+  const [sensitiveWarning, setSensitiveWarning] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editKey, setEditKey] = useState('');
+  const [editValue, setEditValue] = useState('');
+  const [editCategory, setEditCategory] = useState<MemoryCategory>('preference');
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
 
-  const layerEntries = useMemo(
-    () => memories.filter((m) => m.layer === activeLayer),
-    [memories, activeLayer],
-  );
+  const layerEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return memories.filter((m) => {
+      if (m.layer !== activeLayer) return false;
+      if (categoryFilter !== 'all' && m.category !== categoryFilter) return false;
+      if (!q) return true;
+      return (
+        m.key.toLowerCase().includes(q) ||
+        m.value.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q)
+      );
+    });
+  }, [memories, activeLayer, categoryFilter, searchQuery]);
+
   const digest = useMemo(() => buildAiContextMemoryDigest(memories, 8), [memories]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent, allowSensitiveOverride = false) => {
     e.preventDefault();
-    if (!keyInput.trim() || !valueInput.trim()) return;
-    onAddMemory({
-      layer: activeLayer,
-      category,
-      key: keyInput.trim(),
-      value: valueInput.trim(),
-    });
+    const k = keyInput.trim();
+    const v = valueInput.trim();
+    if (!k || !v) return;
+
+    const check = containsSensitiveMemoryContent(k, v);
+    if (check.sensitive && !allowSensitiveOverride) {
+      setSensitiveWarning(
+        check.reason || 'Sensitive information detected. Confirm explicitly if you want JARVIS to store it.',
+      );
+      return;
+    }
+
+    onAddMemory({ layer: activeLayer, category, key: k, value: v });
     setKeyInput('');
     setValueInput('');
+    setSensitiveWarning(null);
+  };
+
+  const startEdit = (entry: MemoryEntry) => {
+    setEditingId(entry.id);
+    setEditKey(entry.key);
+    setEditValue(entry.value);
+    setEditCategory(entry.category);
+  };
+
+  const commitEdit = (id: string) => {
+    if (!editKey.trim() || !editValue.trim() || !onEditMemory) return;
+    onEditMemory(id, {
+      key: editKey.trim(),
+      value: editValue.trim(),
+      category: editCategory,
+    });
+    setEditingId(null);
   };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-slate-100">3-Layer Memory System</h1>
-        <p className="text-sm text-slate-400">
-          Store preferences, contacts, frequent commands, favorite songs, workflows, and custom shortcuts across Short Term, Long Term, and AI Context layers.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-slate-100">Personal Memory System</h1>
+          <p className="text-sm text-slate-400">
+            Manage preferences, favorite apps, important info, custom commands, tasks, notes, and conversation summaries locally.
+          </p>
+        </div>
+
+        {onClearAllMemories && memories.length > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
+            {confirmClearAll ? (
+              <>
+                <span className="text-xs text-rose-300">Erase all {memories.length} memories?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearAllMemories();
+                    setConfirmClearAll(false);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
+                >
+                  Confirm Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-lg cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Clear All Memory
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Layer Selector Cards */}
@@ -110,11 +210,11 @@ export function MemoryCenterView({
         <div className="flex items-center gap-2">
           <Database className="w-4 h-4 text-sky-400" aria-hidden="true" />
           <h2 className="text-sm font-semibold text-slate-100">
-            Store Entry in {LAYERS.find((l) => l.id === activeLayer)?.title}
+            Save Memory Entry in {LAYERS.find((l) => l.id === activeLayer)?.title}
           </h2>
         </div>
 
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <form onSubmit={(e) => handleSubmit(e, false)} className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="md:col-span-3">
             <label htmlFor="memory-category-select" className="sr-only">
               Category
@@ -140,8 +240,11 @@ export function MemoryCenterView({
               id="memory-key-input"
               type="text"
               value={keyInput}
-              onChange={(e) => setKeyInput(e.target.value)}
-              placeholder='Key (e.g., "Rahul")'
+              onChange={(e) => {
+                setKeyInput(e.target.value);
+                setSensitiveWarning(null);
+              }}
+              placeholder='Key (e.g., "Favorite browser")'
               className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
             />
           </div>
@@ -153,8 +256,11 @@ export function MemoryCenterView({
               id="memory-value-input"
               type="text"
               value={valueInput}
-              onChange={(e) => setValueInput(e.target.value)}
-              placeholder='Value (e.g., "My engineering manager")'
+              onChange={(e) => {
+                setValueInput(e.target.value);
+                setSensitiveWarning(null);
+              }}
+              placeholder='Value (e.g., "Chrome")'
               className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
             />
           </div>
@@ -169,66 +275,178 @@ export function MemoryCenterView({
             </button>
           </div>
         </form>
+
+        {sensitiveWarning && (
+          <div
+            role="alert"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/35 text-xs text-amber-200"
+          >
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" aria-hidden="true" />
+              {sensitiveWarning}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => handleSubmit(e, true)}
+                className="px-3 py-1.5 font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-md cursor-pointer"
+              >
+                Save Anyway
+              </button>
+              <button
+                type="button"
+                onClick={() => setSensitiveWarning(null)}
+                className="px-3 py-1.5 text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-md cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Memory Entries + Live AI Context Digest */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section className="lg:col-span-8 glass-panel rounded-xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-slate-100">
-              {LAYERS.find((l) => l.id === activeLayer)?.title} Entries
+              {LAYERS.find((l) => l.id === activeLayer)?.title} ({layerEntries.length})
             </h2>
-            <span className="text-xs font-mono text-slate-400 tabular-nums">
-              {layerEntries.length} stored
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search memory..."
+                  aria-label="Search memory"
+                  className="pl-8 pr-3 py-1.5 text-xs text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+              </div>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as MemoryCategory | 'all')}
+                aria-label="Filter memory by category"
+                className="px-2.5 py-1.5 text-xs text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+              >
+                <option value="all">All Categories</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {layerEntries.length === 0 ? (
             <p className="text-sm text-slate-400 py-8 text-center">
-              No entries in this memory layer yet. Say &ldquo;Jarvis remember my favorite browser is Chrome&rdquo; or add one above.
+              No matching entries. Say &ldquo;Jarvis yaad rakhna mera favorite browser Chrome hai&rdquo; or add one above.
             </p>
           ) : (
             <ul className="divide-y divide-slate-800/80">
-              {layerEntries.map((entry) => (
-                <li
-                  key={entry.id}
-                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="text-sm font-semibold text-slate-100">{entry.key}</span>
-                      <span className="text-sky-300 capitalize">
-                        · {entry.category.replace('_', ' ')}
-                      </span>
-                      <span className="text-slate-400 font-mono tabular-nums">
-                        · {entry.usageCount}x used
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-300 break-words">{entry.value}</p>
-                  </div>
+              {layerEntries.map((entry) => {
+                const isEditing = editingId === entry.id;
+                return (
+                  <li
+                    key={entry.id}
+                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    {isEditing ? (
+                      <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <select
+                          value={editCategory}
+                          onChange={(e) => setEditCategory(e.target.value as MemoryCategory)}
+                          className="sm:col-span-3 px-2 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-md"
+                        >
+                          {CATEGORIES.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={editKey}
+                          onChange={(e) => setEditKey(e.target.value)}
+                          className="sm:col-span-3 px-2 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-md"
+                        />
+                        <input
+                          type="text"
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          className="sm:col-span-4 px-2 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-md"
+                        />
+                        <div className="sm:col-span-2 flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => commitEdit(entry.id)}
+                            aria-label="Save edited memory"
+                            className="p-1.5 text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 rounded-md cursor-pointer"
+                          >
+                            <Check className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            aria-label="Cancel editing memory"
+                            className="p-1.5 text-slate-400 hover:text-white rounded-md cursor-pointer"
+                          >
+                            <X className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="text-sm font-semibold text-slate-100">{entry.key}</span>
+                            <span className="text-sky-300 capitalize">
+                              · {entry.category.replace(/_/g, ' ')}
+                            </span>
+                            <span className="text-slate-400 font-mono tabular-nums">
+                              · {entry.usageCount}x used
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-300 break-words">{entry.value}</p>
+                        </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {entry.layer === 'short_term' && (
-                      <button
-                        type="button"
-                        onClick={() => onPromoteToLongTerm(entry.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 rounded-md cursor-pointer"
-                      >
-                        <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                        Promote
-                      </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {entry.layer === 'short_term' && (
+                            <button
+                              type="button"
+                              onClick={() => onPromoteToLongTerm(entry.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 rounded-md cursor-pointer"
+                            >
+                              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                              Promote
+                            </button>
+                          )}
+                          {onEditMemory && (
+                            <button
+                              type="button"
+                              onClick={() => startEdit(entry)}
+                              aria-label={`Edit memory ${entry.key}`}
+                              className="p-1.5 text-slate-400 hover:text-sky-300 rounded-md hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onDeleteMemory(entry.id)}
+                            aria-label={`Delete memory ${entry.key}`}
+                            className="p-1.5 text-slate-400 hover:text-rose-400 rounded-md hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onDeleteMemory(entry.id)}
-                      aria-label={`Delete memory ${entry.key}`}
-                      className="p-1.5 text-slate-400 hover:text-rose-400 rounded-md hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -236,7 +454,7 @@ export function MemoryCenterView({
         <section className="lg:col-span-4 glass-panel rounded-xl p-5 space-y-3">
           <h2 className="text-sm font-semibold text-slate-100">Active AI Context Digest</h2>
           <p className="text-xs text-slate-400">
-            Top-ranked memory tokens automatically passed to the AI Brain Center:
+            Top-ranked memory entries injected into JARVIS AI context automatically (no secrets saved without permission):
           </p>
           <div className="p-3.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs font-mono text-sky-200 leading-relaxed break-words">
             {digest}

@@ -1,4 +1,4 @@
-export type AppMode = 'home' | 'arena';
+export type AppMode = 'home' | 'ai';
 
 export type WorkspaceTab =
   | 'command'
@@ -15,9 +15,24 @@ export type WorkspaceTab =
   | 'settings'
   | 'code';
 
-export type OrbState = 'idle' | 'listening' | 'processing' | 'reasoning' | 'error';
+export type OrbState =
+  | 'idle'
+  | 'listening'
+  | 'processing'
+  | 'reasoning'
+  | 'thinking'
+  | 'responding'
+  | 'error';
 
-export type JarvisFeelPhase = 'Listening' | 'Thinking' | 'Executing' | 'Monitoring' | 'Waiting';
+export type JarvisFeelPhase =
+  | 'Idle'
+  | 'Listening'
+  | 'Thinking'
+  | 'Responding'
+  | 'Executing'
+  | 'Monitoring'
+  | 'Waiting'
+  | 'Error';
 
 export type TaskPriority = 'high' | 'medium' | 'low';
 
@@ -101,6 +116,12 @@ export type MemoryLayer = 'short_term' | 'long_term' | 'ai_context';
 
 export type MemoryCategory =
   | 'preference'
+  | 'important_info'
+  | 'favorite_apps'
+  | 'custom_commands'
+  | 'tasks'
+  | 'notes'
+  | 'conversation_summaries'
   | 'contact'
   | 'frequent_command'
   | 'favorite_song'
@@ -273,7 +294,7 @@ export interface ActivityLogEntry {
   createdAt: string;
 }
 
-export type AiBrainProviderId = 'gemini' | 'chatgpt' | 'copilot' | 'grok' | 'ollama';
+export type AiBrainProviderId = 'gemini' | 'ollama' | 'lmstudio';
 
 export type ReasoningMode = 'fast' | 'balanced' | 'deep' | 'multi_agent';
 
@@ -367,6 +388,8 @@ export interface JarvisSettingsState {
   notificationsEnabled: boolean;
   notificationsSound: boolean;
   automationAutoRunSafe: boolean;
+  themeAccent?: 'electric_blue' | 'cyan' | 'purple';
+  lastQuotaError?: string | null;
   securityGates: SecurityGates;
   brain: BrainSettings;
   voice: VoiceSettings;
@@ -432,6 +455,7 @@ export type JarvisActionType =
   | 'CREATE_WORKFLOW'
   | 'START_WORK_MODE'
   | 'START_CODING_MODE'
+  | 'START_STUDY_MODE'
   | 'NAVIGATE_TAB'
   | 'SAVE_PREFERENCE'
   | 'FORGET_MEMORY'
@@ -456,6 +480,7 @@ export interface JarvisActionPlan {
     alarmHour?: number;
     alarmMinute?: number;
     alarmLabel?: string;
+    alarmDaysLabel?: string;
     timerSeconds?: number;
     timerLabel?: string;
     eventTitle?: string;

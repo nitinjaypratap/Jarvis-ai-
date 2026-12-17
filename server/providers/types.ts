@@ -2,39 +2,34 @@ export type ProviderCapabilityKey =
   | 'text'
   | 'vision'
   | 'code'
-  | 'imageGeneration'
-  | 'videoGeneration'
   | 'embeddings'
   | 'toolCalling'
   | 'streaming'
-  | 'citations'
   | 'local';
 
-export type ServerArenaProviderId =
-  | 'gemini'
-  | 'chatgpt'
-  | 'claude'
-  | 'grok'
-  | 'deepseek'
-  | 'copilot'
-  | 'ollama'
-  | 'lmstudio'
-  | 'custom';
+export type ServerAiProviderId = 'gemini' | 'ollama' | 'lmstudio' | 'custom';
 
 export interface AIProviderCapabilities {
   text: boolean;
   vision: boolean;
   code: boolean;
-  imageGeneration: boolean;
-  videoGeneration: boolean;
   embeddings: boolean;
   toolCalling: boolean;
   streaming: boolean;
-  citations: boolean;
   local: boolean;
 }
 
-export interface ArenaGenerateAttachmentInput {
+export interface DiscoveredModelInfo {
+  id: string;
+  displayName: string;
+  providerId: ServerAiProviderId;
+  isFreeTier: boolean;
+  supportsVision: boolean;
+  supportsCode: boolean;
+  description?: string;
+}
+
+export interface AiGenerateAttachmentInput {
   name: string;
   mimeType: string;
   kind: 'image' | 'code' | 'document' | 'audio' | 'video';
@@ -42,98 +37,84 @@ export interface ArenaGenerateAttachmentInput {
   base64Data?: string;
 }
 
-export interface ArenaGenerateRequest {
+export interface AiConversationTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiGenerateRequest {
   requestId: string;
-  providerId: ServerArenaProviderId;
+  providerId: ServerAiProviderId;
   model?: string;
   prompt: string;
+  conversationHistory?: AiConversationTurn[];
+  memoryContext?: string;
   outputMode?: 'balanced' | 'concise' | 'deep_reasoning' | 'code_first' | 'structured_json' | 'bilingual';
   language?: 'en' | 'hi' | 'hinglish';
   privacyMode?: 'standard' | 'ask_before_cloud' | 'local_only';
-  adminMode?: boolean;
   systemInstruction?: string;
-  attachments?: ArenaGenerateAttachmentInput[];
+  attachments?: AiGenerateAttachmentInput[];
 }
 
-export interface ArenaUsageMetrics {
+export interface AiUsageMetrics {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
 }
 
-export interface ArenaCitation {
+export interface AiCitation {
   title: string;
   url: string;
 }
 
-export interface ArenaGenerateResult {
-  providerId: ServerArenaProviderId;
+export interface AiGenerateResult {
+  providerId: ServerAiProviderId;
   modelUsed: string;
   text: string;
   latencyMs: number;
-  usage: ArenaUsageMetrics;
-  citations: ArenaCitation[];
+  usage: AiUsageMetrics;
+  citations: AiCitation[];
 }
 
 export interface ProviderTestResult {
   ok: boolean;
-  providerId: ServerArenaProviderId;
+  providerId: ServerAiProviderId;
   configured: boolean;
   reachable: boolean;
   latencyMs: number;
   modelTested: string;
+  quotaExhausted?: boolean;
   message: string;
 }
 
-export interface TextGenerationProvider {
-  generateText(req: ArenaGenerateRequest, signal: AbortSignal): Promise<ArenaGenerateResult>;
-  streamText(
-    req: ArenaGenerateRequest,
-    onDelta: (chunk: string) => void,
-    signal: AbortSignal,
-  ): Promise<ArenaGenerateResult>;
-}
-
-export interface VisionProvider {
-  readonly supportsVision: boolean;
-}
-
-export interface ImageGenerationProvider {
-  readonly supportsImageGeneration: boolean;
-}
-
-export interface VideoGenerationProvider {
-  readonly supportsVideoGeneration: boolean;
-}
-
-export interface EmbeddingProvider {
-  readonly supportsEmbeddings: boolean;
-}
-
-export interface ToolCallingProvider {
-  readonly supportsToolCalling: boolean;
-}
-
-export interface AIProvider
-  extends TextGenerationProvider,
-    VisionProvider,
-    ImageGenerationProvider,
-    VideoGenerationProvider,
-    EmbeddingProvider,
-    ToolCallingProvider {
-  readonly id: ServerArenaProviderId;
+export interface AIProvider {
+  readonly id: ServerAiProviderId;
   readonly label: string;
   readonly isLocal: boolean;
   readonly defaultModel: string;
   readonly models: string[];
   readonly envHint: string;
+  readonly supportsVision: boolean;
+  readonly supportsEmbeddings: boolean;
+  readonly supportsToolCalling: boolean;
   readonly capabilities: AIProviderCapabilities;
   isConfigured(): boolean;
+  discoverModels?(signal?: AbortSignal): Promise<{
+    discoveredLive: boolean;
+    models: DiscoveredModelInfo[];
+    error?: string;
+  }>;
   testConnection(signal: AbortSignal): Promise<ProviderTestResult>;
+  generateText(req: AiGenerateRequest, signal: AbortSignal): Promise<AiGenerateResult>;
+  streamText(
+    req: AiGenerateRequest,
+    onDelta: (chunk: string) => void,
+    signal: AbortSignal,
+  ): Promise<AiGenerateResult>;
 }
 
 export interface ProviderPublicInfo {
-  id: ServerArenaProviderId;
+  id: ServerAiProviderId;
   label: string;
   isLocal: boolean;
   configured: boolean;

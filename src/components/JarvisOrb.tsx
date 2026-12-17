@@ -6,6 +6,8 @@ interface JarvisOrbProps {
   activeProviderLabel?: string;
   onActivateVoice?: () => void;
   compact?: boolean;
+  centered?: boolean;
+  statusSubtext?: string;
 }
 
 const ORB_PALETTE: Record<
@@ -21,19 +23,43 @@ const ORB_PALETTE: Record<
 > = {
   idle: {
     label: 'Blue · Idle',
-    ringBorder: 'border-sky-400/50',
-    innerRing: 'border-cyan-300/60',
-    coreGradient: 'from-sky-400 via-sky-500 to-blue-700',
-    haloBg: 'bg-sky-500/20',
+    ringBorder: 'border-sky-400/60',
+    innerRing: 'border-blue-300/60',
+    coreGradient: 'from-sky-400 via-blue-500 to-indigo-700',
+    haloBg: 'bg-sky-500/25',
     textAccent: 'text-sky-300',
   },
   listening: {
     label: 'Green · Listening',
-    ringBorder: 'border-emerald-400/70',
-    innerRing: 'border-emerald-300/70',
+    ringBorder: 'border-emerald-400/75',
+    innerRing: 'border-emerald-300/75',
     coreGradient: 'from-emerald-400 via-emerald-500 to-teal-700',
     haloBg: 'bg-emerald-500/25',
     textAccent: 'text-emerald-300',
+  },
+  thinking: {
+    label: 'Purple · Thinking',
+    ringBorder: 'border-violet-400/75',
+    innerRing: 'border-purple-300/75',
+    coreGradient: 'from-violet-400 via-purple-500 to-indigo-700',
+    haloBg: 'bg-violet-500/25',
+    textAccent: 'text-violet-300',
+  },
+  reasoning: {
+    label: 'Purple · Thinking',
+    ringBorder: 'border-violet-400/75',
+    innerRing: 'border-purple-300/75',
+    coreGradient: 'from-violet-400 via-purple-500 to-indigo-700',
+    haloBg: 'bg-violet-500/25',
+    textAccent: 'text-violet-300',
+  },
+  responding: {
+    label: 'Cyan · Responding',
+    ringBorder: 'border-cyan-400/80',
+    innerRing: 'border-cyan-200/80',
+    coreGradient: 'from-cyan-300 via-cyan-500 to-sky-700',
+    haloBg: 'bg-cyan-500/30',
+    textAccent: 'text-cyan-300',
   },
   processing: {
     label: 'Orange · Processing',
@@ -43,20 +69,12 @@ const ORB_PALETTE: Record<
     haloBg: 'bg-orange-500/25',
     textAccent: 'text-amber-300',
   },
-  reasoning: {
-    label: 'Purple · Reasoning',
-    ringBorder: 'border-violet-400/70',
-    innerRing: 'border-purple-300/75',
-    coreGradient: 'from-violet-400 via-purple-500 to-indigo-700',
-    haloBg: 'bg-violet-500/25',
-    textAccent: 'text-violet-300',
-  },
   error: {
     label: 'Red · Error',
-    ringBorder: 'border-rose-500/75',
-    innerRing: 'border-red-300/75',
+    ringBorder: 'border-rose-500/80',
+    innerRing: 'border-red-300/80',
     coreGradient: 'from-rose-400 via-red-500 to-rose-800',
-    haloBg: 'bg-rose-500/25',
+    haloBg: 'bg-rose-500/30',
     textAccent: 'text-rose-300',
   },
 };
@@ -67,11 +85,70 @@ export function JarvisOrb({
   activeProviderLabel,
   onActivateVoice,
   compact = false,
+  centered = false,
+  statusSubtext,
 }: JarvisOrbProps) {
-  const palette = ORB_PALETTE[orbState];
-  const outerSize = compact ? 'w-16 h-16' : 'w-28 h-28 sm:w-32 sm:h-32';
-  const coreSize = compact ? 'w-9 h-9' : 'w-16 h-16 sm:w-18 sm:h-18';
-  const isBusy = orbState === 'processing' || orbState === 'reasoning';
+  const palette = ORB_PALETTE[orbState] ?? ORB_PALETTE.idle;
+  const outerSize = compact ? 'w-14 h-14' : 'w-24 h-24 sm:w-28 sm:h-28';
+  const coreSize = compact ? 'w-8 h-8' : 'w-14 h-14 sm:w-16 sm:h-16';
+  const isBusy =
+    orbState === 'processing' ||
+    orbState === 'reasoning' ||
+    orbState === 'thinking' ||
+    orbState === 'responding';
+
+  if (centered) {
+    return (
+      <div
+        data-testid="jarvis-core-orb"
+        data-orb-state={orbState}
+        data-phase={phaseLabel}
+        className="flex flex-col items-center text-center gap-2"
+      >
+        <button
+          type="button"
+          onClick={onActivateVoice}
+          aria-label={`JARVIS Orb — ${palette.label}. Tap to activate voice input`}
+          className={`relative ${outerSize} flex items-center justify-center rounded-full shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400`}
+        >
+          <span
+            aria-hidden="true"
+            className={`absolute inset-0 rounded-full blur-2xl transition-colors duration-300 ${palette.haloBg}`}
+          />
+          {(orbState === 'listening' || isBusy) && (
+            <span
+              aria-hidden="true"
+              className={`absolute inset-0 rounded-full border ${palette.ringBorder} animate-orb-ripple`}
+            />
+          )}
+          <span
+            aria-hidden="true"
+            className={`absolute inset-1 rounded-full border border-dashed ${palette.ringBorder} ${
+              isBusy ? 'animate-orb-spin-fast' : 'animate-orb-spin'
+            }`}
+          />
+          <span
+            aria-hidden="true"
+            className={`absolute inset-3 rounded-full border ${palette.innerRing} animate-orb-spin-reverse`}
+          />
+          <span
+            aria-hidden="true"
+            className={`relative ${coreSize} rounded-full bg-gradient-to-br ${palette.coreGradient} shadow-lg animate-orb-breathe flex items-center justify-center`}
+          >
+            <span className="w-2/5 h-2/5 rounded-full bg-white/85 blur-[1px]" />
+          </span>
+        </button>
+        <div className="space-y-0.5">
+          <p className={`text-xs font-semibold tracking-wide ${palette.textAccent}`}>
+            {palette.label}
+          </p>
+          {statusSubtext && (
+            <p className="text-[11px] text-slate-400">{statusSubtext}</p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

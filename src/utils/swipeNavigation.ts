@@ -98,10 +98,10 @@ export function resolveSwipeModeTransition(
     const passedDistance = dx >= SWIPE_MIN_DISTANCE_PX;
     const passedFlick =
       dx >= SWIPE_FLICK_MIN_DISTANCE_PX && velocity >= SWIPE_FLICK_VELOCITY_PX_PER_MS;
-    return passedDistance || passedFlick ? 'arena' : null;
+    return passedDistance || passedFlick ? 'ai' : null;
   }
 
-  if (currentMode === 'arena') {
+  if (currentMode === 'ai') {
     const passedDistance = dx <= -SWIPE_MIN_DISTANCE_PX;
     const passedFlick =
       dx <= -SWIPE_FLICK_MIN_DISTANCE_PX && velocity >= SWIPE_FLICK_VELOCITY_PX_PER_MS;
@@ -124,9 +124,9 @@ export function resolveWheelModeTransition(
 
   const nextAccum = accumulatedX + deltaX;
   if (currentMode === 'home' && nextAccum >= WHEEL_SWIPE_THRESHOLD_PX) {
-    return { nextMode: 'arena', nextAccumulatedX: 0 };
+    return { nextMode: 'ai', nextAccumulatedX: 0 };
   }
-  if (currentMode === 'arena' && nextAccum <= -WHEEL_SWIPE_THRESHOLD_PX) {
+  if (currentMode === 'ai' && nextAccum <= -WHEEL_SWIPE_THRESHOLD_PX) {
     return { nextMode: 'home', nextAccumulatedX: 0 };
   }
 
@@ -142,23 +142,23 @@ export function resolveKeyboardModeTransition(
 ): AppMode | null {
   if (hasBlockingOverlay) return null;
 
-  if (key === 'Escape' && currentMode === 'arena') {
+  if (key === 'Escape' && currentMode === 'ai') {
     return 'home';
   }
 
   if (altKey && key === 'ArrowRight' && currentMode === 'home') {
-    return 'arena';
+    return 'ai';
   }
 
-  if (altKey && key === 'ArrowLeft' && currentMode === 'arena') {
+  if (altKey && key === 'ArrowLeft' && currentMode === 'ai') {
     return 'home';
   }
 
   if (!isEditableTarget && !altKey) {
     if (key === 'ArrowRight' && currentMode === 'home') {
-      return 'arena';
+      return 'ai';
     }
-    if (key === 'ArrowLeft' && currentMode === 'arena') {
+    if (key === 'ArrowLeft' && currentMode === 'ai') {
       return 'home';
     }
   }

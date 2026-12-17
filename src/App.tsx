@@ -131,7 +131,7 @@ import { SettingsCenterView } from './components/SettingsCenterView';
 import { DesktopCodeView } from './components/DesktopCodeView';
 import { ConfirmationDialog } from './components/ConfirmationDialog';
 import { HorizontalModeDeck } from './components/HorizontalModeDeck';
-import { AiArenaEntryView } from './components/AiArenaEntryView';
+import { JarvisAiShell } from './components/ai/JarvisAiShell';
 
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
@@ -189,16 +189,17 @@ function loadLocalSettings(): JarvisSettingsState {
     if (!raw) return DEFAULT_JARVIS_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<JarvisSettingsState>;
     const rawGeminiModel = parsed.brain?.selectedModels?.gemini;
-    const validGeminiModels = new Set([
-      'gemini-1.5-flash',
-      'gemini-1.5-pro',
-      'gemini-2.0-flash',
-      'gemini-2.0-flash-exp',
-    ]);
+    const paidModelPattern = /(?:carbon|neon|argon|imagen|veo)/i;
     const normalizedGeminiModel =
-      rawGeminiModel && validGeminiModels.has(rawGeminiModel)
+      rawGeminiModel && !paidModelPattern.test(rawGeminiModel)
         ? rawGeminiModel
         : DEFAULT_JARVIS_SETTINGS.brain.selectedModels.gemini;
+    const rawPrimary = String(parsed.brain?.primaryBrain || 'gemini');
+    const normalizedPrimary =
+      rawPrimary === 'ollama' || rawPrimary === 'lmstudio' ? rawPrimary : 'gemini';
+    const rawFallback = String(parsed.brain?.fallbackBrain || 'ollama');
+    const normalizedFallback =
+      rawFallback === 'gemini' || rawFallback === 'lmstudio' ? rawFallback : 'ollama';
 
     return {
       ...DEFAULT_JARVIS_SETTINGS,
@@ -210,10 +211,17 @@ function loadLocalSettings(): JarvisSettingsState {
       brain: {
         ...DEFAULT_JARVIS_SETTINGS.brain,
         ...(parsed.brain ?? {}),
+        primaryBrain: normalizedPrimary,
+        fallbackBrain: normalizedFallback,
         selectedModels: {
           ...DEFAULT_JARVIS_SETTINGS.brain.selectedModels,
-          ...(parsed.brain?.selectedModels ?? {}),
           gemini: normalizedGeminiModel,
+          ollama:
+            parsed.brain?.selectedModels?.ollama ||
+            DEFAULT_JARVIS_SETTINGS.brain.selectedModels.ollama,
+          lmstudio:
+            parsed.brain?.selectedModels?.lmstudio ||
+            DEFAULT_JARVIS_SETTINGS.brain.selectedModels.lmstudio,
         },
       },
       voice: {
@@ -1357,6 +1365,35 @@ export function AppContent() {
     }));
   }, []);
 
+  const handleEditMemory = useCallback(
+    (id: string, patch: { key: string; value: string; category: MemoryCategory }) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        memories: prev.memories.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                key: patch.key,
+                value: patch.value,
+                category: patch.category,
+                updatedAt: new Date().toISOString(),
+              }
+            : m,
+        ),
+      }));
+      logActivity('Edited Personal Memory', `${patch.key}: ${patch.value}`, 'system');
+    },
+    [logActivity],
+  );
+
+  const handleClearAllMemories = useCallback(() => {
+    setWorkspace((prev) => ({
+      ...prev,
+      memories: [],
+    }));
+    logActivity('Cleared Personal Memory', 'All stored memory entries removed', 'system');
+  }, [logActivity]);
+
   const handleAddContact = useCallback(
     (input: {
       name: string;
@@ -1905,6 +1942,50 @@ export function AppContent() {
     logActivity('Started Work Mode', 'Outlook, Teams, Chrome queued · Volume 20%', 'automation');
   }, [logActivity]);
 
+  const handleStartStudyMode = useCallback(() => {
+    const studySteps = [
+      { title: 'Open study apps', detail: 'Open saved notes and browser study workspace', agent: 'productivity' as const },
+      { title: 'Set volume to 25%', detail: 'Lower device volume for focus', agent: 'device' as const },
+      { title: "Show today's tasks", detail: 'Surface pending study tasks', agent: 'productivity' as const },
+      { title: 'Open saved study materials', detail: 'Surface pinned study notes', agent: 'memory' as const },
+    ];
+    const id = `wf_study_${Date.now()}`;
+    setWorkspace((prev) => ({
+      ...prev,
+      workflows: [
+        {
+          id,
+          title: 'Study Mode Sequence',
+          goal: 'Open study apps, set 25% volume, show tasks, open study notes',
+          status: 'completed',
+          createdAt: new Date().toISOString(),
+          steps: studySteps.map((s, idx) => ({
+            id: `study_${Date.now()}_${idx}`,
+            title: s.title,
+            detail: s.detail,
+            agent: s.agent,
+            status: 'completed',
+          })),
+        },
+        ...prev.workflows,
+      ],
+    }));
+
+    const nativeVol = adjustNativeVolume('set', 25);
+    setHardware((prev) => ({
+      ...prev,
+      notificationsPaused: true,
+      focusModeEnabled: true,
+      volumePercent: nativeVol !== null ? nativeVol : 25,
+    }));
+
+    if (isNativeAndroid()) {
+      launchInstalledApp('chrome');
+    }
+    setActiveTab('productivity');
+    logActivity('Started Study Mode', 'Study workspace active · Focus Mode ON · Volume 25%', 'automation');
+  }, [logActivity]);
+
   const executePlan = useCallback(
     (plan: JarvisActionPlan, source: 'local' | 'gemini', rawCommand = '') => {
       let spoken = formatJarvisResponse(plan);
@@ -2142,6 +2223,7 @@ export function AppContent() {
                 p.alarmLabel || `Alarm · ${formatAlarmTime(p.alarmHour, p.alarmMinute)}`,
                 p.alarmHour,
                 p.alarmMinute,
+                p.alarmDaysLabel || 'Daily',
               );
             }
             break;
@@ -2188,6 +2270,11 @@ export function AppContent() {
             handleStartCodingMode();
             spoken =
               'Certainly. Executing Coding Mode: VS Code, Chrome, GitHub queued, Focus Mode enabled, Coding Playlist ready, Brightness 75%, Volume 35%.';
+            break;
+          case 'START_STUDY_MODE':
+            handleStartStudyMode();
+            spoken =
+              'Study Mode activated: study tools prepared, notifications paused, volume set to 25%, and today’s tasks surfaced.';
             break;
           case 'START_WORK_MODE':
             handleStartWorkMode();
@@ -2362,6 +2449,7 @@ export function AppContent() {
         source,
       });
       speakText(spoken);
+      return spoken;
     },
     [
       appendMessage,
@@ -2379,6 +2467,7 @@ export function AppContent() {
       handleDeletePreference,
       handleSetVolumePercent,
       handleStartCodingMode,
+      handleStartStudyMode,
       handleStartWorkMode,
       handleToggleFlashlight,
       handleToggleTask,
@@ -2752,23 +2841,24 @@ export function AppContent() {
 
   const appModeRef = useRef(appMode);
   appModeRef.current = appMode;
-  const pushedArenaHistoryRef = useRef(false);
+  const pushedAiHistoryRef = useRef(false);
+  const [clearAiHistoryToken, setClearAiHistoryToken] = useState(0);
 
   const navigateAppMode = useCallback(
     (nextMode: AppMode, opts?: { fromHistory?: boolean }) => {
       if (nextMode === appModeRef.current) return;
 
       setAppMode(nextMode);
-      setNativeArenaActive(nextMode === 'arena');
+      setNativeArenaActive(nextMode === 'ai');
 
       if (typeof window !== 'undefined' && !opts?.fromHistory) {
         try {
-          if (nextMode === 'arena') {
-            window.history.pushState({ jarvisMode: 'arena' }, '');
-            pushedArenaHistoryRef.current = true;
-          } else if (pushedArenaHistoryRef.current) {
-            pushedArenaHistoryRef.current = false;
-            if (window.history.state?.jarvisMode === 'arena') {
+          if (nextMode === 'ai') {
+            window.history.pushState({ jarvisMode: 'ai' }, '');
+            pushedAiHistoryRef.current = true;
+          } else if (pushedAiHistoryRef.current) {
+            pushedAiHistoryRef.current = false;
+            if (window.history.state?.jarvisMode === 'ai') {
               window.history.back();
             }
           }
@@ -2780,18 +2870,18 @@ export function AppContent() {
     [],
   );
 
-  // Browser history + Android Back navigation: return from AI Arena to Home Page
+  // Browser history + Android Back navigation: return from JARVIS AI to Home Page
   useEffect(() => {
     const handlePopState = () => {
-      if (appModeRef.current === 'arena') {
-        pushedArenaHistoryRef.current = false;
+      if (appModeRef.current === 'ai') {
+        pushedAiHistoryRef.current = false;
         navigateAppMode('home', { fromHistory: true });
       }
     };
 
     const handleAndroidBack = () => {
-      if (appModeRef.current === 'arena') {
-        pushedArenaHistoryRef.current = false;
+      if (appModeRef.current === 'ai') {
+        pushedAiHistoryRef.current = false;
         navigateAppMode('home', { fromHistory: true });
       }
     };
@@ -2812,7 +2902,7 @@ export function AppContent() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenMobileMenu={() => setMobileMenuOpen(true)}
-        onOpenAiArena={() => navigateAppMode('arena')}
+        onOpenAi={() => navigateAppMode('ai')}
         user={user}
         authReady={authReady}
         isSyncing={googleSyncStatus.state === 'syncing'}
@@ -2830,7 +2920,7 @@ export function AppContent() {
           onSelectTab={setActiveTab}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
-          onOpenAiArena={() => navigateAppMode('arena')}
+          onOpenAi={() => navigateAppMode('ai')}
           unreadNotifications={unreadNotifCount}
           unreadWhatsapp={unreadWhatsappCount}
           offlineMode={settings.offlineModeForced || !brainTelemetry.online}
@@ -3377,8 +3467,10 @@ export function AppContent() {
             <MemoryCenterView
               memories={workspace.memories}
               onAddMemory={handleAddMemory}
+              onEditMemory={handleEditMemory}
               onPromoteToLongTerm={handlePromoteMemory}
               onDeleteMemory={handleDeleteMemory}
+              onClearAllMemories={handleClearAllMemories}
             />
           )}
 
@@ -3402,9 +3494,10 @@ export function AppContent() {
               }
               onResetDefaults={() => {
                 setSettings(DEFAULT_JARVIS_SETTINGS);
-                logActivity('Settings Reset', 'Restored default JARVIS OS v2 settings', 'system');
+                logActivity('Settings Reset', 'Restored default JARVIS settings', 'system');
               }}
               onNavigateCenter={setActiveTab}
+              onClearConversationMemory={() => setClearAiHistoryToken((t) => t + 1)}
             />
           )}
 
@@ -3453,14 +3546,47 @@ export function AppContent() {
         mobileMenuOpen || Boolean(pendingConfirmation && !isInlineConsoleConfirmation)
       }
       homeScreen={homeScreen}
-      arenaScreen={
-        <AiArenaEntryView
+      aiScreen={
+        <JarvisAiShell
           onReturnHome={() => navigateAppMode('home')}
-          orbState={orbState}
-          feelPhase={feelPhase}
           brain={settings.brain}
+          onUpdateBrain={(patch) =>
+            updateSettings({ brain: { ...settings.brain, ...patch } })
+          }
           offlineModeForced={settings.offlineModeForced || !brainTelemetry.online}
-          onVoiceActivate={() => navigateAppMode('home')}
+          voiceLanguage={settings.voice.language}
+          themeAccent={settings.themeAccent}
+          workspaceBridge={{
+            executeCommandPlan: (plan, rawCommand) => {
+              const spoken = executePlan(plan, 'local', rawCommand);
+              return { ok: true, message: spoken };
+            },
+            contextSnapshot: {
+              tasks: workspace.tasks,
+              notes: workspace.notes,
+              alarms: workspace.alarms,
+              timers: workspace.timers,
+              preferences: workspace.preferences,
+              notifications: workspace.notifications,
+            },
+            memoryDigest,
+            saveConversationSummary: (summaryText, sessionTitle) => {
+              handleAddMemory({
+                layer: 'ai_context',
+                category: 'conversation_summaries',
+                key: sessionTitle || 'Chat Summary',
+                value: summaryText,
+              });
+            },
+            onOpenSettings: () => {
+              setActiveTab('settings');
+              navigateAppMode('home');
+            },
+            onQuotaError: (message) => {
+              updateSettings({ lastQuotaError: message });
+            },
+            clearHistoryToken: clearAiHistoryToken,
+          }}
         />
       }
     />

@@ -66,14 +66,38 @@ export function createActivityEntry(
   };
 }
 
+export function containsSensitiveMemoryContent(
+  key: string,
+  value: string,
+): { sensitive: boolean; reason?: string } {
+  const combined = `${key} ${value}`;
+  if (/(?:AIza[0-9A-Za-z\-_]{20,}|sk-[0-9A-Za-z\-_]{16,}|ghp_[0-9A-Za-z]{20,})/i.test(combined)) {
+    return { sensitive: true, reason: 'API keys or access tokens should never be saved in memory.' };
+  }
+  if (/\b(?:password|passcode|pin\s*(?:code|number)?|otp|cvv|secret\s*key|private\s*key|bank\s*account|credit\s*card|debit\s*card|aadhaar|aadhar|pan\s*card|ssn)\b/i.test(combined)) {
+    return { sensitive: true, reason: 'Passwords, PINs, OTPs, financial details, and ID numbers require explicit permission.' };
+  }
+  if (/\b(?:\d[ -]*?){13,19}\b/.test(value)) {
+    return { sensitive: true, reason: 'Possible card or bank account number detected.' };
+  }
+  return { sensitive: false };
+}
+
 export function inferMemoryCategory(key: string, value: string): MemoryCategory {
   const combined = `${key} ${value}`.toLowerCase();
+  if (/(favorite app|favourite app|browser|chrome|vscode|editor|spotify|youtube|whatsapp)/i.test(combined)) {
+    return 'favorite_apps';
+  }
   if (/(song|music|playlist|track|album|artist)/i.test(combined)) return 'favorite_song';
   if (/(manager|mom|dad|brother|sister|friend|colleague|doctor|contact|number)/i.test(combined)) {
     return 'contact';
   }
-  if (/(shortcut|alias|command)/i.test(combined)) return 'shortcut';
+  if (/(custom command|shortcut|alias|trigger)/i.test(combined)) return 'custom_commands';
+  if (/(summary|conversation summary|recap)/i.test(combined)) return 'conversation_summaries';
+  if (/(task|todo|deadline)/i.test(combined)) return 'tasks';
+  if (/(note|memo)/i.test(combined)) return 'notes';
   if (/(workflow|mode|routine)/i.test(combined)) return 'workflow';
+  if (/(important|remember|allergy|address|birthday|id\b|project)/i.test(combined)) return 'important_info';
   return 'preference';
 }
 

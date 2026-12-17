@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Bell,
   Brain,
@@ -7,13 +7,22 @@ import {
   Database,
   Lock,
   Mic,
+  Palette,
+  RefreshCw,
   Settings,
   Shield,
+  Trash2,
   Wifi,
+  WifiOff,
   Workflow,
 } from 'lucide-react';
-import { resolveApiUrl } from '../lib/api';
+import {
+  discoverFreeAndLocalModels,
+  testAiProviderConnection,
+} from '../lib/aiApi';
+import type { AiDiscoveryResponse, AiProviderTestResponse } from '../types/ai';
 import type {
+  AiBrainProviderId,
   JarvisSettingsState,
   SecurityGates,
   WorkspaceTab,
@@ -21,16 +30,18 @@ import type {
 
 type SettingsSectionId =
   | 'general'
-  | 'voice'
   | 'brain'
+  | 'voice'
   | 'memory'
-  | 'notifications'
-  | 'automation'
   | 'privacy'
   | 'security'
-  | 'developer'
+  | 'appearance'
+  | 'offline_ai'
+  | 'notifications'
+  | 'automation'
   | 'hardware'
-  | 'connectivity';
+  | 'connectivity'
+  | 'developer';
 
 interface SettingsCenterViewProps {
   settings: JarvisSettingsState;
@@ -38,20 +49,23 @@ interface SettingsCenterViewProps {
   onUpdateSecurityGates: (patch: Partial<SecurityGates>) => void;
   onResetDefaults: () => void;
   onNavigateCenter: (tab: WorkspaceTab) => void;
+  onClearConversationMemory?: () => void;
 }
 
 const SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: typeof Settings }> = [
   { id: 'general', label: 'General', icon: Settings },
+  { id: 'brain', label: 'AI Brain', icon: Brain },
   { id: 'voice', label: 'Voice', icon: Mic },
-  { id: 'brain', label: 'Brain', icon: Brain },
   { id: 'memory', label: 'Memory', icon: Database },
-  { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'automation', label: 'Automation', icon: Workflow },
   { id: 'privacy', label: 'Privacy', icon: Lock },
   { id: 'security', label: 'Security', icon: Shield },
-  { id: 'developer', label: 'Developer Mode', icon: Code2 },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'offline_ai', label: 'Offline AI', icon: WifiOff },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'automation', label: 'Automation', icon: Workflow },
   { id: 'hardware', label: 'Hardware', icon: Cpu },
   { id: 'connectivity', label: 'Connectivity', icon: Wifi },
+  { id: 'developer', label: 'Developer Mode', icon: Code2 },
 ];
 
 export function SettingsCenterView({
@@ -60,30 +74,52 @@ export function SettingsCenterView({
   onUpdateSecurityGates,
   onResetDefaults,
   onNavigateCenter,
+  onClearConversationMemory,
 }: SettingsCenterViewProps) {
   const [section, setSection] = useState<SettingsSectionId>('general');
-  const [providerStatus, setProviderStatus] = useState<{
-    gemini: boolean;
-    grok: boolean;
-  } | null>(null);
+  const [discovery, setDiscovery] = useState<AiDiscoveryResponse | null>(null);
+  const [probe, setProbe] = useState<AiProviderTestResponse | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [clearedBanner, setClearedBanner] = useState(false);
+
+  const loadDiscovery = useCallback(async () => {
+    try {
+      const data = await discoverFreeAndLocalModels();
+      setDiscovery(data);
+    } catch {
+      // Leave discovery null on network error
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    fetch(resolveApiUrl('/api/health'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data?.providers) {
-          setProviderStatus({
-            gemini: Boolean(data.providers.gemini),
-            grok: Boolean(data.providers.grok),
-          });
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
+    void loadDiscovery();
+  }, [loadDiscovery]);
+
+  const handleCheckConnection = async (providerId: AiBrainProviderId) => {
+    setChecking(true);
+    try {
+      const res = await testAiProviderConnection(
+        providerId,
+        settings.brain.selectedModels[providerId],
+      );
+      setProbe(res);
+      if (res.quotaExhausted) {
+        onUpdateSettings({ lastQuotaError: 'Free AI limit reached.' });
+      }
+    } catch (err) {
+      setProbe({
+        ok: false,
+        providerId,
+        configured: false,
+        reachable: false,
+        latencyMs: 0,
+        modelTested: settings.brain.selectedModels[providerId],
+        message: err instanceof Error ? err.message : 'Unable to test connection.',
+      });
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const renderToggleRow = (
     title: string,
@@ -112,13 +148,18 @@ export function SettingsCenterView({
     </div>
   );
 
+  const geminiModels =
+    discovery?.gemini.models.map((m) => m.id) || ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  const localModels =
+    discovery?.local.models.map((m) => `${m.providerId}:${m.id}`) || [];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-100">Settings Center</h1>
+          <h1 className="text-xl font-bold text-slate-100">JARVIS Settings</h1>
           <p className="text-sm text-slate-400">
-            Configure all 11 JARVIS OS subsystems, confirmation security gates, privacy, offline mode, and developer diagnostics.
+            General, Zero-Budget AI Brain, Voice, Memory, Privacy, Security, Appearance, and Offline AI settings ($0 / ₹0).
           </p>
         </div>
         <button
@@ -131,7 +172,6 @@ export function SettingsCenterView({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* 11-Section Sidebar */}
         <nav
           aria-label="Settings sections"
           className="lg:col-span-4 glass-panel rounded-xl p-3 space-y-1"
@@ -157,7 +197,6 @@ export function SettingsCenterView({
           })}
         </nav>
 
-        {/* Active Section Panel */}
         <section className="lg:col-span-8 glass-panel rounded-xl p-6 space-y-4">
           <h2 className="text-base font-semibold text-slate-100">
             {SECTIONS.find((s) => s.id === section)?.label} Settings
@@ -178,11 +217,142 @@ export function SettingsCenterView({
                 />
               </div>
               {renderToggleRow(
-                'Force Offline Mode',
-                'Route all commands, AI rewrites, and workflow plans through local engines without cloud calls.',
+                'Zero-Budget Strict Mode ($0 / ₹0)',
+                'Paid AI calls, paid image/video generation, and hidden subscriptions are permanently disabled.',
+                true,
+                () => undefined,
+              )}
+              {renderToggleRow(
+                'Offline Mode',
+                'Run local rule commands and local AI models without outbound cloud calls.',
                 settings.offlineModeForced,
                 () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
               )}
+            </div>
+          )}
+
+          {section === 'brain' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 space-y-2">
+                  <p className="text-xs font-semibold text-cyan-300">Primary: Gemini Free Tier</p>
+                  <p className="text-xs text-slate-300">
+                    Server Status:{' '}
+                    {discovery?.gemini.configured ? (
+                      <span className="text-emerald-300 font-medium">Server Key Present</span>
+                    ) : (
+                      <span className="text-amber-300 font-medium">Unconfigured (Set server GEMINI_API_KEY)</span>
+                    )}
+                  </p>
+                  <label htmlFor="settings-gemini-model" className="block text-[11px] text-slate-400">
+                    Discovered Free-Tier Model
+                  </label>
+                  <select
+                    id="settings-gemini-model"
+                    value={
+                      geminiModels.includes(settings.brain.selectedModels.gemini)
+                        ? settings.brain.selectedModels.gemini
+                        : geminiModels[0]
+                    }
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        brain: {
+                          ...settings.brain,
+                          primaryBrain: 'gemini',
+                          selectedModels: {
+                            ...settings.brain.selectedModels,
+                            gemini: e.target.value,
+                          },
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs font-mono text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+                  >
+                    {geminiModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 space-y-2">
+                  <p className="text-xs font-semibold text-violet-300">Fallback: Local AI</p>
+                  <p className="text-xs text-slate-300">
+                    Ollama: {discovery?.local.ollamaReachable ? 'Reachable' : 'Not Detected'} ·
+                    LM Studio: {discovery?.local.lmStudioReachable ? 'Reachable' : 'Not Detected'}
+                  </p>
+                  <label htmlFor="settings-fallback-brain" className="block text-[11px] text-slate-400">
+                    Fallback Endpoint
+                  </label>
+                  <select
+                    id="settings-fallback-brain"
+                    value={settings.brain.fallbackBrain}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        brain: {
+                          ...settings.brain,
+                          fallbackBrain: e.target.value as AiBrainProviderId,
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+                  >
+                    <option value="ollama">Ollama (localhost:11434)</option>
+                    <option value="lmstudio">LM Studio (localhost:1234)</option>
+                    <option value="gemini">Gemini Free Tier</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCheckConnection(settings.brain.primaryBrain)}
+                  disabled={checking}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  {checking ? 'Checking...' : 'Check Connection'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateCenter('brain')}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg cursor-pointer"
+                >
+                  Open AI Brain Center
+                </button>
+              </div>
+
+              {probe && (
+                <div
+                  className={`p-3 rounded-lg border text-xs ${
+                    probe.ok
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                      : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                  }`}
+                >
+                  <strong>{probe.providerId}</strong> ({probe.modelTested}): {probe.message}
+                  {probe.ok ? ` (${probe.latencyMs} ms)` : ''}
+                </div>
+              )}
+
+              {settings.lastQuotaError && (
+                <div className="p-3 rounded-lg border border-rose-500/30 bg-rose-500/10 text-xs text-rose-200 flex items-center justify-between gap-2">
+                  <span>Last Quota Notice: {settings.lastQuotaError}</span>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ lastQuotaError: null })}
+                    className="text-rose-300 underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-400">
+                API keys are read only from server environment variables (never stored in browser localStorage, client JS, or APK). Paid providers and paid video/image generation are disabled under $0 / ₹0 policy.
+              </p>
             </div>
           )}
 
@@ -201,12 +371,12 @@ export function SettingsCenterView({
                   }),
               )}
               {renderToggleRow(
-                'Offline-First STT Engine',
-                `Currently using ${settings.voice.sttEngine} before cloud fallback.`,
-                settings.voice.offlineFirst,
+                'Read Aloud Responses (TTS)',
+                'Automatically speak JARVIS replies using free system TTS.',
+                settings.voice.voiceOutputEnabled,
                 () =>
                   onUpdateSettings({
-                    voice: { ...settings.voice, offlineFirst: !settings.voice.offlineFirst },
+                    voice: { ...settings.voice, voiceOutputEnabled: !settings.voice.voiceOutputEnabled },
                   }),
               )}
               <button
@@ -219,51 +389,174 @@ export function SettingsCenterView({
             </div>
           )}
 
-          {section === 'brain' && (
+          {section === 'memory' && (
             <div className="space-y-4">
               <p className="text-sm text-slate-300">
-                Primary Brain: <span className="text-sky-300 font-medium">{settings.brain.primaryBrain}</span> ·
-                Fallback: <span className="text-slate-100">{settings.brain.fallbackBrain}</span> ·
-                Mode: <span className="text-slate-100">{settings.brain.reasoningMode}</span>
+                Personal Memory stores preferences, favorite apps, important notes, and conversation summaries locally ({settings.brain.memorySizeTokens.toLocaleString()} token context window). Sensitive credentials require explicit confirmation.
               </p>
-              <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
-                <p className="text-xs font-semibold text-slate-200">
-                  AI Provider Settings (Starts with either GEMINI_API_KEY or XAI_API_KEY)
-                </p>
-                <div className="flex flex-wrap gap-4 text-xs">
-                  <span className={providerStatus?.gemini ? 'text-emerald-300 font-medium' : 'text-rose-300 font-medium'}>
-                    Gemini (GEMINI_API_KEY): {providerStatus ? (providerStatus.gemini ? '✅ Connected' : '❌ Not Connected') : 'Checking...'}
-                  </span>
-                  <span className={providerStatus?.grok ? 'text-emerald-300 font-medium' : 'text-rose-300 font-medium'}>
-                    Grok (XAI_API_KEY): {providerStatus ? (providerStatus.grok ? '✅ Connected' : '❌ Not Connected') : 'Checking...'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  OpenAI, Claude, DeepSeek, Copilot, and other providers are optional and not required.
-                </p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigateCenter('memory')}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
+                >
+                  Open Personal Memory
+                </button>
+                {onClearConversationMemory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearConversationMemory();
+                      setClearedBanner(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-lg cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    Clear Conversation Memory
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigateCenter('brain')}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
-              >
-                Configure in AI Brain Center
-              </button>
+              {clearedBanner && (
+                <p className="text-xs text-emerald-300">Saved conversation history cleared.</p>
+              )}
             </div>
           )}
 
-          {section === 'memory' && (
-            <div className="space-y-3">
+          {section === 'privacy' && (
+            <div>
+              {renderToggleRow(
+                'Strict PII Redaction in Cloud Prompts',
+                'Avoid forwarding phone numbers, emails, or sensitive fields to cloud AI without permission.',
+                settings.privacyStrictPii,
+                () => onUpdateSettings({ privacyStrictPii: !settings.privacyStrictPii }),
+              )}
+              {renderToggleRow(
+                'Local-Only Offline Mode',
+                'Keep all chats on localhost Ollama/LM Studio or local commands with zero cloud traffic.',
+                settings.offlineModeForced,
+                () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
+              )}
+            </div>
+          )}
+
+          {section === 'security' && (
+            <div>
+              {renderToggleRow(
+                'Confirm Outbound Phone Calls',
+                'Ask explicit confirmation before dialing contacts.',
+                settings.securityGates.confirmCalls,
+                () => onUpdateSecurityGates({ confirmCalls: !settings.securityGates.confirmCalls }),
+              )}
+              {renderToggleRow(
+                'Confirm Video Calls',
+                'Ask explicit confirmation before launching WhatsApp video calls.',
+                settings.securityGates.confirmVideoCalls,
+                () =>
+                  onUpdateSecurityGates({
+                    confirmVideoCalls: !settings.securityGates.confirmVideoCalls,
+                  }),
+              )}
+              {renderToggleRow(
+                'Confirm WhatsApp / Email Messages',
+                'Review drafted recipient and text before opening WhatsApp or Mail.',
+                settings.securityGates.confirmMessages,
+                () =>
+                  onUpdateSecurityGates({
+                    confirmMessages: !settings.securityGates.confirmMessages,
+                  }),
+              )}
+              {renderToggleRow(
+                'Confirm File Deletes & Memory Wipes',
+                'Always confirm destructive storage, task, note, or code execution actions.',
+                settings.securityGates.confirmFileDeletes,
+                () =>
+                  onUpdateSecurityGates({
+                    confirmFileDeletes: !settings.securityGates.confirmFileDeletes,
+                  }),
+              )}
+              {renderToggleRow(
+                'Confirm System Shutdown',
+                'Require confirmation before power-off or restart sequences.',
+                settings.securityGates.confirmShutdown,
+                () =>
+                  onUpdateSecurityGates({
+                    confirmShutdown: !settings.securityGates.confirmShutdown,
+                  }),
+              )}
+              {renderToggleRow(
+                'Confirm Critical Automation',
+                'Prompt confirmation before running system-wide automation modes.',
+                settings.securityGates.confirmCriticalAutomation,
+                () =>
+                  onUpdateSecurityGates({
+                    confirmCriticalAutomation: !settings.securityGates.confirmCriticalAutomation,
+                  }),
+              )}
+            </div>
+          )}
+
+          {section === 'appearance' && (
+            <div className="space-y-4">
               <p className="text-sm text-slate-300">
-                3-Layer Memory automatically promotes recurring commands and preferences into AI Context Memory ({settings.brain.memorySizeTokens.toLocaleString()} tokens).
+                Dark Navy glassmorphism theme with customizable Electric Blue, Cyan, or Subtle Purple glow accents.
               </p>
-              <button
-                type="button"
-                onClick={() => onNavigateCenter('memory')}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
-              >
-                Manage 3-Layer Memory
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {[
+                  { id: 'electric_blue' as const, label: 'Electric Blue', swatch: 'bg-sky-400' },
+                  { id: 'cyan' as const, label: 'Cyber Cyan', swatch: 'bg-cyan-400' },
+                  { id: 'purple' as const, label: 'Subtle Purple', swatch: 'bg-violet-400' },
+                ].map((opt) => {
+                  const selected = (settings.themeAccent || 'electric_blue') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ themeAccent: opt.id })}
+                      className={`p-3 rounded-xl border text-left flex items-center gap-3 cursor-pointer ${
+                        selected
+                          ? 'bg-sky-500/20 border-sky-400/50 text-slate-100'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <span className={`w-4 h-4 rounded-full ${opt.swatch} shrink-0`} aria-hidden="true" />
+                      <span className="text-xs font-semibold">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {section === 'offline_ai' && (
+            <div className="space-y-4">
+              {renderToggleRow(
+                'Enable Offline Mode',
+                'Disable cloud Gemini calls and use local rule engine + Ollama / LM Studio.',
+                settings.offlineModeForced,
+                () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
+              )}
+              <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
+                <p className="text-xs font-semibold text-slate-200">Detected Local AI Endpoints</p>
+                <p className="text-xs text-slate-400">
+                  Ollama: {discovery?.local.ollamaReachable ? 'Running on localhost:11434' : 'Not detected'}
+                </p>
+                <p className="text-xs text-slate-400">
+                  LM Studio: {discovery?.local.lmStudioReachable ? 'Running on localhost:1234' : 'Not detected'}
+                </p>
+                {localModels.length > 0 && (
+                  <p className="text-xs font-mono text-cyan-300">
+                    Models: {localModels.join(', ')}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void loadDiscovery()}
+                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-cyan-200 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Rescan Local AI
+                </button>
+              </div>
             </div>
           )}
 
@@ -288,7 +581,7 @@ export function SettingsCenterView({
             <div className="space-y-3">
               {renderToggleRow(
                 'Auto-Execute Non-Critical Routines',
-                'Allow safe workflows like Coding Mode to launch immediately while gated actions still ask confirmation.',
+                'Allow safe workflows like Study Mode or Coding Mode to launch immediately while sensitive actions ask confirmation.',
                 settings.automationAutoRunSafe,
                 () => onUpdateSettings({ automationAutoRunSafe: !settings.automationAutoRunSafe }),
               )}
@@ -299,88 +592,6 @@ export function SettingsCenterView({
               >
                 Open Automation Engine v2
               </button>
-            </div>
-          )}
-
-          {section === 'privacy' && (
-            <div>
-              {renderToggleRow(
-                'Strict PII Redaction in AI Prompts',
-                'Avoid forwarding raw contact phone numbers or emails to cloud LLM brains unless explicitly approved.',
-                settings.privacyStrictPii,
-                () => onUpdateSettings({ privacyStrictPii: !settings.privacyStrictPii }),
-              )}
-              {renderToggleRow(
-                'Local-Only Offline Processing',
-                'Prevent outbound AI network calls across Brain, Rewrite, and Workflow modules.',
-                settings.offlineModeForced,
-                () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
-              )}
-            </div>
-          )}
-
-          {section === 'security' && (
-            <div>
-              {renderToggleRow(
-                'Confirm Outbound Phone Calls',
-                'Show contact profile card and ask confirmation before placing phone calls.',
-                settings.securityGates.confirmCalls,
-                () => onUpdateSecurityGates({ confirmCalls: !settings.securityGates.confirmCalls }),
-              )}
-              {renderToggleRow(
-                'Confirm Video Calls',
-                'Require explicit confirmation before launching WhatsApp video calls.',
-                settings.securityGates.confirmVideoCalls,
-                () =>
-                  onUpdateSecurityGates({
-                    confirmVideoCalls: !settings.securityGates.confirmVideoCalls,
-                  }),
-              )}
-              {renderToggleRow(
-                'Confirm WhatsApp / Email Messages',
-                'Review drafted recipient and text before opening WhatsApp or Mail.',
-                settings.securityGates.confirmMessages,
-                () =>
-                  onUpdateSecurityGates({
-                    confirmMessages: !settings.securityGates.confirmMessages,
-                  }),
-              )}
-              {renderToggleRow(
-                'Confirm File Deletes & Storage Wipes',
-                'Always prompt confirmation for file deletion, clearing tasks, or notes.',
-                settings.securityGates.confirmFileDeletes,
-                () =>
-                  onUpdateSecurityGates({
-                    confirmFileDeletes: !settings.securityGates.confirmFileDeletes,
-                  }),
-              )}
-              {renderToggleRow(
-                'Confirm System Shutdown',
-                'Require explicit confirmation before power-off or restart sequences.',
-                settings.securityGates.confirmShutdown,
-                () =>
-                  onUpdateSecurityGates({
-                    confirmShutdown: !settings.securityGates.confirmShutdown,
-                  }),
-              )}
-              {renderToggleRow(
-                'Confirm Payments & Financial Actions',
-                'Block unconfirmed payment or transfer commands.',
-                settings.securityGates.confirmPayments,
-                () =>
-                  onUpdateSecurityGates({
-                    confirmPayments: !settings.securityGates.confirmPayments,
-                  }),
-              )}
-              {renderToggleRow(
-                'Confirm Critical Automation',
-                'Prompt confirmation before running high-impact system automations.',
-                settings.securityGates.confirmCriticalAutomation,
-                () =>
-                  onUpdateSecurityGates({
-                    confirmCriticalAutomation: !settings.securityGates.confirmCriticalAutomation,
-                  }),
-              )}
             </div>
           )}
 

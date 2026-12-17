@@ -1,18 +1,21 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, type Content, type Part } from '@google/genai';
 import type {
   AIProvider,
   AIProviderCapabilities,
-  ArenaGenerateRequest,
-  ArenaGenerateResult,
+  AiGenerateRequest,
+  AiGenerateResult,
+  DiscoveredModelInfo,
   ProviderTestResult,
-  ServerArenaProviderId,
+  ServerAiProviderId,
 } from './types';
 import {
+  BASELINE_FREE_GEMINI_MODELS,
   DEFAULT_GEMINI_MODEL,
-  SUPPORTED_GEMINI_MODELS,
-  buildArenaSystemInstruction,
+  buildPersonalAiSystemInstruction,
   formatGeminiUserError,
   formatPromptWithAttachmentText,
+  isFreeTierGeminiTextModel,
+  isQuotaExhaustedError,
   resolveGeminiModel,
   sanitizeErrorMessage,
 } from './validation';
@@ -41,50 +44,172 @@ function createGeminiClient(): GoogleGenAI | null {
   });
 }
 
-export class GeminiArenaProvider implements AIProvider {
-  readonly id: ServerArenaProviderId = 'gemini';
-  readonly label = 'Google Gemini';
+function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      host.endsWith('.local') ||
+      /^192\.168\.\d+\.\d+$/.test(host) ||
+      /^10\.\d+\.\d+\.\d+$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export class GeminiFreeProvider implements AIProvider {
+  readonly id: ServerAiProviderId = 'gemini';
+  readonly label = 'Gemini Free Tier';
   readonly isLocal = false;
   readonly defaultModel = DEFAULT_GEMINI_MODEL;
-  readonly models = [...SUPPORTED_GEMINI_MODELS];
-  readonly envHint = 'GEMINI_API_KEY';
+  readonly models = [...BASELINE_FREE_GEMINI_MODELS];
+  readonly envHint = 'GEMINI_API_KEY (server env)';
   readonly supportsVision = true;
-  readonly supportsImageGeneration = true;
-  readonly supportsVideoGeneration = false;
   readonly supportsEmbeddings = true;
   readonly supportsToolCalling = true;
   readonly capabilities: AIProviderCapabilities = {
     text: true,
     vision: true,
     code: true,
-    imageGeneration: true,
-    videoGeneration: false,
     embeddings: true,
     toolCalling: true,
     streaming: true,
-    citations: true,
     local: false,
   };
+
+  private cachedDiscoveredIds = new Set<string>(BASELINE_FREE_GEMINI_MODELS);
+  private cacheExpiresAt = 0;
 
   isConfigured(): boolean {
     return Boolean(createGeminiClient());
   }
 
-  private buildContents(req: ArenaGenerateRequest) {
-    const promptBody = formatPromptWithAttachmentText(req);
-    const imageParts = (req.attachments || [])
-      .filter((att) => att.kind === 'image' && att.base64Data && att.mimeType.startsWith('image/'))
-      .map((att) => ({
-        inlineData: {
-          mimeType: att.mimeType,
-          data: att.base64Data!,
-        },
-      }));
+  getKnownFreeModels(): Set<string> {
+    return this.cachedDiscoveredIds;
+  }
 
-    if (imageParts.length > 0) {
-      return [...imageParts, { text: promptBody }];
+  async discoverModels(signal?: AbortSignal): Promise<{
+    discoveredLive: boolean;
+    models: DiscoveredModelInfo[];
+    error?: string;
+  }> {
+    const baselineEntries: DiscoveredModelInfo[] = [
+      {
+        id: 'gemini-4-hydrogen',
+        displayName: 'Gemini 4 Hydrogen (Free Tier Primary)',
+        providerId: 'gemini',
+        isFreeTier: true,
+        supportsVision: true,
+        supportsCode: true,
+        description: 'Fast multimodal free-tier default for chat, coding, and vision.',
+      },
+      {
+        id: 'gemini-3.5-flash-lite',
+        displayName: 'Gemini 3.5 Flash Lite (Free Tier Fast)',
+        providerId: 'gemini',
+        isFreeTier: true,
+        supportsVision: true,
+        supportsCode: true,
+        description: 'Lightweight high-speed free-tier model.',
+      },
+    ];
+
+    const ai = createGeminiClient();
+    if (!ai) {
+      return {
+        discoveredLive: false,
+        models: baselineEntries,
+        error: 'GEMINI_API_KEY is not configured on the server.',
+      };
     }
-    return promptBody;
+
+    if (Date.now() < this.cacheExpiresAt && this.cachedDiscoveredIds.size > 0) {
+      return {
+        discoveredLive: true,
+        models: Array.from(this.cachedDiscoveredIds).map((id) => {
+          const base = baselineEntries.find((b) => b.id === id);
+          return (
+            base || {
+              id,
+              displayName: id,
+              providerId: 'gemini',
+              isFreeTier: true,
+              supportsVision: true,
+              supportsCode: true,
+              description: 'Discovered free-tier Gemini model.',
+            }
+          );
+        }),
+      };
+    }
+
+    try {
+      const discoveredMap = new Map<string, DiscoveredModelInfo>(
+        baselineEntries.map((m) => [m.id, m]),
+      );
+      const pager = await ai.models.list({ config: { pageSize: 50, abortSignal: signal } });
+      for await (const model of pager) {
+        if (signal?.aborted) break;
+        const cleanId = (model.name || '').replace(/^models\//i, '').trim();
+        if (!cleanId || !isFreeTierGeminiTextModel(cleanId)) continue;
+        const actions = model.supportedActions || [];
+        if (actions.length > 0 && !actions.includes('generateContent')) continue;
+        if (!discoveredMap.has(cleanId)) {
+          discoveredMap.set(cleanId, {
+            id: cleanId,
+            displayName: model.displayName || cleanId,
+            providerId: 'gemini',
+            isFreeTier: true,
+            supportsVision: true,
+            supportsCode: true,
+            description: model.description || 'Discovered free-tier Gemini model.',
+          });
+        }
+      }
+      this.cachedDiscoveredIds = new Set(discoveredMap.keys());
+      this.cacheExpiresAt = Date.now() + 5 * 60 * 1000;
+      return {
+        discoveredLive: true,
+        models: Array.from(discoveredMap.values()),
+      };
+    } catch (err) {
+      return {
+        discoveredLive: false,
+        models: baselineEntries,
+        error: formatGeminiUserError(err),
+      };
+    }
+  }
+
+  private buildContents(req: AiGenerateRequest): Content[] {
+    const turns: Content[] = [];
+    for (const msg of req.conversationHistory || []) {
+      turns.push({
+        role: msg.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: msg.content }],
+      });
+    }
+
+    const promptBody = formatPromptWithAttachmentText(req);
+    const currentParts: Part[] = [];
+    for (const att of req.attachments || []) {
+      if (att.kind === 'image' && att.base64Data && att.mimeType.startsWith('image/')) {
+        currentParts.push({
+          inlineData: {
+            mimeType: att.mimeType,
+            data: att.base64Data,
+          },
+        });
+      }
+    }
+    currentParts.push({ text: promptBody });
+    turns.push({ role: 'user', parts: currentParts });
+    return turns;
   }
 
   async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
@@ -98,7 +223,7 @@ export class GeminiArenaProvider implements AIProvider {
         reachable: false,
         latencyMs: Date.now() - startedAt,
         modelTested: this.defaultModel,
-        message: 'Gemini API Key missing or invalid. Add it in settings.',
+        message: 'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
       };
     }
 
@@ -115,7 +240,7 @@ export class GeminiArenaProvider implements AIProvider {
         reachable: true,
         latencyMs: Date.now() - startedAt,
         modelTested: this.defaultModel,
-        message: `Connected cleanly to ${this.defaultModel}.`,
+        message: `Connected to Gemini Free Tier (${this.defaultModel}).`,
       };
     } catch (err) {
       return {
@@ -123,6 +248,7 @@ export class GeminiArenaProvider implements AIProvider {
         providerId: this.id,
         configured: true,
         reachable: false,
+        quotaExhausted: isQuotaExhaustedError(err),
         latencyMs: Date.now() - startedAt,
         modelTested: this.defaultModel,
         message: formatGeminiUserError(err),
@@ -130,22 +256,24 @@ export class GeminiArenaProvider implements AIProvider {
     }
   }
 
-  async generateText(req: ArenaGenerateRequest, signal: AbortSignal): Promise<ArenaGenerateResult> {
+  async generateText(req: AiGenerateRequest, signal: AbortSignal): Promise<AiGenerateResult> {
     const startedAt = Date.now();
     const ai = createGeminiClient();
     if (!ai) {
-      throw new Error('Gemini API Key missing or invalid. Add it in settings.');
+      throw new Error(
+        'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+      );
     }
 
-    const resolvedModel = resolveGeminiModel(req.model);
+    const resolvedModel = resolveGeminiModel(req.model, this.cachedDiscoveredIds);
     if (resolvedModel.ok === false) {
       throw new Error(resolvedModel.error);
     }
 
     const modelUsed = resolvedModel.model;
-    const systemInstruction = buildArenaSystemInstruction(req);
+    const systemInstruction = buildPersonalAiSystemInstruction(req);
     const contents = this.buildContents(req);
-    const promptString = typeof contents === 'string' ? contents : req.prompt;
+    const promptBody = formatPromptWithAttachmentText(req);
 
     try {
       const response = await ai.models.generateContent({
@@ -166,7 +294,7 @@ export class GeminiArenaProvider implements AIProvider {
       }
 
       const usageMeta = response.usageMetadata;
-      const fallbackUsage = estimateUsage(promptString, text);
+      const fallbackUsage = estimateUsage(promptBody, text);
       return {
         providerId: this.id,
         modelUsed,
@@ -188,25 +316,27 @@ export class GeminiArenaProvider implements AIProvider {
   }
 
   async streamText(
-    req: ArenaGenerateRequest,
+    req: AiGenerateRequest,
     onDelta: (chunk: string) => void,
     signal: AbortSignal,
-  ): Promise<ArenaGenerateResult> {
+  ): Promise<AiGenerateResult> {
     const startedAt = Date.now();
     const ai = createGeminiClient();
     if (!ai) {
-      throw new Error('Gemini API Key missing or invalid. Add it in settings.');
+      throw new Error(
+        'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+      );
     }
 
-    const resolvedModel = resolveGeminiModel(req.model);
+    const resolvedModel = resolveGeminiModel(req.model, this.cachedDiscoveredIds);
     if (resolvedModel.ok === false) {
       throw new Error(resolvedModel.error);
     }
 
     const modelUsed = resolvedModel.model;
-    const systemInstruction = buildArenaSystemInstruction(req);
+    const systemInstruction = buildPersonalAiSystemInstruction(req);
     const contents = this.buildContents(req);
-    const promptString = typeof contents === 'string' ? contents : req.prompt;
+    const promptBody = formatPromptWithAttachmentText(req);
 
     let fullText = '';
     let usageMeta:
@@ -250,7 +380,7 @@ export class GeminiArenaProvider implements AIProvider {
       throw new Error('Gemini stream completed without output.');
     }
 
-    const fallbackUsage = estimateUsage(promptString, fullText);
+    const fallbackUsage = estimateUsage(promptBody, fullText);
     return {
       providerId: this.id,
       modelUsed,
@@ -266,513 +396,23 @@ export class GeminiArenaProvider implements AIProvider {
   }
 }
 
-interface OpenAICompatibleConfig {
-  id: ServerArenaProviderId;
-  label: string;
-  isLocal: boolean;
-  defaultModel: string;
-  models: string[];
-  envHint: string;
-  getBaseUrl: () => string;
-  getApiKey: () => string | undefined;
-  capabilities: AIProviderCapabilities;
-}
-
-class OpenAICompatibleProvider implements AIProvider {
-  readonly id: ServerArenaProviderId;
-  readonly label: string;
-  readonly isLocal: boolean;
-  readonly defaultModel: string;
-  readonly models: string[];
-  readonly envHint: string;
-  readonly capabilities: AIProviderCapabilities;
-  readonly supportsVision: boolean;
-  readonly supportsImageGeneration: boolean;
-  readonly supportsVideoGeneration: boolean;
-  readonly supportsEmbeddings: boolean;
-  readonly supportsToolCalling: boolean;
-  private readonly cfg: OpenAICompatibleConfig;
-
-  constructor(cfg: OpenAICompatibleConfig) {
-    this.cfg = cfg;
-    this.id = cfg.id;
-    this.label = cfg.label;
-    this.isLocal = cfg.isLocal;
-    this.defaultModel = cfg.defaultModel;
-    this.models = cfg.models;
-    this.envHint = cfg.envHint;
-    this.capabilities = cfg.capabilities;
-    this.supportsVision = cfg.capabilities.vision;
-    this.supportsImageGeneration = cfg.capabilities.imageGeneration;
-    this.supportsVideoGeneration = cfg.capabilities.videoGeneration;
-    this.supportsEmbeddings = cfg.capabilities.embeddings;
-    this.supportsToolCalling = cfg.capabilities.toolCalling;
-  }
-
-  isConfigured(): boolean {
-    if (this.isLocal) {
-      return Boolean(this.cfg.getBaseUrl());
-    }
-    return Boolean(this.cfg.getBaseUrl() && this.cfg.getApiKey());
-  }
-
-  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
-    const startedAt = Date.now();
-    const baseUrl = this.cfg.getBaseUrl();
-    const apiKey = this.cfg.getApiKey();
-
-    if (!this.isLocal && (!baseUrl || !apiKey)) {
-      return {
-        ok: false,
-        providerId: this.id,
-        configured: false,
-        reachable: false,
-        latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: `Missing server configuration (${this.envHint}).`,
-      };
-    }
-
-    const controller = new AbortController();
-    const onAbort = () => controller.abort();
-    signal.addEventListener('abort', onAbort, { once: true });
-    const timeout = setTimeout(() => controller.abort(), 3500);
-
-    try {
-      const headers: Record<string, string> = {};
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-      const resp = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
-        method: 'GET',
-        headers,
-        signal: controller.signal,
-      });
-
-      if (!resp.ok) {
-        return {
-          ok: false,
-          providerId: this.id,
-          configured: true,
-          reachable: false,
-          latencyMs: Date.now() - startedAt,
-          modelTested: this.defaultModel,
-          message: `${this.label} responded with HTTP ${resp.status}.`,
-        };
-      }
-
-      return {
-        ok: true,
-        providerId: this.id,
-        configured: true,
-        reachable: true,
-        latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: `${this.label} endpoint is reachable.`,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        providerId: this.id,
-        configured: this.isConfigured(),
-        reachable: false,
-        latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: this.isLocal
-          ? `${this.label} daemon is not running locally at configured host.`
-          : sanitizeErrorMessage(err),
-      };
-    } finally {
-      clearTimeout(timeout);
-      signal.removeEventListener('abort', onAbort);
-    }
-  }
-
-  private buildMessages(req: ArenaGenerateRequest) {
-    const systemInstruction = buildArenaSystemInstruction(req);
-    const promptBody = formatPromptWithAttachmentText(req);
-    return {
-      systemInstruction,
-      promptBody,
-      messages: [
-        { role: 'system', content: systemInstruction },
-        { role: 'user', content: promptBody },
-      ],
-    };
-  }
-
-  async generateText(req: ArenaGenerateRequest, signal: AbortSignal): Promise<ArenaGenerateResult> {
-    const startedAt = Date.now();
-    if (!this.isConfigured()) {
-      throw new Error(`${this.label} is not configured on the server (${this.envHint}).`);
-    }
-
-    const modelUsed = req.model || this.defaultModel;
-    const baseUrl = this.cfg.getBaseUrl().replace(/\/+$/, '');
-    const apiKey = this.cfg.getApiKey();
-    const { promptBody, messages } = this.buildMessages(req);
-
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      signal,
-      body: JSON.stringify({
-        model: modelUsed,
-        messages,
-        stream: false,
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(sanitizeErrorMessage(`${this.label} HTTP ${resp.status}: ${errText}`));
-    }
-
-    const data = (await resp.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-    };
-    const text = data.choices?.[0]?.message?.content?.trim() || '';
-    if (!text) {
-      throw new Error(`${this.label} returned an empty response.`);
-    }
-
-    const fallbackUsage = estimateUsage(promptBody, text);
-    return {
-      providerId: this.id,
-      modelUsed,
-      text,
-      latencyMs: Date.now() - startedAt,
-      usage: {
-        promptTokens: data.usage?.prompt_tokens ?? fallbackUsage.promptTokens,
-        completionTokens: data.usage?.completion_tokens ?? fallbackUsage.completionTokens,
-        totalTokens: data.usage?.total_tokens ?? fallbackUsage.totalTokens,
-      },
-      citations: [],
-    };
-  }
-
-  async streamText(
-    req: ArenaGenerateRequest,
-    onDelta: (chunk: string) => void,
-    signal: AbortSignal,
-  ): Promise<ArenaGenerateResult> {
-    const startedAt = Date.now();
-    if (!this.isConfigured()) {
-      throw new Error(`${this.label} is not configured on the server (${this.envHint}).`);
-    }
-
-    const modelUsed = req.model || this.defaultModel;
-    const baseUrl = this.cfg.getBaseUrl().replace(/\/+$/, '');
-    const apiKey = this.cfg.getApiKey();
-    const { promptBody, messages } = this.buildMessages(req);
-
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      signal,
-      body: JSON.stringify({
-        model: modelUsed,
-        messages,
-        stream: true,
-      }),
-    });
-
-    if (!resp.ok || !resp.body) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(sanitizeErrorMessage(`${this.label} HTTP ${resp.status}: ${errText}`));
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let fullText = '';
-
-    while (true) {
-      if (signal.aborted) throw new Error('Request cancelled.');
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const payload = trimmed.slice(5).trim();
-        if (payload === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: string } }>;
-          };
-          const delta = parsed.choices?.[0]?.delta?.content;
-          if (delta) {
-            fullText += delta;
-            onDelta(delta);
-          }
-        } catch {
-          // Ignore partial JSON lines
-        }
-      }
-    }
-
-    if (!fullText.trim()) {
-      throw new Error(`${this.label} stream completed without output.`);
-    }
-
-    return {
-      providerId: this.id,
-      modelUsed,
-      text: fullText,
-      latencyMs: Date.now() - startedAt,
-      usage: estimateUsage(promptBody, fullText),
-      citations: [],
-    };
-  }
-}
-
-export class ClaudeArenaProvider implements AIProvider {
-  readonly id: ServerArenaProviderId = 'claude';
-  readonly label = 'Anthropic Claude';
-  readonly isLocal = false;
-  readonly defaultModel = 'claude-sonnet-4-20250514';
-  readonly models = ['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest'];
-  readonly envHint = 'ANTHROPIC_API_KEY';
-  readonly supportsVision = true;
-  readonly supportsImageGeneration = false;
-  readonly supportsVideoGeneration = false;
-  readonly supportsEmbeddings = false;
-  readonly supportsToolCalling = true;
-  readonly capabilities: AIProviderCapabilities = {
-    text: true,
-    vision: true,
-    code: true,
-    imageGeneration: false,
-    videoGeneration: false,
-    embeddings: false,
-    toolCalling: true,
-    streaming: true,
-    citations: false,
-    local: false,
-  };
-
-  isConfigured(): boolean {
-    return Boolean(process.env.ANTHROPIC_API_KEY);
-  }
-
-  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
-    const startedAt = Date.now();
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) {
-      return {
-        ok: false,
-        providerId: this.id,
-        configured: false,
-        reachable: false,
-        latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: 'ANTHROPIC_API_KEY is not configured on the server.',
-      };
-    }
-
-    try {
-      const resp = await fetch('https://api.anthropic.com/v1/models', {
-        headers: {
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        signal,
-      });
-      return {
-        ok: resp.ok,
-        providerId: this.id,
-        configured: true,
-        reachable: resp.ok,
-        latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: resp.ok
-          ? 'Connected cleanly to Anthropic Claude API.'
-          : `Anthropic API responded with HTTP ${resp.status}.`,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        providerId: this.id,
-        configured: true,
-        reachable: false,
-        latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: sanitizeErrorMessage(err),
-      };
-    }
-  }
-
-  async generateText(req: ArenaGenerateRequest, signal: AbortSignal): Promise<ArenaGenerateResult> {
-    const startedAt = Date.now();
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) {
-      throw new Error('ANTHROPIC_API_KEY is not configured on the server.');
-    }
-
-    const modelUsed = req.model || this.defaultModel;
-    const promptBody = formatPromptWithAttachmentText(req);
-    const resp = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: modelUsed,
-        max_tokens: 2048,
-        system: buildArenaSystemInstruction(req),
-        messages: [{ role: 'user', content: promptBody }],
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(sanitizeErrorMessage(`Claude HTTP ${resp.status}: ${errText}`));
-    }
-
-    const data = (await resp.json()) as {
-      content?: Array<{ type: string; text?: string }>;
-      usage?: { input_tokens?: number; output_tokens?: number };
-    };
-    const text = (data.content || [])
-      .filter((c) => c.type === 'text' && c.text)
-      .map((c) => c.text)
-      .join('')
-      .trim();
-
-    if (!text) {
-      throw new Error('Claude returned an empty response.');
-    }
-
-    const fallbackUsage = estimateUsage(promptBody, text);
-    const promptTokens = data.usage?.input_tokens ?? fallbackUsage.promptTokens;
-    const completionTokens = data.usage?.output_tokens ?? fallbackUsage.completionTokens;
-
-    return {
-      providerId: this.id,
-      modelUsed,
-      text,
-      latencyMs: Date.now() - startedAt,
-      usage: { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens },
-      citations: [],
-    };
-  }
-
-  async streamText(
-    req: ArenaGenerateRequest,
-    onDelta: (chunk: string) => void,
-    signal: AbortSignal,
-  ): Promise<ArenaGenerateResult> {
-    const startedAt = Date.now();
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) {
-      throw new Error('ANTHROPIC_API_KEY is not configured on the server.');
-    }
-
-    const modelUsed = req.model || this.defaultModel;
-    const promptBody = formatPromptWithAttachmentText(req);
-    const resp = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: modelUsed,
-        max_tokens: 2048,
-        stream: true,
-        system: buildArenaSystemInstruction(req),
-        messages: [{ role: 'user', content: promptBody }],
-      }),
-    });
-
-    if (!resp.ok || !resp.body) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(sanitizeErrorMessage(`Claude HTTP ${resp.status}: ${errText}`));
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let fullText = '';
-
-    while (true) {
-      if (signal.aborted) throw new Error('Request cancelled.');
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        try {
-          const parsed = JSON.parse(trimmed.slice(5).trim()) as {
-            type?: string;
-            delta?: { type?: string; text?: string };
-          };
-          if (parsed.type === 'content_block_delta' && parsed.delta?.text) {
-            fullText += parsed.delta.text;
-            onDelta(parsed.delta.text);
-          }
-        } catch {
-          // Ignore partial SSE lines
-        }
-      }
-    }
-
-    if (!fullText.trim()) {
-      throw new Error('Claude stream completed without output.');
-    }
-
-    return {
-      providerId: this.id,
-      modelUsed,
-      text: fullText,
-      latencyMs: Date.now() - startedAt,
-      usage: estimateUsage(promptBody, fullText),
-      citations: [],
-    };
-  }
-}
-
-export class OllamaArenaProvider implements AIProvider {
-  readonly id: ServerArenaProviderId = 'ollama';
+export class OllamaLocalProvider implements AIProvider {
+  readonly id: ServerAiProviderId = 'ollama';
   readonly label = 'Ollama (Local)';
   readonly isLocal = true;
   readonly defaultModel = 'llama3.2:latest';
   readonly models = ['llama3.2:latest', 'qwen2.5:7b', 'deepseek-r1:8b'];
   readonly envHint = 'OLLAMA_BASE_URL (default http://127.0.0.1:11434)';
   readonly supportsVision = true;
-  readonly supportsImageGeneration = false;
-  readonly supportsVideoGeneration = false;
   readonly supportsEmbeddings = true;
   readonly supportsToolCalling = true;
   readonly capabilities: AIProviderCapabilities = {
     text: true,
     vision: true,
     code: true,
-    imageGeneration: false,
-    videoGeneration: false,
     embeddings: true,
     toolCalling: true,
     streaming: true,
-    citations: false,
     local: true,
   };
 
@@ -784,57 +424,109 @@ export class OllamaArenaProvider implements AIProvider {
     return Boolean(process.env.OLLAMA_BASE_URL?.trim());
   }
 
-  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
-    const startedAt = Date.now();
+  async discoverModels(signal?: AbortSignal): Promise<{
+    discoveredLive: boolean;
+    models: DiscoveredModelInfo[];
+    error?: string;
+  }> {
     const controller = new AbortController();
     const onAbort = () => controller.abort();
-    signal.addEventListener('abort', onAbort, { once: true });
-    const timeout = setTimeout(() => controller.abort(), 2500);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timeout = setTimeout(() => controller.abort(), 1600);
 
     try {
       const resp = await fetch(`${this.getBaseUrl()}/api/tags`, { signal: controller.signal });
       if (!resp.ok) {
         return {
-          ok: false,
-          providerId: this.id,
-          configured: true,
-          reachable: false,
-          latencyMs: Date.now() - startedAt,
-          modelTested: this.defaultModel,
-          message: `Ollama responded with HTTP ${resp.status}.`,
+          discoveredLive: false,
+          models: [],
+          error: `Ollama returned HTTP ${resp.status}.`,
         };
       }
       const data = (await resp.json()) as { models?: Array<{ name: string }> };
-      const count = Array.isArray(data.models) ? data.models.length : 0;
+      const list = Array.isArray(data.models) ? data.models : [];
       return {
-        ok: true,
-        providerId: this.id,
-        configured: true,
-        reachable: true,
-        latencyMs: Date.now() - startedAt,
-        modelTested: data.models?.[0]?.name || this.defaultModel,
-        message: `Connected to local Ollama (${count} installed model${count === 1 ? '' : 's'}).`,
+        discoveredLive: true,
+        models: list.map((m) => ({
+          id: m.name,
+          displayName: m.name,
+          providerId: 'ollama',
+          isFreeTier: true,
+          supportsVision: /llava|vision|gemma3|qwen2\.5vl|minicpm/i.test(m.name),
+          supportsCode: true,
+          description: 'Installed locally in Ollama.',
+        })),
       };
     } catch {
       return {
-        ok: false,
-        providerId: this.id,
-        configured: true,
-        reachable: false,
-        latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: 'Local Ollama daemon is not reachable at OLLAMA_BASE_URL.',
+        discoveredLive: false,
+        models: [],
+        error: 'Local Ollama daemon is not running.',
       };
     } finally {
       clearTimeout(timeout);
-      signal.removeEventListener('abort', onAbort);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 
-  async generateText(req: ArenaGenerateRequest, signal: AbortSignal): Promise<ArenaGenerateResult> {
+  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
+    const startedAt = Date.now();
+    const discovered = await this.discoverModels(signal);
+    if (!discovered.discoveredLive) {
+      return {
+        ok: false,
+        providerId: this.id,
+        configured: this.isConfigured(),
+        reachable: false,
+        latencyMs: Date.now() - startedAt,
+        modelTested: this.defaultModel,
+        message: discovered.error || 'Local Ollama daemon is not reachable.',
+      };
+    }
+    const count = discovered.models.length;
+    return {
+      ok: count > 0,
+      providerId: this.id,
+      configured: true,
+      reachable: true,
+      latencyMs: Date.now() - startedAt,
+      modelTested: discovered.models[0]?.id || this.defaultModel,
+      message:
+        count > 0
+          ? `Connected to local Ollama (${count} installed model${count === 1 ? '' : 's'}).`
+          : 'Ollama is reachable, but no local models are pulled yet (run: ollama pull llama3.2).',
+    };
+  }
+
+  private buildMessages(req: AiGenerateRequest) {
+    const systemInstruction = buildPersonalAiSystemInstruction(req);
+    const promptBody = formatPromptWithAttachmentText(req);
+    const historyMsgs = (req.conversationHistory || []).map((turn) => ({
+      role: turn.role,
+      content: turn.content,
+    }));
+    const images = (req.attachments || [])
+      .filter((a) => a.kind === 'image' && a.base64Data)
+      .map((a) => a.base64Data as string);
+
+    return {
+      promptBody,
+      messages: [
+        { role: 'system', content: systemInstruction },
+        ...historyMsgs,
+        {
+          role: 'user',
+          content: promptBody,
+          ...(images.length > 0 ? { images } : {}),
+        },
+      ],
+    };
+  }
+
+  async generateText(req: AiGenerateRequest, signal: AbortSignal): Promise<AiGenerateResult> {
     const startedAt = Date.now();
     const modelUsed = req.model || this.defaultModel;
-    const promptBody = formatPromptWithAttachmentText(req);
+    const { promptBody, messages } = this.buildMessages(req);
     const resp = await fetch(`${this.getBaseUrl()}/api/chat`, {
       method: 'POST',
       signal,
@@ -842,15 +534,12 @@ export class OllamaArenaProvider implements AIProvider {
       body: JSON.stringify({
         model: modelUsed,
         stream: false,
-        messages: [
-          { role: 'system', content: buildArenaSystemInstruction(req) },
-          { role: 'user', content: promptBody },
-        ],
+        messages,
       }),
     });
 
     if (!resp.ok) {
-      throw new Error(`Ollama returned HTTP ${resp.status}.`);
+      throw new Error(`Ollama returned HTTP ${resp.status}. Make sure Ollama is running and the model is pulled.`);
     }
 
     const data = (await resp.json()) as { message?: { content?: string } };
@@ -870,13 +559,13 @@ export class OllamaArenaProvider implements AIProvider {
   }
 
   async streamText(
-    req: ArenaGenerateRequest,
+    req: AiGenerateRequest,
     onDelta: (chunk: string) => void,
     signal: AbortSignal,
-  ): Promise<ArenaGenerateResult> {
+  ): Promise<AiGenerateResult> {
     const startedAt = Date.now();
     const modelUsed = req.model || this.defaultModel;
-    const promptBody = formatPromptWithAttachmentText(req);
+    const { promptBody, messages } = this.buildMessages(req);
     const resp = await fetch(`${this.getBaseUrl()}/api/chat`, {
       method: 'POST',
       signal,
@@ -884,15 +573,12 @@ export class OllamaArenaProvider implements AIProvider {
       body: JSON.stringify({
         model: modelUsed,
         stream: true,
-        messages: [
-          { role: 'system', content: buildArenaSystemInstruction(req) },
-          { role: 'user', content: promptBody },
-        ],
+        messages,
       }),
     });
 
     if (!resp.ok || !resp.body) {
-      throw new Error(`Ollama returned HTTP ${resp.status}.`);
+      throw new Error(`Ollama returned HTTP ${resp.status}. Make sure Ollama is running locally.`);
     }
 
     const reader = resp.body.getReader();
@@ -939,139 +625,265 @@ export class OllamaArenaProvider implements AIProvider {
   }
 }
 
-export function createOpenAICompatibleProviders(): AIProvider[] {
+class LocalOpenAICompatibleProvider implements AIProvider {
+  readonly id: ServerAiProviderId;
+  readonly label: string;
+  readonly isLocal = true;
+  readonly defaultModel: string;
+  readonly models: string[];
+  readonly envHint: string;
+  readonly capabilities: AIProviderCapabilities = {
+    text: true,
+    vision: false,
+    code: true,
+    embeddings: true,
+    toolCalling: false,
+    streaming: true,
+    local: true,
+  };
+  readonly supportsVision = false;
+  readonly supportsEmbeddings = true;
+  readonly supportsToolCalling = false;
+  private readonly getBaseUrl: () => string;
+
+  constructor(cfg: {
+    id: ServerAiProviderId;
+    label: string;
+    defaultModel: string;
+    envHint: string;
+    getBaseUrl: () => string;
+  }) {
+    this.id = cfg.id;
+    this.label = cfg.label;
+    this.defaultModel = cfg.defaultModel;
+    this.models = [cfg.defaultModel];
+    this.envHint = cfg.envHint;
+    this.getBaseUrl = cfg.getBaseUrl;
+  }
+
+  isConfigured(): boolean {
+    const baseUrl = this.getBaseUrl().trim();
+    if (!baseUrl) return false;
+    return isLocalhostUrl(baseUrl);
+  }
+
+  async discoverModels(signal?: AbortSignal): Promise<{
+    discoveredLive: boolean;
+    models: DiscoveredModelInfo[];
+    error?: string;
+  }> {
+    const baseUrl = this.getBaseUrl().trim().replace(/\/+$/, '');
+    if (!baseUrl || !isLocalhostUrl(baseUrl)) {
+      return {
+        discoveredLive: false,
+        models: [],
+        error: `${this.label} local URL is not configured.`,
+      };
+    }
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timeout = setTimeout(() => controller.abort(), 1600);
+    try {
+      const resp = await fetch(`${baseUrl}/models`, { signal: controller.signal });
+      if (!resp.ok) {
+        return { discoveredLive: false, models: [], error: `HTTP ${resp.status}` };
+      }
+      const data = (await resp.json()) as { data?: Array<{ id: string }> };
+      const list = Array.isArray(data.data) ? data.data : [];
+      return {
+        discoveredLive: true,
+        models: list.map((m) => ({
+          id: m.id,
+          displayName: m.id,
+          providerId: this.id,
+          isFreeTier: true,
+          supportsVision: false,
+          supportsCode: true,
+          description: `Loaded in ${this.label}.`,
+        })),
+      };
+    } catch {
+      return {
+        discoveredLive: false,
+        models: [],
+        error: `${this.label} is not running locally.`,
+      };
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
+    const startedAt = Date.now();
+    if (!this.isConfigured()) {
+      return {
+        ok: false,
+        providerId: this.id,
+        configured: false,
+        reachable: false,
+        latencyMs: Date.now() - startedAt,
+        modelTested: this.defaultModel,
+        message: `${this.label} requires a local server URL (${this.envHint}).`,
+      };
+    }
+    const discovered = await this.discoverModels(signal);
+    return {
+      ok: discovered.discoveredLive,
+      providerId: this.id,
+      configured: true,
+      reachable: discovered.discoveredLive,
+      latencyMs: Date.now() - startedAt,
+      modelTested: discovered.models[0]?.id || this.defaultModel,
+      message: discovered.discoveredLive
+        ? `${this.label} is reachable locally.`
+        : discovered.error || `${this.label} is not reachable.`,
+    };
+  }
+
+  private buildMessages(req: AiGenerateRequest) {
+    const systemInstruction = buildPersonalAiSystemInstruction(req);
+    const promptBody = formatPromptWithAttachmentText(req);
+    const historyMsgs = (req.conversationHistory || []).map((t) => ({
+      role: t.role,
+      content: t.content,
+    }));
+    return {
+      promptBody,
+      messages: [
+        { role: 'system', content: systemInstruction },
+        ...historyMsgs,
+        { role: 'user', content: promptBody },
+      ],
+    };
+  }
+
+  async generateText(req: AiGenerateRequest, signal: AbortSignal): Promise<AiGenerateResult> {
+    const startedAt = Date.now();
+    if (!this.isConfigured()) {
+      throw new Error(`${this.label} is not configured locally (${this.envHint}).`);
+    }
+    const baseUrl = this.getBaseUrl().trim().replace(/\/+$/, '');
+    const modelUsed = req.model || this.defaultModel;
+    const { promptBody, messages } = this.buildMessages(req);
+
+    const resp = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({ model: modelUsed, messages, stream: false }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(sanitizeErrorMessage(`${this.label} HTTP ${resp.status}: ${errText}`));
+    }
+    const data = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
+    const text = data.choices?.[0]?.message?.content?.trim() || '';
+    if (!text) throw new Error(`${this.label} returned an empty response.`);
+    const fallback = estimateUsage(promptBody, text);
+    return {
+      providerId: this.id,
+      modelUsed,
+      text,
+      latencyMs: Date.now() - startedAt,
+      usage: {
+        promptTokens: data.usage?.prompt_tokens ?? fallback.promptTokens,
+        completionTokens: data.usage?.completion_tokens ?? fallback.completionTokens,
+        totalTokens: data.usage?.total_tokens ?? fallback.totalTokens,
+      },
+      citations: [],
+    };
+  }
+
+  async streamText(
+    req: AiGenerateRequest,
+    onDelta: (chunk: string) => void,
+    signal: AbortSignal,
+  ): Promise<AiGenerateResult> {
+    const startedAt = Date.now();
+    if (!this.isConfigured()) {
+      throw new Error(`${this.label} is not configured locally (${this.envHint}).`);
+    }
+    const baseUrl = this.getBaseUrl().trim().replace(/\/+$/, '');
+    const modelUsed = req.model || this.defaultModel;
+    const { promptBody, messages } = this.buildMessages(req);
+
+    const resp = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({ model: modelUsed, messages, stream: true }),
+    });
+    if (!resp.ok || !resp.body) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(sanitizeErrorMessage(`${this.label} HTTP ${resp.status}: ${errText}`));
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+
+    while (true) {
+      if (signal.aborted) throw new Error('Request cancelled.');
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: string } }>;
+          };
+          const delta = parsed.choices?.[0]?.delta?.content;
+          if (delta) {
+            fullText += delta;
+            onDelta(delta);
+          }
+        } catch {
+          // Ignore partial SSE lines
+        }
+      }
+    }
+
+    if (!fullText.trim()) throw new Error(`${this.label} stream completed without output.`);
+
+    return {
+      providerId: this.id,
+      modelUsed,
+      text: fullText,
+      latencyMs: Date.now() - startedAt,
+      usage: estimateUsage(promptBody, fullText),
+      citations: [],
+    };
+  }
+}
+
+export function createLocalCompatibleProviders(): AIProvider[] {
   return [
-    new OpenAICompatibleProvider({
-      id: 'chatgpt',
-      label: 'ChatGPT / OpenAI',
-      isLocal: false,
-      defaultModel: 'gpt-4o-mini',
-      models: ['gpt-4o-mini', 'gpt-4.1', 'o4-mini'],
-      envHint: 'OPENAI_API_KEY',
-      getBaseUrl: () => process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-      getApiKey: () => process.env.OPENAI_API_KEY,
-      capabilities: {
-        text: true,
-        vision: true,
-        code: true,
-        imageGeneration: true,
-        videoGeneration: false,
-        embeddings: true,
-        toolCalling: true,
-        streaming: true,
-        citations: false,
-        local: false,
-      },
-    }),
-    new OpenAICompatibleProvider({
-      id: 'grok',
-      label: 'xAI Grok',
-      isLocal: false,
-      defaultModel: 'grok-2-latest',
-      models: ['grok-2-latest', 'grok-3'],
-      envHint: 'XAI_API_KEY',
-      getBaseUrl: () => 'https://api.x.ai/v1',
-      getApiKey: () => process.env.XAI_API_KEY,
-      capabilities: {
-        text: true,
-        vision: false,
-        code: true,
-        imageGeneration: false,
-        videoGeneration: false,
-        embeddings: false,
-        toolCalling: true,
-        streaming: true,
-        citations: true,
-        local: false,
-      },
-    }),
-    new OpenAICompatibleProvider({
-      id: 'deepseek',
-      label: 'DeepSeek',
-      isLocal: false,
-      defaultModel: 'deepseek-chat',
-      models: ['deepseek-chat', 'deepseek-reasoner'],
-      envHint: 'DEEPSEEK_API_KEY',
-      getBaseUrl: () => 'https://api.deepseek.com/v1',
-      getApiKey: () => process.env.DEEPSEEK_API_KEY,
-      capabilities: {
-        text: true,
-        vision: false,
-        code: true,
-        imageGeneration: false,
-        videoGeneration: false,
-        embeddings: false,
-        toolCalling: true,
-        streaming: true,
-        citations: false,
-        local: false,
-      },
-    }),
-    new OpenAICompatibleProvider({
-      id: 'copilot',
-      label: 'Microsoft Copilot',
-      isLocal: false,
-      defaultModel: 'copilot-gpt-4',
-      models: ['copilot-gpt-4', 'gpt-4o'],
-      envHint: 'COPILOT_API_KEY + COPILOT_BASE_URL',
-      getBaseUrl: () => process.env.COPILOT_BASE_URL || '',
-      getApiKey: () => process.env.COPILOT_API_KEY,
-      capabilities: {
-        text: true,
-        vision: false,
-        code: true,
-        imageGeneration: false,
-        videoGeneration: false,
-        embeddings: false,
-        toolCalling: true,
-        streaming: true,
-        citations: true,
-        local: false,
-      },
-    }),
-    new OpenAICompatibleProvider({
+    new LocalOpenAICompatibleProvider({
       id: 'lmstudio',
       label: 'LM Studio (Local)',
-      isLocal: true,
       defaultModel: 'local-model',
-      models: ['local-model'],
-      envHint: 'LMSTUDIO_BASE_URL (optional)',
+      envHint: 'LMSTUDIO_BASE_URL (e.g. http://127.0.0.1:1234/v1)',
       getBaseUrl: () => process.env.LMSTUDIO_BASE_URL || '',
-      getApiKey: () => process.env.LMSTUDIO_API_KEY,
-      capabilities: {
-        text: true,
-        vision: false,
-        code: true,
-        imageGeneration: false,
-        videoGeneration: false,
-        embeddings: true,
-        toolCalling: false,
-        streaming: true,
-        citations: false,
-        local: true,
-      },
     }),
-    new OpenAICompatibleProvider({
+    new LocalOpenAICompatibleProvider({
       id: 'custom',
-      label: 'Custom OpenAI Endpoint',
-      isLocal: false,
-      defaultModel: process.env.CUSTOM_AI_MODEL || 'custom-model',
-      models: [process.env.CUSTOM_AI_MODEL || 'custom-model'],
-      envHint: 'CUSTOM_AI_BASE_URL + CUSTOM_AI_API_KEY',
-      getBaseUrl: () => process.env.CUSTOM_AI_BASE_URL || '',
-      getApiKey: () => process.env.CUSTOM_AI_API_KEY,
-      capabilities: {
-        text: true,
-        vision: false,
-        code: true,
-        imageGeneration: false,
-        videoGeneration: false,
-        embeddings: false,
-        toolCalling: false,
-        streaming: true,
-        citations: false,
-        local: false,
-      },
+      label: 'Local Compatible Endpoint',
+      defaultModel: process.env.LOCAL_AI_MODEL || 'local-model',
+      envHint: 'LOCAL_AI_BASE_URL (localhost/LAN only)',
+      getBaseUrl: () => process.env.LOCAL_AI_BASE_URL || '',
     }),
   ];
 }

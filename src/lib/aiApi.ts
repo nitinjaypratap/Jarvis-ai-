@@ -1,63 +1,80 @@
 import { resolveApiUrl } from './api';
 import type {
-  ArenaAttachment,
-  ArenaLanguage,
-  ArenaOutputMode,
-  ArenaPrivacyMode,
-  ArenaProviderId,
-  ArenaProviderSummary,
-  ArenaProviderTestResponse,
-} from '../types/arena';
+  AiAttachment,
+  AiDiscoveryResponse,
+  AiLanguage,
+  AiOutputMode,
+  AiPrivacyMode,
+  AiProviderId,
+  AiProviderSummary,
+  AiProviderTestResponse,
+} from '../types/ai';
 
-export interface ArenaStreamCallbacks {
-  onStart?: (info: { requestId: string; providerId: ArenaProviderId; model: string }) => void;
+export interface AiConversationTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface PersonalAiStreamCallbacks {
+  onStart?: (info: { requestId: string; providerId: AiProviderId; model: string }) => void;
   onDelta: (chunk: string) => void;
   onDone: (result: {
     requestId: string;
-    providerId: ArenaProviderId;
+    providerId: AiProviderId;
     modelUsed: string;
     text: string;
     latencyMs: number;
     usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   }) => void;
-  onError: (err: { message: string; code?: string }) => void;
+  onError: (err: { message: string; code?: string; quotaExhausted?: boolean }) => void;
   onCancelled?: () => void;
 }
 
-export interface ArenaStreamPayload {
+export interface PersonalAiStreamPayload {
   requestId: string;
-  modelId: string;
+  providerId: AiProviderId;
+  model?: string;
   prompt: string;
-  outputMode: ArenaOutputMode;
-  language: ArenaLanguage;
-  privacyMode: ArenaPrivacyMode;
-  adminMode: boolean;
-  attachments: ArenaAttachment[];
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  memoryContext?: string;
+  outputMode: AiOutputMode;
+  language: AiLanguage;
+  privacyMode: AiPrivacyMode;
+  attachments: AiAttachment[];
 }
 
-export async function fetchArenaProviders(): Promise<ArenaProviderSummary[]> {
-  const resp = await fetch(resolveApiUrl('/api/arena/providers'));
+export async function fetchPersonalAiProviders(): Promise<AiProviderSummary[]> {
+  const resp = await fetch(resolveApiUrl('/api/ai/providers'));
   if (!resp.ok) {
     throw new Error(`Failed to load providers (HTTP ${resp.status}).`);
   }
-  const data = (await resp.json()) as { providers?: ArenaProviderSummary[] };
+  const data = (await resp.json()) as { providers?: AiProviderSummary[] };
   return Array.isArray(data.providers) ? data.providers : [];
 }
 
-export async function testArenaProviderConnection(
-  providerId: ArenaProviderId,
-): Promise<ArenaProviderTestResponse> {
-  const resp = await fetch(resolveApiUrl('/api/arena/test'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ providerId }),
-  });
-  return (await resp.json()) as ArenaProviderTestResponse;
+export async function discoverFreeAndLocalModels(): Promise<AiDiscoveryResponse> {
+  const resp = await fetch(resolveApiUrl('/api/ai/models'));
+  if (!resp.ok) {
+    throw new Error(`Failed to discover available models (HTTP ${resp.status}).`);
+  }
+  return (await resp.json()) as AiDiscoveryResponse;
 }
 
-export async function cancelArenaRequest(requestId: string): Promise<void> {
+export async function testAiProviderConnection(
+  providerId: AiProviderId,
+  model?: string,
+): Promise<AiProviderTestResponse> {
+  const resp = await fetch(resolveApiUrl('/api/ai/test'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ providerId, model }),
+  });
+  return (await resp.json()) as AiProviderTestResponse;
+}
+
+export async function cancelAiRequest(requestId: string): Promise<void> {
   try {
-    await fetch(resolveApiUrl('/api/arena/cancel'), {
+    await fetch(resolveApiUrl('/api/ai/cancel'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestId }),
@@ -67,20 +84,20 @@ export async function cancelArenaRequest(requestId: string): Promise<void> {
   }
 }
 
-export async function streamArenaResponse(
-  payload: ArenaStreamPayload,
-  callbacks: ArenaStreamCallbacks,
+export async function streamPersonalAiResponse(
+  payload: PersonalAiStreamPayload,
+  callbacks: PersonalAiStreamCallbacks,
   signal: AbortSignal,
 ): Promise<void> {
   let terminalEventFired = false;
 
-  const emitDone = (result: Parameters<ArenaStreamCallbacks['onDone']>[0]) => {
+  const emitDone = (result: Parameters<PersonalAiStreamCallbacks['onDone']>[0]) => {
     if (terminalEventFired) return;
     terminalEventFired = true;
     callbacks.onDone(result);
   };
 
-  const emitError = (err: Parameters<ArenaStreamCallbacks['onError']>[0]) => {
+  const emitError = (err: Parameters<PersonalAiStreamCallbacks['onError']>[0]) => {
     if (terminalEventFired) return;
     terminalEventFired = true;
     callbacks.onError(err);
@@ -93,18 +110,20 @@ export async function streamArenaResponse(
   };
 
   try {
-    const resp = await fetch(resolveApiUrl('/api/arena/stream'), {
+    const resp = await fetch(resolveApiUrl('/api/ai/stream'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal,
       body: JSON.stringify({
         requestId: payload.requestId,
-        modelId: payload.modelId,
+        providerId: payload.providerId,
+        model: payload.model,
         prompt: payload.prompt,
+        conversationHistory: payload.conversationHistory,
+        memoryContext: payload.memoryContext,
         outputMode: payload.outputMode,
         language: payload.language,
         privacyMode: payload.privacyMode,
-        adminMode: payload.adminMode,
         attachments: payload.attachments.map((att) => ({
           name: att.name,
           mimeType: att.mimeType,
@@ -118,14 +137,20 @@ export async function streamArenaResponse(
     if (!resp.ok) {
       let errorMsg = `Request failed (HTTP ${resp.status}).`;
       let code: string | undefined;
+      let quotaExhausted = resp.status === 429;
       try {
-        const errBody = (await resp.json()) as { error?: string; code?: string };
+        const errBody = (await resp.json()) as {
+          error?: string;
+          code?: string;
+          quotaExhausted?: boolean;
+        };
         if (errBody.error) errorMsg = errBody.error;
         code = errBody.code;
+        if (errBody.quotaExhausted) quotaExhausted = true;
       } catch {
         // Non-JSON error body
       }
-      emitError({ message: errorMsg, code });
+      emitError({ message: errorMsg, code, quotaExhausted });
       return;
     }
 
@@ -159,7 +184,7 @@ export async function streamArenaResponse(
         if (eventName === 'start') {
           callbacks.onStart?.({
             requestId: String(parsed.requestId || payload.requestId),
-            providerId: (parsed.providerId as ArenaProviderId) || 'gemini',
+            providerId: (parsed.providerId as AiProviderId) || 'gemini',
             model: String(parsed.model || ''),
           });
         } else if (eventName === 'delta') {
@@ -168,7 +193,7 @@ export async function streamArenaResponse(
         } else if (eventName === 'done') {
           emitDone({
             requestId: String(parsed.requestId || payload.requestId),
-            providerId: (parsed.providerId as ArenaProviderId) || 'gemini',
+            providerId: (parsed.providerId as AiProviderId) || 'gemini',
             modelUsed: String(parsed.modelUsed || ''),
             text: String(parsed.text || ''),
             latencyMs: Number(parsed.latencyMs || 0),
@@ -180,7 +205,8 @@ export async function streamArenaResponse(
           emitCancelled();
         } else if (eventName === 'error') {
           emitError({
-            message: String(parsed.error || 'Provider streaming failed.'),
+            message: String(parsed.error || 'AI streaming failed.'),
+            quotaExhausted: Boolean(parsed.quotaExhausted),
           });
         }
       } catch {
@@ -219,57 +245,4 @@ export async function streamArenaResponse(
       });
     }
   }
-}
-
-export interface ArenaImageGenerateResponse {
-  ok: boolean;
-  providerId?: ArenaProviderId;
-  modelUsed?: string;
-  mimeType?: string;
-  dataUrl?: string;
-  revisedPrompt?: string;
-  latencyMs?: number;
-  code?: string;
-  error?: string;
-}
-
-export async function generateArenaImage(payload: {
-  providerId: ArenaProviderId;
-  prompt: string;
-  aspectRatio: string;
-  privacyMode: ArenaPrivacyMode;
-}): Promise<ArenaImageGenerateResponse> {
-  const resp = await fetch(resolveApiUrl('/api/arena/image'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return (await resp.json()) as ArenaImageGenerateResponse;
-}
-
-export interface ArenaVideoGenerateResponse {
-  ok: boolean;
-  providerId?: ArenaProviderId;
-  modelUsed?: string;
-  mimeType?: string;
-  videoUrl?: string;
-  latencyMs?: number;
-  code?: string;
-  error?: string;
-}
-
-export async function generateArenaVideo(payload: {
-  providerId: ArenaProviderId;
-  prompt: string;
-  aspectRatio: string;
-  duration: string;
-  resolution: string;
-  privacyMode: ArenaPrivacyMode;
-}): Promise<ArenaVideoGenerateResponse> {
-  const resp = await fetch(resolveApiUrl('/api/arena/video'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return (await resp.json()) as ArenaVideoGenerateResponse;
 }

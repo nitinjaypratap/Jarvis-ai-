@@ -1,6 +1,22 @@
-import { useEffect, useState } from 'react';
-import { Activity, Brain, Cpu, Play, Server, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Brain,
+  CheckCircle2,
+  Cpu,
+  Play,
+  RefreshCw,
+  Server,
+  Sparkles,
+  WifiOff,
+} from 'lucide-react';
 import { resolveApiUrl } from '../lib/api';
+import {
+  discoverFreeAndLocalModels,
+  testAiProviderConnection,
+} from '../lib/aiApi';
+import type { AiDiscoveryResponse, AiProviderTestResponse } from '../types/ai';
 import type {
   AiBrainProviderId,
   BrainSettings,
@@ -23,58 +39,45 @@ interface BrainCenterViewProps {
   }) => void;
 }
 
-const PROVIDERS: Array<{
+const ZERO_BUDGET_PROVIDERS: Array<{
   id: AiBrainProviderId;
   name: string;
+  badge: string;
   envVar: string;
-  optional?: boolean;
   description: string;
-  models: string[];
+  fallbackModels: string[];
 }> = [
   {
     id: 'gemini',
-    name: 'Gemini',
-    envVar: 'GEMINI_API_KEY',
-    description: 'Primary Google Gemini cloud engine via GEMINI_API_KEY.',
-    models: ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-exp'],
-  },
-  {
-    id: 'grok',
-    name: 'Grok',
-    envVar: 'XAI_API_KEY',
-    description: 'xAI Grok conversational engine via server-side XAI_API_KEY.',
-    models: ['grok-2-latest', 'grok-2-mini'],
-  },
-  {
-    id: 'chatgpt',
-    name: 'ChatGPT (Optional)',
-    envVar: 'OPENAI_API_KEY',
-    optional: true,
-    description: 'Optional OpenAI route (not required to run JARVIS).',
-    models: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
-  },
-  {
-    id: 'copilot',
-    name: 'Microsoft Copilot (Optional)',
-    envVar: 'COPILOT_API_KEY',
-    optional: true,
-    description: 'Optional enterprise bridge (not required to run JARVIS).',
-    models: ['copilot-gpt-4', 'copilot-work'],
+    name: 'Gemini Free Tier',
+    badge: 'Primary · Free Tier',
+    envVar: 'GEMINI_API_KEY (Server)',
+    description:
+      'Google Gemini free-tier models discovered automatically from your server-side GEMINI_API_KEY.',
+    fallbackModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
   },
   {
     id: 'ollama',
-    name: 'Ollama (Optional Local)',
+    name: 'Ollama (Local AI)',
+    badge: 'Fallback · $0 Local',
     envVar: 'OLLAMA_BASE_URL',
-    optional: true,
-    description: 'Optional local offline LLM daemon (not required).',
-    models: ['llama3.2:latest', 'qwen2.5:7b', 'mistral:latest', 'deepseek-r1:8b'],
+    description: 'Local open-source models running on localhost Ollama with zero cloud cost.',
+    fallbackModels: ['llama3.2:latest', 'qwen2.5:7b', 'mistral:latest', 'gemma2:9b'],
+  },
+  {
+    id: 'lmstudio',
+    name: 'LM Studio (Local AI)',
+    badge: 'Fallback · $0 Local',
+    envVar: 'LMSTUDIO_BASE_URL',
+    description: 'OpenAI-compatible local inference server running on your machine.',
+    fallbackModels: ['local-model'],
   },
 ];
 
 const REASONING_MODES: Array<{ id: ReasoningMode; label: string; detail: string }> = [
   { id: 'fast', label: 'Fast', detail: 'Low latency single-pass response' },
   { id: 'balanced', label: 'Balanced', detail: 'Standard JARVIS reasoning & tool routing' },
-  { id: 'deep', label: 'Deep', detail: 'High thinking budget for complex synthesis' },
+  { id: 'deep', label: 'Deep', detail: 'Extended reasoning steps on free/local brain' },
   { id: 'multi_agent', label: 'Multi-Agent', detail: '7-agent collaborative pipeline trace' },
 ];
 
@@ -86,27 +89,54 @@ export function BrainCenterView({
   onUpdateBrain,
   onRecordBrainRun,
 }: BrainCenterViewProps) {
-  const [serverProviders, setServerProviders] = useState<Record<string, boolean | string> | null>(null);
-  const [prompt, setPrompt] = useState('Summarize how JARVIS routes commands between online and offline brains.');
+  const [discovery, setDiscovery] = useState<AiDiscoveryResponse | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+  const [probeResults, setProbeResults] = useState<Record<string, AiProviderTestResponse>>({});
+  const [probingId, setProbingId] = useState<AiBrainProviderId | null>(null);
+  const [prompt, setPrompt] = useState('Jarvis tum kya kar sakte ho? Summarize in 2 lines.');
   const [running, setRunning] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
   const [runMeta, setRunMeta] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    fetch(resolveApiUrl('/api/health'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data?.providers) {
-          setServerProviders(data.providers);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
+  const refreshModels = useCallback(async () => {
+    setDiscovering(true);
+    try {
+      const data = await discoverFreeAndLocalModels();
+      setDiscovery(data);
+    } catch {
+      // Honest unconfigured/offline handling — leave discovery null
+    } finally {
+      setDiscovering(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshModels();
+  }, [refreshModels]);
+
+  const handleCheckConnection = async (providerId: AiBrainProviderId) => {
+    setProbingId(providerId);
+    try {
+      const result = await testAiProviderConnection(providerId, brain.selectedModels[providerId]);
+      setProbeResults((prev) => ({ ...prev, [providerId]: result }));
+    } catch (err) {
+      setProbeResults((prev) => ({
+        ...prev,
+        [providerId]: {
+          ok: false,
+          providerId,
+          configured: false,
+          reachable: false,
+          latencyMs: 0,
+          modelTested: brain.selectedModels[providerId],
+          message: err instanceof Error ? err.message : 'Connection check failed.',
+        },
+      }));
+    } finally {
+      setProbingId(null);
+    }
+  };
 
   const handleModelChange = (provider: AiBrainProviderId, model: string) => {
     onUpdateBrain({
@@ -115,6 +145,17 @@ export function BrainCenterView({
         [provider]: model,
       },
     });
+  };
+
+  const getDiscoveredModelIds = (providerId: AiBrainProviderId, defaults: string[]): string[] => {
+    if (!discovery) return defaults;
+    if (providerId === 'gemini' && discovery.gemini.models.length > 0) {
+      return discovery.gemini.models.map((m) => m.id);
+    }
+    const localMatches = discovery.local.models
+      .filter((m) => m.providerId === providerId)
+      .map((m) => m.id);
+    return localMatches.length > 0 ? localMatches : defaults;
   };
 
   const handleTestPrompt = async (e: React.FormEvent) => {
@@ -128,8 +169,8 @@ export function BrainCenterView({
     if (offlineModeForced) {
       const localAnswer =
         `Offline Brain (${brain.offlineBrain === 'ollama' ? 'Ollama Local' : 'Local Rule Engine'}): ` +
-        `Processed "${cleanPrompt}" using 3-layer memory context (${memoryDigest}). ` +
-        `No external network requests were made.`;
+        `Processed "${cleanPrompt}" with personal memory (${memoryDigest}). ` +
+        `Cloud network calls are disabled.`;
       const latency = Math.max(12, Math.round(performance.now() - started));
       setAnswer(localAnswer);
       setRunMeta(`Offline Engine · ${latency} ms`);
@@ -185,23 +226,34 @@ export function BrainCenterView({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-100">AI Brain Center</h1>
+          <h1 className="text-xl font-bold text-slate-100">Zero-Budget AI Brain Center ($0 / ₹0)</h1>
           <p className="text-sm text-slate-400">
-            Configure primary, fallback, and offline reasoning brains, model selection, token limits, and latency telemetry.
+            Primary: Gemini Free Tier via server GEMINI_API_KEY. Optional Fallback: Local Ollama or LM Studio. Paid providers disabled.
           </p>
         </div>
-        <div className="text-xs text-slate-400 font-mono tabular-nums">
-          <span>Active: </span>
-          <span className="text-sky-300 font-medium">{telemetry.activeProviderUsed}</span>
-          <span aria-hidden="true"> · </span>
-          <span>{offlineModeForced ? 'Offline Forced' : telemetry.online ? 'Cloud Ready' : 'Offline Mode'}</span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void refreshModels()}
+            disabled={discovering}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-cyan-200 bg-sky-500/15 hover:bg-sky-500/25 border border-cyan-400/30 rounded-lg cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {discovering ? 'Discovering...' : 'Discover Free Models'}
+          </button>
+          <span className="text-xs text-slate-400 font-mono tabular-nums">
+            {offlineModeForced ? 'Offline Mode' : 'Active: '}
+            {!offlineModeForced && (
+              <span className="text-sky-300 font-medium">{telemetry.activeProviderUsed}</span>
+            )}
+          </span>
         </div>
       </div>
 
       {/* Telemetry & Token Usage Strip */}
       <section aria-label="Brain Telemetry" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="glass-panel rounded-xl p-4 space-y-1">
-          <p className="text-xs text-slate-400">Total Tokens Used</p>
+          <p className="text-xs text-slate-400">Session Tokens</p>
           <p className="font-mono text-2xl font-bold text-slate-100 tabular-nums">
             {telemetry.totalTokens.toLocaleString()}
           </p>
@@ -228,28 +280,23 @@ export function BrainCenterView({
           </p>
         </div>
         <div className="glass-panel rounded-xl p-4 space-y-1">
-          <p className="text-xs text-slate-400">Reasoning Mode</p>
-          <p className="font-display text-xl font-bold text-slate-100 capitalize">
-            {brain.reasoningMode.replace('_', ' ')}
-          </p>
-          <p className="text-xs text-slate-400 font-mono tabular-nums">
-            {telemetry.requestCount} requests logged
-          </p>
+          <p className="text-xs text-slate-400">Monthly AI Spend</p>
+          <p className="font-display text-xl font-bold text-emerald-300">₹0 / $0 Free Tier</p>
+          <p className="text-xs text-slate-400">No billing or paid keys required</p>
         </div>
       </section>
 
-      {/* Routing & Reasoning Settings */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section className="lg:col-span-5 glass-panel rounded-xl p-6 space-y-5">
           <div className="flex items-center gap-2">
             <Brain className="w-4 h-4 text-sky-400" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-slate-100">Brain Routing &amp; Memory Size</h2>
+            <h2 className="text-sm font-semibold text-slate-100">Brain Routing &amp; Context Size</h2>
           </div>
 
           <div className="space-y-4">
             <div>
               <label htmlFor="primary-brain-select" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Primary Brain
+                Primary AI Brain
               </label>
               <select
                 id="primary-brain-select"
@@ -257,7 +304,7 @@ export function BrainCenterView({
                 onChange={(e) => onUpdateBrain({ primaryBrain: e.target.value as AiBrainProviderId })}
                 className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
               >
-                {PROVIDERS.map((p) => (
+                {ZERO_BUDGET_PROVIDERS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({brain.selectedModels[p.id]})
                   </option>
@@ -267,7 +314,7 @@ export function BrainCenterView({
 
             <div>
               <label htmlFor="fallback-brain-select" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Fallback Brain
+                Fallback AI Brain (Local AI)
               </label>
               <select
                 id="fallback-brain-select"
@@ -275,7 +322,7 @@ export function BrainCenterView({
                 onChange={(e) => onUpdateBrain({ fallbackBrain: e.target.value as AiBrainProviderId })}
                 className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
               >
-                {PROVIDERS.map((p) => (
+                {ZERO_BUDGET_PROVIDERS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
@@ -285,7 +332,7 @@ export function BrainCenterView({
 
             <div>
               <label htmlFor="offline-brain-select" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Offline Brain
+                Offline Brain Mode
               </label>
               <select
                 id="offline-brain-select"
@@ -301,9 +348,7 @@ export function BrainCenterView({
             </div>
 
             <div>
-              <span className="block text-xs font-medium text-slate-300 mb-2">
-                Reasoning Mode
-              </span>
+              <span className="block text-xs font-medium text-slate-300 mb-2">Reasoning Mode</span>
               <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Reasoning mode">
                 {REASONING_MODES.map((mode) => {
                   const active = brain.reasoningMode === mode.id;
@@ -337,7 +382,7 @@ export function BrainCenterView({
                 id="brain-memory-size"
                 type="range"
                 min={8000}
-                max={128000}
+                max={64000}
                 step={8000}
                 value={brain.memorySizeTokens}
                 onChange={(e) =>
@@ -349,85 +394,136 @@ export function BrainCenterView({
           </div>
         </section>
 
-        {/* Supported Brains & Model Selection + Live Brain Test */}
         <div className="lg:col-span-7 space-y-6">
           <section className="glass-panel rounded-xl p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cpu className="w-4 h-4 text-sky-400" aria-hidden="true" />
                 <h2 className="text-sm font-semibold text-slate-100">
-                  Supported AI Providers &amp; Models
+                  Free-Tier &amp; Local AI Providers
                 </h2>
               </div>
-              <span className="text-xs text-slate-400">Server-side credential routing</span>
+              <span className="text-xs text-emerald-300 font-medium">$0 / ₹0 Guaranteed</span>
             </div>
 
             <ul className="divide-y divide-slate-800/80">
-              {PROVIDERS.map((provider) => {
+              {ZERO_BUDGET_PROVIDERS.map((provider) => {
                 const isPrimary = brain.primaryBrain === provider.id;
-                const isConnected = Boolean(serverProviders?.[provider.id]);
-                const availabilityText = isConnected ? '✅ Connected' : '❌ Not Connected';
+                const probe = probeResults[provider.id];
+                const isConfigured =
+                  provider.id === 'gemini'
+                    ? Boolean(discovery?.gemini.configured)
+                    : provider.id === 'ollama'
+                      ? Boolean(discovery?.local.ollamaReachable)
+                      : Boolean(discovery?.local.lmStudioReachable);
+                const modelList = getDiscoveredModelIds(provider.id, provider.fallbackModels);
+                const currentModel = modelList.includes(brain.selectedModels[provider.id])
+                  ? brain.selectedModels[provider.id]
+                  : modelList[0];
+
                 return (
                   <li
                     key={provider.id}
                     data-testid={`brain-provider-row-${provider.id}`}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="py-4 space-y-2.5"
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-sm">
-                        <span className="font-semibold text-slate-100">{provider.name}</span>
-                        {isPrimary && (
-                          <span className="text-xs font-medium text-sky-300">· Primary</span>
-                        )}
-                        <span
-                          className={`text-xs font-semibold ${
-                            isConnected ? 'text-emerald-300' : 'text-rose-300'
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <span className="font-semibold text-slate-100">{provider.name}</span>
+                          <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">
+                            {provider.badge}
+                          </span>
+                          {isPrimary && (
+                            <span className="text-xs font-medium text-sky-300">· Primary</span>
+                          )}
+                          <span
+                            className={`text-xs font-medium inline-flex items-center gap-1 ${
+                              probe
+                                ? probe.reachable
+                                  ? 'text-emerald-300'
+                                  : probe.quotaExhausted
+                                    ? 'text-amber-300'
+                                    : 'text-rose-300'
+                                : isConfigured
+                                  ? 'text-sky-300'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {probe ? (
+                              probe.reachable ? (
+                                <>
+                                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  Verified ({probe.latencyMs} ms)
+                                </>
+                              ) : (
+                                <>
+                                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {probe.quotaExhausted ? 'Free AI limit reached.' : 'Unreachable'}
+                                </>
+                              )
+                            ) : isConfigured ? (
+                              provider.id === 'gemini' ? 'Key Present (Click Check)' : 'Reachable'
+                            ) : (
+                              <>
+                                <WifiOff className="w-3 h-3" aria-hidden="true" />
+                                {provider.id === 'gemini' ? 'Not Configured on Server' : 'Offline'}
+                              </>
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-400">{provider.description}</p>
+                        <p className="text-[11px] font-mono text-slate-500">{provider.envVar}</p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <label htmlFor={`model-${provider.id}`} className="sr-only">
+                          {provider.name} model
+                        </label>
+                        <select
+                          id={`model-${provider.id}`}
+                          value={currentModel}
+                          onChange={(e) => handleModelChange(provider.id, e.target.value)}
+                          className="px-2.5 py-1.5 text-xs font-mono text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                        >
+                          {modelList.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void handleCheckConnection(provider.id)}
+                          disabled={probingId === provider.id}
+                          className="px-2.5 py-1.5 text-xs font-medium text-cyan-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg cursor-pointer"
+                        >
+                          {probingId === provider.id ? 'Checking...' : 'Check'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateBrain({ primaryBrain: provider.id })}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isPrimary
+                              ? 'bg-sky-400 text-slate-950'
+                              : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
                           }`}
                         >
-                          · {availabilityText}
-                        </span>
-                        <span className="text-[11px] text-slate-500 font-mono">
-                          ({provider.envVar})
-                        </span>
+                          {isPrimary ? 'Active' : 'Set Primary'}
+                        </button>
                       </div>
-                      <p className="text-xs text-slate-400">{provider.description}</p>
                     </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <label htmlFor={`model-${provider.id}`} className="sr-only">
-                        {provider.name} model
-                      </label>
-                      <select
-                        id={`model-${provider.id}`}
-                        value={brain.selectedModels[provider.id]}
-                        onChange={(e) => handleModelChange(provider.id, e.target.value)}
-                        className="px-2.5 py-1.5 text-xs font-mono text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                      >
-                        {provider.models.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateBrain({ primaryBrain: provider.id })}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          isPrimary
-                            ? 'bg-sky-400 text-slate-950'
-                            : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                        }`}
-                      >
-                        {isPrimary ? 'Active' : 'Set Primary'}
-                      </button>
-                    </div>
+                    {probe && !probe.ok && (
+                      <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
+                        {probe.message}
+                      </p>
+                    )}
                   </li>
                 );
               })}
             </ul>
           </section>
 
-          {/* Interactive Brain Runner */}
           <section className="glass-panel rounded-xl p-6 space-y-4">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-sky-400" aria-hidden="true" />
@@ -443,13 +539,13 @@ export function BrainCenterView({
                 rows={3}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ask the configured primary brain a technical or operational question..."
+                placeholder="Test Gemini Free Tier or local Ollama..."
                 className="w-full px-3.5 py-2.5 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
               />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-slate-400 flex items-center gap-1.5">
                   <Server className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                  <span>Context injected: {memoryDigest.slice(0, 72)}...</span>
+                  <span>Memory injected: {memoryDigest.slice(0, 68)}</span>
                 </p>
                 <button
                   type="submit"
@@ -457,7 +553,7 @@ export function BrainCenterView({
                   className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                  {running ? 'Reasoning...' : 'Run Brain Diagnostic'}
+                  {running ? 'Running...' : 'Run Brain Test'}
                 </button>
               </div>
             </form>

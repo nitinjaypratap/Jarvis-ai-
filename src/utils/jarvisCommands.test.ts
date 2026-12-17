@@ -417,4 +417,45 @@ test('parseLocalCommand handles answer call, mute, speaker on/off, end call, and
   assert.equal(waChatPlan?.payload?.contactQuery, 'Rahul');
 });
 
+test('parseLocalCommand handles Hinglish Personal AI commands cleanly', () => {
+  const intro = parseLocalCommand('Jarvis tum kya kar sakte ho?', baseContext);
+  assert.equal(intro?.actionType, 'SPEAK_ONLY');
+  assert.match(intro?.resultText ?? '', /personal AI assistant/i);
+
+  const kalAlarm = parseLocalCommand('Jarvis kal subah 7 baje alarm laga do', baseContext);
+  assert.equal(kalAlarm?.actionType, 'SET_ALARM');
+  assert.equal(kalAlarm?.payload?.alarmHour, 7);
+  assert.equal(kalAlarm?.payload?.alarmMinute, 0);
+  assert.equal(kalAlarm?.payload?.alarmDaysLabel, 'Tomorrow');
+  assert.equal(kalAlarm?.resultText, 'Alarm set for tomorrow at 7 AM.');
+
+  const ytOpen = parseLocalCommand('Jarvis YouTube kholo', baseContext);
+  assert.equal(ytOpen?.actionType, 'OPEN_APP');
+  assert.equal(ytOpen?.payload?.url, 'https://www.youtube.com');
+
+  const songPlay = parseLocalCommand('Jarvis song play karo', baseContext);
+  assert.equal(songPlay?.actionType, 'PLAY_MUSIC');
+
+  const noteLikho = parseLocalCommand('Jarvis note likho Buy Physics book', baseContext);
+  assert.equal(noteLikho?.actionType, 'ADD_NOTE');
+  assert.equal(noteLikho?.payload?.noteText, 'Buy Physics book');
+
+  const tasksToday = parseLocalCommand('Jarvis aaj ke tasks batao', baseContext);
+  assert.equal(tasksToday?.actionType, 'READ_TASKS');
+
+  const studyMode = parseLocalCommand('Jarvis start study mode', baseContext);
+  assert.equal(studyMode?.actionType, 'START_STUDY_MODE');
+  assert.equal(studyMode?.payload?.workflowSteps?.length, 4);
+
+  const yaadRakhna = parseLocalCommand('Jarvis yaad rakhna mera favorite browser Chrome hai', baseContext);
+  assert.equal(yaadRakhna?.actionType, 'SAVE_PREFERENCE');
+  assert.equal(yaadRakhna?.requiresConfirmation, false);
+  assert.equal(yaadRakhna?.payload?.preferenceKey, 'Favorite browser');
+  assert.equal(yaadRakhna?.payload?.preferenceValue, 'Chrome');
+  assert.equal(yaadRakhna?.payload?.memoryCategory, 'favorite_apps');
+
+  const sensitiveYaad = parseLocalCommand('Jarvis remember my bank password is secret123', baseContext);
+  assert.equal(sensitiveYaad?.actionType, 'SAVE_PREFERENCE');
+  assert.equal(sensitiveYaad?.requiresConfirmation, true);
+});
 

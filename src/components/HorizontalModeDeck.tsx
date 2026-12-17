@@ -15,7 +15,7 @@ interface HorizontalModeDeckProps {
   onChangeMode: (nextMode: AppMode) => void;
   hasBlockingOverlay?: boolean;
   homeScreen: ReactNode;
-  arenaScreen: ReactNode;
+  aiScreen: ReactNode;
 }
 
 interface ActiveGestureState {
@@ -31,7 +31,7 @@ export function HorizontalModeDeck({
   onChangeMode,
   hasBlockingOverlay = false,
   homeScreen,
-  arenaScreen,
+  aiScreen,
 }: HorizontalModeDeckProps) {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
     typeof window !== 'undefined'
@@ -69,7 +69,7 @@ export function HorizontalModeDeck({
       homePaneRef.current.inert = mode !== 'home';
     }
     if (arenaPaneRef.current) {
-      arenaPaneRef.current.inert = mode !== 'arena';
+      arenaPaneRef.current.inert = mode !== 'ai';
     }
     if (viewportRef.current && viewportRef.current.scrollLeft !== 0) {
       viewportRef.current.scrollLeft = 0;
@@ -182,7 +182,7 @@ export function HorizontalModeDeck({
     if (active.lock === 'horizontal') {
       // Visual resistance preview without allowing over-scroll past boundaries
       const validDir =
-        (modeRef.current === 'home' && dx > 0) || (modeRef.current === 'arena' && dx < 0);
+        (modeRef.current === 'home' && dx > 0) || (modeRef.current === 'ai' && dx < 0);
       const clamped = validDir
         ? Math.max(-140, Math.min(140, modeRef.current === 'home' ? -dx * 0.45 : -dx * 0.45))
         : Math.max(-28, Math.min(28, -dx * 0.15));
@@ -241,7 +241,7 @@ export function HorizontalModeDeck({
 
       if (active.lock === 'horizontal') {
         const validDir =
-          (modeRef.current === 'home' && dx > 0) || (modeRef.current === 'arena' && dx < 0);
+          (modeRef.current === 'home' && dx > 0) || (modeRef.current === 'ai' && dx < 0);
         const clamped = validDir
           ? Math.max(-140, Math.min(140, -dx * 0.45))
           : Math.max(-28, Math.min(28, -dx * 0.15));
@@ -327,14 +327,14 @@ export function HorizontalModeDeck({
         >
           {mode === 'home' ? (
             <>
-              <Sparkles className="w-3.5 h-3.5 text-violet-300" aria-hidden="true" />
-              <span>Release to open JARVIS AI Arena</span>
+              <Sparkles className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
+              <span>Release to open JARVIS AI</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </>
           ) : (
             <>
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Release to return to JARVIS Home</span>
+              <span>Release to return Home</span>
             </>
           )}
         </div>
@@ -360,14 +360,14 @@ export function HorizontalModeDeck({
           {homeScreen}
         </div>
 
-        {/* Right Screen: JARVIS AI Arena */}
+        {/* Right Screen: JARVIS Personal AI */}
         <div
           ref={arenaPaneRef}
-          data-testid="jarvis-ai-arena-screen"
-          aria-hidden={mode !== 'arena'}
+          data-testid="jarvis-ai-screen"
+          aria-hidden={mode !== 'ai'}
           className="w-1/2 shrink-0 min-w-0 h-dvh overflow-y-auto overflow-x-hidden"
         >
-          {arenaScreen}
+          {aiScreen}
         </div>
       </div>
     </div>

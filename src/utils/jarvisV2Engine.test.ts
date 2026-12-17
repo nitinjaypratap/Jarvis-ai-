@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildAgentCollaborationTrace, JARVIS_INTERNAL_AGENTS } from './multiAgentEngine';
 import {
   buildAiContextMemoryDigest,
+  containsSensitiveMemoryContent,
   createActivityEntry,
   filterActivityEntries,
   generateOfflineWorkflowPlan,
@@ -143,3 +144,12 @@ test('Security gate helper respects configured confirmation flags', () => {
   assert.equal(shouldRequireSecurityConfirmation('confirmCalls', gates), true);
   assert.equal(shouldRequireSecurityConfirmation('confirmCriticalAutomation', gates), false);
 });
+
+test('Sensitive memory detector flags passwords, OTPs, keys, and card numbers', () => {
+  assert.equal(containsSensitiveMemoryContent('Password', 'mySecretPass').sensitive, true);
+  assert.equal(containsSensitiveMemoryContent('UPI PIN', '1234').sensitive, true);
+  assert.equal(containsSensitiveMemoryContent('Favorite Browser', 'Chrome').sensitive, false);
+  assert.equal(inferMemoryCategory('Favorite Browser', 'Chrome'), 'favorite_apps');
+  assert.equal(inferMemoryCategory('Custom command', 'morning trigger'), 'custom_commands');
+});
+

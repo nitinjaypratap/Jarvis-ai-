@@ -10,6 +10,7 @@ import type {
   JarvisTimer,
   JarvisWorkflow,
 } from '../types/jarvis';
+import { containsSensitiveMemoryContent, inferMemoryCategory } from './jarvisV2Engine';
 
 export const WAKE_WORD = 'jarvis';
 
@@ -84,7 +85,15 @@ export function parseAlarmTime(command: string): { hour: number; minute: number 
 
   let hour = Number.parseInt(match[1], 10);
   const minute = Number.parseInt(match[2] ?? '0', 10);
-  const period = match[3]?.toLowerCase();
+  let period = match[3]?.toLowerCase();
+
+  if (!period) {
+    if (/\b(?:shaam|sham|evening|raat|night|dopahar|afternoon)\b/i.test(command)) {
+      period = hour === 12 ? 'pm' : 'pm';
+    } else if (/\b(?:subah|morning|savere)\b/i.test(command)) {
+      period = 'am';
+    }
+  }
 
   if (Number.isNaN(hour) || Number.isNaN(minute) || minute < 0 || minute > 59) {
     return null;
@@ -478,12 +487,23 @@ export function parseLocalCommand(
     };
   }
 
-  if (/(what can you do|help|commands|features|kya kar sakte ho)/i.test(lower)) {
+  if (/(tum kya kar sakte ho|kya kar sakte ho|aap kya kar sakte)/i.test(lower)) {
+    return {
+      acknowledgement: '',
+      intendedAction: '',
+      resultText:
+        'Main aapka personal AI assistant hoon. Main coding, research, daily tasks, notes aur device commands mein aapki madad kar sakta hoon.',
+      actionType: 'SPEAK_ONLY',
+      requiresConfirmation: false,
+    };
+  }
+
+  if (/(what can you do|commands|features)/i.test(lower) || /^(?:help)[!.\s]*$/i.test(lower)) {
     return {
       acknowledgement: 'Certainly.',
-      intendedAction: 'Listing active JARVIS Operating System capabilities.',
+      intendedAction: 'Listing active JARVIS capabilities.',
       resultText:
-        'I can control device features (flashlight, volume, WiFi, Bluetooth, hotspot), report live hardware diagnostics, place confirmed phone or WhatsApp calls, manage tasks, notes, alarms, timers, and memory, read notifications, and run automation routines like "start work mode".',
+        'I can help you write and debug code, analyze images, control device features (flashlight, volume, WiFi, Bluetooth), manage tasks, notes, alarms, timers, and personal memory, and run routines like Study Mode or Work Mode.',
       actionType: 'SPEAK_ONLY',
       requiresConfirmation: false,
     };
@@ -587,6 +607,26 @@ export function parseLocalCommand(
     };
   }
 
+  // Automation Engine: "start study mode"
+  if (/(start study mode|activate study mode|enable study mode|study mode on)/i.test(lower)) {
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: 'Initiating Study Mode: opening study tools, checking today’s tasks, and setting focus volume.',
+      resultText: 'Study Mode activated.',
+      actionType: 'START_STUDY_MODE',
+      requiresConfirmation: false,
+      payload: {
+        workflowGoal: 'Study Mode Sequence',
+        workflowSteps: [
+          { title: 'Open study apps', detail: 'Open saved notes and browser study workspace', agent: 'productivity' },
+          { title: 'Set volume to 25%', detail: 'Lower device volume for distraction-free study', agent: 'device' },
+          { title: "Show today's tasks", detail: 'Surface pending study assignments and deadlines', agent: 'productivity' },
+          { title: 'Open saved study materials', detail: 'Open your pinned notes and study references', agent: 'memory' },
+        ],
+      },
+    };
+  }
+
   // Automation Engine: "start work mode"
   if (/(start work mode|activate work mode|enable work mode|work mode on)/i.test(lower)) {
     return {
@@ -608,29 +648,70 @@ export function parseLocalCommand(
     };
   }
 
-  // Memory: Remember / Forget
-  const rememberThisMatch = command.match(/^(?:remember(?:\s+this|\s+that)?|save preference)[\s:,-]*(.+)$/i);
+  // Memory: Remember / Yaad Rakhna / Forget
+  const rememberThisMatch = command.match(
+    /^(?:remember(?:\s+this|\s+that)?|save preference|yaad\s+rakh(?:na|o)(?:\s+ki)?)[\s:,-]*(.*)$/i,
+  );
   if (rememberThisMatch && !lower.startsWith('remember that note')) {
     const prefText = rememberThisMatch[1].trim();
     if (!prefText) {
       return {
         acknowledgement: 'Ready.',
         intendedAction: 'Waiting for memory entry.',
-        resultText: 'Tell me what you want me to remember permanently.',
+        resultText: 'Tell me what you want me to remember in your personal memory.',
         actionType: 'SPEAK_ONLY',
         requiresConfirmation: false,
       };
     }
-    const splitIdx = prefText.indexOf(' is ');
-    const key = splitIdx > 0 ? prefText.slice(0, splitIdx).trim() : 'Saved Memory';
-    const value = splitIdx > 0 ? prefText.slice(splitIdx + 4).trim() : prefText;
+
+    let key = 'Saved Memory';
+    let value = prefText;
+    const hinglishPrefMatch = prefText.match(
+      /^(?:mera|meri|mere|my)\s+(favorite\s+\w+|favourite\s+\w+|\w+(?:\s+\w+)?)\s+(.+?)\s+(?:hai|h)$/i,
+    );
+    const colonSplit = prefText.indexOf(':');
+    const isSplit = prefText.toLowerCase().indexOf(' is ');
+
+    if (hinglishPrefMatch) {
+      key = hinglishPrefMatch[1].replace(/\s+/g, ' ').trim();
+      key = key.charAt(0).toUpperCase() + key.slice(1);
+      value = hinglishPrefMatch[2].trim();
+    } else if (isSplit > 0) {
+      key = prefText.slice(0, isSplit).trim();
+      value = prefText.slice(isSplit + 4).trim();
+    } else if (colonSplit > 0) {
+      key = prefText.slice(0, colonSplit).trim();
+      value = prefText.slice(colonSplit + 1).trim();
+    }
+
+    const sensitivity = containsSensitiveMemoryContent(key, value);
+    if (sensitivity.sensitive) {
+      return {
+        acknowledgement: 'Safety check.',
+        intendedAction: 'Sensitive information cannot be stored automatically without explicit permission.',
+        resultText: sensitivity.reason || 'Sensitive information requires explicit confirmation.',
+        actionType: 'SAVE_PREFERENCE',
+        requiresConfirmation: true,
+        confirmationPrompt: `Allow JARVIS to store "${key}"? ${sensitivity.reason || ''}`.trim(),
+        payload: {
+          preferenceKey: key,
+          preferenceValue: value,
+          memoryCategory: 'important_info',
+        },
+      };
+    }
+
     return {
-      acknowledgement: 'Noted.',
-      intendedAction: `Storing "${key}" in 3-layer JARVIS memory.`,
-      resultText: `I will remember that ${key} is ${value}.`,
+      acknowledgement: 'Certainly.',
+      intendedAction: '',
+      resultText: "I've saved your preference.",
       actionType: 'SAVE_PREFERENCE',
       requiresConfirmation: false,
-      payload: { preferenceKey: key, preferenceValue: value },
+      payload: {
+        preferenceKey: key,
+        preferenceValue: value,
+        memoryCategory: inferMemoryCategory(key, value),
+      },
     };
   }
 
@@ -1191,8 +1272,17 @@ export function parseLocalCommand(
     }
   }
 
-  // Notes
-  for (const prefix of ['make a note ', 'create a note ', 'note down ', 'add note ', 'note ']) {
+  // Notes (English + Hinglish "note likho")
+  if (/^note\s+likh(?:o|na)?$/i.test(lower)) {
+    return {
+      acknowledgement: 'Ready.',
+      intendedAction: 'Waiting for note content.',
+      resultText: 'Bataiye kya note likhna hai?',
+      actionType: 'SPEAK_ONLY',
+      requiresConfirmation: false,
+    };
+  }
+  for (const prefix of ['make a note ', 'create a note ', 'note down ', 'add note ', 'note likho ', 'note likhna ', 'note ']) {
     if (lower.startsWith(prefix)) {
       const noteText = command.slice(prefix.length).trim();
       if (!noteText) {
@@ -1328,35 +1418,44 @@ export function parseLocalCommand(
     };
   }
 
-  // Alarm
+  // Alarm (English + Hinglish "alarm laga do", "kal subah 7 baje alarm laga do")
   if (lower.includes('alarm')) {
     const parsed = parseAlarmTime(command);
     if (!parsed) {
       return {
         acknowledgement: 'Ready to schedule.',
         intendedAction: 'Need a valid alarm time.',
-        resultText: 'Please specify a time, for example "Set an alarm for 6:00 AM".',
+        resultText: 'Please specify a time, for example "Set an alarm for 7:00 AM" or "kal subah 7 baje alarm laga do".',
         actionType: 'SPEAK_ONLY',
         requiresConfirmation: false,
       };
     }
     const label = formatAlarmTime(parsed.hour, parsed.minute);
+    const shortDisplay =
+      parsed.minute === 0
+        ? `${parsed.hour % 12 === 0 ? 12 : parsed.hour % 12} ${parsed.hour >= 12 ? 'PM' : 'AM'}`
+        : label;
+    const isTomorrow = /\b(kal|tomorrow)\b/i.test(lower);
     return {
-      acknowledgement: 'Certainly.',
-      intendedAction: `Setting an alarm for ${label}.`,
-      resultText: 'Alarm is now active.',
+      acknowledgement: '',
+      intendedAction: '',
+      resultText: isTomorrow ? `Alarm set for tomorrow at ${shortDisplay}.` : `Alarm set for ${label}.`,
       actionType: 'SET_ALARM',
       requiresConfirmation: false,
       payload: {
         alarmHour: parsed.hour,
         alarmMinute: parsed.minute,
         alarmLabel: `Alarm · ${label}`,
+        alarmDaysLabel: isTomorrow ? 'Tomorrow' : 'Daily',
       },
     };
   }
 
-  // Workout / Music
-  if (lower.includes('play') && (lower.includes('music') || lower.includes('playlist') || lower.includes('workout') || lower.includes('song'))) {
+  // Workout / Music (English + Hinglish "song play karo", "gaana bajao")
+  if (
+    (lower.includes('play') || /\b(chalao|bajao|karo)\b/i.test(lower)) &&
+    (lower.includes('music') || lower.includes('playlist') || lower.includes('workout') || lower.includes('song') || lower.includes('gaana'))
+  ) {
     const query = lower.includes('workout') ? 'workout music playlist' : 'focus instrumental music';
     return {
       acknowledgement: 'Certainly.',

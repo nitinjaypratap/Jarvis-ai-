@@ -6,7 +6,7 @@ interface TopBarProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
   onOpenMobileMenu: () => void;
-  onOpenAiArena?: () => void;
+  onOpenAi?: () => void;
   user: User | null;
   authReady: boolean;
   isSyncing?: boolean;
@@ -26,7 +26,7 @@ export function TopBar({
   activeTab,
   onSelectTab,
   onOpenMobileMenu,
-  onOpenAiArena,
+  onOpenAi,
   user,
   authReady,
   isSyncing = false,
@@ -88,16 +88,16 @@ export function TopBar({
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          {onOpenAiArena && (
+          {onOpenAi && (
             <button
               type="button"
-              data-testid="open-ai-arena-btn"
-              onClick={onOpenAiArena}
-              title="Open JARVIS AI Arena (or swipe right / Alt+→)"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-violet-200 bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              data-testid="open-ai-btn"
+              onClick={onOpenAi}
+              title="Open JARVIS AI (or swipe right / Alt+→)"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-cyan-200 bg-sky-500/20 hover:bg-sky-500/30 border border-cyan-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5 text-violet-300" aria-hidden="true" />
-              <span>AI Arena</span>
+              <Sparkles className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
+              <span>AI</span>
             </button>
           )}
           {!authReady ? (

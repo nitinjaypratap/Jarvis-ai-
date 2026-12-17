@@ -30,11 +30,9 @@ export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsState = {
     reasoningMode: 'balanced',
     memorySizeTokens: 32000,
     selectedModels: {
-      gemini: 'gemini-1.5-flash',
-      chatgpt: 'gpt-4o-mini',
-      copilot: 'copilot-gpt-4',
-      grok: 'grok-2-latest',
+      gemini: 'gemini-4-hydrogen',
       ollama: 'llama3.2:latest',
+      lmstudio: 'local-model',
     },
   },
   voice: {

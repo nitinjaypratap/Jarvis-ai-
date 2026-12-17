@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, RefreshCw, Volume2 } from 'lucide-react';
+import { AlertCircle, Mic, MicOff, RefreshCw, ShieldCheck, Volume2 } from 'lucide-react';
 import { speakNativeOrWeb } from '../lib/nativeBridge';
 import type {
   SttEngineId,
@@ -17,17 +17,26 @@ interface VoiceCenterViewProps {
 }
 
 const STT_ENGINES: Array<{ id: SttEngineId; label: string; detail: string }> = [
-  { id: 'vosk', label: 'Vosk (Offline Primary)', detail: 'Local acoustic model for desktop/mobile offline capture' },
-  { id: 'whisper', label: 'Whisper (Local Neural)', detail: 'Multilingual Hindi + English transcription model' },
-  { id: 'google_stt', label: 'Google STT', detail: 'Cloud speech recognizer fallback on Android/Chrome' },
-  { id: 'web_speech', label: 'Web Speech API', detail: 'Browser native speech recognition stream' },
+  { id: 'web_speech', label: 'Web Speech API', detail: 'Browser native speech recognition (EN / HI / Hinglish)' },
+  { id: 'vosk', label: 'Vosk (Offline Native/Python)', detail: 'Requires native Android/Desktop runtime for offline acoustic model' },
+  { id: 'whisper', label: 'Whisper (Offline Neural)', detail: 'Requires local Desktop/Ollama companion runtime' },
+  { id: 'google_stt', label: 'Android / Google STT', detail: 'System speech recognizer in Android APK' },
 ];
 
 const TTS_ENGINES: Array<{ id: TtsEngineId; label: string; detail: string }> = [
+  { id: 'system_tts', label: 'System / Android TTS', detail: 'Native WebView TextToSpeech / Web Speech Synthesis (Free)' },
   { id: 'edge_tts', label: 'Edge TTS', detail: 'Natural neural voice synthesis' },
-  { id: 'coqui_tts', label: 'Coqui TTS', detail: 'Offline neural voice model for Desktop Python' },
-  { id: 'pyttsx3', label: 'pyttsx3 (Offline)', detail: 'Zero-latency system speech synthesizer' },
-  { id: 'system_tts', label: 'System / Android TTS', detail: 'Native WebView TextToSpeech / Web Speech Synthesis' },
+  { id: 'coqui_tts', label: 'Coqui TTS (Offline)', detail: 'Offline neural voice model for Desktop Python' },
+  { id: 'pyttsx3', label: 'pyttsx3 (Offline)', detail: 'Zero-latency local system synthesizer' },
+];
+
+const HINGLISH_SAMPLES = [
+  'Jarvis hello',
+  'Jarvis tum kya kar sakte ho?',
+  'Jarvis kal subah 7 baje alarm laga do',
+  'Jarvis YouTube kholo',
+  'Jarvis WhatsApp kholo',
+  'Jarvis aaj ke tasks batao',
 ];
 
 export function VoiceCenterView({
@@ -38,10 +47,11 @@ export function VoiceCenterView({
   onTestVoiceCommand,
 }: VoiceCenterViewProps) {
   const [sampleSpeech, setSampleSpeech] = useState(
-    'JARVIS Voice Center online. Wake word and offline recognition systems nominal.',
+    'Main aapka personal AI assistant hoon. Voice recognition ready hai.',
   );
-  const [commandInput, setCommandInput] = useState('Jarvis, what are my tasks for today?');
+  const [commandInput, setCommandInput] = useState('Jarvis aaj ke tasks batao');
   const [micListError, setMicListError] = useState<string | null>(null);
+  const [micPermission, setMicPermission] = useState<'unknown' | 'granted' | 'denied' | 'unsupported'>('unknown');
   const [isCapturing, setIsCapturing] = useState(false);
   const onUpdateTelemetryRef = useRef(onUpdateTelemetry);
   onUpdateTelemetryRef.current = onUpdateTelemetry;
@@ -74,13 +84,33 @@ export function VoiceCenterView({
     void enumerateMicrophones();
   }, [enumerateMicrophones]);
 
+  const handleRequestMicPermission = async () => {
+    setMicListError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMicPermission('unsupported');
+      setMicListError('Microphone capture API is unavailable in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setMicPermission('granted');
+      await enumerateMicrophones();
+    } catch {
+      setMicPermission('denied');
+      setMicListError('Microphone permission denied. Allow microphone access in browser/Android settings.');
+    }
+  };
+
   const handleLiveCapture = () => {
     const SpeechCtor =
       typeof window !== 'undefined'
         ? window.SpeechRecognition || window.webkitSpeechRecognition
         : undefined;
     if (!SpeechCtor) {
-      setMicListError('Web Speech API is unavailable here. Use Command Console or Android APK.');
+      setMicListError(
+        'Web Speech Recognition is unavailable in this browser. Offline background wake-word ("Jarvis" / "Hey Jarvis") requires the Android APK or Desktop Python companion.',
+      );
       return;
     }
 
@@ -135,33 +165,51 @@ export function VoiceCenterView({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-100">Voice Center</h1>
+          <h1 className="text-xl font-bold text-slate-100">Voice Assistant &amp; Wake Word</h1>
           <p className="text-sm text-slate-400">
-            Wake words, microphone hardware selection, offline-first STT engines (Vosk, Whisper, Google), and TTS synthesis.
+            Wake words (&ldquo;Jarvis&rdquo; / &ldquo;Hey Jarvis&rdquo;), English/Hindi/Hinglish recognition, microphone permissions, and zero-cost TTS.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleLiveCapture}
-          disabled={isCapturing}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            isCapturing
-              ? 'bg-emerald-500 text-slate-950'
-              : 'bg-sky-400 hover:bg-sky-300 text-slate-950'
-          }`}
-        >
-          {isCapturing ? (
-            <>
-              <MicOff className="w-4 h-4" aria-hidden="true" />
-              Listening...
-            </>
-          ) : (
-            <>
-              <Mic className="w-4 h-4" aria-hidden="true" />
-              Test Live Microphone
-            </>
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleRequestMicPermission()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-cyan-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
+            {micPermission === 'granted' ? 'Mic Permitted' : 'Request Mic Permission'}
+          </button>
+          <button
+            type="button"
+            onClick={handleLiveCapture}
+            disabled={isCapturing}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isCapturing
+                ? 'bg-emerald-500 text-slate-950'
+                : 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+            }`}
+          >
+            {isCapturing ? (
+              <>
+                <MicOff className="w-4 h-4" aria-hidden="true" />
+                Listening...
+              </>
+            ) : (
+              <>
+                <Mic className="w-4 h-4" aria-hidden="true" />
+                Listen Voice Command
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Platform Limitation Notice */}
+      <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+        <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
+        <p>
+          <strong>Platform note:</strong> Always-on background offline wake-word detection is not supported inside standard web browser tabs; browsers require the page to stay open with granted microphone access (or use the Android APK / Desktop Python companion for offline Vosk wake-word listening).
+        </p>
       </div>
 
       {/* Voice Telemetry Strip */}
@@ -172,7 +220,7 @@ export function VoiceCenterView({
             {telemetry.state}
           </p>
           <p className="text-xs text-slate-400">
-            Wake Words: {voice.wakeWordsEnabled ? 'Armed' : 'Standby'}
+            Wake Words: {voice.wakeWordsEnabled ? 'Armed ("Jarvis" / "Hey Jarvis")' : 'Standby'}
           </p>
         </div>
         <div className="glass-panel rounded-xl p-4 space-y-1">
@@ -181,7 +229,7 @@ export function VoiceCenterView({
             {telemetry.voiceLatencyMs !== null ? `${telemetry.voiceLatencyMs} ms` : '—'}
           </p>
           <p className="text-xs text-slate-400">
-            Mode: {voice.offlineFirst ? 'Offline-first' : 'Cloud-first'}
+            Mode: {voice.offlineFirst ? 'Offline-first' : 'Browser/Cloud STT'}
           </p>
         </div>
         <div className="glass-panel rounded-xl p-4 space-y-1">
@@ -203,7 +251,6 @@ export function VoiceCenterView({
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Wake Words & Microphone Hardware */}
         <section className="lg:col-span-6 glass-panel rounded-xl p-6 space-y-5">
           <h2 className="text-sm font-semibold text-slate-100">
             Wake Word &amp; Microphone Pipeline
@@ -216,7 +263,7 @@ export function VoiceCenterView({
                   Wake Word Detection (&ldquo;Jarvis&rdquo; / &ldquo;Hey Jarvis&rdquo;)
                 </p>
                 <p className="text-xs text-slate-400">
-                  Continuously monitors microphone stream for wake phrase activation.
+                  Matches &ldquo;Jarvis&rdquo; and &ldquo;Hey Jarvis&rdquo; prefixes before running commands.
                 </p>
               </div>
               <button
@@ -238,7 +285,7 @@ export function VoiceCenterView({
               <div>
                 <p className="text-sm font-medium text-slate-100">Offline-First Speech Recognition</p>
                 <p className="text-xs text-slate-400">
-                  Prioritize local Vosk / Whisper recognition before cloud STT fallback.
+                  Prioritize local Vosk / Whisper recognition on supported native/desktop runtimes.
                 </p>
               </div>
               <button
@@ -252,7 +299,7 @@ export function VoiceCenterView({
                     : 'bg-slate-800 text-slate-300 border border-slate-700'
                 }`}
               >
-                {voice.offlineFirst ? 'Offline First' : 'Cloud First'}
+                {voice.offlineFirst ? 'Offline First' : 'Browser STT'}
               </button>
             </div>
 
@@ -295,7 +342,7 @@ export function VoiceCenterView({
 
             <div>
               <label htmlFor="voice-lang-select" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Language / Bilingual Mode
+                Language / Bilingual Mode (EN / HI / Hinglish)
               </label>
               <select
                 id="voice-lang-select"
@@ -310,7 +357,6 @@ export function VoiceCenterView({
           </div>
         </section>
 
-        {/* STT & TTS Engines + Voice Diagnostics */}
         <div className="lg:col-span-6 space-y-6">
           <section className="glass-panel rounded-xl p-6 space-y-4">
             <h2 className="text-sm font-semibold text-slate-100">
@@ -357,7 +403,7 @@ export function VoiceCenterView({
 
             <div className="pt-3 border-t border-slate-800/80 space-y-3">
               <label htmlFor="tts-test-phrase" className="block text-xs font-medium text-slate-300">
-                Test Speech Output ({voice.ttsEngine})
+                Test Read Aloud ({voice.ttsEngine})
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
@@ -381,10 +427,30 @@ export function VoiceCenterView({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-800/80 space-y-2">
+            <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
               <label htmlFor="simulate-voice-cmd" className="block text-xs font-medium text-slate-300">
-                Simulate Voice Phrase Pipeline
+                Test Voice Commands (English / Hindi / Hinglish)
               </label>
+              <div className="flex flex-wrap gap-1.5">
+                {HINGLISH_SAMPLES.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() => {
+                      setCommandInput(phrase);
+                      onUpdateTelemetry({
+                        lastCommand: phrase,
+                        confidenceScore: 0.98,
+                        voiceLatencyMs: 62,
+                      });
+                      void onTestVoiceCommand(phrase);
+                    }}
+                    className="px-2.5 py-1 text-[11px] text-cyan-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   id="simulate-voice-cmd"
@@ -400,7 +466,7 @@ export function VoiceCenterView({
                     onUpdateTelemetry({
                       lastCommand: commandInput.trim(),
                       confidenceScore: 0.98,
-                      voiceLatencyMs: 84,
+                      voiceLatencyMs: 65,
                     });
                     void onTestVoiceCommand(commandInput.trim());
                   }}

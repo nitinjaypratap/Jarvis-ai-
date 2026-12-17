@@ -1,134 +1,140 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BASELINE_FREE_GEMINI_MODELS,
   DEFAULT_GEMINI_MODEL,
-  SUPPORTED_GEMINI_MODELS,
-  buildArenaSystemInstruction,
+  buildPersonalAiSystemInstruction,
   buildProviderPublicInfo,
   formatGeminiUserError,
   formatPromptWithAttachmentText,
   hasPrimaryProviderConfigured,
+  isFreeTierGeminiTextModel,
+  isPaidGeminiModel,
   parseProviderSelection,
   resolveGeminiModel,
   sanitizeErrorMessage,
-  validateArenaRequestBody,
+  validateAiRequestBody,
 } from './validation';
 import type { AIProvider } from './types';
 
-const isLocal = (id: string) => id === 'ollama' || id === 'lmstudio';
+const isLocal = (id: string) => id === 'ollama' || id === 'lmstudio' || id === 'custom';
 
-test('parseProviderSelection handles provider:model pairs and bare provider IDs', () => {
-  assert.deepEqual(parseProviderSelection('gemini:gemini-1.5-flash'), {
+test('parseProviderSelection allows only zero-budget free Gemini and local providers', () => {
+  assert.deepEqual(parseProviderSelection('gemini:gemini-4-hydrogen'), {
     providerId: 'gemini',
-    model: 'gemini-1.5-flash',
+    model: 'gemini-4-hydrogen',
   });
   assert.deepEqual(parseProviderSelection('ollama', 'qwen2.5:7b'), {
     providerId: 'ollama',
     model: 'qwen2.5:7b',
   });
-  assert.deepEqual(parseProviderSelection('unknown_provider'), { providerId: null });
+  assert.deepEqual(parseProviderSelection('chatgpt'), { providerId: null });
+  assert.deepEqual(parseProviderSelection('grok'), { providerId: null });
+  assert.deepEqual(parseProviderSelection('claude'), { providerId: null });
 });
 
-test('resolveGeminiModel accepts supported models, defaults empty, and rejects invalid names', () => {
+test('isPaidGeminiModel and resolveGeminiModel block paid models and allow discovered free models', () => {
+  assert.equal(isPaidGeminiModel('gemini-4-carbon'), true);
+  assert.equal(isPaidGeminiModel('gemini-4-neon'), true);
+  assert.equal(isPaidGeminiModel('gemini-4-argon'), true);
+  assert.equal(isPaidGeminiModel('gemini-3-pro-image'), true);
+  assert.equal(isFreeTierGeminiTextModel('gemini-4-hydrogen'), true);
+  assert.equal(isFreeTierGeminiTextModel('gemini-3.5-flash-lite'), true);
+  assert.equal(isFreeTierGeminiTextModel('gemini-4-carbon'), false);
+
   assert.deepEqual(resolveGeminiModel(''), { ok: true, model: DEFAULT_GEMINI_MODEL });
-  for (const model of SUPPORTED_GEMINI_MODELS) {
+  for (const model of BASELINE_FREE_GEMINI_MODELS) {
     assert.deepEqual(resolveGeminiModel(model), { ok: true, model });
     assert.deepEqual(resolveGeminiModel(`models/${model}`), { ok: true, model });
   }
-  assert.deepEqual(resolveGeminiModel('gemini-4-hydrogen'), {
-    ok: false,
-    error: 'Model not available. Try gemini-1.5-flash',
-  });
-  assert.deepEqual(resolveGeminiModel('gemini-unknown-99'), {
-    ok: false,
-    error: 'Model not available. Try gemini-1.5-flash',
-  });
+
+  const paidRejected = resolveGeminiModel('gemini-4-carbon');
+  assert.equal(paidRejected.ok, false);
+  if (paidRejected.ok === false) {
+    assert.equal(paidRejected.isPaid, true);
+    assert.match(paidRejected.error, /requires a paid plan/i);
+  }
+
+  const unknownRejected = resolveGeminiModel('unknown-model-xyz');
+  assert.equal(unknownRejected.ok, false);
+  if (unknownRejected.ok === false) {
+    assert.match(unknownRejected.error, /Model not available/i);
+  }
 });
 
-test('formatGeminiUserError maps auth, quota, model-not-found, and network failures cleanly', () => {
-  assert.equal(
-    formatGeminiUserError(new Error('401 UNAUTHENTICATED: API_KEY_INVALID')),
-    'Gemini API Key missing or invalid. Add it in settings.',
-  );
+test('formatGeminiUserError returns exact Free AI limit reached message on quota exhaustion', () => {
   assert.equal(
     formatGeminiUserError(new Error('429 RESOURCE_EXHAUSTED quota exceeded')),
-    'Gemini API quota exceeded. Check billing or retry in a few moments.',
+    'Free AI limit reached.',
+  );
+  assert.equal(
+    formatGeminiUserError(new Error('401 UNAUTHENTICATED: API_KEY_INVALID')),
+    'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
   );
   assert.equal(
     formatGeminiUserError(new Error('404 NOT_FOUND is not found for api version')),
-    'Model not available. Try gemini-1.5-flash',
+    `Model not available. Try ${DEFAULT_GEMINI_MODEL}.`,
   );
-  assert.equal(
+  assert.match(
     formatGeminiUserError(new Error('fetch failed: ENOTFOUND generativelanguage.googleapis.com')),
-    'Network error contacting Gemini API. Check your internet connection and retry.',
+    /Network error contacting Gemini API/i,
   );
 });
 
-test('validateArenaRequestBody enforces privacyMode local_only and non-empty prompts', () => {
-  const emptyRes = validateArenaRequestBody({ providerId: 'gemini', prompt: '   ' }, isLocal);
+test('validateAiRequestBody enforces local_only mode, paid model blocking, and conversationHistory', () => {
+  const emptyRes = validateAiRequestBody({ providerId: 'gemini', prompt: '   ' }, isLocal);
   assert.equal(emptyRes.ok, false);
   if (emptyRes.ok === false) assert.equal(emptyRes.status, 400);
 
-  const cloudBlocked = validateArenaRequestBody(
-    { providerId: 'chatgpt', prompt: 'Hello', privacyMode: 'local_only' },
+  const cloudBlocked = validateAiRequestBody(
+    { providerId: 'gemini', prompt: 'Hello', privacyMode: 'local_only' },
     isLocal,
   );
   assert.equal(cloudBlocked.ok, false);
   if (cloudBlocked.ok === false) {
     assert.equal(cloudBlocked.status, 403);
-    assert.match(cloudBlocked.error, /Local-only privacy mode/i);
+    assert.match(cloudBlocked.error, /Local-only mode is active/i);
   }
 
-  const invalidGeminiModel = validateArenaRequestBody(
-    { providerId: 'gemini:gemini-4-hydrogen', prompt: 'Explain photosynthesis' },
+  const paidGeminiBlocked = validateAiRequestBody(
+    { providerId: 'gemini:gemini-4-carbon', prompt: 'Explain photosynthesis' },
     isLocal,
   );
-  assert.equal(invalidGeminiModel.ok, false);
-  if (invalidGeminiModel.ok === false) {
-    assert.equal(invalidGeminiModel.status, 400);
-    assert.equal(invalidGeminiModel.error, 'Model not available. Try gemini-1.5-flash');
+  assert.equal(paidGeminiBlocked.ok, false);
+  if (paidGeminiBlocked.ok === false) {
+    assert.equal(paidGeminiBlocked.status, 403);
+    assert.match(paidGeminiBlocked.error, /requires a paid plan/i);
   }
 
-  const validGemini = validateArenaRequestBody(
-    { providerId: 'gemini', prompt: 'Explain photosynthesis' },
+  const validGemini = validateAiRequestBody(
+    {
+      providerId: 'gemini',
+      prompt: 'Jarvis tum kya kar sakte ho?',
+      language: 'hinglish',
+      conversationHistory: [{ role: 'user', content: 'Hi' }, { role: 'assistant', content: 'Hello!' }],
+    },
     isLocal,
   );
   assert.equal(validGemini.ok, true);
   if (validGemini.ok) {
-    assert.equal(validGemini.value.model, 'gemini-1.5-flash');
-  }
-
-  const localAllowed = validateArenaRequestBody(
-    {
-      providerId: 'ollama:llama3.2',
-      prompt: 'Summarize this',
-      privacyMode: 'local_only',
-      adminMode: true,
-      language: 'hinglish',
-      outputMode: 'code_first',
-    },
-    isLocal,
-  );
-  assert.equal(localAllowed.ok, true);
-  if (localAllowed.ok) {
-    assert.equal(localAllowed.value.providerId, 'ollama');
-    assert.equal(localAllowed.value.model, 'llama3.2');
-    assert.equal(localAllowed.value.adminMode, true);
+    assert.equal(validGemini.value.model, 'gemini-4-hydrogen');
+    assert.equal(validGemini.value.conversationHistory?.length, 2);
   }
 });
 
-test('buildArenaSystemInstruction reflects Admin mode, Hinglish language, and output mode', () => {
-  const sys = buildArenaSystemInstruction({
+test('buildPersonalAiSystemInstruction includes JARVIS identity, Hinglish support, and memory context', () => {
+  const sys = buildPersonalAiSystemInstruction({
     requestId: 'req_1234',
     providerId: 'gemini',
     prompt: 'Ask anything',
-    adminMode: true,
     language: 'hinglish',
     outputMode: 'code_first',
+    memoryContext: 'Favorite browser is Chrome',
   });
-  assert.match(sys, /Admin/);
+  assert.match(sys, /JARVIS/);
   assert.match(sys, /Hinglish/);
-  assert.match(sys, /production-ready TypeScript\/code/);
+  assert.match(sys, /Favorite browser is Chrome/);
+  assert.equal(sys.includes('AI Arena'), false);
 });
 
 test('formatPromptWithAttachmentText embeds code attachment previews cleanly', () => {
@@ -159,41 +165,31 @@ test('sanitizeErrorMessage redacts secret tokens and Bearer credentials', () => 
   assert.match(clean, /REDACTED/);
 });
 
-test('hasPrimaryProviderConfigured returns true when either GEMINI_API_KEY or XAI_API_KEY is set', () => {
+test('hasPrimaryProviderConfigured checks GEMINI_API_KEY only without paid keys', () => {
   assert.equal(hasPrimaryProviderConfigured({}), false);
   assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'MY_GEMINI_API_KEY' }), false);
   assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'real-gemini-key' }), true);
-  assert.equal(hasPrimaryProviderConfigured({ XAI_API_KEY: 'real-xai-key' }), true);
-  assert.equal(
-    hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'real-gemini-key', XAI_API_KEY: 'real-xai-key' }),
-    true,
-  );
 });
 
-test('buildProviderPublicInfo uses exact Connected / Not Connected status labels', () => {
-  const mkProvider = (id: 'gemini' | 'grok', configured: boolean): AIProvider => ({
+test('buildProviderPublicInfo uses honest Configured / Not Configured status labels', () => {
+  const mkProvider = (id: 'gemini' | 'ollama', configured: boolean): AIProvider => ({
     id,
-    label: id === 'gemini' ? 'Google Gemini' : 'xAI Grok',
-    isLocal: false,
-    defaultModel: id === 'gemini' ? 'gemini-1.5-flash' : 'grok-2-latest',
-    models: [id === 'gemini' ? 'gemini-1.5-flash' : 'grok-2-latest'],
-    envHint: id === 'gemini' ? 'GEMINI_API_KEY' : 'XAI_API_KEY',
-    supportsVision: id === 'gemini',
-    supportsImageGeneration: false,
-    supportsVideoGeneration: false,
-    supportsEmbeddings: false,
+    label: id === 'gemini' ? 'Gemini Free Tier' : 'Ollama (Local)',
+    isLocal: id === 'ollama',
+    defaultModel: id === 'gemini' ? 'gemini-4-hydrogen' : 'llama3.2:latest',
+    models: [id === 'gemini' ? 'gemini-4-hydrogen' : 'llama3.2:latest'],
+    envHint: id === 'gemini' ? 'GEMINI_API_KEY' : 'OLLAMA_BASE_URL',
+    supportsVision: true,
+    supportsEmbeddings: true,
     supportsToolCalling: true,
     capabilities: {
       text: true,
-      vision: id === 'gemini',
+      vision: true,
       code: true,
-      imageGeneration: false,
-      videoGeneration: false,
-      embeddings: false,
+      embeddings: true,
       toolCalling: true,
       streaming: true,
-      citations: true,
-      local: false,
+      local: id === 'ollama',
     },
     isConfigured: () => configured,
     testConnection: async () => ({
@@ -213,6 +209,6 @@ test('buildProviderPublicInfo uses exact Connected / Not Connected status labels
     },
   });
 
-  assert.equal(buildProviderPublicInfo(mkProvider('gemini', true)).statusLabel, '✅ Connected');
-  assert.equal(buildProviderPublicInfo(mkProvider('grok', false)).statusLabel, '❌ Not Connected');
+  assert.equal(buildProviderPublicInfo(mkProvider('gemini', true)).statusLabel, 'Configured');
+  assert.equal(buildProviderPublicInfo(mkProvider('ollama', false)).statusLabel, 'Not Configured');
 });

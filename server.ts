@@ -6,12 +6,14 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
-import { createArenaRouter } from './server/routes/arenaRoutes';
+import { createPersonalAiRouter } from './server/routes/aiRoutes';
 import {
   DEFAULT_GEMINI_MODEL,
   formatGeminiUserError,
+  isQuotaExhaustedError,
   resolveGeminiModel,
 } from './server/providers/validation';
+import { getDiscoveredGeminiModelSet } from './server/providers/registry';
 
 dotenv.config();
 
@@ -202,16 +204,16 @@ const WORKFLOW_SCHEMA = {
 };
 
 function extractReadableGeminiError(error: unknown): { status: number; message: string } {
+  if (isQuotaExhaustedError(error)) {
+    return { status: 429, message: 'Free AI limit reached.' };
+  }
   const friendly = formatGeminiUserError(error);
   const raw = error instanceof Error ? error.message : String(error || 'Failed to execute Gemini reasoning.');
   if (friendly.includes('Gemini API Key missing or invalid')) {
     return { status: 401, message: friendly };
   }
-  if (friendly.includes('Model not available')) {
+  if (friendly.includes('Model not available') || friendly.includes('requires a paid plan')) {
     return { status: 400, message: friendly };
-  }
-  if (friendly.includes('quota exceeded')) {
-    return { status: 429, message: friendly };
   }
   if (friendly.includes('503')) {
     return { status: 503, message: friendly };
@@ -243,7 +245,7 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function resolveSafeGeminiModel(requested?: string): string {
-  const resolved = resolveGeminiModel(requested);
+  const resolved = resolveGeminiModel(requested, getDiscoveredGeminiModelSet());
   return resolved.ok ? resolved.model : DEFAULT_GEMINI_MODEL;
 }
 
@@ -271,26 +273,26 @@ function readDiskStatsGb(): { totalGb: number | null; freeGb: number | null } {
   }
 }
 
-async function queryOptionalExternalBrain(
+async function queryOptionalLocalBrain(
   provider: string,
   model: string,
   prompt: string,
 ): Promise<{ text: string; providerUsed: string; modelUsed: string } | null> {
   if (provider === 'ollama') {
-    const baseUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434';
+    const baseUrl = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
     try {
       const resp = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: model || 'llama3.2', prompt, stream: false }),
+        body: JSON.stringify({ model: model || 'llama3.2:latest', prompt, stream: false }),
         signal: controller.signal,
       });
       if (resp.ok) {
         const data = (await resp.json()) as { response?: string };
         if (data.response) {
-          return { text: data.response, providerUsed: 'ollama', modelUsed: model || 'llama3.2' };
+          return { text: data.response, providerUsed: 'ollama', modelUsed: model || 'llama3.2:latest' };
         }
       }
     } catch {
@@ -301,47 +303,32 @@ async function queryOptionalExternalBrain(
     return null;
   }
 
-  if (provider === 'chatgpt' && process.env.OPENAI_API_KEY) {
-    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: model || 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: JARVIS_SYSTEM_INSTRUCTION },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    });
-    if (resp.ok) {
-      const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-      const text = data.choices?.[0]?.message?.content;
-      if (text) return { text, providerUsed: 'chatgpt', modelUsed: model || 'gpt-4o-mini' };
-    }
-  }
-
-  if (provider === 'grok' && process.env.XAI_API_KEY) {
-    const resp = await fetch('https://api.x.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.XAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: model || 'grok-2-latest',
-        messages: [
-          { role: 'system', content: JARVIS_SYSTEM_INSTRUCTION },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    });
-    if (resp.ok) {
-      const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-      const text = data.choices?.[0]?.message?.content;
-      if (text) return { text, providerUsed: 'grok', modelUsed: model || 'grok-2-latest' };
+  if (provider === 'lmstudio' && process.env.LMSTUDIO_BASE_URL?.trim()) {
+    const baseUrl = process.env.LMSTUDIO_BASE_URL.trim().replace(/\/+$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const resp = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: model || 'local-model',
+          messages: [
+            { role: 'system', content: JARVIS_SYSTEM_INSTRUCTION },
+            { role: 'user', content: prompt },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const text = data.choices?.[0]?.message?.content;
+        if (text) return { text, providerUsed: 'lmstudio', modelUsed: model || 'local-model' };
+      }
+    } catch {
+      // LM Studio endpoint unreachable
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -362,27 +349,21 @@ async function startServer() {
     next();
   });
 
-  app.use('/api/arena', createArenaRouter());
+  app.use('/api/ai', createPersonalAiRouter());
 
   app.get('/api/health', (_req, res) => {
     const geminiConnected = Boolean(getGeminiClient());
-    const grokConnected = Boolean(process.env.XAI_API_KEY?.trim());
+    const ollamaConfigured = Boolean(process.env.OLLAMA_BASE_URL?.trim());
+    const lmstudioConfigured = Boolean(process.env.LMSTUDIO_BASE_URL?.trim());
     res.json({
       status: 'ok',
-      assistant: 'JARVIS OS v2',
-      anyPrimaryConfigured: geminiConnected || grokConnected,
+      assistant: 'JARVIS Personal AI',
+      zeroBudgetOnly: true,
+      anyPrimaryConfigured: geminiConnected || ollamaConfigured || lmstudioConfigured,
       providers: {
         gemini: geminiConnected,
-        grok: grokConnected,
-        chatgpt: Boolean(process.env.OPENAI_API_KEY?.trim()),
-        claude: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
-        deepseek: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
-        copilot: Boolean(process.env.COPILOT_API_KEY?.trim()),
-        ollama: Boolean(process.env.OLLAMA_BASE_URL?.trim()),
-      },
-      providerStatuses: {
-        gemini: geminiConnected ? '✅ Connected' : '❌ Not Connected',
-        grok: grokConnected ? '✅ Connected' : '❌ Not Connected',
+        ollama: ollamaConfigured,
+        lmstudio: lmstudioConfigured,
       },
     });
   });
@@ -429,13 +410,6 @@ async function startServer() {
   app.post('/api/jarvis/chat', async (req, res) => {
     const startedAt = Date.now();
     const ai = getGeminiClient();
-    const hasGrok = Boolean(process.env.XAI_API_KEY?.trim());
-    if (!ai && !hasGrok) {
-      res.status(500).json({
-        error: 'Neither GEMINI_API_KEY nor XAI_API_KEY is configured. Add one in Settings > Secrets to enable AI reasoning.',
-      });
-      return;
-    }
 
     const body = req.body as {
       command?: string;
@@ -467,49 +441,50 @@ async function startServer() {
       .filter(Boolean)
       .join('\n\n');
 
-    const modelName = resolveSafeGeminiModel(body.brainConfig?.model);
-
-    if (!ai || body.brainConfig?.primaryBrain === 'grok') {
-      if (hasGrok) {
-        const grokResp = await queryOptionalExternalBrain(
-          'grok',
-          'grok-2-latest',
-          `${promptText}\n\nReturn ONLY valid JSON matching keys: acknowledgement, intendedAction, resultText, actionType, requiresConfirmation, confirmationPrompt, payload.`,
-        );
-        if (grokResp) {
-          try {
-            const jsonMatch = grokResp.text.match(/\{[\s\S]*\}/);
-            const plan = jsonMatch
-              ? JSON.parse(jsonMatch[0])
-              : {
-                  acknowledgement: 'Understood.',
-                  intendedAction: 'Respond via Grok AI',
-                  resultText: grokResp.text,
-                  actionType: 'SPEAK_ONLY',
-                  requiresConfirmation: false,
-                };
-            res.json({
-              plan,
-              modelUsed: grokResp.modelUsed,
-              providerUsed: 'grok',
-              latencyMs: Date.now() - startedAt,
-              usage: {
-                promptTokens: Math.ceil(promptText.length / 4),
-                completionTokens: Math.ceil(grokResp.text.length / 4),
-                totalTokens: Math.ceil((promptText.length + grokResp.text.length) / 4),
-              },
-            });
-            return;
-          } catch {
-            // Fall through to Gemini if available or error cleanly
-          }
+    const requestedBrain = body.brainConfig?.primaryBrain || 'gemini';
+    if (requestedBrain === 'ollama' || requestedBrain === 'lmstudio' || !ai) {
+      const localResp = await queryOptionalLocalBrain(
+        requestedBrain === 'lmstudio' ? 'lmstudio' : 'ollama',
+        body.brainConfig?.model || '',
+        `${promptText}\n\nReturn ONLY valid JSON matching keys: acknowledgement, intendedAction, resultText, actionType, requiresConfirmation, confirmationPrompt, payload.`,
+      );
+      if (localResp) {
+        try {
+          const jsonMatch = localResp.text.match(/\{[\s\S]*\}/);
+          const plan = jsonMatch
+            ? JSON.parse(jsonMatch[0])
+            : {
+                acknowledgement: 'Understood.',
+                intendedAction: `Respond via ${localResp.providerUsed}`,
+                resultText: localResp.text,
+                actionType: 'SPEAK_ONLY',
+                requiresConfirmation: false,
+              };
+          res.json({
+            plan,
+            modelUsed: localResp.modelUsed,
+            providerUsed: localResp.providerUsed,
+            latencyMs: Date.now() - startedAt,
+            usage: {
+              promptTokens: Math.ceil(promptText.length / 4),
+              completionTokens: Math.ceil(localResp.text.length / 4),
+              totalTokens: Math.ceil((promptText.length + localResp.text.length) / 4),
+            },
+          });
+          return;
+        } catch {
+          // Fall through
         }
       }
       if (!ai) {
-        res.status(502).json({ error: 'Grok request failed and GEMINI_API_KEY is not configured.' });
+        res.status(424).json({
+          error: 'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or start Local AI (Ollama / LM Studio).',
+        });
         return;
       }
     }
+
+    const modelName = resolveSafeGeminiModel(body.brainConfig?.model);
 
     try {
       const response = await ai.models.generateContent({
@@ -534,7 +509,7 @@ async function startServer() {
       res.json({
         plan,
         modelUsed: modelName,
-        providerUsed: body.brainConfig?.primaryBrain || 'gemini',
+        providerUsed: 'gemini',
         latencyMs,
         usage: {
           promptTokens: usage?.promptTokenCount ?? Math.ceil(promptText.length / 4),
@@ -570,8 +545,8 @@ async function startServer() {
       ? `Context Memory:\n${body.memoryContext}\n\nRequest:\n${body.prompt.trim()}`
       : body.prompt.trim();
 
-    if (requestedProvider !== 'gemini') {
-      const external = await queryOptionalExternalBrain(
+    if (requestedProvider === 'ollama' || requestedProvider === 'lmstudio') {
+      const external = await queryOptionalLocalBrain(
         requestedProvider,
         body.model || '',
         fullPrompt,
@@ -592,31 +567,16 @@ async function startServer() {
         });
         return;
       }
+      res.status(424).json({
+        error: `Local provider (${requestedProvider}) is not reachable locally.`,
+      });
+      return;
     }
 
     const ai = getGeminiClient();
     if (!ai) {
-      if (process.env.XAI_API_KEY?.trim()) {
-        const grokExternal = await queryOptionalExternalBrain('grok', 'grok-2-latest', fullPrompt);
-        if (grokExternal) {
-          const latencyMs = Date.now() - startedAt;
-          res.json({
-            answer: grokExternal.text,
-            providerUsed: 'grok',
-            modelUsed: grokExternal.modelUsed,
-            fallbackTriggered: requestedProvider !== 'grok',
-            latencyMs,
-            usage: {
-              promptTokens: Math.ceil(fullPrompt.length / 4),
-              completionTokens: Math.ceil(grokExternal.text.length / 4),
-              totalTokens: Math.ceil((fullPrompt.length + grokExternal.text.length) / 4),
-            },
-          });
-          return;
-        }
-      }
-      res.status(500).json({
-        error: 'No primary AI provider is available. Configure either GEMINI_API_KEY or XAI_API_KEY.',
+      res.status(424).json({
+        error: 'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
       });
       return;
     }
@@ -629,7 +589,7 @@ async function startServer() {
         contents: fullPrompt,
         config: {
           systemInstruction:
-            'You are JARVIS OS v2 AI Brain Center. Give concise, decisive, technical responses with Marvel JARVIS poise.',
+            'You are JARVIS Personal AI Brain. Give concise, decisive, helpful responses in the user language (English, Hindi, or Hinglish).',
         },
       });
       const text = response.text?.trim() || 'No response generated.';
@@ -637,9 +597,9 @@ async function startServer() {
       const usage = response.usageMetadata;
       res.json({
         answer: text,
-        providerUsed: requestedProvider === 'gemini' ? 'gemini' : `gemini (fallback from ${requestedProvider})`,
+        providerUsed: 'gemini',
         modelUsed: modelName,
-        fallbackTriggered: requestedProvider !== 'gemini',
+        fallbackTriggered: false,
         latencyMs,
         usage: {
           promptTokens: usage?.promptTokenCount ?? Math.ceil(fullPrompt.length / 4),
@@ -825,10 +785,12 @@ async function startServer() {
 
   const PORT = 3000;
   app.listen(PORT, '0.0.0.0', () => {
-    const geminiState = getGeminiClient() ? '✅ Connected' : '❌ Not Connected';
-    const grokState = process.env.XAI_API_KEY?.trim() ? '✅ Connected' : '❌ Not Connected';
-    console.log(`JARVIS OS v2 server listening on http://0.0.0.0:${PORT}`);
-    console.log(`AI Providers -> Gemini: ${geminiState} | Grok: ${grokState}`);
+    const geminiState = getGeminiClient() ? 'Configured' : 'Not Configured';
+    const localState = process.env.OLLAMA_BASE_URL?.trim() || process.env.LMSTUDIO_BASE_URL?.trim()
+      ? 'Configured'
+      : 'Optional';
+    console.log(`JARVIS Personal AI server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Zero-Budget AI -> Gemini Free Tier: ${geminiState} | Local AI: ${localState}`);
   });
 }
 

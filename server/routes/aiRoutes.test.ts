@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
-import { createArenaRouter } from './arenaRoutes';
+import { createPersonalAiRouter } from './aiRoutes';
 import type { AIProvider } from '../providers/types';
 
 function makeMockGeminiProvider(opts: {
@@ -12,26 +12,21 @@ function makeMockGeminiProvider(opts: {
 }): AIProvider {
   return {
     id: 'gemini',
-    label: 'Google Gemini',
+    label: 'Gemini Free Tier',
     isLocal: false,
-    defaultModel: 'gemini-1.5-flash',
-    models: ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-exp'],
-    envHint: 'GEMINI_API_KEY',
+    defaultModel: 'gemini-4-hydrogen',
+    models: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    envHint: 'GEMINI_API_KEY (server env)',
     supportsVision: true,
-    supportsImageGeneration: false,
-    supportsVideoGeneration: false,
-    supportsEmbeddings: false,
+    supportsEmbeddings: true,
     supportsToolCalling: true,
     capabilities: {
       text: true,
       vision: true,
       code: true,
-      imageGeneration: false,
-      videoGeneration: false,
-      embeddings: false,
+      embeddings: true,
       toolCalling: true,
       streaming: true,
-      citations: true,
       local: false,
     },
     isConfigured: () => opts.configured,
@@ -41,12 +36,12 @@ function makeMockGeminiProvider(opts: {
       configured: opts.configured,
       reachable: opts.configured,
       latencyMs: 5,
-      modelTested: 'gemini-1.5-flash',
+      modelTested: 'gemini-4-hydrogen',
       message: opts.configured ? 'ok' : 'missing key',
     }),
     generateText: async (req) => ({
       providerId: 'gemini',
-      modelUsed: req.model || 'gemini-1.5-flash',
+      modelUsed: req.model || 'gemini-4-hydrogen',
       text: (opts.chunks || ['Photosynthesis']).join(''),
       latencyMs: 10,
       usage: { promptTokens: 4, completionTokens: 6, totalTokens: 10 },
@@ -57,7 +52,7 @@ function makeMockGeminiProvider(opts: {
         throw new Error(opts.failError);
       }
       let full = '';
-      for (const chunk of opts.chunks || ['Photo', 'synthesis ', 'converts sunlight.']) {
+      for (const chunk of opts.chunks || ['Main ', 'aapka personal AI ', 'assistant hoon.']) {
         if (signal.aborted) {
           throw new Error('Aborted');
         }
@@ -67,7 +62,7 @@ function makeMockGeminiProvider(opts: {
       }
       return {
         providerId: 'gemini',
-        modelUsed: req.model || 'gemini-1.5-flash',
+        modelUsed: req.model || 'gemini-4-hydrogen',
         text: full,
         latencyMs: 30,
         usage: { promptTokens: 4, completionTokens: 6, totalTokens: 10 },
@@ -83,7 +78,7 @@ async function withServer(
 ) {
   const app = express();
   app.use(express.json());
-  app.use('/api/arena', createArenaRouter({ resolveProvider: () => provider }));
+  app.use('/api/ai', createPersonalAiRouter({ resolveProvider: () => provider }));
   const server = await new Promise<import('node:http').Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -95,57 +90,57 @@ async function withServer(
   }
 }
 
-test('POST /api/arena/stream rejects unknown Gemini models with 400 and clear message', async () => {
+test('POST /api/ai/stream blocks paid Gemini models with 403 and free-tier guidance', async () => {
   await withServer(makeMockGeminiProvider({ configured: true }), async (baseUrl) => {
-    const resp = await fetch(`${baseUrl}/api/arena/stream`, {
+    const resp = await fetch(`${baseUrl}/api/ai/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        requestId: 'req_bad_model',
-        modelId: 'gemini:gemini-4-hydrogen',
+        requestId: 'req_paid_model',
+        modelId: 'gemini:gemini-4-carbon',
         prompt: 'Explain photosynthesis',
       }),
     });
-    assert.equal(resp.status, 400);
+    assert.equal(resp.status, 403);
     const data = (await resp.json()) as { ok: boolean; error: string };
     assert.equal(data.ok, false);
-    assert.equal(data.error, 'Model not available. Try gemini-1.5-flash');
+    assert.match(data.error, /requires a paid plan/i);
   });
 });
 
-test('POST /api/arena/stream reports missing Gemini API key immediately without hanging', async () => {
+test('POST /api/ai/stream reports missing Gemini API key immediately without hanging', async () => {
   await withServer(makeMockGeminiProvider({ configured: false }), async (baseUrl) => {
-    const resp = await fetch(`${baseUrl}/api/arena/stream`, {
+    const resp = await fetch(`${baseUrl}/api/ai/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         requestId: 'req_missing_key',
-        modelId: 'gemini:gemini-1.5-flash',
+        modelId: 'gemini:gemini-4-hydrogen',
         prompt: 'Explain photosynthesis',
       }),
     });
     assert.equal(resp.status, 424);
     const data = (await resp.json()) as { ok: boolean; error: string };
-    assert.equal(data.error, 'Gemini API Key missing or invalid. Add it in settings.');
+    assert.match(data.error, /Gemini API Key missing or invalid/i);
   });
 });
 
-test('POST /api/arena/stream streams incremental SSE delta events and done payload', async () => {
-  const chunks = ['Plants ', 'convert light ', 'energy into ', 'chemical energy.'];
+test('POST /api/ai/stream streams incremental SSE delta events and done payload', async () => {
+  const chunks = ['Main ', 'aapka personal AI ', 'assistant hoon.'];
   await withServer(makeMockGeminiProvider({ configured: true, chunks }), async (baseUrl) => {
-    const resp = await fetch(`${baseUrl}/api/arena/stream`, {
+    const resp = await fetch(`${baseUrl}/api/ai/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         requestId: 'req_stream_ok',
-        modelId: 'gemini:gemini-2.0-flash',
-        prompt: 'Explain photosynthesis',
+        modelId: 'gemini:gemini-4-hydrogen',
+        prompt: 'Jarvis tum kya kar sakte ho?',
       }),
     });
     assert.equal(resp.status, 200);
     const text = await resp.text();
     assert.match(text, /event: start/);
-    assert.match(text, /"model":"gemini-2\.0-flash"/);
+    assert.match(text, /"model":"gemini-4-hydrogen"/);
     for (const c of chunks) {
       assert.ok(text.includes(c));
     }
@@ -153,27 +148,26 @@ test('POST /api/arena/stream streams incremental SSE delta events and done paylo
   });
 });
 
-test('POST /api/arena/stream emits SSE error event cleanly when provider fails mid-stream', async () => {
+test('POST /api/ai/stream maps 429 quota errors to exact Free AI limit reached message', async () => {
   await withServer(
     makeMockGeminiProvider({
       configured: true,
-      failError: 'Gemini API Key missing or invalid. Add it in settings.',
+      failError: '429 RESOURCE_EXHAUSTED quota exceeded',
     }),
     async (baseUrl) => {
-      const resp = await fetch(`${baseUrl}/api/arena/stream`, {
+      const resp = await fetch(`${baseUrl}/api/ai/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          requestId: 'req_stream_err',
-          modelId: 'gemini:gemini-1.5-flash',
+          requestId: 'req_stream_quota',
+          modelId: 'gemini:gemini-4-hydrogen',
           prompt: 'Explain photosynthesis',
         }),
       });
       assert.equal(resp.status, 200);
       const text = await resp.text();
-      assert.match(text, /event: start/);
       assert.match(text, /event: error/);
-      assert.match(text, /Gemini API Key missing or invalid\. Add it in settings\./);
+      assert.match(text, /Free AI limit reached\./);
     },
   );
 });
