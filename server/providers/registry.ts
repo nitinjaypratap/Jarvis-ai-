@@ -43,14 +43,37 @@ export function isLocalAiProvider(id: ServerAiProviderId): boolean {
 
 export async function discoverAllFreeAndLocalModels(signal?: AbortSignal): Promise<{
   gemini: { configured: boolean; discoveredLive: boolean; models: DiscoveredModelInfo[]; error?: string };
-  local: { ollamaReachable: boolean; lmStudioReachable: boolean; models: DiscoveredModelInfo[] };
+  local: {
+    ollamaReachable: boolean;
+    lmStudioReachable: boolean;
+    localAiReachable: boolean;
+    defaultLocalModel: string;
+    localAiBaseUrl: string;
+    models: DiscoveredModelInfo[];
+  };
 }> {
-  const [gemRes, ollamaRes, lmRes] = await Promise.all([
+  const customProvider = PROVIDER_MAP.get('custom');
+  const [gemRes, ollamaRes, lmRes, customRes] = await Promise.all([
     geminiProvider.discoverModels(signal),
     ollamaProvider.discoverModels(signal),
     PROVIDER_MAP.get('lmstudio')?.discoverModels?.(signal) ??
       Promise.resolve({ discoveredLive: false, models: [] as DiscoveredModelInfo[] }),
+    customProvider?.discoverModels?.(signal) ??
+      Promise.resolve({ discoveredLive: false, models: [] as DiscoveredModelInfo[] }),
   ]);
+
+  const defaultLocalModel = (process.env.LOCAL_AI_MODEL || 'llama3').trim() || 'llama3';
+  const localAiBaseUrl = (process.env.LOCAL_AI_BASE_URL || 'http://localhost:11434/v1').trim();
+
+  const seenKeys = new Set<string>();
+  const combinedLocalModels: DiscoveredModelInfo[] = [];
+  for (const m of [...customRes.models, ...ollamaRes.models, ...lmRes.models]) {
+    const key = `${m.providerId}::${m.id}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      combinedLocalModels.push(m);
+    }
+  }
 
   return {
     gemini: {
@@ -62,7 +85,10 @@ export async function discoverAllFreeAndLocalModels(signal?: AbortSignal): Promi
     local: {
       ollamaReachable: ollamaRes.discoveredLive,
       lmStudioReachable: lmRes.discoveredLive,
-      models: [...ollamaRes.models, ...lmRes.models],
+      localAiReachable: customRes.discoveredLive,
+      defaultLocalModel,
+      localAiBaseUrl,
+      models: combinedLocalModels,
     },
   };
 }

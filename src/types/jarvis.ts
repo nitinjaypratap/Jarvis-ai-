@@ -294,7 +294,7 @@ export interface ActivityLogEntry {
   createdAt: string;
 }
 
-export type AiBrainProviderId = 'gemini' | 'ollama' | 'lmstudio';
+export type AiBrainProviderId = 'gemini' | 'ollama' | 'lmstudio' | 'custom';
 
 export type ReasoningMode = 'fast' | 'balanced' | 'deep' | 'multi_agent';
 

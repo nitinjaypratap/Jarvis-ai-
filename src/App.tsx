@@ -189,17 +189,25 @@ function loadLocalSettings(): JarvisSettingsState {
     if (!raw) return DEFAULT_JARVIS_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<JarvisSettingsState>;
     const rawGeminiModel = parsed.brain?.selectedModels?.gemini;
-    const paidModelPattern = /(?:carbon|neon|argon|imagen|veo)/i;
+    const unsupportedModelPattern =
+      /(?:carbon|neon|argon|imagen|veo|nano-banana|genie|lyria|gemini-1\.5|gemini-2\.0|^gemini-pro$)/i;
     const normalizedGeminiModel =
-      rawGeminiModel && !paidModelPattern.test(rawGeminiModel)
+      rawGeminiModel && !unsupportedModelPattern.test(rawGeminiModel)
         ? rawGeminiModel
         : DEFAULT_JARVIS_SETTINGS.brain.selectedModels.gemini;
     const rawPrimary = String(parsed.brain?.primaryBrain || 'gemini');
     const normalizedPrimary =
-      rawPrimary === 'ollama' || rawPrimary === 'lmstudio' ? rawPrimary : 'gemini';
-    const rawFallback = String(parsed.brain?.fallbackBrain || 'ollama');
+      rawPrimary === 'ollama' || rawPrimary === 'lmstudio' || rawPrimary === 'custom'
+        ? rawPrimary
+        : 'gemini';
+    const rawFallback = String(parsed.brain?.fallbackBrain || 'custom');
     const normalizedFallback =
-      rawFallback === 'gemini' || rawFallback === 'lmstudio' ? rawFallback : 'ollama';
+      rawFallback === 'gemini' ||
+      rawFallback === 'ollama' ||
+      rawFallback === 'lmstudio' ||
+      rawFallback === 'custom'
+        ? rawFallback
+        : 'custom';
 
     return {
       ...DEFAULT_JARVIS_SETTINGS,
@@ -222,6 +230,9 @@ function loadLocalSettings(): JarvisSettingsState {
           lmstudio:
             parsed.brain?.selectedModels?.lmstudio ||
             DEFAULT_JARVIS_SETTINGS.brain.selectedModels.lmstudio,
+          custom:
+            parsed.brain?.selectedModels?.custom ||
+            DEFAULT_JARVIS_SETTINGS.brain.selectedModels.custom,
         },
       },
       voice: {
@@ -3553,7 +3564,10 @@ export function AppContent() {
           onUpdateBrain={(patch) =>
             updateSettings({ brain: { ...settings.brain, ...patch } })
           }
-          offlineModeForced={settings.offlineModeForced || !brainTelemetry.online}
+          offlineModeForced={settings.offlineModeForced}
+          onToggleOfflineMode={() =>
+            updateSettings({ offlineModeForced: !settings.offlineModeForced })
+          }
           voiceLanguage={settings.voice.language}
           themeAccent={settings.themeAccent}
           workspaceBridge={{

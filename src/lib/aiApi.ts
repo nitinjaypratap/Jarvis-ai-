@@ -26,7 +26,7 @@ export interface PersonalAiStreamCallbacks {
     latencyMs: number;
     usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   }) => void;
-  onError: (err: { message: string; code?: string; quotaExhausted?: boolean }) => void;
+  onError: (err: { message: string; code?: string; statusCode?: number; quotaExhausted?: boolean }) => void;
   onCancelled?: () => void;
 }
 
@@ -137,20 +137,23 @@ export async function streamPersonalAiResponse(
     if (!resp.ok) {
       let errorMsg = `Request failed (HTTP ${resp.status}).`;
       let code: string | undefined;
+      let statusCode: number = resp.status;
       let quotaExhausted = resp.status === 429;
       try {
         const errBody = (await resp.json()) as {
           error?: string;
           code?: string;
+          statusCode?: number;
           quotaExhausted?: boolean;
         };
         if (errBody.error) errorMsg = errBody.error;
         code = errBody.code;
+        if (typeof errBody.statusCode === 'number') statusCode = errBody.statusCode;
         if (errBody.quotaExhausted) quotaExhausted = true;
       } catch {
         // Non-JSON error body
       }
-      emitError({ message: errorMsg, code, quotaExhausted });
+      emitError({ message: errorMsg, code, statusCode, quotaExhausted });
       return;
     }
 
@@ -206,6 +209,7 @@ export async function streamPersonalAiResponse(
         } else if (eventName === 'error') {
           emitError({
             message: String(parsed.error || 'AI streaming failed.'),
+            statusCode: typeof parsed.statusCode === 'number' ? parsed.statusCode : undefined,
             quotaExhausted: Boolean(parsed.quotaExhausted),
           });
         }

@@ -298,8 +298,9 @@ export function SettingsCenterView({
                     }
                     className="w-full px-2.5 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
                   >
+                    <option value="custom">Local AI (llama3 · localhost:11434/v1)</option>
                     <option value="ollama">Ollama (localhost:11434)</option>
-                    <option value="lmstudio">LM Studio (localhost:1234)</option>
+                    <option value="lmstudio">LM Studio (localhost:1234/v1)</option>
                     <option value="gemini">Gemini Free Tier</option>
                   </select>
                 </div>
@@ -538,10 +539,16 @@ export function SettingsCenterView({
               <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
                 <p className="text-xs font-semibold text-slate-200">Detected Local AI Endpoints</p>
                 <p className="text-xs text-slate-400">
+                  Local AI (llama3):{' '}
+                  {discovery?.local.localAiReachable
+                    ? 'Running on localhost:11434/v1'
+                    : 'Not running (Start Ollama or LM Studio)'}
+                </p>
+                <p className="text-xs text-slate-400">
                   Ollama: {discovery?.local.ollamaReachable ? 'Running on localhost:11434' : 'Not detected'}
                 </p>
                 <p className="text-xs text-slate-400">
-                  LM Studio: {discovery?.local.lmStudioReachable ? 'Running on localhost:1234' : 'Not detected'}
+                  LM Studio: {discovery?.local.lmStudioReachable ? 'Running on localhost:1234/v1' : 'Not detected'}
                 </p>
                 {localModels.length > 0 && (
                   <p className="text-xs font-mono text-cyan-300">

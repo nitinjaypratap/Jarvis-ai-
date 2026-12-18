@@ -32,6 +32,17 @@ export const PAID_ONLY_GEMINI_MODELS = new Set([
   'genie-4',
 ]);
 
+export const DEPRECATED_GEMINI_MODELS = new Set([
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-exp',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+  'lyria-realtime-exp',
+]);
+
 export function isPaidGeminiModel(modelName: string): boolean {
   const clean = (modelName || '').trim().toLowerCase().replace(/^models\//i, '');
   if (!clean) return false;
@@ -57,12 +68,16 @@ export function isPaidGeminiModel(modelName: string): boolean {
 export function isFreeTierGeminiTextModel(modelName: string): boolean {
   const clean = (modelName || '').trim().toLowerCase().replace(/^models\//i, '');
   if (!clean || !clean.startsWith('gemini-')) return false;
+  if (DEPRECATED_GEMINI_MODELS.has(clean)) return false;
   if (isPaidGeminiModel(clean)) return false;
   if (
     clean.includes('embedding') ||
     clean.includes('aqa') ||
     clean.includes('bisect') ||
     clean.includes('tts') ||
+    clean.includes('transcribe') ||
+    clean.includes('live') ||
+    clean.includes('decision') ||
     clean.includes('audio-only')
   ) {
     return false;
@@ -77,6 +92,13 @@ export function resolveGeminiModel(
   const cleaned = (requested || '').trim().replace(/^models\//i, '');
   if (!cleaned) {
     return { ok: true, model: DEFAULT_GEMINI_MODEL };
+  }
+  const lower = cleaned.toLowerCase();
+  if (DEPRECATED_GEMINI_MODELS.has(lower)) {
+    return {
+      ok: false,
+      error: `Model not available. Try ${DEFAULT_GEMINI_MODEL}.`,
+    };
   }
   if (isPaidGeminiModel(cleaned)) {
     return {
@@ -322,6 +344,7 @@ export function sanitizeErrorMessage(err: unknown): string {
   return raw
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
     .replace(/AIza[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')
+    .replace(/AQ\.[0-9A-Za-z._-]{16,}/g, '[REDACTED_KEY]')
     .replace(/sk-[0-9A-Za-z_-]{12,}/g, '[REDACTED_KEY]')
     .replace(/xai-[0-9A-Za-z_-]{12,}/g, '[REDACTED_KEY]')
     .slice(0, 400);
@@ -338,42 +361,87 @@ export function isQuotaExhaustedError(err: unknown): boolean {
   );
 }
 
-export function formatGeminiUserError(err: unknown): string {
+export function extractHttpStatusCode(err: unknown): number {
+  if (err && typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    const direct = Number(record.status ?? record.statusCode ?? record.code);
+    if (!Number.isNaN(direct) && direct >= 400 && direct <= 599) {
+      return direct;
+    }
+    const nestedErr = record.error as Record<string, unknown> | undefined;
+    if (nestedErr && typeof nestedErr === 'object') {
+      const nestedCode = Number(nestedErr.code ?? nestedErr.status);
+      if (!Number.isNaN(nestedCode) && nestedCode >= 400 && nestedCode <= 599) {
+        return nestedCode;
+      }
+    }
+  }
   const clean = sanitizeErrorMessage(err);
   const lower = clean.toLowerCase();
-
-  if (isQuotaExhaustedError(err)) {
-    return 'Free AI limit reached.';
-  }
-  if (lower.includes('requires a paid plan') || lower.includes('paid-only')) {
-    return clean;
-  }
-  if (lower.includes('model not available')) {
-    return `Model not available. Try ${DEFAULT_GEMINI_MODEL}.`;
+  if (
+    /\b429\b/.test(clean) ||
+    lower.includes('rate limit exceeded') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota')
+  ) {
+    return 429;
   }
   if (
-    lower.includes('401') ||
-    lower.includes('403') ||
+    /\b401\b/.test(clean) ||
     lower.includes('unauthenticated') ||
-    lower.includes('permission_denied') ||
     lower.includes('api_key_invalid') ||
     lower.includes('api key not valid') ||
-    lower.includes('access_token_type_unsupported') ||
+    lower.includes('invalid api key') ||
     lower.includes('gemini_api_key is missing') ||
     lower.includes('gemini_api_key is not configured') ||
     lower.includes('gemini api key missing')
   ) {
-    return 'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.';
+    return 401;
+  }
+  if (/\b403\b/.test(clean) || lower.includes('permission_denied') || lower.includes('permission denied') || lower.includes('requires a paid plan')) {
+    return 403;
+  }
+  if (/\b404\b/.test(clean) || lower.includes('not_found') || lower.includes('model not found') || lower.includes('model not available')) {
+    return 404;
+  }
+  if (/\b503\b/.test(clean) || lower.includes('service unavailable') || lower.includes('overloaded') || lower.includes('unavailable')) {
+    return 503;
+  }
+  if (/\b500\b/.test(clean) || lower.includes('internal server error') || lower.includes('internal error')) {
+    return 500;
+  }
+  return 502;
+}
+
+export function formatGeminiUserError(err: unknown): string {
+  const clean = sanitizeErrorMessage(err);
+  const lower = clean.toLowerCase();
+  const status = extractHttpStatusCode(err);
+
+  if (status === 429 || isQuotaExhaustedError(err)) {
+    return '429 Rate Limit Exceeded: Free AI limit reached.';
+  }
+  if (lower.includes('requires a paid plan') || lower.includes('paid-only')) {
+    return `403 Permission Denied: ${clean}`;
+  }
+  if (status === 401) {
+    return '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.';
+  }
+  if (status === 403) {
+    return '403 Permission Denied: Your GEMINI_API_KEY does not have permission for this model or endpoint.';
   }
   if (
-    lower.includes('404') ||
-    lower.includes('not_found') ||
+    status === 404 ||
+    lower.includes('model not available') ||
     lower.includes('is not found for api version')
   ) {
-    return `Model not available. Try ${DEFAULT_GEMINI_MODEL}.`;
+    return `404 Model Not Found: Model not available. Try ${DEFAULT_GEMINI_MODEL}.`;
   }
-  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('overloaded')) {
-    return 'Gemini free tier is temporarily busy (503). Please retry or switch to Local AI.';
+  if (status === 503) {
+    return '503 Service Unavailable: Gemini service is temporarily unavailable. Please retry.';
+  }
+  if (status === 500) {
+    return '500 Server Error: Gemini API returned an internal server error. Please retry.';
   }
   if (
     lower.includes('fetch failed') ||
@@ -384,14 +452,39 @@ export function formatGeminiUserError(err: unknown): string {
     lower.includes('network') ||
     lower.includes('socket')
   ) {
-    return 'Network error contacting Gemini API. Check your internet connection or switch to Local AI.';
+    return '503 Service Unavailable: Network error contacting Gemini API. Check your internet connection.';
+  }
+  return clean;
+}
+
+export function isPlaceholderApiKey(raw?: string): boolean {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return true;
+  return /^(MY_GEMINI_API_KEY|__AIST|YOUR_|REPLACE_)/i.test(trimmed);
+}
+
+export function formatLocalAiError(err: unknown): string {
+  const clean = sanitizeErrorMessage(err);
+  const lower = clean.toLowerCase();
+  if (
+    lower.includes('fetch failed') ||
+    lower.includes('econnrefused') ||
+    lower.includes('enotfound') ||
+    lower.includes('etimedout') ||
+    lower.includes('econnreset') ||
+    lower.includes('socket') ||
+    lower.includes('network') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('unable to connect') ||
+    lower.includes('timeouterror')
+  ) {
+    return 'Local AI server not running. Start Ollama or LM Studio first.';
   }
   return clean;
 }
 
 export function hasPrimaryProviderConfigured(env: Record<string, string | undefined>): boolean {
-  const geminiKey = (env.GEMINI_API_KEY || '').trim();
-  return Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
+  return !isPlaceholderApiKey(env.GEMINI_API_KEY);
 }
 
 export function buildProviderPublicInfo(provider: AIProvider): ProviderPublicInfo {

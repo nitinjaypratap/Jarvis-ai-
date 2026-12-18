@@ -1,4 +1,4 @@
-import { GoogleGenAI, type Content, type Part } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import type {
   AIProvider,
   AIProviderCapabilities,
@@ -12,9 +12,12 @@ import {
   BASELINE_FREE_GEMINI_MODELS,
   DEFAULT_GEMINI_MODEL,
   buildPersonalAiSystemInstruction,
+  extractHttpStatusCode,
   formatGeminiUserError,
+  formatLocalAiError,
   formatPromptWithAttachmentText,
   isFreeTierGeminiTextModel,
+  isPlaceholderApiKey,
   isQuotaExhaustedError,
   resolveGeminiModel,
   sanitizeErrorMessage,
@@ -31,10 +34,10 @@ function estimateUsage(promptText: string, responseText: string) {
 }
 
 function createGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  const rawKey = process.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
+  if (!rawKey || isPlaceholderApiKey(rawKey)) return null;
   return new GoogleGenAI({
-    apiKey,
+    apiKey: rawKey,
     httpOptions: {
       timeout: 45000,
       headers: {
@@ -124,7 +127,8 @@ export class GeminiFreeProvider implements AIProvider {
       return {
         discoveredLive: false,
         models: baselineEntries,
-        error: 'GEMINI_API_KEY is not configured on the server.',
+        error:
+          '401 Invalid API Key: GEMINI_API_KEY is not configured or contains a placeholder on the server.',
       };
     }
 
@@ -186,34 +190,59 @@ export class GeminiFreeProvider implements AIProvider {
     }
   }
 
-  private buildContents(req: AiGenerateRequest): Content[] {
-    const turns: Content[] = [];
-    for (const msg of req.conversationHistory || []) {
-      turns.push({
-        role: msg.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: msg.content }],
-      });
-    }
-
+  private buildInteractionInput(req: AiGenerateRequest) {
     const promptBody = formatPromptWithAttachmentText(req);
-    const currentParts: Part[] = [];
+    const currentContents: Array<
+      | { type: 'image'; mime_type: string; data: string }
+      | { type: 'text'; text: string }
+    > = [];
+
     for (const att of req.attachments || []) {
       if (att.kind === 'image' && att.base64Data && att.mimeType.startsWith('image/')) {
-        currentParts.push({
-          inlineData: {
-            mimeType: att.mimeType,
-            data: att.base64Data,
-          },
+        currentContents.push({
+          type: 'image',
+          mime_type: att.mimeType,
+          data: att.base64Data,
         });
       }
     }
-    currentParts.push({ text: promptBody });
-    turns.push({ role: 'user', parts: currentParts });
-    return turns;
+    currentContents.push({ type: 'text', text: promptBody });
+
+    const history = req.conversationHistory || [];
+    if (history.length === 0) {
+      return currentContents.length === 1 ? promptBody : currentContents;
+    }
+
+    const steps: Array<
+      | {
+          type: 'user_input';
+          content: Array<
+            | { type: 'image'; mime_type: string; data: string }
+            | { type: 'text'; text: string }
+          >;
+        }
+      | {
+          type: 'model_output';
+          content: Array<{ type: 'text'; text: string }>;
+        }
+    > = history.map((msg) =>
+      msg.role === 'assistant'
+        ? { type: 'model_output' as const, content: [{ type: 'text' as const, text: msg.content }] }
+        : { type: 'user_input' as const, content: [{ type: 'text' as const, text: msg.content }] },
+    );
+
+    steps.push({
+      type: 'user_input',
+      content: currentContents,
+    });
+
+    return steps;
   }
 
-  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
+  async testConnection(signal: AbortSignal, requestedModel?: string): Promise<ProviderTestResult> {
     const startedAt = Date.now();
+    const resolved = resolveGeminiModel(requestedModel, this.cachedDiscoveredIds);
+    const modelToTest = resolved.ok ? resolved.model : this.defaultModel;
     const ai = createGeminiClient();
     if (!ai) {
       return {
@@ -221,26 +250,50 @@ export class GeminiFreeProvider implements AIProvider {
         providerId: this.id,
         configured: false,
         reachable: false,
+        statusCode: 401,
         latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: 'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+        modelTested: modelToTest,
+        message:
+          '401 Invalid API Key: Gemini API Key missing or placeholder on server. Configure GEMINI_API_KEY in Settings > Secrets.',
+      };
+    }
+
+    if (resolved.ok === false) {
+      return {
+        ok: false,
+        providerId: this.id,
+        configured: true,
+        reachable: false,
+        statusCode: resolved.isPaid ? 403 : 404,
+        latencyMs: Date.now() - startedAt,
+        modelTested: requestedModel || this.defaultModel,
+        message: resolved.isPaid
+          ? `403 Permission Denied: ${resolved.error}`
+          : `404 Model Not Found: ${resolved.error}`,
       };
     }
 
     try {
-      const response = await ai.models.generateContent({
-        model: this.defaultModel,
-        contents: 'Reply with OK.',
-        config: { abortSignal: signal },
-      });
+      const interaction = await ai.interactions.create(
+        {
+          model: modelToTest,
+          input: 'Reply with OK.',
+          store: false,
+        },
+        { signal },
+      );
+      const reply = interaction.output_text?.trim() || '';
       return {
-        ok: Boolean(response.text),
+        ok: Boolean(reply),
         providerId: this.id,
         configured: true,
-        reachable: true,
+        reachable: Boolean(reply),
+        statusCode: reply ? 200 : 502,
         latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: `Connected to Gemini Free Tier (${this.defaultModel}).`,
+        modelTested: modelToTest,
+        message: reply
+          ? `Connected to Gemini Free Tier (${modelToTest}) · 200 OK.`
+          : '502 Bad Gateway: Gemini responded with an empty health check.',
       };
     } catch (err) {
       return {
@@ -248,9 +301,10 @@ export class GeminiFreeProvider implements AIProvider {
         providerId: this.id,
         configured: true,
         reachable: false,
+        statusCode: extractHttpStatusCode(err),
         quotaExhausted: isQuotaExhaustedError(err),
         latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
+        modelTested: modelToTest,
         message: formatGeminiUserError(err),
       };
     }
@@ -261,7 +315,7 @@ export class GeminiFreeProvider implements AIProvider {
     const ai = createGeminiClient();
     if (!ai) {
       throw new Error(
-        'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+        '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
       );
     }
 
@@ -272,28 +326,29 @@ export class GeminiFreeProvider implements AIProvider {
 
     const modelUsed = resolvedModel.model;
     const systemInstruction = buildPersonalAiSystemInstruction(req);
-    const contents = this.buildContents(req);
+    const input = this.buildInteractionInput(req);
     const promptBody = formatPromptWithAttachmentText(req);
 
     try {
-      const response = await ai.models.generateContent({
-        model: modelUsed,
-        contents,
-        config: {
-          systemInstruction,
-          abortSignal: signal,
+      const interaction = await ai.interactions.create(
+        {
+          model: modelUsed,
+          input,
+          system_instruction: systemInstruction,
+          store: false,
           ...(req.outputMode === 'structured_json'
-            ? { responseMimeType: 'application/json' }
+            ? { response_format: { type: 'text' as const, mime_type: 'application/json' } }
             : {}),
         },
-      });
+        { signal },
+      );
 
-      const text = response.text?.trim() || '';
+      const text = interaction.output_text?.trim() || '';
       if (!text) {
         throw new Error('Gemini returned an empty response.');
       }
 
-      const usageMeta = response.usageMetadata;
+      const usageMeta = interaction.usage;
       const fallbackUsage = estimateUsage(promptBody, text);
       return {
         providerId: this.id,
@@ -301,9 +356,9 @@ export class GeminiFreeProvider implements AIProvider {
         text,
         latencyMs: Date.now() - startedAt,
         usage: {
-          promptTokens: usageMeta?.promptTokenCount ?? fallbackUsage.promptTokens,
-          completionTokens: usageMeta?.candidatesTokenCount ?? fallbackUsage.completionTokens,
-          totalTokens: usageMeta?.totalTokenCount ?? fallbackUsage.totalTokens,
+          promptTokens: usageMeta?.total_input_tokens ?? fallbackUsage.promptTokens,
+          completionTokens: usageMeta?.total_output_tokens ?? fallbackUsage.completionTokens,
+          totalTokens: usageMeta?.total_tokens ?? fallbackUsage.totalTokens,
         },
         citations: [],
       };
@@ -324,7 +379,7 @@ export class GeminiFreeProvider implements AIProvider {
     const ai = createGeminiClient();
     if (!ai) {
       throw new Error(
-        'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+        '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
       );
     }
 
@@ -335,38 +390,45 @@ export class GeminiFreeProvider implements AIProvider {
 
     const modelUsed = resolvedModel.model;
     const systemInstruction = buildPersonalAiSystemInstruction(req);
-    const contents = this.buildContents(req);
+    const input = this.buildInteractionInput(req);
     const promptBody = formatPromptWithAttachmentText(req);
 
     let fullText = '';
     let usageMeta:
-      | { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number }
+      | { total_input_tokens?: number; total_output_tokens?: number; total_tokens?: number }
       | undefined;
 
     try {
-      const stream = await ai.models.generateContentStream({
-        model: modelUsed,
-        contents,
-        config: {
-          systemInstruction,
-          abortSignal: signal,
+      const stream = await ai.interactions.create(
+        {
+          model: modelUsed,
+          input,
+          system_instruction: systemInstruction,
+          stream: true,
+          store: false,
           ...(req.outputMode === 'structured_json'
-            ? { responseMimeType: 'application/json' }
+            ? { response_format: { type: 'text' as const, mime_type: 'application/json' } }
             : {}),
         },
-      });
+        { signal },
+      );
 
-      for await (const chunk of stream) {
+      for await (const event of stream) {
         if (signal.aborted) {
           throw new Error('Request cancelled.');
         }
-        const deltaText = chunk.text;
-        if (deltaText) {
-          fullText += deltaText;
-          onDelta(deltaText);
-        }
-        if (chunk.usageMetadata) {
-          usageMeta = chunk.usageMetadata;
+        if (
+          event.event_type === 'step.delta' &&
+          event.delta?.type === 'text' &&
+          event.delta.text
+        ) {
+          fullText += event.delta.text;
+          onDelta(event.delta.text);
+        } else if (
+          event.event_type === 'interaction.completed' &&
+          event.interaction?.usage
+        ) {
+          usageMeta = event.interaction.usage;
         }
       }
     } catch (err) {
@@ -387,9 +449,9 @@ export class GeminiFreeProvider implements AIProvider {
       text: fullText,
       latencyMs: Date.now() - startedAt,
       usage: {
-        promptTokens: usageMeta?.promptTokenCount ?? fallbackUsage.promptTokens,
-        completionTokens: usageMeta?.candidatesTokenCount ?? fallbackUsage.completionTokens,
-        totalTokens: usageMeta?.totalTokenCount ?? fallbackUsage.totalTokens,
+        promptTokens: usageMeta?.total_input_tokens ?? fallbackUsage.promptTokens,
+        completionTokens: usageMeta?.total_output_tokens ?? fallbackUsage.completionTokens,
+        totalTokens: usageMeta?.total_tokens ?? fallbackUsage.totalTokens,
       },
       citations: [],
     };
@@ -400,9 +462,9 @@ export class OllamaLocalProvider implements AIProvider {
   readonly id: ServerAiProviderId = 'ollama';
   readonly label = 'Ollama (Local)';
   readonly isLocal = true;
-  readonly defaultModel = 'llama3.2:latest';
-  readonly models = ['llama3.2:latest', 'qwen2.5:7b', 'deepseek-r1:8b'];
-  readonly envHint = 'OLLAMA_BASE_URL (default http://127.0.0.1:11434)';
+  readonly defaultModel = (process.env.LOCAL_AI_MODEL || 'llama3').trim() || 'llama3';
+  readonly models = ['llama3', 'llama3.2:latest', 'qwen2.5:7b', 'deepseek-r1:8b'];
+  readonly envHint = 'OLLAMA_BASE_URL (default http://localhost:11434)';
   readonly supportsVision = true;
   readonly supportsEmbeddings = true;
   readonly supportsToolCalling = true;
@@ -417,11 +479,11 @@ export class OllamaLocalProvider implements AIProvider {
   };
 
   private getBaseUrl(): string {
-    return (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    return (process.env.OLLAMA_BASE_URL || 'http://localhost:11434').trim().replace(/\/+$/, '');
   }
 
   isConfigured(): boolean {
-    return Boolean(process.env.OLLAMA_BASE_URL?.trim());
+    return isLocalhostUrl(this.getBaseUrl());
   }
 
   async discoverModels(signal?: AbortSignal): Promise<{
@@ -461,7 +523,7 @@ export class OllamaLocalProvider implements AIProvider {
       return {
         discoveredLive: false,
         models: [],
-        error: 'Local Ollama daemon is not running.',
+        error: 'Local AI server not running. Start Ollama or LM Studio first.',
       };
     } finally {
       clearTimeout(timeout);
@@ -469,8 +531,9 @@ export class OllamaLocalProvider implements AIProvider {
     }
   }
 
-  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
+  async testConnection(signal: AbortSignal, requestedModel?: string): Promise<ProviderTestResult> {
     const startedAt = Date.now();
+    const targetModel = requestedModel?.trim() || this.defaultModel;
     const discovered = await this.discoverModels(signal);
     if (!discovered.discoveredLive) {
       return {
@@ -478,9 +541,10 @@ export class OllamaLocalProvider implements AIProvider {
         providerId: this.id,
         configured: this.isConfigured(),
         reachable: false,
+        statusCode: 503,
         latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: discovered.error || 'Local Ollama daemon is not reachable.',
+        modelTested: targetModel,
+        message: `Local AI Not Connected: ${discovered.error || 'Local AI server not running. Start Ollama or LM Studio first.'}`,
       };
     }
     const count = discovered.models.length;
@@ -489,12 +553,13 @@ export class OllamaLocalProvider implements AIProvider {
       providerId: this.id,
       configured: true,
       reachable: true,
+      statusCode: count > 0 ? 200 : 404,
       latencyMs: Date.now() - startedAt,
-      modelTested: discovered.models[0]?.id || this.defaultModel,
+      modelTested: discovered.models[0]?.id || targetModel,
       message:
         count > 0
-          ? `Connected to local Ollama (${count} installed model${count === 1 ? '' : 's'}).`
-          : 'Ollama is reachable, but no local models are pulled yet (run: ollama pull llama3.2).',
+          ? `Connected to local Ollama (${count} installed model${count === 1 ? '' : 's'}) · 200 OK.`
+          : '404 Model Not Found: Ollama is reachable, but no local models are pulled yet (run: ollama pull llama3).',
     };
   }
 
@@ -527,19 +592,25 @@ export class OllamaLocalProvider implements AIProvider {
     const startedAt = Date.now();
     const modelUsed = req.model || this.defaultModel;
     const { promptBody, messages } = this.buildMessages(req);
-    const resp = await fetch(`${this.getBaseUrl()}/api/chat`, {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: modelUsed,
-        stream: false,
-        messages,
-      }),
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`${this.getBaseUrl()}/api/chat`, {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: modelUsed,
+          stream: false,
+          messages,
+        }),
+      });
+    } catch (err) {
+      if (signal.aborted) throw new Error('Request cancelled.');
+      throw new Error(formatLocalAiError(err));
+    }
 
     if (!resp.ok) {
-      throw new Error(`Ollama returned HTTP ${resp.status}. Make sure Ollama is running and the model is pulled.`);
+      throw new Error(`Ollama returned HTTP ${resp.status}. Make sure Ollama is running and model "${modelUsed}" is pulled.`);
     }
 
     const data = (await resp.json()) as { message?: { content?: string } };
@@ -566,19 +637,25 @@ export class OllamaLocalProvider implements AIProvider {
     const startedAt = Date.now();
     const modelUsed = req.model || this.defaultModel;
     const { promptBody, messages } = this.buildMessages(req);
-    const resp = await fetch(`${this.getBaseUrl()}/api/chat`, {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: modelUsed,
-        stream: true,
-        messages,
-      }),
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`${this.getBaseUrl()}/api/chat`, {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: modelUsed,
+          stream: true,
+          messages,
+        }),
+      });
+    } catch (err) {
+      if (signal.aborted) throw new Error('Request cancelled.');
+      throw new Error(formatLocalAiError(err));
+    }
 
     if (!resp.ok || !resp.body) {
-      throw new Error(`Ollama returned HTTP ${resp.status}. Make sure Ollama is running locally.`);
+      throw new Error(`Ollama returned HTTP ${resp.status}. Make sure Ollama is running and model "${modelUsed}" is pulled.`);
     }
 
     const reader = resp.body.getReader();
@@ -610,6 +687,19 @@ export class OllamaLocalProvider implements AIProvider {
       }
     }
 
+    if (buffer.trim()) {
+      try {
+        const parsed = JSON.parse(buffer.trim()) as { message?: { content?: string } };
+        const delta = parsed.message?.content;
+        if (delta) {
+          fullText += delta;
+          onDelta(delta);
+        }
+      } catch {
+        // Ignore trailing partial line
+      }
+    }
+
     if (!fullText.trim()) {
       throw new Error('Ollama stream ended without output.');
     }
@@ -625,7 +715,7 @@ export class OllamaLocalProvider implements AIProvider {
   }
 }
 
-class LocalOpenAICompatibleProvider implements AIProvider {
+export class LocalOpenAICompatibleProvider implements AIProvider {
   readonly id: ServerAiProviderId;
   readonly label: string;
   readonly isLocal = true;
@@ -707,7 +797,7 @@ class LocalOpenAICompatibleProvider implements AIProvider {
       return {
         discoveredLive: false,
         models: [],
-        error: `${this.label} is not running locally.`,
+        error: 'Local AI server not running. Start Ollama or LM Studio first.',
       };
     } finally {
       clearTimeout(timeout);
@@ -715,17 +805,19 @@ class LocalOpenAICompatibleProvider implements AIProvider {
     }
   }
 
-  async testConnection(signal: AbortSignal): Promise<ProviderTestResult> {
+  async testConnection(signal: AbortSignal, requestedModel?: string): Promise<ProviderTestResult> {
     const startedAt = Date.now();
+    const targetModel = requestedModel?.trim() || this.defaultModel;
     if (!this.isConfigured()) {
       return {
         ok: false,
         providerId: this.id,
         configured: false,
         reachable: false,
+        statusCode: 503,
         latencyMs: Date.now() - startedAt,
-        modelTested: this.defaultModel,
-        message: `${this.label} requires a local server URL (${this.envHint}).`,
+        modelTested: targetModel,
+        message: `Local AI Not Connected: ${this.label} requires a local server URL (${this.envHint}).`,
       };
     }
     const discovered = await this.discoverModels(signal);
@@ -734,11 +826,12 @@ class LocalOpenAICompatibleProvider implements AIProvider {
       providerId: this.id,
       configured: true,
       reachable: discovered.discoveredLive,
+      statusCode: discovered.discoveredLive ? 200 : 503,
       latencyMs: Date.now() - startedAt,
-      modelTested: discovered.models[0]?.id || this.defaultModel,
+      modelTested: discovered.models[0]?.id || targetModel,
       message: discovered.discoveredLive
-        ? `${this.label} is reachable locally.`
-        : discovered.error || `${this.label} is not reachable.`,
+        ? `${this.label} is reachable locally · 200 OK.`
+        : `Local AI Not Connected: ${discovered.error || 'Local AI server not running. Start Ollama or LM Studio first.'}`,
     };
   }
 
@@ -768,14 +861,26 @@ class LocalOpenAICompatibleProvider implements AIProvider {
     const modelUsed = req.model || this.defaultModel;
     const { promptBody, messages } = this.buildMessages(req);
 
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({ model: modelUsed, messages, stream: false }),
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({ model: modelUsed, messages, stream: false }),
+      });
+    } catch (err) {
+      if (signal.aborted) throw new Error('Request cancelled.');
+      throw new Error(formatLocalAiError(err));
+    }
+
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
+      if (resp.status === 404) {
+        throw new Error(
+          `Local AI model "${modelUsed}" not found. Start Ollama or LM Studio and ensure "${modelUsed}" is available.`,
+        );
+      }
       throw new Error(sanitizeErrorMessage(`${this.label} HTTP ${resp.status}: ${errText}`));
     }
     const data = (await resp.json()) as {
@@ -812,21 +917,76 @@ class LocalOpenAICompatibleProvider implements AIProvider {
     const modelUsed = req.model || this.defaultModel;
     const { promptBody, messages } = this.buildMessages(req);
 
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({ model: modelUsed, messages, stream: true }),
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({ model: modelUsed, messages, stream: true }),
+      });
+    } catch (err) {
+      if (signal.aborted) throw new Error('Request cancelled.');
+      throw new Error(formatLocalAiError(err));
+    }
+
     if (!resp.ok || !resp.body) {
       const errText = await resp.text().catch(() => '');
+      if (resp.status === 404) {
+        throw new Error(
+          `Local AI model "${modelUsed}" not found. Start Ollama or LM Studio and ensure "${modelUsed}" is available.`,
+        );
+      }
       throw new Error(sanitizeErrorMessage(`${this.label} HTTP ${resp.status}: ${errText}`));
+    }
+
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const data = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+      };
+      const text = data.choices?.[0]?.message?.content?.trim() || '';
+      if (!text) throw new Error(`${this.label} returned an empty response.`);
+      onDelta(text);
+      const fallback = estimateUsage(promptBody, text);
+      return {
+        providerId: this.id,
+        modelUsed,
+        text,
+        latencyMs: Date.now() - startedAt,
+        usage: {
+          promptTokens: data.usage?.prompt_tokens ?? fallback.promptTokens,
+          completionTokens: data.usage?.completion_tokens ?? fallback.completionTokens,
+          totalTokens: data.usage?.total_tokens ?? fallback.totalTokens,
+        },
+        citations: [],
+      };
     }
 
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let fullText = '';
+
+    const parseSseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(payload) as {
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+        };
+        const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content;
+        if (delta) {
+          fullText += delta;
+          onDelta(delta);
+        }
+      } catch {
+        // Ignore partial SSE lines
+      }
+    };
 
     while (true) {
       if (signal.aborted) throw new Error('Request cancelled.');
@@ -837,23 +997,12 @@ class LocalOpenAICompatibleProvider implements AIProvider {
       buffer = lines.pop() ?? '';
 
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const payload = trimmed.slice(5).trim();
-        if (payload === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: string } }>;
-          };
-          const delta = parsed.choices?.[0]?.delta?.content;
-          if (delta) {
-            fullText += delta;
-            onDelta(delta);
-          }
-        } catch {
-          // Ignore partial SSE lines
-        }
+        parseSseLine(line);
       }
+    }
+
+    if (buffer.trim()) {
+      parseSseLine(buffer);
     }
 
     if (!fullText.trim()) throw new Error(`${this.label} stream completed without output.`);
@@ -875,15 +1024,15 @@ export function createLocalCompatibleProviders(): AIProvider[] {
       id: 'lmstudio',
       label: 'LM Studio (Local)',
       defaultModel: 'local-model',
-      envHint: 'LMSTUDIO_BASE_URL (e.g. http://127.0.0.1:1234/v1)',
-      getBaseUrl: () => process.env.LMSTUDIO_BASE_URL || '',
+      envHint: 'LMSTUDIO_BASE_URL (default http://localhost:1234/v1)',
+      getBaseUrl: () => process.env.LMSTUDIO_BASE_URL || 'http://localhost:1234/v1',
     }),
     new LocalOpenAICompatibleProvider({
       id: 'custom',
-      label: 'Local Compatible Endpoint',
-      defaultModel: process.env.LOCAL_AI_MODEL || 'local-model',
-      envHint: 'LOCAL_AI_BASE_URL (localhost/LAN only)',
-      getBaseUrl: () => process.env.LOCAL_AI_BASE_URL || '',
+      label: 'Local AI',
+      defaultModel: (process.env.LOCAL_AI_MODEL || 'llama3').trim() || 'llama3',
+      envHint: 'LOCAL_AI_BASE_URL (default http://localhost:11434/v1)',
+      getBaseUrl: () => process.env.LOCAL_AI_BASE_URL || 'http://localhost:11434/v1',
     }),
   ];
 }

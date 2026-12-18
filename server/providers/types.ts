@@ -81,6 +81,7 @@ export interface ProviderTestResult {
   providerId: ServerAiProviderId;
   configured: boolean;
   reachable: boolean;
+  statusCode?: number;
   latencyMs: number;
   modelTested: string;
   quotaExhausted?: boolean;
@@ -104,7 +105,7 @@ export interface AIProvider {
     models: DiscoveredModelInfo[];
     error?: string;
   }>;
-  testConnection(signal: AbortSignal): Promise<ProviderTestResult>;
+  testConnection(signal: AbortSignal, model?: string): Promise<ProviderTestResult>;
   generateText(req: AiGenerateRequest, signal: AbortSignal): Promise<AiGenerateResult>;
   streamText(
     req: AiGenerateRequest,

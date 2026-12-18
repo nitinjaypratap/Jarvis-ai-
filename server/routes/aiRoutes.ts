@@ -9,6 +9,7 @@ import {
 import type { ServerAiProviderId } from '../providers/types';
 import {
   ALLOWED_SERVER_PROVIDERS,
+  extractHttpStatusCode,
   isQuotaExhaustedError,
   sanitizeErrorMessage,
   validateAiRequestBody,
@@ -84,13 +85,16 @@ export function createPersonalAiRouter(deps?: {
   });
 
   router.post('/test', async (req, res) => {
-    const rawProvider = String((req.body as { providerId?: string })?.providerId || '')
+    const body = (req.body || {}) as { providerId?: string; model?: string };
+    const rawProvider = String(body.providerId || '')
       .trim()
       .toLowerCase() as ServerAiProviderId;
+    const requestedModel = typeof body.model === 'string' ? body.model.trim() : undefined;
 
     if (!ALLOWED_SERVER_PROVIDERS.has(rawProvider)) {
       res.status(400).json({
         ok: false,
+        statusCode: 400,
         error: 'Only zero-budget Gemini Free Tier and Local AI (Ollama / LM Studio) are supported.',
       });
       return;
@@ -98,7 +102,7 @@ export function createPersonalAiRouter(deps?: {
 
     const provider = resolveProvider(rawProvider);
     if (!provider) {
-      res.status(404).json({ ok: false, error: 'Provider adapter not found.' });
+      res.status(404).json({ ok: false, statusCode: 404, error: 'Provider adapter not found.' });
       return;
     }
 
@@ -109,16 +113,18 @@ export function createPersonalAiRouter(deps?: {
     });
 
     try {
-      const result = await provider.testConnection(controller.signal);
+      const result = await provider.testConnection(controller.signal, requestedModel);
       res.json(result);
     } catch (err) {
+      const statusCode = extractHttpStatusCode(err);
       res.status(500).json({
         ok: false,
         providerId: rawProvider,
         configured: provider.isConfigured(),
         reachable: false,
+        statusCode,
         latencyMs: 0,
-        modelTested: provider.defaultModel,
+        modelTested: requestedModel || provider.defaultModel,
         message: sanitizeErrorMessage(err),
       });
     } finally {
@@ -145,12 +151,13 @@ export function createPersonalAiRouter(deps?: {
     }
 
     if (!provider.isLocal && !provider.isConfigured()) {
-      res.status(424).json({
+      res.status(401).json({
         ok: false,
-        code: 'PROVIDER_NOT_CONFIGURED',
+        statusCode: 401,
+        code: 'INVALID_API_KEY',
         providerId: provider.id,
         error:
-          'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
       });
       return;
     }
@@ -170,23 +177,25 @@ export function createPersonalAiRouter(deps?: {
     } catch (err) {
       const msg = sanitizeErrorMessage(err);
       const quotaExhausted = isQuotaExhaustedError(msg);
+      const inferredStatus = extractHttpStatusCode(err);
       const status = controller.signal.aborted
         ? 499
         : quotaExhausted
           ? 429
-          : 502;
+          : inferredStatus;
       res.status(status).json({
         ok: false,
+        statusCode: status,
         requestId: payload.requestId,
         providerId: payload.providerId,
         quotaExhausted,
         cancelled: controller.signal.aborted && !didTimeout(),
         error: didTimeout()
-          ? 'Request timed out waiting for AI response. Please retry.'
+          ? '503 Service Unavailable: Request timed out waiting for AI response. Please retry.'
           : controller.signal.aborted
             ? 'Generation stopped by user.'
             : quotaExhausted
-              ? 'Free AI limit reached.'
+              ? '429 Rate Limit Exceeded: Free AI limit reached.'
               : msg,
       });
     } finally {
@@ -201,24 +210,25 @@ export function createPersonalAiRouter(deps?: {
       getDiscoveredGeminiModelSet(),
     );
     if (validated.ok === false) {
-      res.status(validated.status).json({ ok: false, error: validated.error });
+      res.status(validated.status).json({ ok: false, statusCode: validated.status, error: validated.error });
       return;
     }
 
     const payload = validated.value;
     const provider = resolveProvider(payload.providerId);
     if (!provider) {
-      res.status(404).json({ ok: false, error: 'Provider not found.' });
+      res.status(404).json({ ok: false, statusCode: 404, error: '404 Model Not Found: Provider not found.' });
       return;
     }
 
     if (!provider.isLocal && !provider.isConfigured()) {
-      res.status(424).json({
+      res.status(401).json({
         ok: false,
-        code: 'PROVIDER_NOT_CONFIGURED',
+        statusCode: 401,
+        code: 'INVALID_API_KEY',
         providerId: provider.id,
         error:
-          'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
       });
       return;
     }
@@ -267,7 +277,8 @@ export function createPersonalAiRouter(deps?: {
           writeSseEvent(res, 'error', {
             requestId: payload.requestId,
             providerId: provider.id,
-            error: 'Request timed out waiting for AI response. Please retry.',
+            statusCode: 503,
+            error: '503 Service Unavailable: Request timed out waiting for AI response. Please retry.',
           });
         } else if (controller.signal.aborted) {
           writeSseEvent(res, 'cancelled', {
@@ -277,11 +288,13 @@ export function createPersonalAiRouter(deps?: {
         } else {
           const clean = sanitizeErrorMessage(err);
           const quotaExhausted = isQuotaExhaustedError(clean);
+          const statusCode = quotaExhausted ? 429 : extractHttpStatusCode(err);
           writeSseEvent(res, 'error', {
             requestId: payload.requestId,
             providerId: provider.id,
+            statusCode,
             quotaExhausted,
-            error: quotaExhausted ? 'Free AI limit reached.' : clean,
+            error: quotaExhausted ? '429 Rate Limit Exceeded: Free AI limit reached.' : clean,
           });
         }
       }

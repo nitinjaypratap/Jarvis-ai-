@@ -1,6 +1,8 @@
 import type {
   AiAttachment,
   AiAttachmentKind,
+  AiDiscoveryResponse,
+  AiProviderId,
   PersonalAiMessage,
   PersonalAiSession,
 } from '../types/ai';
@@ -352,4 +354,130 @@ export function savePersistedAiSessions(sessions: PersonalAiSession[]): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export interface ModelSelectorOption {
+  providerId: AiProviderId;
+  modelId: string;
+  label: string;
+}
+
+export function hasAnyConnectedLocalAi(discovery: AiDiscoveryResponse | null): boolean {
+  return Boolean(
+    discovery?.local.ollamaReachable ||
+      discovery?.local.lmStudioReachable ||
+      discovery?.local.localAiReachable,
+  );
+}
+
+export function buildModelSelectorOptions(
+  discovery: AiDiscoveryResponse | null,
+): ModelSelectorOption[] {
+  const defaultLocalModel = discovery?.local.defaultLocalModel || 'llama3';
+  const items: ModelSelectorOption[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (entry: ModelSelectorOption) => {
+    const key = `${entry.providerId}::${entry.modelId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push(entry);
+  };
+
+  const geminiModels = discovery?.gemini.models ?? [
+    {
+      id: 'gemini-4-hydrogen',
+      displayName: 'Gemini 4 Hydrogen (Free Tier)',
+      providerId: 'gemini' as const,
+      isFreeTier: true,
+      supportsVision: true,
+      supportsCode: true,
+    },
+    {
+      id: 'gemini-3.5-flash-lite',
+      displayName: 'Gemini 3.5 Flash Lite (Free Tier)',
+      providerId: 'gemini' as const,
+      isFreeTier: true,
+      supportsVision: true,
+      supportsCode: true,
+    },
+  ];
+  for (const m of geminiModels) {
+    pushUnique({
+      providerId: 'gemini',
+      modelId: m.id,
+      label: `Gemini Free · ${m.id}`,
+    });
+  }
+
+  // Only include Ollama / LM Studio / Local AI when genuinely connected
+  if (!hasAnyConnectedLocalAi(discovery)) {
+    return items;
+  }
+
+  const localModels = discovery?.local.models ?? [];
+  for (const localModel of localModels) {
+    if (localModel.providerId === 'ollama' && !discovery?.local.ollamaReachable) continue;
+    if (localModel.providerId === 'lmstudio' && !discovery?.local.lmStudioReachable) continue;
+    if (localModel.providerId === 'custom' && !discovery?.local.localAiReachable) continue;
+
+    const prefix =
+      localModel.providerId === 'ollama'
+        ? 'Ollama'
+        : localModel.providerId === 'lmstudio'
+          ? 'LM Studio'
+          : 'Local AI';
+    pushUnique({
+      providerId: localModel.providerId,
+      modelId: localModel.id,
+      label:
+        localModel.providerId === 'custom'
+          ? `Local AI (${localModel.id})`
+          : `${prefix} · ${localModel.id}`,
+    });
+  }
+
+  if (
+    discovery?.local.localAiReachable &&
+    !items.some((i) => i.providerId === 'custom')
+  ) {
+    pushUnique({
+      providerId: 'custom',
+      modelId: defaultLocalModel,
+      label: `Local AI (${defaultLocalModel})`,
+    });
+  }
+
+  return items;
+}
+
+export function resolveLocalSwitchTarget(discovery: AiDiscoveryResponse | null): {
+  providerId: AiProviderId;
+  modelId: string;
+} | null {
+  if (!hasAnyConnectedLocalAi(discovery)) {
+    return null;
+  }
+  const reachableModels = (discovery?.local.models ?? []).filter((m) => {
+    if (m.providerId === 'ollama') return Boolean(discovery?.local.ollamaReachable);
+    if (m.providerId === 'lmstudio') return Boolean(discovery?.local.lmStudioReachable);
+    if (m.providerId === 'custom') return Boolean(discovery?.local.localAiReachable);
+    return false;
+  });
+  const liveLocal = reachableModels[0];
+  if (liveLocal) {
+    return {
+      providerId: liveLocal.providerId,
+      modelId: liveLocal.id,
+    };
+  }
+  if (discovery?.local.ollamaReachable) {
+    return { providerId: 'ollama', modelId: discovery.local.defaultLocalModel || 'llama3' };
+  }
+  if (discovery?.local.lmStudioReachable) {
+    return { providerId: 'lmstudio', modelId: 'local-model' };
+  }
+  if (discovery?.local.localAiReachable) {
+    return { providerId: 'custom', modelId: discovery.local.defaultLocalModel || 'llama3' };
+  }
+  return null;
 }

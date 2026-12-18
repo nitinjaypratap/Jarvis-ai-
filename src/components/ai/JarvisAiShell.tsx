@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   BookmarkPlus,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -41,6 +42,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -50,6 +52,7 @@ import type {
   AiLanguage,
   AiOutputMode,
   AiProviderId,
+  AiProviderTestResponse,
   PersonalAiMessage,
   PersonalAiSession,
 } from '../../types/ai';
@@ -63,10 +66,12 @@ import {
   cancelAiRequest,
   discoverFreeAndLocalModels,
   streamPersonalAiResponse,
+  testAiProviderConnection,
 } from '../../lib/aiApi';
 import { speakNativeOrWeb } from '../../lib/nativeBridge';
 import {
   buildContextWindowHistory,
+  buildModelSelectorOptions,
   createAiId,
   createEmptyAiSession,
   deleteAiSession,
@@ -75,9 +80,11 @@ import {
   formatFileSize,
   getActiveAiBranchThread,
   getAiSiblingBranchInfo,
+  hasAnyConnectedLocalAi,
   loadPersistedAiSessions,
   readAttachmentFile,
   renameAiSession,
+  resolveLocalSwitchTarget,
   savePersistedAiSessions,
   searchAiSessions,
 } from '../../utils/jarvisAiChat';
@@ -106,6 +113,7 @@ interface JarvisAiShellProps {
   brain: BrainSettings;
   onUpdateBrain: (patch: Partial<BrainSettings>) => void;
   offlineModeForced: boolean;
+  onToggleOfflineMode?: () => void;
   voiceLanguage: 'en-IN' | 'hi-IN';
   themeAccent?: 'electric_blue' | 'cyan' | 'purple';
   workspaceBridge: JarvisAiWorkspaceBridge;
@@ -148,6 +156,7 @@ export function JarvisAiShell({
   brain,
   onUpdateBrain,
   offlineModeForced,
+  onToggleOfflineMode,
   voiceLanguage,
   themeAccent = 'electric_blue',
   workspaceBridge,
@@ -189,6 +198,8 @@ export function JarvisAiShell({
 
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [quotaBanner, setQuotaBanner] = useState(false);
+  const [connectionProbe, setConnectionProbe] = useState<AiProviderTestResponse | null>(null);
+  const [testingConnection, setTestingConnection] = useState(false);
   const [pendingSafety, setPendingSafety] = useState<PendingSafetyAction | null>(null);
   const [summarySavedToast, setSummarySavedToast] = useState<string | null>(null);
 
@@ -253,13 +264,16 @@ export function JarvisAiShell({
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [activeThread.length, isStreaming]);
 
+  const localConnected = useMemo(() => hasAnyConnectedLocalAi(discovery), [discovery]);
+  const localSwitchTarget = useMemo(() => resolveLocalSwitchTarget(discovery), [discovery]);
+
   // Map live activity to exact 5 Orb states
   const orbDisplay: { state: OrbState; phase: JarvisFeelPhase; subtext: string } = useMemo(() => {
     if (errorBanner || quotaBanner) {
       return {
         state: 'error',
         phase: 'Error',
-        subtext: quotaBanner ? 'Free AI limit reached.' : 'Check configuration or connection',
+        subtext: quotaBanner ? '429 Rate Limit Exceeded · Free AI limit reached.' : 'Check configuration or connection',
       };
     }
     if (isListeningMic) {
@@ -283,16 +297,47 @@ export function JarvisAiShell({
         subtext: `Streaming response from ${selectedModel}...`,
       };
     }
+
+    const localLabel = localConnected ? 'Local AI Ready' : 'Local AI Not Connected';
+
+    if (offlineModeForced) {
+      return {
+        state: 'idle',
+        phase: 'Idle',
+        subtext: `Offline Mode · Cloud paused · ${localLabel}`,
+      };
+    }
+
+    if (connectionProbe && connectionProbe.providerId === activeProvider) {
+      if (connectionProbe.ok && connectionProbe.reachable) {
+        return {
+          state: 'idle',
+          phase: 'Idle',
+          subtext: `Connected · ${connectionProbe.modelTested} (${connectionProbe.latencyMs} ms) · ${localLabel}`,
+        };
+      }
+      return {
+        state: 'idle',
+        phase: 'Idle',
+        subtext: `${activeProvider === 'gemini' ? 'Gemini attention needed' : 'Local AI Not Connected'} · ${localLabel}`,
+      };
+    }
+
     return {
       state: 'idle',
       phase: 'Idle',
-      subtext: offlineModeForced
-        ? 'Offline Mode · Local commands & local AI ready'
-        : discovery?.gemini.configured
-          ? `Ready · ${selectedModel} (Free Tier)`
-          : discovery?.local.ollamaReachable || discovery?.local.lmStudioReachable
-            ? 'Ready · Local AI detected'
-            : 'Ready · Local JARVIS tools active',
+      subtext:
+        activeProvider !== 'gemini'
+          ? localConnected
+            ? `Ready · ${selectedModel} (Local AI Ready)`
+            : `${localLabel} · Switch to Gemini or start local server`
+          : discovery?.gemini.discoveredLive
+            ? `Connected · ${selectedModel} (Free Tier) · ${localLabel}`
+            : discovery?.gemini.configured
+              ? `Gemini configured (${selectedModel}) · ${localLabel}`
+              : discovery?.gemini.error
+                ? `Gemini key needs attention · ${localLabel}`
+                : `Ready · ${localLabel}`,
     };
   }, [
     errorBanner,
@@ -301,52 +346,47 @@ export function JarvisAiShell({
     isStreaming,
     hasReceivedToken,
     selectedModel,
+    activeProvider,
     offlineModeForced,
     discovery,
+    localConnected,
+    connectionProbe,
   ]);
 
-  // Available models dropdown choices strictly zero-budget
-  const availableModelOptions = useMemo(() => {
-    const items: Array<{ providerId: AiProviderId; modelId: string; label: string }> = [];
-    const geminiModels = discovery?.gemini.models ?? [
-      {
-        id: 'gemini-4-hydrogen',
-        displayName: 'Gemini 4 Hydrogen (Free Tier)',
-        providerId: 'gemini' as const,
-        isFreeTier: true,
-        supportsVision: true,
-        supportsCode: true,
-      },
-      {
-        id: 'gemini-3.5-flash-lite',
-        displayName: 'Gemini 3.5 Flash Lite (Free Tier)',
-        providerId: 'gemini' as const,
-        isFreeTier: true,
-        supportsVision: true,
-        supportsCode: true,
-      },
-    ];
-    for (const m of geminiModels) {
-      items.push({
-        providerId: 'gemini',
-        modelId: m.id,
-        label: `Gemini Free · ${m.id}`,
-      });
-    }
-    for (const localModel of discovery?.local.models ?? []) {
-      items.push({
-        providerId: localModel.providerId,
-        modelId: localModel.id,
-        label: `${localModel.providerId === 'ollama' ? 'Ollama' : 'LM Studio'} · ${localModel.id}`,
-      });
-    }
-    return items;
-  }, [discovery]);
-
-  const localFallbackAvailable = useMemo(
-    () => Boolean(discovery?.local.ollamaReachable || discovery?.local.lmStudioReachable),
+  // Available models dropdown choices strictly zero-budget (Gemini Free Tier + Connected Local AI only)
+  const availableModelOptions = useMemo(
+    () => buildModelSelectorOptions(discovery),
     [discovery],
   );
+
+  // Default to Gemini when configured and usable if stored local provider is disconnected
+  useEffect(() => {
+    if (!discovery) return;
+    const isActiveInOptions = availableModelOptions.some(
+      (opt) => opt.providerId === activeProvider && opt.modelId === selectedModel,
+    );
+    if (!isActiveInOptions) {
+      const sameProvider = availableModelOptions.find((opt) => opt.providerId === activeProvider);
+      if (sameProvider) {
+        setSelectedModel(sameProvider.modelId);
+        return;
+      }
+      if (availableModelOptions.length > 0) {
+        const fallbackOpt =
+          availableModelOptions.find((opt) => opt.providerId === 'gemini') ||
+          availableModelOptions[0];
+        setActiveProvider(fallbackOpt.providerId);
+        setSelectedModel(fallbackOpt.modelId);
+        onUpdateBrain({
+          primaryBrain: fallbackOpt.providerId,
+          selectedModels: {
+            ...brain.selectedModels,
+            [fallbackOpt.providerId]: fallbackOpt.modelId,
+          },
+        });
+      }
+    }
+  }, [discovery, availableModelOptions, activeProvider, selectedModel, brain.selectedModels, onUpdateBrain]);
 
   const updateSessionMessages = useCallback(
     (
@@ -370,6 +410,22 @@ export function JarvisAiShell({
     setHistoryOpen(false);
   };
 
+  const handleDeleteCurrentChat = () => {
+    if (isStreaming) return;
+    const remaining = deleteAiSession(sessions, activeSession.id);
+    if (remaining.length === 0) {
+      const fresh = createEmptyAiSession(false);
+      setSessions([fresh]);
+      setActiveSessionId(fresh.id);
+    } else {
+      setSessions(remaining);
+      setActiveSessionId(remaining[0].id);
+    }
+    setErrorBanner(null);
+    setQuotaBanner(false);
+    setPendingSafety(null);
+  };
+
   const handleSelectModelChoice = (combinedValue: string) => {
     const [pid, ...rest] = combinedValue.split('::');
     const modelId = rest.join('::');
@@ -378,22 +434,65 @@ export function JarvisAiShell({
     setSelectedModel(modelId);
     setErrorBanner(null);
     setQuotaBanner(false);
+    setConnectionProbe(null);
     onUpdateBrain({
-      primaryBrain: providerId === 'custom' ? 'gemini' : providerId,
+      primaryBrain: providerId,
       selectedModels: {
         ...brain.selectedModels,
-        [providerId === 'custom' ? 'gemini' : providerId]: modelId,
+        [providerId]: modelId,
       },
     });
   };
 
   const handleSwitchToLocalAi = () => {
-    const firstLocal = discovery?.local.models[0];
-    if (!firstLocal) return;
-    setActiveProvider(firstLocal.providerId);
-    setSelectedModel(firstLocal.id);
+    const target = resolveLocalSwitchTarget(discovery);
+    if (!target) {
+      setErrorBanner('Local AI Not Connected: Local AI server not running. Start Ollama or LM Studio first.');
+      return;
+    }
+    setActiveProvider(target.providerId);
+    setSelectedModel(target.modelId);
     setQuotaBanner(false);
     setErrorBanner(null);
+    setConnectionProbe(null);
+    onUpdateBrain({
+      primaryBrain: target.providerId,
+      selectedModels: {
+        ...brain.selectedModels,
+        [target.providerId]: target.modelId,
+      },
+    });
+  };
+
+  const handleTestConnection = async () => {
+    if (testingConnection) return;
+    setTestingConnection(true);
+    try {
+      const [probeRes] = await Promise.all([
+        testAiProviderConnection(activeProvider, selectedModel),
+        refreshModelDiscovery(),
+      ]);
+      setConnectionProbe(probeRes);
+      if (probeRes.ok && probeRes.reachable) {
+        setErrorBanner(null);
+        setQuotaBanner(false);
+      } else if (probeRes.quotaExhausted) {
+        setQuotaBanner(true);
+      }
+    } catch (err) {
+      setConnectionProbe({
+        ok: false,
+        providerId: activeProvider,
+        configured: false,
+        reachable: false,
+        statusCode: 503,
+        latencyMs: 0,
+        modelTested: selectedModel,
+        message: err instanceof Error ? err.message : '503 Service Unavailable: Connection check failed.',
+      });
+    } finally {
+      setTestingConnection(false);
+    }
   };
 
   const handleFilesSelected = async (
@@ -458,6 +557,7 @@ export function JarvisAiShell({
       parentId?: string | null;
       reuseAttachments?: AiAttachment[];
       skipInputReset?: boolean;
+      existingUserMessage?: PersonalAiMessage;
     },
   ) => {
     const promptText = rawPrompt.trim();
@@ -476,14 +576,17 @@ export function JarvisAiShell({
         : 'Analyze the attached file.');
 
     const targetSessionId = activeSession.id;
+    const existingUser = options?.existingUserMessage;
     const parentId =
-      options?.parentId !== undefined
-        ? options.parentId
-        : activeThread.length > 0
-          ? activeThread[activeThread.length - 1].id
-          : null;
+      existingUser !== undefined
+        ? existingUser.parentId
+        : options?.parentId !== undefined
+          ? options.parentId
+          : activeThread.length > 0
+            ? activeThread[activeThread.length - 1].id
+            : null;
 
-    const userMsg: PersonalAiMessage = {
+    const userMsg: PersonalAiMessage = existingUser ?? {
       id: createAiId('u'),
       parentId,
       role: 'user',
@@ -500,6 +603,8 @@ export function JarvisAiShell({
       setInputText('');
       setAttachments([]);
     }
+
+    const appendUserIfNew = existingUser ? [] : [userMsg];
 
     // 1. Check JARVIS Local Tools / Commands (only when no image is attached so image Q&A goes to Vision)
     const hasImage = activeAttachments.some((a) => a.kind === 'image');
@@ -526,7 +631,7 @@ export function JarvisAiShell({
           ...s,
           title: nextTitle,
           updatedAt: new Date().toISOString(),
-          messages: [...s.messages, userMsg, confirmMsg],
+          messages: [...s.messages, ...appendUserIfNew, confirmMsg],
           activeLeafId: confirmMsg.id,
         }));
         setPendingSafety({ id: confirmMsg.id, plan: localPlan, rawCommand: effectivePrompt });
@@ -551,7 +656,7 @@ export function JarvisAiShell({
         ...s,
         title: nextTitle,
         updatedAt: new Date().toISOString(),
-        messages: [...s.messages, userMsg, toolMsg],
+        messages: [...s.messages, ...appendUserIfNew, toolMsg],
         activeLeafId: toolMsg.id,
       }));
       return;
@@ -574,7 +679,7 @@ export function JarvisAiShell({
         ...s,
         title: nextTitle,
         updatedAt: new Date().toISOString(),
-        messages: [...s.messages, userMsg, honestNoticeMsg],
+        messages: [...s.messages, ...appendUserIfNew, honestNoticeMsg],
         activeLeafId: honestNoticeMsg.id,
       }));
       return;
@@ -582,12 +687,15 @@ export function JarvisAiShell({
 
     // 3. Enforce Strict Offline Mode Guard when user forced offline mode with cloud Gemini selected
     if (offlineModeForced && activeProvider === 'gemini') {
+      const offlineMsg = localConnected
+        ? 'Offline Mode is enabled, so cloud Gemini requests are paused. Disable Offline Mode (click Go Online) or select a connected Local AI model.'
+        : 'Offline Mode is enabled, so cloud Gemini requests are paused. Click Go Online to allow Gemini requests, or run local JARVIS commands.';
+      setErrorBanner(offlineMsg);
       const offlineNoticeMsg: PersonalAiMessage = {
         id: createAiId('a'),
         parentId: userMsg.id,
         role: 'assistant',
-        content:
-          'Offline Mode is enabled, so cloud Gemini requests are paused. Switch to a local AI model (Ollama / LM Studio) in the model selector above, or run local JARVIS commands (alarms, notes, tasks, device controls, Study Mode).',
+        content: offlineMsg,
         createdAt: new Date().toISOString(),
         providerId: 'jarvis_local',
         modelUsed: 'Offline Guard',
@@ -597,7 +705,7 @@ export function JarvisAiShell({
         ...s,
         title: nextTitle,
         updatedAt: new Date().toISOString(),
-        messages: [...s.messages, userMsg, offlineNoticeMsg],
+        messages: [...s.messages, ...appendUserIfNew, offlineNoticeMsg],
         activeLeafId: offlineNoticeMsg.id,
       }));
       return;
@@ -635,7 +743,7 @@ export function JarvisAiShell({
       title: nextTitle,
       summaryContext: compactedSummary || s.summaryContext,
       updatedAt: new Date().toISOString(),
-      messages: [...s.messages, userMsg, streamingAssistantMsg],
+      messages: [...s.messages, ...appendUserIfNew, streamingAssistantMsg],
       activeLeafId: assistantMsgId,
     }));
 
@@ -882,9 +990,9 @@ export function JarvisAiShell({
     const parentUser = activeSession.messages.find((m) => m.id === assistantMsg.parentId);
     if (!parentUser) return;
     void handleSubmitPrompt(parentUser.content, {
-      parentId: parentUser.parentId,
       reuseAttachments: parentUser.attachments,
       skipInputReset: true,
+      existingUserMessage: parentUser,
     });
   };
 
@@ -981,6 +1089,19 @@ export function JarvisAiShell({
             <MessageSquarePlus className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">New Chat</span>
           </button>
+          {activeThread.length > 0 && (
+            <button
+              type="button"
+              data-testid="ai-delete-chat-btn"
+              onClick={handleDeleteCurrentChat}
+              disabled={isStreaming}
+              title="Delete current chat"
+              aria-label="Delete current chat"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-rose-300 bg-slate-900/80 hover:bg-rose-500/15 border border-slate-700/80 hover:border-rose-400/40 rounded-lg disabled:opacity-40 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <h1 className="font-display text-xs sm:text-base font-bold tracking-wide sm:tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-sky-300 via-cyan-200 to-violet-300 whitespace-nowrap shrink-0">
@@ -1033,8 +1154,66 @@ export function JarvisAiShell({
             onActivateVoice={handleMicToggle}
           />
 
-          {/* Compact Language / Mode / Context Controls */}
+          {/* Compact Online/Offline, Local AI Status, Language, Mode & Test Connection Controls */}
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              data-testid="ai-offline-toggle-btn"
+              onClick={() => {
+                onToggleOfflineMode?.();
+                setErrorBanner(null);
+              }}
+              aria-pressed={offlineModeForced}
+              title={
+                offlineModeForced
+                  ? 'Offline Mode is ON (click to go Online)'
+                  : 'Online (click to enable Offline Mode)'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border font-medium cursor-pointer transition-colors ${
+                offlineModeForced
+                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
+                  : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+              }`}
+            >
+              {offlineModeForced ? (
+                <>
+                  <WifiOff className="w-3 h-3" aria-hidden="true" />
+                  <span>Offline Mode</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="w-3 h-3" aria-hidden="true" />
+                  <span>Online</span>
+                </>
+              )}
+            </button>
+
+            <span
+              data-testid="ai-local-status-badge"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border ${
+                localConnected
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-slate-900/80 border-slate-800 text-slate-400'
+              }`}
+            >
+              <Cpu className="w-3 h-3" aria-hidden="true" />
+              <span>{localConnected ? 'Local AI Ready' : 'Local AI Not Connected'}</span>
+            </span>
+
+            <button
+              type="button"
+              data-testid="ai-test-connection-btn"
+              onClick={() => void handleTestConnection()}
+              disabled={testingConnection}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-cyan-200 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${testingConnection ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{testingConnection ? 'Testing...' : 'Test Connection'}</span>
+            </button>
+
             <select
               aria-label="Response language"
               value={aiLanguage}
@@ -1072,6 +1251,44 @@ export function JarvisAiShell({
           )}
         </div>
 
+        {/* Live Connection Test Result Banner */}
+        {connectionProbe && (
+          <div
+            data-testid="ai-connection-test-result"
+            className={`shrink-0 mt-3 p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+              connectionProbe.ok && connectionProbe.reachable
+                ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                : 'bg-amber-500/10 border-amber-500/35 text-amber-200'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {connectionProbe.ok && connectionProbe.reachable ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                <strong>
+                  {connectionProbe.providerId} ({connectionProbe.modelTested})
+                </strong>
+                {typeof connectionProbe.statusCode === 'number'
+                  ? ` · HTTP ${connectionProbe.statusCode}`
+                  : ''}
+                {`: ${connectionProbe.message}`}
+                {connectionProbe.ok ? ` (${connectionProbe.latencyMs} ms)` : ''}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setConnectionProbe(null)}
+              aria-label="Dismiss connection test result"
+              className="p-1 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         {/* Status / Quota Exhausted / Error Banners */}
         {(quotaBanner || errorBanner) && (
           <div
@@ -1080,18 +1297,43 @@ export function JarvisAiShell({
           >
             <span className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
-              <span>{quotaBanner ? 'Free AI limit reached.' : errorBanner}</span>
+              <span>
+                {quotaBanner
+                  ? errorBanner && /429/.test(errorBanner)
+                    ? errorBanner
+                    : '429 Rate Limit Exceeded: Free AI limit reached.'
+                  : errorBanner}
+              </span>
             </span>
             <div className="flex items-center gap-2">
-              {quotaBanner && localFallbackAvailable && (
+              {offlineModeForced && onToggleOfflineMode && (
                 <button
                   type="button"
+                  data-testid="ai-go-online-btn"
+                  onClick={onToggleOfflineMode}
+                  className="px-2.5 py-1 font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-md cursor-pointer"
+                >
+                  Go Online
+                </button>
+              )}
+              {localSwitchTarget && (
+                <button
+                  type="button"
+                  data-testid="switch-to-local-ai-btn"
                   onClick={handleSwitchToLocalAi}
                   className="px-2.5 py-1 font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-md cursor-pointer"
                 >
-                  Use Local AI
+                  Switch to Local AI
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => void handleTestConnection()}
+                disabled={testingConnection}
+                className="px-2.5 py-1 font-medium text-cyan-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer"
+              >
+                {testingConnection ? 'Testing...' : 'Test Connection'}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1367,7 +1609,36 @@ export function JarvisAiShell({
                           Thinking on {msg.modelUsed || selectedModel}...
                         </p>
                       ) : (
-                        <MarkdownMessage content={msg.content} />
+                        <>
+                          <MarkdownMessage content={msg.content} />
+                          {!isUser &&
+                            msg.status === 'error' &&
+                            (msg.providerId === 'gemini' || msg.quotaExhausted) && (
+                              <div className="pt-1 flex flex-wrap items-center gap-2">
+                                {localSwitchTarget ? (
+                                  <button
+                                    type="button"
+                                    data-testid="msg-switch-to-local-ai-btn"
+                                    onClick={handleSwitchToLocalAi}
+                                    className="px-2.5 py-1 text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-md cursor-pointer"
+                                  >
+                                    Switch to Local AI
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">
+                                    Local AI Not Connected
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void handleTestConnection()}
+                                  className="px-2.5 py-1 text-xs font-medium text-cyan-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer"
+                                >
+                                  Test Connection
+                                </button>
+                              </div>
+                            )}
+                        </>
                       )}
 
                       {/* Inline Safety Confirmation Actions */}

@@ -31,8 +31,9 @@ export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsState = {
     memorySizeTokens: 32000,
     selectedModels: {
       gemini: 'gemini-4-hydrogen',
-      ollama: 'llama3.2:latest',
+      ollama: 'llama3',
       lmstudio: 'local-model',
+      custom: 'llama3',
     },
   },
   voice: {

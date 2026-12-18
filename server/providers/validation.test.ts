@@ -6,10 +6,12 @@ import {
   buildPersonalAiSystemInstruction,
   buildProviderPublicInfo,
   formatGeminiUserError,
+  formatLocalAiError,
   formatPromptWithAttachmentText,
   hasPrimaryProviderConfigured,
   isFreeTierGeminiTextModel,
   isPaidGeminiModel,
+  isPlaceholderApiKey,
   parseProviderSelection,
   resolveGeminiModel,
   sanitizeErrorMessage,
@@ -60,24 +62,45 @@ test('isPaidGeminiModel and resolveGeminiModel block paid models and allow disco
   if (unknownRejected.ok === false) {
     assert.match(unknownRejected.error, /Model not available/i);
   }
+
+  for (const deprecated of ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-pro']) {
+    assert.equal(isFreeTierGeminiTextModel(deprecated), false);
+    const deprecatedRes = resolveGeminiModel(deprecated);
+    assert.equal(deprecatedRes.ok, false);
+    if (deprecatedRes.ok === false) {
+      assert.match(deprecatedRes.error, /Model not available\. Try gemini-4-hydrogen\./);
+    }
+  }
 });
 
-test('formatGeminiUserError returns exact Free AI limit reached message on quota exhaustion', () => {
-  assert.equal(
+test('formatGeminiUserError returns meaningful messages with exact status codes for 401, 403, 404, 429, 500, and 503', () => {
+  assert.match(
     formatGeminiUserError(new Error('429 RESOURCE_EXHAUSTED quota exceeded')),
-    'Free AI limit reached.',
+    /429 Rate Limit Exceeded: Free AI limit reached\./,
   );
-  assert.equal(
+  assert.match(
     formatGeminiUserError(new Error('401 UNAUTHENTICATED: API_KEY_INVALID')),
-    'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+    /401 Invalid API Key:/,
   );
-  assert.equal(
+  assert.match(
+    formatGeminiUserError(new Error('403 PERMISSION_DENIED: Caller does not have permission')),
+    /403 Permission Denied:/,
+  );
+  assert.match(
     formatGeminiUserError(new Error('404 NOT_FOUND is not found for api version')),
-    `Model not available. Try ${DEFAULT_GEMINI_MODEL}.`,
+    /404 Model Not Found: Model not available\. Try gemini-4-hydrogen\./,
+  );
+  assert.match(
+    formatGeminiUserError(new Error('500 INTERNAL: Internal error encountered')),
+    /500 Server Error:/,
+  );
+  assert.match(
+    formatGeminiUserError(new Error('503 UNAVAILABLE: Service overloaded')),
+    /503 Service Unavailable:/,
   );
   assert.match(
     formatGeminiUserError(new Error('fetch failed: ENOTFOUND generativelanguage.googleapis.com')),
-    /Network error contacting Gemini API/i,
+    /503 Service Unavailable: Network error contacting Gemini API/i,
   );
 });
 
@@ -156,19 +179,35 @@ test('formatPromptWithAttachmentText embeds code attachment previews cleanly', (
   assert.match(formatted, /export const x = 1;/);
 });
 
-test('sanitizeErrorMessage redacts secret tokens and Bearer credentials', () => {
+test('sanitizeErrorMessage redacts secret tokens, AQ keys, and Bearer credentials', () => {
   const clean = sanitizeErrorMessage(
-    new Error('Auth failed: Bearer sk-abc1234567890xyz and AIzaSyD_1234567890abcdefg'),
+    new Error('Auth failed: Bearer sk-abc1234567890xyz and AIzaSyD_1234567890abcdefg and AQ.Ab8FAKE_TEST_TOKEN_1234567890abcd'),
   );
   assert.equal(clean.includes('sk-abc1234567890xyz'), false);
   assert.equal(clean.includes('AIzaSyD_1234567890abcdefg'), false);
+  assert.equal(clean.includes('AQ.Ab8FAKE_TEST_TOKEN_1234567890abcd'), false);
   assert.match(clean, /REDACTED/);
 });
 
-test('hasPrimaryProviderConfigured checks GEMINI_API_KEY only without paid keys', () => {
+test('hasPrimaryProviderConfigured checks GEMINI_API_KEY and rejects placeholder keys', () => {
+  assert.equal(isPlaceholderApiKey(''), true);
+  assert.equal(isPlaceholderApiKey('MY_GEMINI_API_KEY'), true);
+  assert.equal(isPlaceholderApiKey('__AISTUDIO_PLACEHOLDER__'), true);
   assert.equal(hasPrimaryProviderConfigured({}), false);
   assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'MY_GEMINI_API_KEY' }), false);
+  assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: '__AISTUDIO_KEY__' }), false);
   assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'real-gemini-key' }), true);
+});
+
+test('formatLocalAiError returns explicit message when Ollama/LM Studio is not running', () => {
+  assert.equal(
+    formatLocalAiError(new Error('fetch failed: connect ECONNREFUSED 127.0.0.1:11434')),
+    'Local AI server not running. Start Ollama or LM Studio first.',
+  );
+  assert.equal(
+    formatLocalAiError(new Error('TimeoutError: operation timed out')),
+    'Local AI server not running. Start Ollama or LM Studio first.',
+  );
 });
 
 test('buildProviderPublicInfo uses honest Configured / Not Configured status labels', () => {

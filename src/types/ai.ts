@@ -49,6 +49,9 @@ export interface AiDiscoveryResponse {
   local: {
     ollamaReachable: boolean;
     lmStudioReachable: boolean;
+    localAiReachable?: boolean;
+    defaultLocalModel?: string;
+    localAiBaseUrl?: string;
     models: DiscoveredAiModel[];
   };
 }
@@ -80,6 +83,7 @@ export interface AiProviderTestResponse {
   providerId: AiProviderId;
   configured: boolean;
   reachable: boolean;
+  statusCode?: number;
   latencyMs: number;
   modelTested: string;
   quotaExhausted?: boolean;

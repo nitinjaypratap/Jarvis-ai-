@@ -68,9 +68,17 @@ const ZERO_BUDGET_PROVIDERS: Array<{
     id: 'lmstudio',
     name: 'LM Studio (Local AI)',
     badge: 'Fallback · $0 Local',
-    envVar: 'LMSTUDIO_BASE_URL',
+    envVar: 'LMSTUDIO_BASE_URL (http://localhost:1234/v1)',
     description: 'OpenAI-compatible local inference server running on your machine.',
     fallbackModels: ['local-model'],
+  },
+  {
+    id: 'custom',
+    name: 'Local AI (llama3)',
+    badge: 'OpenAI-Compatible · $0 Local',
+    envVar: 'LOCAL_AI_BASE_URL (http://localhost:11434/v1)',
+    description: 'Local OpenAI-compatible endpoint for Ollama or LM Studio (default model: llama3).',
+    fallbackModels: ['llama3'],
   },
 ];
 
@@ -415,7 +423,9 @@ export function BrainCenterView({
                     ? Boolean(discovery?.gemini.configured)
                     : provider.id === 'ollama'
                       ? Boolean(discovery?.local.ollamaReachable)
-                      : Boolean(discovery?.local.lmStudioReachable);
+                      : provider.id === 'lmstudio'
+                        ? Boolean(discovery?.local.lmStudioReachable)
+                        : Boolean(discovery?.local.localAiReachable);
                 const modelList = getDiscoveredModelIds(provider.id, provider.fallbackModels);
                 const currentModel = modelList.includes(brain.selectedModels[provider.id])
                   ? brain.selectedModels[provider.id]
@@ -467,7 +477,9 @@ export function BrainCenterView({
                             ) : (
                               <>
                                 <WifiOff className="w-3 h-3" aria-hidden="true" />
-                                {provider.id === 'gemini' ? 'Not Configured on Server' : 'Offline'}
+                                {provider.id === 'gemini'
+                                  ? 'Not Configured on Server'
+                                  : 'Local AI Not Connected'}
                               </>
                             )}
                           </span>

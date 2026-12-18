@@ -4,16 +4,21 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import { createPersonalAiRouter } from './server/routes/aiRoutes';
 import {
   DEFAULT_GEMINI_MODEL,
+  extractHttpStatusCode,
   formatGeminiUserError,
+  isPlaceholderApiKey,
   isQuotaExhaustedError,
   resolveGeminiModel,
 } from './server/providers/validation';
-import { getDiscoveredGeminiModelSet } from './server/providers/registry';
+import {
+  discoverAllFreeAndLocalModels,
+  getDiscoveredGeminiModelSet,
+} from './server/providers/registry';
 
 dotenv.config();
 
@@ -42,13 +47,13 @@ SAFETY RULES (STRICT):
 - ALWAYS set requiresConfirmation: true and supply confirmationPrompt for calls, WhatsApp calls/video calls, messages, file deletions, shutdowns, payments, and critical automations.`;
 
 const JARVIS_RESPONSE_SCHEMA = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
-    acknowledgement: { type: Type.STRING },
-    intendedAction: { type: Type.STRING },
-    resultText: { type: Type.STRING },
+    acknowledgement: { type: 'string' },
+    intendedAction: { type: 'string' },
+    resultText: { type: 'string' },
     actionType: {
-      type: Type.STRING,
+      type: 'string',
       enum: [
         'NONE',
         'SPEAK_ONLY',
@@ -77,6 +82,7 @@ const JARVIS_RESPONSE_SCHEMA = {
         'CREATE_WORKFLOW',
         'START_WORK_MODE',
         'START_CODING_MODE',
+        'START_STUDY_MODE',
         'NAVIGATE_TAB',
         'SAVE_PREFERENCE',
         'FORGET_MEMORY',
@@ -87,70 +93,64 @@ const JARVIS_RESPONSE_SCHEMA = {
         'CONFIRM_DANGEROUS_ACTION',
       ],
     },
-    requiresConfirmation: { type: Type.BOOLEAN },
-    confirmationPrompt: { type: Type.STRING, nullable: true },
+    requiresConfirmation: { type: 'boolean' },
+    confirmationPrompt: { type: 'string' },
     payload: {
-      type: Type.OBJECT,
-      nullable: true,
+      type: 'object',
       properties: {
-        taskText: { type: Type.STRING, nullable: true },
-        taskNumber: { type: Type.INTEGER, nullable: true },
-        noteTitle: { type: Type.STRING, nullable: true },
-        noteText: { type: Type.STRING, nullable: true },
-        alarmHour: { type: Type.INTEGER, nullable: true },
-        alarmMinute: { type: Type.INTEGER, nullable: true },
-        alarmLabel: { type: Type.STRING, nullable: true },
-        timerSeconds: { type: Type.INTEGER, nullable: true },
-        timerLabel: { type: Type.STRING, nullable: true },
-        eventTitle: { type: Type.STRING, nullable: true },
-        eventTime: { type: Type.STRING, nullable: true },
-        appName: { type: Type.STRING, nullable: true },
-        url: { type: Type.STRING, nullable: true },
-        targetTab: { type: Type.STRING, nullable: true },
-        searchQuery: { type: Type.STRING, nullable: true },
-        recipient: { type: Type.STRING, nullable: true },
-        contactQuery: { type: Type.STRING, nullable: true },
-        phoneNumber: { type: Type.STRING, nullable: true },
-        platform: { type: Type.STRING, enum: ['whatsapp', 'telegram', 'email', 'sms'], nullable: true },
-        messageBody: { type: Type.STRING, nullable: true },
-        workflowGoal: { type: Type.STRING, nullable: true },
+        taskText: { type: 'string' },
+        taskNumber: { type: 'integer' },
+        noteTitle: { type: 'string' },
+        noteText: { type: 'string' },
+        alarmHour: { type: 'integer' },
+        alarmMinute: { type: 'integer' },
+        alarmLabel: { type: 'string' },
+        timerSeconds: { type: 'integer' },
+        timerLabel: { type: 'string' },
+        eventTitle: { type: 'string' },
+        eventTime: { type: 'string' },
+        appName: { type: 'string' },
+        url: { type: 'string' },
+        targetTab: { type: 'string' },
+        searchQuery: { type: 'string' },
+        recipient: { type: 'string' },
+        contactQuery: { type: 'string' },
+        phoneNumber: { type: 'string' },
+        platform: { type: 'string', enum: ['whatsapp', 'telegram', 'email', 'sms'] },
+        messageBody: { type: 'string' },
+        workflowGoal: { type: 'string' },
         workflowSteps: {
-          type: Type.ARRAY,
-          nullable: true,
+          type: 'array',
           items: {
-            type: Type.OBJECT,
+            type: 'object',
             properties: {
-              title: { type: Type.STRING },
-              detail: { type: Type.STRING },
+              title: { type: 'string' },
+              detail: { type: 'string' },
             },
             required: ['title', 'detail'],
           },
         },
-        preferenceKey: { type: Type.STRING, nullable: true },
-        preferenceValue: { type: Type.STRING, nullable: true },
-        forgetTarget: { type: Type.STRING, nullable: true },
+        preferenceKey: { type: 'string' },
+        preferenceValue: { type: 'string' },
+        forgetTarget: { type: 'string' },
         deviceControlTarget: {
-          type: Type.STRING,
+          type: 'string',
           enum: ['flashlight', 'volume', 'brightness', 'wifi', 'bluetooth', 'hotspot', 'mobile_data', 'notifications', 'camera', 'microphone', 'files'],
-          nullable: true,
         },
         deviceControlAction: {
-          type: Type.STRING,
+          type: 'string',
           enum: ['on', 'off', 'up', 'down', 'set', 'mute', 'unmute', 'connect', 'disconnect', 'scan', 'status', 'forget', 'open'],
-          nullable: true,
         },
-        deviceControlValue: { type: Type.STRING, nullable: true },
+        deviceControlValue: { type: 'string' },
         hardwareTopic: {
-          type: Type.STRING,
+          type: 'string',
           enum: ['all', 'battery', 'cpu', 'ram', 'storage', 'gpu', 'usb', 'bluetooth', 'wifi', 'hotspot', 'camera_mic'],
-          nullable: true,
         },
         callControlAction: {
-          type: Type.STRING,
+          type: 'string',
           enum: ['mute', 'unmute', 'hold', 'resume', 'speaker_on', 'speaker_off', 'end', 'answer', 'dial'],
-          nullable: true,
         },
-        dialNumber: { type: Type.STRING, nullable: true },
+        dialNumber: { type: 'string' },
       },
     },
   },
@@ -158,41 +158,41 @@ const JARVIS_RESPONSE_SCHEMA = {
 };
 
 const SUMMARIZE_SCHEMA = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
-    summary: { type: Type.STRING },
+    summary: { type: 'string' },
     keyPoints: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
+      type: 'array',
+      items: { type: 'string' },
     },
-    suggestedNextStep: { type: Type.STRING },
+    suggestedNextStep: { type: 'string' },
   },
   required: ['summary', 'keyPoints', 'suggestedNextStep'],
 };
 
 const REWRITE_SCHEMA = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
-    rewritten: { type: Type.STRING },
-    toneNote: { type: Type.STRING },
+    rewritten: { type: 'string' },
+    toneNote: { type: 'string' },
   },
   required: ['rewritten', 'toneNote'],
 };
 
 const WORKFLOW_SCHEMA = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
-    title: { type: Type.STRING },
-    goal: { type: Type.STRING },
+    title: { type: 'string' },
+    goal: { type: 'string' },
     steps: {
-      type: Type.ARRAY,
+      type: 'array',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          title: { type: Type.STRING },
-          detail: { type: Type.STRING },
+          title: { type: 'string' },
+          detail: { type: 'string' },
           agent: {
-            type: Type.STRING,
+            type: 'string',
             enum: ['planner', 'device', 'communication', 'productivity', 'automation', 'memory', 'coordinator'],
           },
         },
@@ -205,34 +205,16 @@ const WORKFLOW_SCHEMA = {
 
 function extractReadableGeminiError(error: unknown): { status: number; message: string } {
   if (isQuotaExhaustedError(error)) {
-    return { status: 429, message: 'Free AI limit reached.' };
+    return { status: 429, message: '429 Rate Limit Exceeded: Free AI limit reached.' };
   }
   const friendly = formatGeminiUserError(error);
-  const raw = error instanceof Error ? error.message : String(error || 'Failed to execute Gemini reasoning.');
-  if (friendly.includes('Gemini API Key missing or invalid')) {
-    return { status: 401, message: friendly };
-  }
-  if (friendly.includes('Model not available') || friendly.includes('requires a paid plan')) {
-    return { status: 400, message: friendly };
-  }
-  if (friendly.includes('503')) {
-    return { status: 503, message: friendly };
-  }
-  try {
-    const parsed = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
-    if (parsed?.error) {
-      const code = Number(parsed.error.code ?? 500);
-      return { status: code >= 400 && code < 600 ? code : 500, message: friendly };
-    }
-  } catch {
-    // Non-JSON error
-  }
-  return { status: 500, message: friendly };
+  const status = extractHttpStatusCode(error);
+  return { status, message: friendly };
 }
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  const apiKey = process.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
+  if (!apiKey || isPlaceholderApiKey(apiKey)) return null;
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -351,21 +333,28 @@ async function startServer() {
 
   app.use('/api/ai', createPersonalAiRouter());
 
-  app.get('/api/health', (_req, res) => {
-    const geminiConnected = Boolean(getGeminiClient());
-    const ollamaConfigured = Boolean(process.env.OLLAMA_BASE_URL?.trim());
-    const lmstudioConfigured = Boolean(process.env.LMSTUDIO_BASE_URL?.trim());
-    res.json({
-      status: 'ok',
-      assistant: 'JARVIS Personal AI',
-      zeroBudgetOnly: true,
-      anyPrimaryConfigured: geminiConnected || ollamaConfigured || lmstudioConfigured,
-      providers: {
-        gemini: geminiConnected,
-        ollama: ollamaConfigured,
-        lmstudio: lmstudioConfigured,
-      },
-    });
+  app.get('/api/health', async (_req, res) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1800);
+    try {
+      const discovery = await discoverAllFreeAndLocalModels(controller.signal);
+      const geminiConnected = discovery.gemini.configured;
+      const ollamaReachable = discovery.local.ollamaReachable;
+      const lmstudioReachable = discovery.local.lmStudioReachable;
+      res.json({
+        status: 'ok',
+        assistant: 'JARVIS Personal AI',
+        zeroBudgetOnly: true,
+        anyPrimaryConfigured: geminiConnected || ollamaReachable || lmstudioReachable,
+        providers: {
+          gemini: geminiConnected,
+          ollama: ollamaReachable,
+          lmstudio: lmstudioReachable,
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.get('/api/jarvis/hardware', (_req, res) => {
@@ -420,6 +409,11 @@ async function startServer() {
         reasoningMode?: string;
         model?: string;
       };
+      brainSettings?: {
+        primaryBrain?: string;
+        reasoningMode?: string;
+        selectedModels?: Record<string, string>;
+      };
     };
 
     if (!body?.command || typeof body.command !== 'string' || !body.command.trim()) {
@@ -431,9 +425,16 @@ async function startServer() {
       ? body.history.slice(-8).map((m) => `${m.role.toUpperCase()}: ${m.text}`).join('\n')
       : '';
 
+    const brainCfg = body.brainConfig || body.brainSettings;
+    const requestedBrain = brainCfg?.primaryBrain || 'gemini';
+    const selectedModel =
+      body.brainConfig?.model ||
+      body.brainSettings?.selectedModels?.[requestedBrain] ||
+      '';
+
     const promptText = [
       `Current Local Time: ${new Date().toLocaleString('en-US')}`,
-      `Reasoning Mode: ${body.brainConfig?.reasoningMode || 'balanced'}`,
+      `Reasoning Mode: ${brainCfg?.reasoningMode || 'balanced'}`,
       `Workspace Context:\n${JSON.stringify(body.context ?? {})}`,
       recentHistory ? `Recent Conversation:\n${recentHistory}` : '',
       `User Instruction: ${body.command.trim()}`,
@@ -441,11 +442,10 @@ async function startServer() {
       .filter(Boolean)
       .join('\n\n');
 
-    const requestedBrain = body.brainConfig?.primaryBrain || 'gemini';
-    if (requestedBrain === 'ollama' || requestedBrain === 'lmstudio' || !ai) {
+    if (requestedBrain === 'ollama' || requestedBrain === 'lmstudio' || requestedBrain === 'custom') {
       const localResp = await queryOptionalLocalBrain(
         requestedBrain === 'lmstudio' ? 'lmstudio' : 'ollama',
-        body.brainConfig?.model || '',
+        selectedModel,
         `${promptText}\n\nReturn ONLY valid JSON matching keys: acknowledgement, intendedAction, resultText, actionType, requiresConfirmation, confirmationPrompt, payload.`,
       );
       if (localResp) {
@@ -476,28 +476,36 @@ async function startServer() {
           // Fall through
         }
       }
-      if (!ai) {
-        res.status(424).json({
-          error: 'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or start Local AI (Ollama / LM Studio).',
-        });
-        return;
-      }
+      res.status(503).json({
+        error: 'Local AI Not Connected: Local AI server not running. Start Ollama or LM Studio first.',
+      });
+      return;
     }
 
-    const modelName = resolveSafeGeminiModel(body.brainConfig?.model);
+    if (!ai) {
+      res.status(401).json({
+        error:
+          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const modelName = resolveSafeGeminiModel(selectedModel);
 
     try {
-      const response = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: modelName,
-        contents: promptText,
-        config: {
-          systemInstruction: JARVIS_SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseSchema: JARVIS_RESPONSE_SCHEMA,
+        input: promptText,
+        system_instruction: JARVIS_SYSTEM_INSTRUCTION,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: JARVIS_RESPONSE_SCHEMA,
         },
       });
 
-      const text = response.text;
+      const text = interaction.output_text;
       if (!text) {
         res.status(502).json({ error: 'JARVIS AI returned an empty response.' });
         return;
@@ -505,21 +513,21 @@ async function startServer() {
 
       const plan = JSON.parse(text);
       const latencyMs = Date.now() - startedAt;
-      const usage = response.usageMetadata;
+      const usage = interaction.usage;
       res.json({
         plan,
         modelUsed: modelName,
         providerUsed: 'gemini',
         latencyMs,
         usage: {
-          promptTokens: usage?.promptTokenCount ?? Math.ceil(promptText.length / 4),
-          completionTokens: usage?.candidatesTokenCount ?? Math.ceil(text.length / 4),
-          totalTokens: usage?.totalTokenCount ?? Math.ceil((promptText.length + text.length) / 4),
+          promptTokens: usage?.total_input_tokens ?? Math.ceil(promptText.length / 4),
+          completionTokens: usage?.total_output_tokens ?? Math.ceil(text.length / 4),
+          totalTokens: usage?.total_tokens ?? Math.ceil((promptText.length + text.length) / 4),
         },
       });
     } catch (error: unknown) {
       const parsed = extractReadableGeminiError(error);
-      console.error('JARVIS chat error:', error);
+      console.error('JARVIS chat error:', parsed.message);
       res.status(parsed.status).json({ error: parsed.message });
     }
   });
@@ -575,8 +583,9 @@ async function startServer() {
 
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(424).json({
-        error: 'Gemini API Key missing or invalid. Configure GEMINI_API_KEY on the server or switch to Local AI.',
+      res.status(401).json({
+        error:
+          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
       });
       return;
     }
@@ -584,17 +593,16 @@ async function startServer() {
     const modelName = resolveSafeGeminiModel(body.model);
 
     try {
-      const response = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: modelName,
-        contents: fullPrompt,
-        config: {
-          systemInstruction:
-            'You are JARVIS Personal AI Brain. Give concise, decisive, helpful responses in the user language (English, Hindi, or Hinglish).',
-        },
+        input: fullPrompt,
+        system_instruction:
+          'You are JARVIS Personal AI Brain. Give concise, decisive, helpful responses in the user language (English, Hindi, or Hinglish).',
+        store: false,
       });
-      const text = response.text?.trim() || 'No response generated.';
+      const text = interaction.output_text?.trim() || 'No response generated.';
       const latencyMs = Date.now() - startedAt;
-      const usage = response.usageMetadata;
+      const usage = interaction.usage;
       res.json({
         answer: text,
         providerUsed: 'gemini',
@@ -602,9 +610,9 @@ async function startServer() {
         fallbackTriggered: false,
         latencyMs,
         usage: {
-          promptTokens: usage?.promptTokenCount ?? Math.ceil(fullPrompt.length / 4),
-          completionTokens: usage?.candidatesTokenCount ?? Math.ceil(text.length / 4),
-          totalTokens: usage?.totalTokenCount ?? Math.ceil((fullPrompt.length + text.length) / 4),
+          promptTokens: usage?.total_input_tokens ?? Math.ceil(fullPrompt.length / 4),
+          completionTokens: usage?.total_output_tokens ?? Math.ceil(text.length / 4),
+          totalTokens: usage?.total_tokens ?? Math.ceil((fullPrompt.length + text.length) / 4),
         },
       });
     } catch (error: unknown) {
@@ -660,16 +668,18 @@ async function startServer() {
     }
 
     try {
-      const response = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: DEFAULT_GEMINI_MODEL,
-        contents: `Rewrite this WhatsApp message for ${body.recipientName || 'the recipient'} in a ${tone} tone. Keep it clear, natural, and ready to send:\n\n"${cleanDraft}"`,
-        config: {
-          systemInstruction: 'You rewrite WhatsApp messages concisely without unnecessary filler.',
-          responseMimeType: 'application/json',
-          responseSchema: REWRITE_SCHEMA,
+        input: `Rewrite this WhatsApp message for ${body.recipientName || 'the recipient'} in a ${tone} tone. Keep it clear, natural, and ready to send:\n\n"${cleanDraft}"`,
+        system_instruction: 'You rewrite WhatsApp messages concisely without unnecessary filler.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: REWRITE_SCHEMA,
         },
       });
-      const text = response.text;
+      const text = interaction.output_text;
       if (!text) {
         res.json(buildLocalRewrite());
         return;
@@ -706,16 +716,18 @@ async function startServer() {
     }
 
     try {
-      const response = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: DEFAULT_GEMINI_MODEL,
-        contents: `Break this user goal into 4 to 7 executable JARVIS OS automation steps and assign each step to the right internal agent (planner, device, communication, productivity, automation, memory, coordinator):\n\nGoal: ${cleanGoal}`,
-        config: {
-          systemInstruction: 'You are the JARVIS Automation & Multi-Agent Planner.',
-          responseMimeType: 'application/json',
-          responseSchema: WORKFLOW_SCHEMA,
+        input: `Break this user goal into 4 to 7 executable JARVIS OS automation steps and assign each step to the right internal agent (planner, device, communication, productivity, automation, memory, coordinator):\n\nGoal: ${cleanGoal}`,
+        system_instruction: 'You are the JARVIS Automation & Multi-Agent Planner.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: WORKFLOW_SCHEMA,
         },
       });
-      const text = response.text;
+      const text = interaction.output_text;
       if (!text) {
         res.json(buildLocalWorkflow());
         return;
@@ -744,17 +756,19 @@ async function startServer() {
     const mode = body.mode === 'email' || body.mode === 'conversation' ? body.mode : 'document';
 
     try {
-      const response = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: DEFAULT_GEMINI_MODEL,
-        contents: `Summarize this ${mode} concisely like JARVIS, extracting key points and a clear suggested next step:\n\n${body.text.trim().slice(0, 12000)}`,
-        config: {
-          systemInstruction: JARVIS_SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseSchema: SUMMARIZE_SCHEMA,
+        input: `Summarize this ${mode} concisely like JARVIS, extracting key points and a clear suggested next step:\n\n${body.text.trim().slice(0, 12000)}`,
+        system_instruction: JARVIS_SYSTEM_INSTRUCTION,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: SUMMARIZE_SCHEMA,
         },
       });
 
-      const text = response.text;
+      const text = interaction.output_text;
       if (!text) {
         res.status(502).json({ error: 'Summarizer returned an empty response.' });
         return;
@@ -763,7 +777,7 @@ async function startServer() {
       res.json(JSON.parse(text));
     } catch (error: unknown) {
       const parsed = extractReadableGeminiError(error);
-      console.error('JARVIS summarize error:', error);
+      console.error('JARVIS summarize error:', parsed.message);
       res.status(parsed.status).json({ error: parsed.message });
     }
   });
@@ -786,11 +800,12 @@ async function startServer() {
   const PORT = 3000;
   app.listen(PORT, '0.0.0.0', () => {
     const geminiState = getGeminiClient() ? 'Configured' : 'Not Configured';
-    const localState = process.env.OLLAMA_BASE_URL?.trim() || process.env.LMSTUDIO_BASE_URL?.trim()
-      ? 'Configured'
-      : 'Optional';
+    const localBase = process.env.LOCAL_AI_BASE_URL?.trim() || 'http://localhost:11434/v1';
+    const localModel = process.env.LOCAL_AI_MODEL?.trim() || 'llama3';
     console.log(`JARVIS Personal AI server listening on http://0.0.0.0:${PORT}`);
-    console.log(`Zero-Budget AI -> Gemini Free Tier: ${geminiState} | Local AI: ${localState}`);
+    console.log(
+      `Zero-Budget AI -> Gemini Free Tier: ${geminiState} | Local AI: ${localBase} (${localModel})`,
+    );
   });
 }
 
