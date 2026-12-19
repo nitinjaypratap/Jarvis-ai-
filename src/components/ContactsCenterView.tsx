@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import {
   Mail,
   MessageSquare,
-  Mic,
   Phone,
   Plus,
   Search,
@@ -14,6 +13,7 @@ import {
 import type { ContactProfile, JarvisContact } from '../types/jarvis';
 import { getContactInitials, normalizeInternationalPhone } from '../utils/jarvisCommands';
 import { searchJarvisContacts } from '../utils/jarvisV2Engine';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface ContactsCenterViewProps {
   contacts: JarvisContact[];
@@ -40,7 +40,6 @@ export function ContactsCenterView({
   onOpenWhatsAppChat,
 }: ContactsCenterViewProps) {
   const [query, setQuery] = useState('');
-  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
 
   const [name, setName] = useState('');
@@ -51,39 +50,6 @@ export function ContactsCenterView({
   const [whatsappAvailable, setWhatsappAvailable] = useState(true);
 
   const filteredContacts = useMemo(() => searchJarvisContacts(contacts, query), [contacts, query]);
-
-  const handleVoiceSearch = () => {
-    const SpeechCtor =
-      typeof window !== 'undefined'
-        ? window.SpeechRecognition || window.webkitSpeechRecognition
-        : undefined;
-    if (!SpeechCtor) {
-      setVoiceStatus('Voice contact search requires Web Speech or Android APK.');
-      return;
-    }
-    const recognition = new SpeechCtor();
-    recognition.lang = 'en-IN';
-    recognition.interimResults = false;
-    setVoiceStatus('Listening for contact name or phone number...');
-    recognition.onresult = (ev) => {
-      const spoken = ev.results[ev.results.length - 1]?.[0]?.transcript?.trim() ?? '';
-      if (spoken) {
-        setQuery(spoken);
-        setVoiceStatus(`Filtered contacts by "${spoken}".`);
-      } else {
-        setVoiceStatus(null);
-      }
-    };
-    recognition.onerror = () => setVoiceStatus('Could not capture voice query.');
-    recognition.onend = () => {
-      setTimeout(() => setVoiceStatus(null), 2500);
-    };
-    try {
-      recognition.start();
-    } catch {
-      setVoiceStatus('Microphone permission blocked.');
-    }
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,68 +111,83 @@ export function ContactsCenterView({
               <label htmlFor="contact-name-input" className="block text-xs text-slate-300 mb-1">
                 Full Name
               </label>
-              <input
-                id="contact-name-input"
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Rahul Sharma"
-                className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="contact-name-input"
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Rahul Sharma"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+                <VoiceDictationButton value={name} onChangeValue={setName} size="xs" label="Dictate contact name" />
+              </div>
             </div>
             <div>
               <label htmlFor="contact-phone-input" className="block text-xs text-slate-300 mb-1">
                 Phone Number
               </label>
-              <input
-                id="contact-phone-input"
-                type="tel"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+919876543210"
-                className="w-full px-3 py-2 text-sm font-mono text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="contact-phone-input"
+                  type="tel"
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+919876543210"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+                <VoiceDictationButton value={phone} onChangeValue={setPhone} size="xs" label="Dictate phone number" />
+              </div>
             </div>
             <div>
               <label htmlFor="contact-label-input" className="block text-xs text-slate-300 mb-1">
                 Role / Label
               </label>
-              <input
-                id="contact-label-input"
-                type="text"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="Manager"
-                className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="contact-label-input"
+                  type="text"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder="Manager"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+                <VoiceDictationButton value={label} onChangeValue={setLabel} size="xs" label="Dictate contact label" />
+              </div>
             </div>
             <div>
               <label htmlFor="contact-email-input" className="block text-xs text-slate-300 mb-1">
                 Email (optional)
               </label>
-              <input
-                id="contact-email-input"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="rahul@company.com"
-                className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="contact-email-input"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="rahul@company.com"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+                <VoiceDictationButton value={email} onChangeValue={setEmail} size="xs" label="Dictate contact email" />
+              </div>
             </div>
             <div>
               <label htmlFor="contact-telegram-input" className="block text-xs text-slate-300 mb-1">
                 Telegram Handle (optional)
               </label>
-              <input
-                id="contact-telegram-input"
-                type="text"
-                value={telegramHandle}
-                onChange={(e) => setTelegramHandle(e.target.value)}
-                placeholder="@rahul_dev"
-                className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="contact-telegram-input"
+                  type="text"
+                  value={telegramHandle}
+                  onChange={(e) => setTelegramHandle(e.target.value)}
+                  placeholder="@rahul_dev"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+                <VoiceDictationButton value={telegramHandle} onChangeValue={setTelegramHandle} size="xs" label="Dictate Telegram handle" />
+              </div>
             </div>
             <div className="flex items-end">
               <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer pb-2">
@@ -260,16 +241,13 @@ export function ContactsCenterView({
               className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
             />
           </div>
-          <button
-            type="button"
-            onClick={handleVoiceSearch}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-            Search by Voice
-          </button>
+          <VoiceDictationButton
+            value={query}
+            onChangeValue={setQuery}
+            size="sm"
+            label="Search contacts by voice"
+          />
         </div>
-        {voiceStatus && <p className="text-xs text-sky-300">{voiceStatus}</p>}
       </section>
 
       {/* Contact Directory */}

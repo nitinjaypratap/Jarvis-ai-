@@ -11,6 +11,7 @@ import {
   loadTerminalHistory,
   saveTerminalHistory,
 } from '../utils/terminalCli';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface JarvisTerminalDrawerProps {
   open: boolean;
@@ -32,6 +33,7 @@ export function JarvisTerminalDrawer({
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [expandedJsonId, setExpandedJsonId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const cliInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     saveTerminalHistory(history);
@@ -192,6 +194,7 @@ export function JarvisTerminalDrawer({
       >
         <span className="font-mono text-xs font-bold text-cyan-400 shrink-0">&gt;</span>
         <input
+          ref={cliInputRef}
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -210,6 +213,13 @@ export function JarvisTerminalDrawer({
           }}
           placeholder='jarvis --exec "play lo-fi on youtube"  (↑/↓ history)'
           className="flex-1 min-w-0 bg-transparent font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+        />
+        <VoiceDictationButton
+          value={input}
+          onChangeValue={setInput}
+          inputRef={cliInputRef}
+          size="xs"
+          label="Dictate terminal command"
         />
         <button
           type="submit"

@@ -23,6 +23,7 @@ import type {
   BrainTelemetry,
   ReasoningMode,
 } from '../types/jarvis';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface BrainCenterViewProps {
   brain: BrainSettings;
@@ -553,14 +554,22 @@ export function BrainCenterView({
               <label htmlFor="brain-test-prompt" className="sr-only">
                 Prompt for active AI brain
               </label>
-              <textarea
-                id="brain-test-prompt"
-                rows={3}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Test Gemini Free Tier or local Ollama..."
-                className="w-full px-3.5 py-2.5 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
+              <div className="flex items-start gap-2">
+                <textarea
+                  id="brain-test-prompt"
+                  rows={3}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="Test Gemini Free Tier or local Ollama..."
+                  className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+                <VoiceDictationButton
+                  value={prompt}
+                  onChangeValue={setPrompt}
+                  size="sm"
+                  label="Dictate brain test prompt"
+                />
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-slate-400 flex items-center gap-1.5">
                   <Server className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />

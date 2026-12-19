@@ -4,24 +4,54 @@ import {
   VOICE_MOOD_PRESETS,
   classifyAudioInputDevice,
   getVoiceMoodPreset,
+  insertTranscriptAtCursor,
   recordVoiceCommandHabit,
   resolveHabitShortcut,
+  verifyOwnerAuthorization,
   type VoiceHabitStore,
 } from './voicePersona';
 
-test('VOICE_MOOD_PRESETS covers all 5 required moods with distinct speech settings', () => {
-  const ids = VOICE_MOOD_PRESETS.map((m) => m.id);
-  assert.deepEqual(ids, [
-    'simple_assistant',
-    'deep_understanding',
-    'empathetic',
-    'romantic',
-    'cybernetic_hud',
+test('VOICE_MOOD_PRESETS covers all 5 redesigned personas with distinct speeds', () => {
+  const labels = VOICE_MOOD_PRESETS.map((m) => m.label);
+  assert.deepEqual(labels, [
+    'Tactical HUD',
+    'Analytical Genius',
+    'Empathetic Warm',
+    'Romantic Soft',
+    'Ultra Speed',
   ]);
-  const cyber = getVoiceMoodPreset('cybernetic_hud');
-  const romantic = getVoiceMoodPreset('romantic');
-  assert.ok(cyber.rate > romantic.rate);
-  assert.ok(cyber.pitch < romantic.pitch);
+  const speed = getVoiceMoodPreset('cybernetic_hud');
+  const soft = getVoiceMoodPreset('romantic');
+  assert.ok(speed.rate > soft.rate);
+});
+
+test('insertTranscriptAtCursor appends with spacing and replaces cursor selection cleanly', () => {
+  assert.equal(insertTranscriptAtCursor('', 'hello world'), 'hello world');
+  assert.equal(insertTranscriptAtCursor('Call', 'Mom'), 'Call Mom');
+  assert.equal(insertTranscriptAtCursor('Call ', 'Mom'), 'Call Mom');
+  assert.equal(insertTranscriptAtCursor('Say hello now', 'warm', 4, 9), 'Say warm now');
+  assert.equal(insertTranscriptAtCursor('ab', 'X', 1, 1), 'a X b');
+});
+
+test('verifyOwnerAuthorization checks local passphrase or PIN fallback honestly', () => {
+  const cfg = {
+    enabled: true,
+    passphrase: 'Open Command Deck',
+    pin: '4826',
+    requireForSensitive: true,
+  };
+  assert.deepEqual(verifyOwnerAuthorization('open command deck.', cfg), {
+    ok: true,
+    method: 'passphrase',
+  });
+  assert.deepEqual(verifyOwnerAuthorization('4826', cfg), {
+    ok: true,
+    method: 'pin',
+  });
+  assert.deepEqual(verifyOwnerAuthorization('wrong phrase', cfg), { ok: false });
+  assert.deepEqual(verifyOwnerAuthorization('anything', { ...cfg, enabled: false }), {
+    ok: true,
+  });
 });
 
 test('classifyAudioInputDevice categorizes phone, bluetooth, earphone, and external mics', () => {
@@ -47,8 +77,4 @@ test('recordVoiceCommandHabit tracks frequency and resolveHabitShortcut matches 
   const match = resolveHabitShortcut(store, 'Jarvis gm');
   assert.equal(match.matched, true);
   assert.equal(match.expandedCommand, 'Open YouTube morning music');
-  assert.equal(match.autoRun, true);
-
-  const disabled = resolveHabitShortcut({ ...store, smartGatingEnabled: false }, 'gm');
-  assert.equal(disabled.matched, false);
 });

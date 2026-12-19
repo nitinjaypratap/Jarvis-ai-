@@ -8,76 +8,74 @@ export type VoiceMoodId =
 export interface VoiceMoodPreset {
   id: VoiceMoodId;
   label: string;
-  description: string;
+  tagline: string;
+  iconKey: 'shield' | 'brain' | 'heart' | 'feather' | 'zap';
   pitch: number;
   rate: number;
   volume: number;
-  filterType: BiquadFilterType;
-  filterFreqHz: number;
-  filterQ: number;
 }
 
 export const VOICE_MOOD_PRESETS: VoiceMoodPreset[] = [
   {
     id: 'simple_assistant',
-    label: 'Simple Assistant',
-    description: 'Neutral, crisp, everyday clarity.',
+    label: 'Tactical HUD',
+    tagline: 'Crisp, balanced command clarity.',
+    iconKey: 'shield',
     pitch: 0.96,
     rate: 1.0,
     volume: 1.0,
-    filterType: 'allpass',
-    filterFreqHz: 1200,
-    filterQ: 0.7,
   },
   {
     id: 'deep_understanding',
-    label: 'Deep Understanding',
-    description: 'Detailed, measured, analytical cadence.',
+    label: 'Analytical Genius',
+    tagline: 'Measured, precise, deliberate pace.',
+    iconKey: 'brain',
     pitch: 0.88,
     rate: 0.9,
     volume: 1.0,
-    filterType: 'lowshelf',
-    filterFreqHz: 320,
-    filterQ: 0.8,
   },
   {
     id: 'empathetic',
-    label: 'Empathetic / Feeling',
-    description: 'Warm, natural pitch and reassuring flow.',
+    label: 'Empathetic Warm',
+    tagline: 'Natural, warm, reassuring tone.',
+    iconKey: 'heart',
     pitch: 1.06,
     rate: 0.94,
     volume: 0.95,
-    filterType: 'peaking',
-    filterFreqHz: 680,
-    filterQ: 1.1,
   },
   {
     id: 'romantic',
-    label: 'Romantic / Soft',
-    description: 'Gentle, low-speed, calm cadence.',
+    label: 'Romantic Soft',
+    tagline: 'Gentle, low-speed, calm cadence.',
+    iconKey: 'feather',
     pitch: 0.92,
     rate: 0.82,
     volume: 0.85,
-    filterType: 'lowpass',
-    filterFreqHz: 2600,
-    filterQ: 0.6,
   },
   {
     id: 'cybernetic_hud',
-    label: 'Cybernetic HUD',
-    description: 'Fast, robotic, deep tactical HUD pitch.',
-    pitch: 0.72,
-    rate: 1.18,
+    label: 'Ultra Speed',
+    tagline: 'Rapid, sharp telemetry dispatch.',
+    iconKey: 'zap',
+    pitch: 0.86,
+    rate: 1.25,
     volume: 1.0,
-    filterType: 'bandpass',
-    filterFreqHz: 1450,
-    filterQ: 1.4,
   },
 ];
 
 export const VOICE_MOOD_STORAGE_KEY = 'jarvis_voice_mood_v1';
+export const VOICE_TTS_CONFIG_KEY = 'jarvis_voice_tts_config_v1';
 export const VOICE_HABITS_STORAGE_KEY = 'jarvis_voice_habits_v1';
-export const VOICE_CLONE_PROFILES_KEY = 'jarvis_voice_clone_profiles_v1';
+export const VOICE_SAMPLES_STORAGE_KEY = 'jarvis_voice_samples_v1';
+export const OWNER_VOICE_AUTH_KEY = 'jarvis_owner_voice_auth_v1';
+
+export interface VoiceTtsConfig {
+  personaId: VoiceMoodId;
+  voiceName: string;
+  pitch: number;
+  rate: number;
+  volume: number;
+}
 
 export interface VoiceAbbreviation {
   id: string;
@@ -98,15 +96,22 @@ export interface VoiceHabitStore {
   smartGatingEnabled: boolean;
 }
 
-export interface VoiceCloneProfile {
+export interface SavedVoiceSample {
   id: string;
   name: string;
-  source: 'recorded_sample' | 'youtube_link' | 'elevenlabs_id';
-  reference: string;
-  elevenLabsVoiceId?: string;
+  source: 'recorded' | 'uploaded' | 'youtube_reference';
+  dataUrl?: string;
+  referenceUrl?: string;
+  mimeType?: string;
   durationSec?: number;
-  formantShiftHz: number;
   createdAtIso: string;
+}
+
+export interface OwnerVoiceAuthConfig {
+  enabled: boolean;
+  passphrase: string;
+  pin: string;
+  requireForSensitive: boolean;
 }
 
 export function getVoiceMoodPreset(id?: string | null): VoiceMoodPreset {
@@ -133,7 +138,55 @@ export function saveActiveVoiceMood(id: VoiceMoodId): void {
   }
 }
 
-export function classifyAudioInputDevice(label: string): 'bluetooth' | 'earphone' | 'phone_mic' | 'external' {
+export function loadVoiceTtsConfig(): VoiceTtsConfig {
+  const fallbackMood = getVoiceMoodPreset(loadActiveVoiceMood());
+  const defaults: VoiceTtsConfig = {
+    personaId: fallbackMood.id,
+    voiceName: '',
+    pitch: fallbackMood.pitch,
+    rate: fallbackMood.rate,
+    volume: fallbackMood.volume,
+  };
+  try {
+    const raw = localStorage.getItem(VOICE_TTS_CONFIG_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<VoiceTtsConfig>;
+    const validPersona = VOICE_MOOD_PRESETS.some((m) => m.id === parsed.personaId)
+      ? (parsed.personaId as VoiceMoodId)
+      : defaults.personaId;
+    return {
+      personaId: validPersona,
+      voiceName: typeof parsed.voiceName === 'string' ? parsed.voiceName : '',
+      pitch:
+        typeof parsed.pitch === 'number' && Number.isFinite(parsed.pitch)
+          ? Math.max(0.5, Math.min(2, parsed.pitch))
+          : defaults.pitch,
+      rate:
+        typeof parsed.rate === 'number' && Number.isFinite(parsed.rate)
+          ? Math.max(0.5, Math.min(2, parsed.rate))
+          : defaults.rate,
+      volume:
+        typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+          ? Math.max(0, Math.min(1, parsed.volume))
+          : defaults.volume,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveVoiceTtsConfig(config: VoiceTtsConfig): void {
+  saveActiveVoiceMood(config.personaId);
+  try {
+    localStorage.setItem(VOICE_TTS_CONFIG_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function classifyAudioInputDevice(
+  label: string,
+): 'bluetooth' | 'earphone' | 'phone_mic' | 'external' {
   const lower = (label || '').toLowerCase();
   if (/bluetooth|airpods|buds|headset|wh-|wf-|neckband|wireless|hands-free|bt\b/.test(lower)) {
     return 'bluetooth';
@@ -145,6 +198,32 @@ export function classifyAudioInputDevice(label: string): 'bluetooth' | 'earphone
     return 'phone_mic';
   }
   return 'external';
+}
+
+export function insertTranscriptAtCursor(
+  currentValue: string,
+  transcript: string,
+  selectionStart?: number | null,
+  selectionEnd?: number | null,
+): string {
+  const clean = transcript.trim();
+  if (!clean) return currentValue;
+  if (
+    typeof selectionStart === 'number' &&
+    typeof selectionEnd === 'number' &&
+    selectionStart >= 0 &&
+    selectionEnd >= selectionStart &&
+    selectionEnd <= currentValue.length
+  ) {
+    const before = currentValue.slice(0, selectionStart);
+    const after = currentValue.slice(selectionEnd);
+    const needLeadingSpace = before.length > 0 && !/\s$/.test(before);
+    const needTrailingSpace = after.length > 0 && !/^\s/.test(after);
+    return `${before}${needLeadingSpace ? ' ' : ''}${clean}${needTrailingSpace ? ' ' : ''}${after}`;
+  }
+  if (!currentValue) return clean;
+  const needSpace = !/\s$/.test(currentValue);
+  return `${currentValue}${needSpace ? ' ' : ''}${clean}`;
 }
 
 export function loadVoiceHabitStore(): VoiceHabitStore {
@@ -237,21 +316,83 @@ export function resolveHabitShortcut(
   };
 }
 
-export function loadVoiceCloneProfiles(): VoiceCloneProfile[] {
+export function loadSavedVoiceSamples(): SavedVoiceSample[] {
   try {
-    const raw = localStorage.getItem(VOICE_CLONE_PROFILES_KEY);
+    const raw = localStorage.getItem(VOICE_SAMPLES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as VoiceCloneProfile[]) : [];
+    return Array.isArray(parsed) ? (parsed as SavedVoiceSample[]) : [];
   } catch {
     return [];
   }
 }
 
-export function saveVoiceCloneProfiles(profiles: VoiceCloneProfile[]): void {
+export function saveVoiceSamples(samples: SavedVoiceSample[]): boolean {
   try {
-    localStorage.setItem(VOICE_CLONE_PROFILES_KEY, JSON.stringify(profiles.slice(0, 20)));
+    localStorage.setItem(VOICE_SAMPLES_STORAGE_KEY, JSON.stringify(samples.slice(0, 12)));
+    return true;
+  } catch {
+    // Likely quota exceeded — save metadata without oversized dataUrls
+    try {
+      const compact = samples.slice(0, 12).map((s) => ({
+        ...s,
+        dataUrl: s.dataUrl && s.dataUrl.length > 150_000 ? undefined : s.dataUrl,
+      }));
+      localStorage.setItem(VOICE_SAMPLES_STORAGE_KEY, JSON.stringify(compact));
+      return false;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function loadOwnerAuthConfig(): OwnerVoiceAuthConfig {
+  try {
+    const raw = localStorage.getItem(OWNER_VOICE_AUTH_KEY);
+    if (!raw) {
+      return {
+        enabled: false,
+        passphrase: '',
+        pin: '',
+        requireForSensitive: true,
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<OwnerVoiceAuthConfig>;
+    return {
+      enabled: Boolean(parsed.enabled),
+      passphrase: typeof parsed.passphrase === 'string' ? parsed.passphrase : '',
+      pin: typeof parsed.pin === 'string' ? parsed.pin : '',
+      requireForSensitive: parsed.requireForSensitive !== false,
+    };
+  } catch {
+    return { enabled: false, passphrase: '', pin: '', requireForSensitive: true };
+  }
+}
+
+export function saveOwnerAuthConfig(config: OwnerVoiceAuthConfig): void {
+  try {
+    localStorage.setItem(OWNER_VOICE_AUTH_KEY, JSON.stringify(config));
   } catch {
     // Ignore storage errors
   }
+}
+
+export function verifyOwnerAuthorization(
+  attempt: string,
+  config: OwnerVoiceAuthConfig,
+): { ok: boolean; method?: 'passphrase' | 'pin' } {
+  if (!config.enabled || (!config.passphrase.trim() && !config.pin.trim())) {
+    return { ok: true };
+  }
+  const clean = attempt.trim().toLowerCase().replace(/[.,!?;:]+$/g, '');
+  if (!clean) return { ok: false };
+  const targetPass = config.passphrase.trim().toLowerCase().replace(/[.,!?;:]+$/g, '');
+  if (targetPass && clean === targetPass) {
+    return { ok: true, method: 'passphrase' };
+  }
+  const targetPin = config.pin.trim();
+  if (targetPin && attempt.trim() === targetPin) {
+    return { ok: true, method: 'pin' };
+  }
+  return { ok: false };
 }

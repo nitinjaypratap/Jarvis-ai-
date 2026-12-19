@@ -69,6 +69,7 @@ import {
   testAiProviderConnection,
 } from '../../lib/aiApi';
 import { speakNativeOrWeb } from '../../lib/nativeBridge';
+import { VoiceDictationButton } from '../VoiceDictationButton';
 import {
   buildContextWindowHistory,
   buildModelSelectorOptions,
@@ -1874,12 +1875,15 @@ export function JarvisAiShell({
                       {/* Body or Inline Edit */}
                       {isEditing ? (
                         <div className="space-y-2">
-                          <textarea
-                            rows={3}
-                            value={editDraft}
-                            onChange={(e) => setEditDraft(e.target.value)}
-                            className="w-full px-3 py-2 text-sm bg-slate-950 border border-slate-700 rounded-lg text-slate-100"
-                          />
+                          <div className="flex items-start gap-1.5">
+                            <textarea
+                              rows={3}
+                              value={editDraft}
+                              onChange={(e) => setEditDraft(e.target.value)}
+                              className="flex-1 min-w-0 px-3 py-2 text-sm bg-slate-950 border border-slate-700 rounded-lg text-slate-100"
+                            />
+                            <VoiceDictationButton value={editDraft} onChangeValue={setEditDraft} size="xs" label="Dictate edited message" />
+                          </div>
                           <div className="flex items-center gap-2 justify-end">
                             <button
                               type="button"
@@ -2202,8 +2206,8 @@ export function JarvisAiShell({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
                 <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                 <input
                   type="search"
@@ -2214,6 +2218,7 @@ export function JarvisAiShell({
                   className="w-full pl-8 pr-3 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-400"
                 />
               </div>
+              <VoiceDictationButton value={historySearch} onChangeValue={setHistorySearch} size="xs" label="Search chats by voice" />
               <button
                 type="button"
                 onClick={handleNewChat}
@@ -2237,13 +2242,15 @@ export function JarvisAiShell({
                     }`}
                   >
                     {isRenaming ? (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1">
                         <input
                           type="text"
                           value={renameDraft}
                           onChange={(e) => setRenameDraft(e.target.value)}
+                          aria-label="Rename conversation"
                           className="flex-1 min-w-0 px-2 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-slate-100"
                         />
+                        <VoiceDictationButton value={renameDraft} onChangeValue={setRenameDraft} size="xs" label="Dictate conversation name" />
                         <button
                           type="button"
                           onClick={() => {

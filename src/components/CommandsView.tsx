@@ -33,6 +33,7 @@ import {
   type PipelineStage,
   type SavedCommandRoutine,
 } from '../utils/commandRoutines';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 export interface CommandStepExecutionResult {
   ok: boolean;
@@ -91,6 +92,8 @@ export function CommandsView({
   const pausedRef = useRef(false);
   const skipSignalRef = useRef(false);
   const lastOutputRef = useRef('');
+  const goalInputRef = useRef<HTMLInputElement | null>(null);
+  const routineTitleRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     saveCommandRoutines(routines);
@@ -562,14 +565,23 @@ export function CommandsView({
             Multi-Intent Goal (chains Brain → Clipboard → WhatsApp / YouTube Auto-Play / Device Controls)
           </label>
           <div className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              id="commands-goal-input"
-              type="text"
-              value={goalInput}
-              onChange={(e) => setGoalInput(e.target.value)}
-              placeholder='e.g. "Generate summary of chapter notes and send it to Rahul on WhatsApp"'
-              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-            />
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <input
+                ref={goalInputRef}
+                id="commands-goal-input"
+                type="text"
+                value={goalInput}
+                onChange={(e) => setGoalInput(e.target.value)}
+                placeholder='e.g. "Generate summary of chapter notes and send it to Rahul on WhatsApp"'
+                className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+              />
+              <VoiceDictationButton
+                value={goalInput}
+                onChangeValue={setGoalInput}
+                inputRef={goalInputRef}
+                label="Dictate multi-intent goal"
+              />
+            </div>
             <button
               type="submit"
               disabled={isDecomposing || !goalInput.trim()}
@@ -657,17 +669,25 @@ export function CommandsView({
       {steps.length > 0 && (
         <section className="glass-panel rounded-xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0 flex items-center gap-2">
               <label htmlFor="routine-title-input" className="sr-only">
                 Pipeline title
               </label>
               <input
+                ref={routineTitleRef}
                 id="routine-title-input"
                 type="text"
                 value={routineTitle}
                 onChange={(e) => setRoutineTitle(e.target.value)}
                 placeholder="Pipeline Title"
-                className="w-full max-w-md bg-transparent text-sm font-semibold text-slate-100 border-b border-transparent focus:border-sky-400 focus:outline-none pb-0.5"
+                className="flex-1 max-w-md bg-transparent text-sm font-semibold text-slate-100 border-b border-transparent focus:border-sky-400 focus:outline-none pb-0.5"
+              />
+              <VoiceDictationButton
+                value={routineTitle}
+                onChangeValue={setRoutineTitle}
+                inputRef={routineTitleRef}
+                size="xs"
+                label="Dictate pipeline title"
               />
             </div>
             <div className="flex items-center gap-3 shrink-0 text-xs font-mono tabular-nums text-slate-300">
@@ -739,24 +759,42 @@ export function CommandsView({
                     </div>
 
                     <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
-                      <input
-                        type="text"
-                        aria-label={`Step ${idx + 1} label`}
-                        value={step.label}
-                        disabled={isRunning}
-                        onChange={(e) => handleUpdateStep(step.id, { label: e.target.value })}
-                        placeholder="Step description"
-                        className="px-2.5 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Step ${idx + 1} parameter`}
-                        value={step.param}
-                        disabled={isRunning}
-                        onChange={(e) => handleUpdateStep(step.id, { param: e.target.value })}
-                        placeholder={actionOpt?.placeholder || 'Parameter'}
-                        className="px-2.5 py-1.5 text-xs font-mono text-slate-200 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                      />
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <input
+                          type="text"
+                          aria-label={`Step ${idx + 1} label`}
+                          value={step.label}
+                          disabled={isRunning}
+                          onChange={(e) => handleUpdateStep(step.id, { label: e.target.value })}
+                          placeholder="Step description"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                        />
+                        <VoiceDictationButton
+                          value={step.label}
+                          onChangeValue={(next) => handleUpdateStep(step.id, { label: next })}
+                          size="xs"
+                          disabled={isRunning}
+                          label={`Dictate step ${idx + 1} label`}
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <input
+                          type="text"
+                          aria-label={`Step ${idx + 1} parameter`}
+                          value={step.param}
+                          disabled={isRunning}
+                          onChange={(e) => handleUpdateStep(step.id, { param: e.target.value })}
+                          placeholder={actionOpt?.placeholder || 'Parameter'}
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono text-slate-200 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                        />
+                        <VoiceDictationButton
+                          value={step.param}
+                          onChangeValue={(next) => handleUpdateStep(step.id, { param: next })}
+                          size="xs"
+                          disabled={isRunning}
+                          label={`Dictate step ${idx + 1} parameter`}
+                        />
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between lg:justify-end gap-1.5 shrink-0">

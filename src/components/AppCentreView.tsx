@@ -29,6 +29,7 @@ import { HudCalculatorMiniApp } from './miniapps/HudCalculatorMiniApp';
 import { HudClockMiniApp } from './miniapps/HudClockMiniApp';
 import { WhatsAppCenterView } from './WhatsAppCenterView';
 import { WhatsAppScheduledSection } from './WhatsAppScheduledSection';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface AppCentreViewProps {
   contacts: JarvisContact[];
@@ -98,6 +99,9 @@ export function AppCentreView({
   const [ytEmbedUrl, setYtEmbedUrl] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const appCmdRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const globalInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auto-populated standard installed phone apps (Add App UI removed)
   const allApps = DEFAULT_PHONE_APPS;
@@ -413,12 +417,19 @@ export function AppCentreView({
                 Command for {selectedApp.name}
               </label>
               <input
+                ref={appCmdRef}
                 id="app-workspace-command-input"
                 type="text"
                 value={appCommandInput}
                 onChange={(e) => setAppCommandInput(e.target.value)}
                 placeholder={`Give any command for ${selectedApp.name}…`}
                 className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+              />
+              <VoiceDictationButton
+                value={appCommandInput}
+                onChangeValue={setAppCommandInput}
+                inputRef={appCmdRef}
+                label={`Dictate command for ${selectedApp.name}`}
               />
               <button
                 type="submit"
@@ -476,18 +487,27 @@ export function AppCentreView({
 
       {/* Smart Global Auto-Router Bar + Search */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-5 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-          <label htmlFor="app-centre-search" className="sr-only">
-            Search phone apps
-          </label>
-          <input
-            id="app-centre-search"
-            type="text"
+        <div className="lg:col-span-5 flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <label htmlFor="app-centre-search" className="sr-only">
+              Search phone apps
+            </label>
+            <input
+              ref={searchInputRef}
+              id="app-centre-search"
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search apps (YouTube, WhatsApp, Clock, Calculator…)"
+              className="w-full pl-9 pr-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+            />
+          </div>
+          <VoiceDictationButton
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search apps (YouTube, WhatsApp, Clock, Calculator…)"
-            className="w-full pl-9 pr-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+            onChangeValue={setSearchQuery}
+            inputRef={searchInputRef}
+            label="Dictate app search"
           />
         </div>
         <form
@@ -506,6 +526,7 @@ export function AppCentreView({
           <div className="relative flex-1 min-w-0">
             <Sparkles className="w-4 h-4 text-cyan-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
+              ref={globalInputRef}
               id="app-centre-auto-route"
               type="text"
               value={globalInput}
@@ -514,6 +535,12 @@ export function AppCentreView({
               className="w-full pl-9 pr-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
             />
           </div>
+          <VoiceDictationButton
+            value={globalInput}
+            onChangeValue={setGlobalInput}
+            inputRef={globalInputRef}
+            label="Dictate auto-route command"
+          />
           <button
             type="submit"
             disabled={!globalInput.trim()}

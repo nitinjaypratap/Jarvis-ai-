@@ -15,6 +15,7 @@ import {
   buildAiContextMemoryDigest,
   containsSensitiveMemoryContent,
 } from '../utils/jarvisV2Engine';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface MemoryCenterViewProps {
   memories: MemoryEntry[];
@@ -232,7 +233,7 @@ export function MemoryCenterView({
               ))}
             </select>
           </div>
-          <div className="md:col-span-3">
+          <div className="md:col-span-3 flex items-center gap-1.5">
             <label htmlFor="memory-key-input" className="sr-only">
               Memory key
             </label>
@@ -245,10 +246,19 @@ export function MemoryCenterView({
                 setSensitiveWarning(null);
               }}
               placeholder='Key (e.g., "Favorite browser")'
-              className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+              className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+            />
+            <VoiceDictationButton
+              value={keyInput}
+              onChangeValue={(next) => {
+                setKeyInput(next);
+                setSensitiveWarning(null);
+              }}
+              size="xs"
+              label="Dictate memory key"
             />
           </div>
-          <div className="md:col-span-4">
+          <div className="md:col-span-4 flex items-center gap-1.5">
             <label htmlFor="memory-value-input" className="sr-only">
               Memory value
             </label>
@@ -261,7 +271,16 @@ export function MemoryCenterView({
                 setSensitiveWarning(null);
               }}
               placeholder='Value (e.g., "Chrome")'
-              className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+              className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+            />
+            <VoiceDictationButton
+              value={valueInput}
+              onChangeValue={(next) => {
+                setValueInput(next);
+                setSensitiveWarning(null);
+              }}
+              size="xs"
+              label="Dictate memory value"
             />
           </div>
           <div className="md:col-span-2">
@@ -313,16 +332,19 @@ export function MemoryCenterView({
               {LAYERS.find((l) => l.id === activeLayer)?.title} ({layerEntries.length})
             </h2>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search memory..."
-                  aria-label="Search memory"
-                  className="pl-8 pr-3 py-1.5 text-xs text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+              <div className="flex items-center gap-1.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search memory..."
+                    aria-label="Search memory"
+                    className="pl-8 pr-3 py-1.5 text-xs text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                </div>
+                <VoiceDictationButton value={searchQuery} onChangeValue={setSearchQuery} size="xs" label="Search memory by voice" />
               </div>
               <select
                 value={categoryFilter}
@@ -366,18 +388,26 @@ export function MemoryCenterView({
                             </option>
                           ))}
                         </select>
-                        <input
-                          type="text"
-                          value={editKey}
-                          onChange={(e) => setEditKey(e.target.value)}
-                          className="sm:col-span-3 px-2 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-md"
-                        />
-                        <input
-                          type="text"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          className="sm:col-span-4 px-2 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-md"
-                        />
+                        <div className="sm:col-span-3 flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={editKey}
+                            onChange={(e) => setEditKey(e.target.value)}
+                            aria-label="Edit memory key"
+                            className="flex-1 min-w-0 px-2 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-md"
+                          />
+                          <VoiceDictationButton value={editKey} onChangeValue={setEditKey} size="xs" label="Dictate memory key" />
+                        </div>
+                        <div className="sm:col-span-4 flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            aria-label="Edit memory value"
+                            className="flex-1 min-w-0 px-2 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-md"
+                          />
+                          <VoiceDictationButton value={editValue} onChangeValue={setEditValue} size="xs" label="Dictate memory value" />
+                        </div>
                         <div className="sm:col-span-2 flex items-center gap-1">
                           <button
                             type="button"

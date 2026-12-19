@@ -5,7 +5,11 @@ import type {
   JarvisNotification,
 } from '../types/jarvis';
 import { resolveApiUrl } from './api';
-import { getVoiceMoodPreset, loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
+import {
+  getVoiceMoodPreset,
+  loadVoiceTtsConfig,
+  type VoiceMoodId,
+} from '../utils/voicePersona';
 
 interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
@@ -224,7 +228,8 @@ export function speakNativeOrWeb(
   moodOverride?: VoiceMoodId,
 ): void {
   if (!enabled || typeof window === 'undefined' || !text.trim()) return;
-  const mood = getVoiceMoodPreset(moodOverride || loadActiveVoiceMood());
+  const cfg = loadVoiceTtsConfig();
+  const mood = moodOverride ? getVoiceMoodPreset(moodOverride) : null;
 
   if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
     try {
@@ -243,9 +248,17 @@ export function speakNativeOrWeb(
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = mood.rate;
-      utterance.pitch = mood.pitch;
-      utterance.volume = mood.volume;
+      if (cfg.voiceName) {
+        const matchedVoice = window.speechSynthesis
+          .getVoices()
+          .find((v) => v.name === cfg.voiceName);
+        if (matchedVoice) {
+          utterance.voice = matchedVoice;
+        }
+      }
+      utterance.rate = mood ? mood.rate : cfg.rate;
+      utterance.pitch = mood ? mood.pitch : cfg.pitch;
+      utterance.volume = mood ? mood.volume : cfg.volume;
       utterance.onstart = () => dispatchTtsState(true);
       utterance.onend = () => dispatchTtsState(false);
       utterance.onerror = () => dispatchTtsState(false);

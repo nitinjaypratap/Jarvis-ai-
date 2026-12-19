@@ -48,6 +48,7 @@ import {
   stopNativeDraftVoiceTyping,
 } from '../lib/nativeBridge';
 import { ContactProfileCard } from './ContactProfileCard';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 export type VoiceFlowState =
   | 'idle'
@@ -977,6 +978,12 @@ export function WhatsAppCenterView({
                     }
                     className="flex-1 min-w-[160px] px-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
                   />
+                  <VoiceDictationButton
+                    value={recipient}
+                    onChangeValue={setRecipient}
+                    size="xs"
+                    label="Dictate recipient"
+                  />
                   {platform === 'whatsapp' && (
                     <>
                       <button
@@ -1026,14 +1033,22 @@ export function WhatsAppCenterView({
                   <label htmlFor="comm-subject" className="block text-xs font-medium text-slate-300 mb-1.5">
                     Subject
                   </label>
-                  <input
-                    id="comm-subject"
-                    type="text"
-                    value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
-                    placeholder="Project status update"
-                    className="w-full px-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="comm-subject"
+                      type="text"
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                      placeholder="Project status update"
+                      className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                    <VoiceDictationButton
+                      value={subject}
+                      onChangeValue={setSubject}
+                      size="xs"
+                      label="Dictate email subject"
+                    />
+                  </div>
                 </div>
               )}
 

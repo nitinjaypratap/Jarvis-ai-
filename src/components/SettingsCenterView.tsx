@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Brain,
@@ -27,6 +27,12 @@ import type {
   SecurityGates,
   WorkspaceTab,
 } from '../types/jarvis';
+import {
+  loadOwnerAuthConfig,
+  saveOwnerAuthConfig,
+  type OwnerVoiceAuthConfig,
+} from '../utils/voicePersona';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 type SettingsSectionId =
   | 'general'
@@ -81,6 +87,13 @@ export function SettingsCenterView({
   const [probe, setProbe] = useState<AiProviderTestResponse | null>(null);
   const [checking, setChecking] = useState(false);
   const [clearedBanner, setClearedBanner] = useState(false);
+  const [ownerAuth, setOwnerAuth] = useState<OwnerVoiceAuthConfig>(() => loadOwnerAuthConfig());
+  const operatorInputRef = useRef<HTMLInputElement | null>(null);
+  const authPassRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    saveOwnerAuthConfig(ownerAuth);
+  }, [ownerAuth]);
 
   const loadDiscovery = useCallback(async () => {
     try {
@@ -214,14 +227,24 @@ export function SettingsCenterView({
                 <label htmlFor="operator-name-input" className="block text-xs font-medium text-slate-300 mb-1.5">
                   Operator Address Name
                 </label>
-                <input
-                  id="operator-name-input"
-                  type="text"
-                  value={settings.operatorName}
-                  onChange={(e) => onUpdateSettings({ operatorName: e.target.value })}
-                  placeholder="e.g. Sir, Boss, or your name"
-                  className="w-full max-w-sm px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+                <div className="flex items-center gap-2 max-w-sm">
+                  <input
+                    ref={operatorInputRef}
+                    id="operator-name-input"
+                    type="text"
+                    value={settings.operatorName}
+                    onChange={(e) => onUpdateSettings({ operatorName: e.target.value })}
+                    placeholder="e.g. Sir, Boss, or your name"
+                    className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                  <VoiceDictationButton
+                    value={settings.operatorName}
+                    onChangeValue={(next) => onUpdateSettings({ operatorName: next })}
+                    inputRef={operatorInputRef}
+                    size="xs"
+                    label="Dictate operator name"
+                  />
+                </div>
                 <p className="mt-1.5 text-[11px] text-slate-400">
                   Your display name for JARVIS greetings only. Do not paste API keys here.
                 </p>
@@ -508,6 +531,74 @@ export function SettingsCenterView({
                     confirmCriticalAutomation: !settings.securityGates.confirmCriticalAutomation,
                   }),
               )}
+
+              <div className="mt-5 pt-5 border-t border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-100">Owner Voice Authorization</p>
+                    <p className="text-xs text-slate-400">
+                      Require a personal passphrase or PIN fallback before sensitive confirmations.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={ownerAuth.enabled}
+                    onClick={() => setOwnerAuth((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg shrink-0 cursor-pointer ${
+                      ownerAuth.enabled
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-slate-800 text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    {ownerAuth.enabled ? 'On' : 'Off'}
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                  Local voice-passphrase convenience only — NOT secure biometric speaker verification. Pitch comparison is not used, and browser apps cannot unlock a locked phone.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="settings-owner-pass" className="block text-xs text-slate-300">
+                      Passphrase
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={authPassRef}
+                        id="settings-owner-pass"
+                        type="text"
+                        value={ownerAuth.passphrase}
+                        onChange={(e) => setOwnerAuth((prev) => ({ ...prev, passphrase: e.target.value }))}
+                        placeholder="e.g. alpha shield"
+                        className="flex-1 min-w-0 px-3 py-2 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+                      />
+                      <VoiceDictationButton
+                        value={ownerAuth.passphrase}
+                        onChangeValue={(next) => setOwnerAuth((prev) => ({ ...prev, passphrase: next }))}
+                        inputRef={authPassRef}
+                        size="xs"
+                        label="Dictate passphrase"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="settings-owner-pin" className="block text-xs text-slate-300">
+                      PIN Fallback
+                    </label>
+                    <input
+                      id="settings-owner-pin"
+                      type="password"
+                      inputMode="numeric"
+                      value={ownerAuth.pin}
+                      onChange={(e) => setOwnerAuth((prev) => ({ ...prev, pin: e.target.value }))}
+                      placeholder="4–8 digit PIN"
+                      className="w-full px-3 py-2 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

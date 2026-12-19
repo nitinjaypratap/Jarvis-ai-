@@ -1,7 +1,13 @@
-import { AlertTriangle, Phone, Video } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Lock, Phone, Video } from 'lucide-react';
 import type { ContactProfile, PendingConfirmation } from '../types/jarvis';
 import { toContactProfile } from '../utils/jarvisCommands';
+import {
+  loadOwnerAuthConfig,
+  verifyOwnerAuthorization,
+} from '../utils/voicePersona';
 import { ContactProfileCard } from './ContactProfileCard';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface ConfirmationDialogProps {
   confirmation: PendingConfirmation | null;
@@ -24,7 +30,37 @@ export function ConfirmationDialog({
   onConfirm,
   onCancel,
 }: ConfirmationDialogProps) {
+  const [authAttempt, setAuthAttempt] = useState('');
+  const [authUnlocked, setAuthUnlocked] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const authInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setAuthAttempt('');
+    setAuthUnlocked(false);
+    setAuthError(null);
+  }, [confirmation?.id]);
+
   if (!confirmation) return null;
+
+  const ownerAuth = loadOwnerAuthConfig();
+  const needsOwnerAuth =
+    ownerAuth.enabled &&
+    ownerAuth.requireForSensitive &&
+    Boolean(ownerAuth.passphrase.trim() || ownerAuth.pin.trim()) &&
+    !authUnlocked;
+
+  const tryUnlock = (candidate?: string) => {
+    const val = typeof candidate === 'string' ? candidate : authAttempt;
+    const res = verifyOwnerAuthorization(val, ownerAuth);
+    if (res.ok) {
+      setAuthUnlocked(true);
+      setAuthError(null);
+      return true;
+    }
+    setAuthError('Passphrase or PIN did not match.');
+    return false;
+  };
 
   const isCallConfirm =
     confirmation.actionType === 'CONFIRM_CALL' ||
@@ -40,6 +76,11 @@ export function ConfirmationDialog({
     activeProfile?.phones[0]?.number ||
     confirmation.metadata?.phoneNumber ||
     '';
+
+  const guardAction = (fn: () => void) => {
+    if (needsOwnerAuth && !tryUnlock()) return;
+    fn();
+  };
 
   return (
     <div
@@ -82,6 +123,49 @@ export function ConfirmationDialog({
           </div>
         </div>
 
+        {needsOwnerAuth && (
+          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-cyan-400/40 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-200">
+              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              Owner Authorization Required
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                ref={authInputRef}
+                type="password"
+                value={authAttempt}
+                onChange={(e) => {
+                  setAuthAttempt(e.target.value);
+                  setAuthError(null);
+                }}
+                placeholder="Enter passphrase or PIN"
+                className="flex-1 min-w-0 px-3 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+              />
+              <VoiceDictationButton
+                value={authAttempt}
+                onChangeValue={(next) => {
+                  setAuthAttempt(next);
+                  setAuthError(null);
+                }}
+                inputRef={authInputRef}
+                size="xs"
+                label="Speak passphrase"
+              />
+              <button
+                type="button"
+                onClick={() => tryUnlock()}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-lg cursor-pointer shrink-0"
+              >
+                Unlock
+              </button>
+            </div>
+            {authError && <p className="text-[11px] text-rose-300">{authError}</p>}
+            <p className="text-[10px] text-slate-400">
+              Local passphrase/PIN convenience gate (not biometric speaker authentication).
+            </p>
+          </div>
+        )}
+
         {contacts.length > 1 && (
           <div className="flex flex-wrap gap-1.5">
             {contacts.map((contact, idx) => (
@@ -106,9 +190,17 @@ export function ConfirmationDialog({
             profile={activeProfile}
             selectedPhoneIndex={confirmation.selectedPhoneIndex ?? 0}
             onSelectPhone={onSelectPhone}
-            onCall={onDirectCall}
-            onWhatsAppCall={onDirectWhatsAppCall}
-            onVideoCall={onDirectVideoCall}
+            onCall={onDirectCall ? (ph, pr) => guardAction(() => onDirectCall(ph, pr)) : undefined}
+            onWhatsAppCall={
+              onDirectWhatsAppCall
+                ? (ph, pr) => guardAction(() => onDirectWhatsAppCall(ph, pr))
+                : undefined
+            }
+            onVideoCall={
+              onDirectVideoCall
+                ? (ph, pr) => guardAction(() => onDirectVideoCall(ph, pr))
+                : undefined
+            }
           />
         )}
 
@@ -126,8 +218,9 @@ export function ConfirmationDialog({
               {onDirectCall && (
                 <button
                   type="button"
-                  onClick={() => onDirectCall(activePhone, activeProfile)}
-                  className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  disabled={needsOwnerAuth}
+                  onClick={() => guardAction(() => onDirectCall(activePhone, activeProfile))}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Call
                 </button>
@@ -135,8 +228,11 @@ export function ConfirmationDialog({
               {onDirectWhatsAppCall && (
                 <button
                   type="button"
-                  onClick={() => onDirectWhatsAppCall(activePhone, activeProfile)}
-                  className="px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  disabled={needsOwnerAuth}
+                  onClick={() =>
+                    guardAction(() => onDirectWhatsAppCall(activePhone, activeProfile))
+                  }
+                  className="px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   WhatsApp Call
                 </button>
@@ -144,8 +240,11 @@ export function ConfirmationDialog({
               {onDirectVideoCall && (
                 <button
                   type="button"
-                  onClick={() => onDirectVideoCall(activePhone, activeProfile)}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  disabled={needsOwnerAuth}
+                  onClick={() =>
+                    guardAction(() => onDirectVideoCall(activePhone, activeProfile))
+                  }
+                  className="px-3.5 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Video Call
                 </button>
@@ -156,8 +255,9 @@ export function ConfirmationDialog({
           {!isCallConfirm && (
             <button
               type="button"
-              onClick={onConfirm}
-              className="px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={needsOwnerAuth}
+              onClick={() => guardAction(onConfirm)}
+              className="px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Confirm
             </button>

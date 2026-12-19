@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Battery,
   Bluetooth,
-  Clock,
-  Cpu,
+  Brain,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
+  Eye,
+  EyeOff,
   Flashlight,
-  HardDrive,
   Layers,
+  Lock,
   MessageSquare,
   Mic,
   MicOff,
@@ -17,12 +20,13 @@ import {
   PhoneOff,
   Play,
   Plus,
-  RefreshCw,
   Send,
+  SlidersHorizontal,
   Trash2,
   Volume2,
   VolumeX,
   Wifi,
+  Workflow,
   X,
 } from 'lucide-react';
 import { QUICK_COMMAND_EXAMPLES } from '../data/jarvisSeed';
@@ -44,6 +48,7 @@ import type {
   ContactProfile,
   DeviceHardwareSnapshot,
   JarvisAlarm,
+  JarvisContact,
   JarvisFeelPhase,
   JarvisPreference,
   JarvisTask,
@@ -51,7 +56,13 @@ import type {
   PendingConfirmation,
   WorkspaceTab,
 } from '../types/jarvis';
+import {
+  loadHudLayoutPrefs,
+  saveHudLayoutPrefs,
+  type HudLayoutPrefs,
+} from '../utils/hudPrefs';
 import { toContactProfile } from '../utils/jarvisCommands';
+import { loadOwnerAuthConfig } from '../utils/voicePersona';
 import {
   computeRestartDelayMs,
   getWakeLoopStatusLabel,
@@ -65,7 +76,7 @@ import {
   type WakeWordLoopState,
 } from '../utils/wakeWordEngine';
 import { ContactProfileCard } from './ContactProfileCard';
-import { JarvisOrb } from './JarvisOrb';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -103,6 +114,7 @@ interface CommandCenterViewProps {
   tasks: JarvisTask[];
   alarms: JarvisAlarm[];
   preferences: JarvisPreference[];
+  contacts?: JarvisContact[];
   hardware: DeviceHardwareSnapshot;
   activeCall: ActiveCallSession | null;
   consoleEvents: ConsoleActivityEvent[];
@@ -139,11 +151,14 @@ interface CommandCenterViewProps {
   ) => void;
 }
 
+const REACTOR_PULSE_BARS = 14;
+
 export function CommandCenterView({
   messages,
   tasks,
   alarms,
   preferences,
+  contacts = [],
   hardware,
   activeCall,
   consoleEvents,
@@ -171,7 +186,6 @@ export function CommandCenterView({
   onDirectMessageFromCard,
   onAddPreference,
   onDeletePreference,
-  onRefreshHardware,
   onToggleFlashlight,
   onSetVolumePercent,
   onOpenDevicePanel,
@@ -188,10 +202,19 @@ export function CommandCenterView({
   );
   const [voiceLang, setVoiceLang] = useState<'en-IN' | 'hi-IN'>('en-IN');
   const [speechHint, setSpeechHint] = useState<string | null>(null);
-  const [now, setNow] = useState(() => new Date());
 
+  // HUD Layout Preferences & Customizer
+  const [hudPrefs, setHudPrefs] = useState<HudLayoutPrefs>(() => loadHudLayoutPrefs());
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const [consoleExpanded, setConsoleExpanded] = useState(false);
+  const [showMemoryForm, setShowMemoryForm] = useState(false);
   const [prefKey, setPrefKey] = useState('');
   const [prefValue, setPrefValue] = useState('');
+  const [ownerAuthEnabled, setOwnerAuthEnabled] = useState(() => loadOwnerAuthConfig().enabled);
+
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
+  const prefKeyRef = useRef<HTMLInputElement | null>(null);
+  const prefValRef = useRef<HTMLInputElement | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const restartTimerRef = useRef<number | null>(null);
@@ -227,6 +250,20 @@ export function CommandCenterView({
   };
 
   useEffect(() => {
+    saveHudLayoutPrefs(hudPrefs);
+  }, [hudPrefs]);
+
+  useEffect(() => {
+    const syncAuth = () => setOwnerAuthEnabled(loadOwnerAuthConfig().enabled);
+    window.addEventListener('focus', syncAuth);
+    window.addEventListener('storage', syncAuth);
+    return () => {
+      window.removeEventListener('focus', syncAuth);
+      window.removeEventListener('storage', syncAuth);
+    };
+  }, []);
+
+  useEffect(() => {
     saveAlwaysWakeEnabled(alwaysWake);
     setNativeForegroundMicService(alwaysWake);
   }, [alwaysWake]);
@@ -242,15 +279,10 @@ export function CommandCenterView({
   }, [isListening]);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
     if (chatFeedRef.current && messages.length > 1) {
       chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
     }
-  }, [messages.length, inlineConfirmation?.id]);
+  }, [messages.length, inlineConfirmation?.id, consoleExpanded]);
 
   useEffect(() => {
     return () => {
@@ -276,8 +308,8 @@ export function CommandCenterView({
       } else if (detail?.error && detail.error !== 'aborted') {
         setSpeechHint(
           detail.error === 'not-available'
-            ? 'Android Speech Recognizer is not installed on this device. Type your command below.'
-            : 'No speech detected. Tap the microphone and try again.',
+            ? 'Android Speech Recognizer unavailable. Type your command below.'
+            : 'No speech detected. Try again.',
         );
       }
     };
@@ -289,12 +321,12 @@ export function CommandCenterView({
     clearRestartTimer();
     if (!wakeModeRef.current || shouldPauseForEchoGuard(isTtsSpeakingRef.current)) return;
     const nowMs = Date.now();
-    const { allowed, delayMs } = computeRestartDelayMs(
+    const { delayMs } = computeRestartDelayMs(
       lastRestartMsRef.current,
       nowMs,
       alwaysWakeRef.current,
     );
-    const waitMs = Math.max(delayOverride ?? 0, allowed ? delayMs : delayMs);
+    const waitMs = Math.max(delayOverride ?? 0, delayMs);
     restartTimerRef.current = window.setTimeout(() => {
       if (!wakeModeRef.current || shouldPauseForEchoGuard(isTtsSpeakingRef.current)) return;
       const rec = recognitionRef.current;
@@ -307,13 +339,11 @@ export function CommandCenterView({
         rec.start();
         setIsListening(true);
       } catch {
-        // Already running or temporarily blocked — retry once after min throttle
         scheduleSafeRestart(alwaysWakeRef.current ? 2000 : 1000);
       }
     }, waitMs);
   };
 
-  // Echo guard: pause SpeechRecognition while JARVIS TTS speaks, resume safely afterward
   useEffect(() => {
     const handleTtsState = (event: Event) => {
       const speaking = Boolean((event as CustomEvent<{ speaking?: boolean }>).detail?.speaking);
@@ -334,7 +364,6 @@ export function CommandCenterView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-execute queued voice commands when page becomes visible / unlocked
   useEffect(() => {
     const flushQueue = async () => {
       if (document.hidden) return;
@@ -352,15 +381,12 @@ export function CommandCenterView({
       setWakeLoopState(wakeModeRef.current ? 'IDLE_LISTENING' : 'OFF');
     };
     const onVisibility = () => {
-      if (!document.hidden) {
-        void flushQueue();
-      }
+      if (!document.hidden) void flushQueue();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
-  // Auto-start wake-word loop when Always Wake is enabled on mount
   useEffect(() => {
     if (alwaysWake && webSpeechSupported && !wakeWordMode) {
       startListening(true);
@@ -389,7 +415,7 @@ export function CommandCenterView({
       if (webSpeechSupported) {
         startListening(true);
       } else {
-        setSpeechHint('Always Wake preference saved. Continuous browser mic requires Web Speech support or native APK.');
+        setSpeechHint('Always Wake saved. Browser continuous mic needs Web Speech or native APK.');
       }
     } else if (wakeWordMode) {
       stopListening();
@@ -406,15 +432,13 @@ export function CommandCenterView({
       if (!started) {
         setIsListening(false);
         setWakeLoopState('OFF');
-        setSpeechHint('Could not start Android voice input. Type your command below.');
+        setSpeechHint('Could not start Android voice input.');
       }
       return;
     }
 
     if (!speechSupported) {
-      setSpeechHint(
-        'Voice input is not supported in this browser. Type your command below instead.',
-      );
+      setSpeechHint('Voice input unsupported in this browser.');
       return;
     }
 
@@ -444,9 +468,7 @@ export function CommandCenterView({
         const wakeIdx = lower.indexOf('jarvis');
         const waitingForCommand = wakeLoopStateRef.current === 'COMMAND_LISTENING';
 
-        if (wakeIdx === -1 && !waitingForCommand) {
-          return;
-        }
+        if (wakeIdx === -1 && !waitingForCommand) return;
 
         const commandPart =
           wakeIdx !== -1
@@ -458,7 +480,7 @@ export function CommandCenterView({
 
         if (!commandPart) {
           setWakeLoopState((prev) => nextWakeLoopState(prev, 'WAKE_DETECTED'));
-          setSpeechHint('Yes, Commander? Say your command now.');
+          setSpeechHint('Listening for your command…');
           window.setTimeout(() => {
             if (wakeLoopStateRef.current === 'WAKE_WORD_DETECTED') {
               setWakeLoopState((prev) => nextWakeLoopState(prev, 'PROMPT_READY'));
@@ -477,7 +499,7 @@ export function CommandCenterView({
             capturedAtIso: new Date().toISOString(),
           };
           setQueuedCommands((prev) => [...prev, queued]);
-          setSpeechHint(`Queued: ${commandPart} (will execute when unlocked/visible)`);
+          setSpeechHint(`Queued: ${commandPart}`);
           setWakeLoopState('IDLE_LISTENING');
           return;
         }
@@ -485,11 +507,7 @@ export function CommandCenterView({
         setWakeLoopState('EXECUTING');
         setSpeechHint(null);
         void onSendCommandRef.current(`Jarvis ${commandPart}`, { fromVoice: true }).finally(() => {
-          if (wakeModeRef.current) {
-            setWakeLoopState('IDLE_LISTENING');
-          } else {
-            setWakeLoopState('OFF');
-          }
+          setWakeLoopState(wakeModeRef.current ? 'IDLE_LISTENING' : 'OFF');
         });
       } else {
         setIsListening(false);
@@ -505,7 +523,7 @@ export function CommandCenterView({
         }
         return;
       }
-      setSpeechHint(`Microphone notice: ${event.error}`);
+      setSpeechHint(`Mic notice: ${event.error}`);
       if (!continuousWakeMode) {
         setIsListening(false);
         setWakeLoopState('OFF');
@@ -544,15 +562,13 @@ export function CommandCenterView({
         setIsListening(false);
         setWakeWordMode(false);
         setWakeLoopState('OFF');
-        setSpeechHint('Could not access microphone. Check browser permissions.');
+        setSpeechHint('Could not access microphone.');
       }
     }
   };
 
   useEffect(() => {
-    if (!inlineConfirmation || !autoListenForConfirmation || wakeWordMode || isListening) {
-      return;
-    }
+    if (!inlineConfirmation || !autoListenForConfirmation || wakeWordMode || isListening) return;
     const timer = setTimeout(() => {
       startListening(false);
     }, 1800);
@@ -574,10 +590,22 @@ export function CommandCenterView({
     onAddPreference(prefKey.trim(), prefValue.trim());
     setPrefKey('');
     setPrefValue('');
+    setShowMemoryForm(false);
   };
 
   const pendingTasksCount = tasks.filter((t) => !t.completed).length;
   const activeAlarmsCount = alarms.filter((a) => a.enabled).length;
+  const displayedMessages = consoleExpanded ? messages : messages.slice(-4);
+  const quickContacts = contacts.slice(0, 6);
+
+  const reactorActive = isListening || isTtsSpeaking || isProcessing || orbState !== 'idle';
+  const reactorLabel = isListening
+    ? 'Listening'
+    : isTtsSpeaking
+      ? 'Speaking'
+      : isProcessing
+        ? 'Thinking'
+        : feelPhase;
 
   const confirmContacts = inlineConfirmation?.contacts ?? [];
   const selectedConfirmIdx = inlineConfirmation?.selectedContactIndex ?? 0;
@@ -609,823 +637,808 @@ export function CommandCenterView({
     : null;
 
   return (
-    <div className="space-y-6">
-      {/* JARVIS OS v2 Core Orb & Voice Executive Header */}
-      <section className="glass-panel rounded-xl p-6 space-y-5">
-        <div className="flex flex-col 2xl:flex-row 2xl:items-center 2xl:justify-between gap-5">
-          <div className="flex flex-col md:flex-row md:items-center gap-5 min-w-0">
-            <JarvisOrb
-              orbState={isListening ? 'listening' : orbState}
-              phaseLabel={isListening ? 'Listening' : feelPhase}
-              activeProviderLabel={activeProviderLabel}
-              onActivateVoice={() => (isListening ? stopListening() : startListening(false))}
-            />
-            <div className="space-y-1.5 min-w-0">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
-                JARVIS OS v2
-              </h1>
-              <p className="text-sm text-slate-400 leading-relaxed max-w-xl">
-                Multi-brain reasoning, offline voice pipeline, 3-layer memory, confirmed calling, WhatsApp center, and 7-agent automation.
-              </p>
-            </div>
-          </div>
+    <div className="space-y-5">
+      {/* Top HUD Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs text-slate-400">
+          <span className="font-mono tracking-widest uppercase text-sky-300 font-semibold">
+            JARVIS HUD
+          </span>
+          <span className="text-slate-600">·</span>
+          <span className="font-mono tabular-nums">
+            {pendingTasksCount} tasks · {activeAlarmsCount} alarms
+          </span>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setHudPrefs((prev) => ({ ...prev, stealthMode: !prev.stealthMode }))}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+              hudPrefs.stealthMode
+                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50'
+                : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:border-slate-500'
+            }`}
+          >
+            {hudPrefs.stealthMode ? (
+              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            {hudPrefs.stealthMode ? 'Stealth ON' : 'Stealth HUD'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCustomizerOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-900/90 hover:border-slate-500 border border-slate-700 rounded-lg cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+            Customize
+          </button>
+        </div>
+      </div>
+
+      {/* HUD Customizer Panel */}
+      {customizerOpen && (
+        <div className="glass-panel rounded-xl p-4 flex flex-wrap items-center gap-4 text-xs">
+          {[
+            { key: 'showTelemetryPills' as const, label: 'Telemetry Pills' },
+            { key: 'showQuickActions' as const, label: 'Quick Action Ring' },
+            { key: 'showCompactConsole' as const, label: 'Compact Console' },
+            { key: 'showQuickCommander' as const, label: 'Quick Commander Dial' },
+          ].map((item) => (
+            <label key={item.key} className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hudPrefs[item.key]}
+                onChange={() =>
+                  setHudPrefs((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                }
+                className="accent-sky-400"
+              />
+              {item.label}
+            </label>
+          ))}
+        </div>
+      )}
+
+      {/* HERO: Cybernetic Arc Reactor Orb */}
+      <section className="glass-panel rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center gap-6 relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(56,189,248,0.14),transparent_62%)]"
+        />
+
+        {/* Animated Concentric Arc Reactor */}
+        <div className="relative flex flex-col items-center gap-3 z-10">
+          <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center">
+            {/* Outer segmented ring */}
+            <div
+              className={`absolute inset-0 rounded-full border-2 border-dashed ${
+                isListening
+                  ? 'border-rose-400/60'
+                  : isTtsSpeaking
+                    ? 'border-cyan-300/70'
+                    : 'border-sky-400/40'
+              } animate-spin`}
+              style={{ animationDuration: reactorActive ? '8s' : '22s' }}
+            />
+            {/* Mid counter-rotating ring */}
+            <div
+              className={`absolute inset-4 rounded-full border ${
+                isListening
+                  ? 'border-rose-300/50'
+                  : 'border-cyan-400/45'
+              } animate-spin`}
+              style={{
+                animationDuration: reactorActive ? '5s' : '14s',
+                animationDirection: 'reverse',
+              }}
+            />
+            {/* Inner glow pulse */}
+            <div
+              className={`absolute inset-8 rounded-full transition-all duration-300 ${
+                isListening
+                  ? 'bg-rose-500/20 shadow-[0_0_50px_rgba(244,63,94,0.45)] animate-pulse'
+                  : isTtsSpeaking
+                    ? 'bg-cyan-400/25 shadow-[0_0_55px_rgba(34,211,238,0.5)] animate-pulse'
+                    : isProcessing
+                      ? 'bg-violet-500/25 shadow-[0_0_50px_rgba(167,139,250,0.45)] animate-pulse'
+                      : 'bg-sky-500/15 shadow-[0_0_40px_rgba(56,189,248,0.35)]'
+              }`}
+            />
+            {/* Reactor Core Button */}
             <button
               type="button"
               onClick={() => (isListening ? stopListening() : startListening(false))}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isListening && !wakeWordMode
-                  ? 'bg-rose-500 text-white hover:bg-rose-400'
-                  : 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+              aria-label={isListening ? 'Stop voice listening' : 'Activate JARVIS Arc Reactor voice'}
+              className={`relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-2 flex flex-col items-center justify-center gap-1 transition-transform cursor-pointer ${
+                isListening
+                  ? 'bg-slate-950/90 border-rose-400 text-rose-200 scale-105'
+                  : isTtsSpeaking
+                    ? 'bg-slate-950/90 border-cyan-300 text-cyan-100 scale-105'
+                    : 'bg-slate-950/90 border-sky-400 text-sky-200 hover:scale-105'
               }`}
             >
-              {isListening && !wakeWordMode ? (
-                <>
-                  <MicOff className="w-4 h-4" aria-hidden="true" />
-                  Stop Listening
-                </>
+              {isListening ? (
+                <MicOff className="w-7 h-7" aria-hidden="true" />
               ) : (
-                <>
-                  <Mic className="w-4 h-4" aria-hidden="true" />
-                  Listen Once
-                </>
+                <Mic className="w-7 h-7" aria-hidden="true" />
               )}
+              <span className="text-[10px] font-mono tracking-widest uppercase">
+                {reactorLabel}
+              </span>
             </button>
+          </div>
 
-            <button
-              type="button"
-              onClick={() => (wakeWordMode ? stopListening() : startListening(true))}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                wakeWordMode
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-                  : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-slate-500'
+          {/* Audio-Reactive Pulse Bar Strip */}
+          <div className="flex items-center gap-1 h-5" aria-hidden="true">
+            {Array.from({ length: REACTOR_PULSE_BARS }, (_, i) => {
+              const centerDist = Math.abs(i - (REACTOR_PULSE_BARS - 1) / 2);
+              const baseHeight = Math.max(4, 18 - centerDist * 2.2);
+              return (
+                <span
+                  key={i}
+                  className={`w-1 rounded-full transition-all duration-200 ${
+                    isListening
+                      ? 'bg-rose-400 animate-pulse'
+                      : isTtsSpeaking
+                        ? 'bg-cyan-300 animate-pulse'
+                        : isProcessing
+                          ? 'bg-violet-400 animate-pulse'
+                          : 'bg-sky-400/40'
+                  }`}
+                  style={{
+                    height: `${reactorActive ? baseHeight : Math.max(4, baseHeight * 0.4)}px`,
+                    animationDelay: `${i * 60}ms`,
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Compact Telemetry Pills */}
+        {!hudPrefs.stealthMode && hudPrefs.showTelemetryPills && (
+          <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/80 border border-slate-700/90 text-slate-200">
+              <Brain className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+              {activeProviderLabel}
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/80 border border-slate-700/90 text-slate-200 font-mono tabular-nums">
+              <Battery className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              {hardware.batteryLevel !== null
+                ? `${hardware.batteryLevel}%${hardware.batteryCharging ? '⚡' : ''}`
+                : 'AC'}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border ${
+                ownerAuthEnabled
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                  : 'bg-slate-950/80 border-slate-700/90 text-slate-400'
               }`}
             >
-              {wakeWordMode ? 'Wake Word Active ("Jarvis")' : 'Enable Wake Word'}
-            </button>
-
+              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              {ownerAuthEnabled ? 'Voice Auth ON' : 'Voice Auth Off'}
+            </span>
             <button
               type="button"
               role="switch"
               aria-checked={alwaysWake}
               onClick={handleToggleAlwaysWake}
               data-testid="always-wake-toggle"
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-medium cursor-pointer transition-colors ${
                 alwaysWake
-                  ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
-                  : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:border-slate-500'
+                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                  : 'bg-slate-950/80 border-slate-700/90 text-slate-400 hover:text-slate-200'
               }`}
             >
               <span
-                className={`w-2 h-2 rounded-full ${alwaysWake ? 'bg-sky-400' : 'bg-slate-500'}`}
+                className={`w-1.5 h-1.5 rounded-full ${alwaysWake ? 'bg-sky-300' : 'bg-slate-500'}`}
                 aria-hidden="true"
               />
               Always Wake: {alwaysWake ? 'ON' : 'OFF'}
             </button>
-
-            <select
-              aria-label="Voice recognition language"
-              value={voiceLang}
-              onChange={(e) => setVoiceLang(e.target.value as 'en-IN' | 'hi-IN')}
-              className="px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400 cursor-pointer"
-            >
-              <option value="en-IN">EN / Hinglish</option>
-              <option value="hi-IN">Hindi (IN)</option>
-            </select>
-
-            <button
-              type="button"
-              onClick={onToggleVoiceOutput}
-              aria-pressed={voiceOutputEnabled}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 hover:border-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {voiceOutputEnabled ? (
-                <>
-                  <Volume2 className="w-4 h-4 text-sky-400" aria-hidden="true" />
-                  Voice On
-                </>
-              ) : (
-                <>
-                  <VolumeX className="w-4 h-4 text-slate-400" aria-hidden="true" />
-                  Voice Muted
-                </>
-              )}
-            </button>
           </div>
+        )}
+
+        {/* Primary Voice & Mode Controls */}
+        <div className="relative z-10 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => (isListening ? stopListening() : startListening(false))}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
+              isListening && !wakeWordMode
+                ? 'bg-rose-500 text-white hover:bg-rose-400'
+                : 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+            }`}
+          >
+            {isListening && !wakeWordMode ? (
+              <>
+                <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+                Stop
+              </>
+            ) : (
+              <>
+                <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                Listen Once
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => (wakeWordMode ? stopListening() : startListening(true))}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border cursor-pointer ${
+              wakeWordMode
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-slate-500'
+            }`}
+          >
+            {wakeWordMode ? 'Wake Word Active' : 'Enable Wake Word'}
+          </button>
+
+          <select
+            aria-label="Voice recognition language"
+            value={voiceLang}
+            onChange={(e) => setVoiceLang(e.target.value as 'en-IN' | 'hi-IN')}
+            className="px-2.5 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 rounded-lg cursor-pointer"
+          >
+            <option value="en-IN">EN / Hinglish</option>
+            <option value="hi-IN">Hindi</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={onToggleVoiceOutput}
+            aria-pressed={voiceOutputEnabled}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 hover:border-slate-500 rounded-lg cursor-pointer"
+          >
+            {voiceOutputEnabled ? (
+              <Volume2 className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+            )}
+            {voiceOutputEnabled ? 'Voice On' : 'Muted'}
+          </button>
         </div>
 
-        {onNavigateTab && (
-          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800/80 text-xs">
-            <span className="text-slate-400 mr-1">Jump to Center:</span>
-            {(
-              [
-                { id: 'brain', label: 'AI Brain' },
-                { id: 'voice', label: 'Voice' },
-                { id: 'contacts', label: 'Contacts' },
-                { id: 'whatsapp', label: 'App Centre' },
-                { id: 'commands', label: 'Commands' },
-                { id: 'connectivity', label: 'WiFi & Hotspot' },
-                { id: 'hardware', label: 'Hardware' },
-                { id: 'memory', label: 'Memory' },
-                { id: 'activity', label: 'Activity' },
-              ] as Array<{ id: WorkspaceTab; label: string }>
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onNavigateTab(item.id)}
-                className="px-2.5 py-1 text-slate-300 hover:text-sky-300 bg-slate-900/70 hover:bg-slate-800 border border-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        {(wakeWordMode || queuedCommands.length > 0 || isTtsSpeaking || speechHint) && (
+          <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 text-xs">
+            {(wakeWordMode || queuedCommands.length > 0) && (
+              <span
+                data-testid="wake-loop-status-pill"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
               >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {(wakeWordMode || queuedCommands.length > 0 || isTtsSpeaking) && (
-          <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <span
-              data-testid="wake-loop-status-pill"
-              className={`inline-flex items-center gap-2 px-3 py-1 rounded-md border font-medium ${
-                queuedCommands.length > 0
-                  ? 'bg-amber-500/15 text-amber-200 border-amber-400/40'
-                  : wakeLoopState === 'EXECUTING'
-                    ? 'bg-violet-500/15 text-violet-200 border-violet-400/40'
-                    : wakeLoopState === 'WAKE_WORD_DETECTED' || wakeLoopState === 'COMMAND_LISTENING'
-                      ? 'bg-sky-500/15 text-sky-200 border-sky-400/40'
-                      : 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40'
-              }`}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
-              {getWakeLoopStatusLabel(
-                wakeLoopState,
-                queuedCommands[0]?.text ?? null,
-              )}
-            </span>
-            {isTtsSpeaking && (
-              <span className="text-slate-400">Echo guard active (mic paused while speaking)</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
+                {getWakeLoopStatusLabel(wakeLoopState, queuedCommands[0]?.text ?? null)}
+              </span>
             )}
+            {isTtsSpeaking && <span className="text-slate-400">Echo guard active</span>}
+            {speechHint && <span className="text-amber-300">{speechHint}</span>}
           </div>
         )}
 
-        {speechHint && (
-          <p className="text-xs text-amber-300">{speechHint}</p>
-        )}
+        {/* Always-accessible Command Input with VoiceDictationButton */}
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="relative z-10 w-full max-w-2xl flex items-center gap-2"
+        >
+          <label htmlFor="jarvis-command-input" className="sr-only">
+            Enter a command for JARVIS
+          </label>
+          <input
+            ref={commandInputRef}
+            id="jarvis-command-input"
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Command JARVIS…"
+            className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-950/90 border border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-400"
+          />
+          <VoiceDictationButton
+            value={input}
+            onChangeValue={setInput}
+            inputRef={commandInputRef}
+            lang={voiceLang}
+            label="Dictate command"
+          />
+          <button
+            type="submit"
+            disabled={isProcessing || !input.trim()}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-800 disabled:text-slate-500 rounded-xl cursor-pointer shrink-0"
+          >
+            <Send className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Send</span>
+          </button>
+        </form>
       </section>
 
-      {/* Multi-Agent Collaboration Trace */}
-      {agentTrace.length > 0 && (
+      {/* Inline Voice Confirmation Contact Profile Card */}
+      {inlineConfirmation && (
         <section
-          aria-label="Multi-Agent Collaboration Trace"
-          data-testid="agent-collaboration-trace"
-          className="glass-panel-muted rounded-xl p-4 space-y-2.5"
+          data-testid="console-inline-confirmation"
+          className="glass-panel rounded-xl p-5 border border-sky-400/40 bg-sky-500/10 space-y-3"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-sky-400" aria-hidden="true" />
-              <h2 className="text-xs font-semibold text-slate-200">
-                Multi-Agent Collaboration Pipeline
-              </h2>
-            </div>
-            <span className="text-xs text-slate-400 font-mono tabular-nums">
-              {agentTrace.length} agents coordinated
-            </span>
+          <div>
+            <p className="text-xs font-semibold text-sky-300">{inlineConfirmation.title}</p>
+            <p className="text-xs text-slate-300">{inlineConfirmation.description}</p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
-            {agentTrace.map((step) => (
-              <div
-                key={step.id}
-                className="p-3 rounded-lg bg-slate-950/75 border border-slate-800 space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-sky-300">{step.agentLabel}</span>
-                  <span className="font-mono text-slate-500 tabular-nums">{step.timestamp}</span>
-                </div>
-                <p className="text-xs text-slate-300 leading-snug">{step.summary}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Live Call & Comms Status Card */}
-      {(activeCall || consoleEvents.length > 0) && (
-        <section
-          aria-label="Live Call and Comms Status"
-          data-testid="console-live-status"
-          className="glass-panel rounded-xl p-5 space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              {activeCall?.status === 'incoming' ? (
-                <PhoneIncoming className="w-4 h-4 text-amber-400" aria-hidden="true" />
-              ) : (
-                <Phone className="w-4 h-4 text-sky-400" aria-hidden="true" />
-              )}
-              <h2 className="text-sm font-semibold text-slate-100">
-                Live Call &amp; Comms Status
-              </h2>
-            </div>
-
-            {activeCall && (
-              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
-                <span className="font-medium text-sky-300">
-                  {activeCall.status === 'incoming'
-                    ? 'Incoming Call'
-                    : activeCall.status === 'dialing'
-                      ? 'Outgoing Call'
-                      : activeCall.status === 'ended'
-                        ? 'Call Ended'
-                        : 'Active Call'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>Speaker: {activeCall.speakerOn ? 'On' : 'Off'}</span>
-                <span aria-hidden="true">·</span>
-                <span>Mic: {activeCall.muted ? 'Muted' : 'Live'}</span>
-              </div>
-            )}
-          </div>
-
-          {activeCall && (
-            <div className="p-4 rounded-xl bg-slate-950/75 border border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-semibold text-slate-100">
-                    {activeCall.contactName}
-                  </p>
-                  {activeCall.contactLabel && (
-                    <span className="text-xs font-medium text-sky-300">
-                      · {activeCall.contactLabel}
-                    </span>
-                  )}
-                  <span className="text-xs text-slate-400">
-                    ·{' '}
-                    {activeCall.channel === 'whatsapp_video'
-                      ? 'WhatsApp Video'
-                      : activeCall.channel === 'whatsapp_voice'
-                        ? 'WhatsApp Voice'
-                        : 'Phone Call'}
-                  </span>
-                </div>
-                <p className="text-xs font-mono text-slate-300 tabular-nums">{activeCall.phoneNumber}</p>
-                {activeCall.note && (
-                  <p className="text-xs text-slate-400">{activeCall.note}</p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {activeCall.status === 'incoming' && (
-                  <button
-                    type="button"
-                    onClick={() => onCallControl('answer')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <PhoneIncoming className="w-3.5 h-3.5" aria-hidden="true" />
-                    Answer
-                  </button>
-                )}
-
+          {confirmContacts.length > 1 && (
+            <div className="flex flex-wrap gap-1.5">
+              {confirmContacts.map((contact, idx) => (
                 <button
+                  key={`${contact.name}-${contact.phone}-${idx}`}
                   type="button"
-                  onClick={() => onCallControl(activeCall.muted ? 'unmute' : 'mute')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                    activeCall.muted
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
-                      : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
-                  }`}
-                >
-                  {activeCall.muted ? (
-                    <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
-                  ) : (
-                    <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  {activeCall.muted ? 'Unmute' : 'Mute'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onCallControl(activeCall.onHold ? 'resume' : 'hold')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                    activeCall.onHold
-                      ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
-                      : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
-                  }`}
-                >
-                  {activeCall.onHold ? (
-                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                  ) : (
-                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  {activeCall.onHold ? 'Resume' : 'Hold'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onCallControl(activeCall.speakerOn ? 'speaker_off' : 'speaker_on')
-                  }
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                    activeCall.speakerOn
+                  onClick={() => onSelectConfirmContact(idx)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer ${
+                    idx === selectedConfirmIdx
                       ? 'bg-sky-400 text-slate-950 border-sky-400'
-                      : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
+                      : 'bg-slate-900 text-slate-200 border-slate-700'
                   }`}
                 >
-                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  {activeCall.speakerOn ? 'Speaker On' : 'Speaker Off'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onCallControl('end')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg transition-colors cursor-pointer"
-                >
-                  <PhoneOff className="w-3.5 h-3.5" aria-hidden="true" />
-                  End Call
-                </button>
-              </div>
-            </div>
-          )}
-
-          {consoleEvents.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-slate-400">Recent Call &amp; WhatsApp Log</p>
-              <ul className="divide-y divide-slate-800 border border-slate-800 rounded-lg bg-slate-950/60">
-                {consoleEvents.slice(0, 5).map((ev) => (
-                  <li
-                    key={ev.id}
-                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {ev.kind === 'whatsapp_sent' ? (
-                        <MessageSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
-                      ) : ev.kind === 'speaker' ? (
-                        <Volume2 className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
-                      ) : ev.kind === 'incoming_call' ? (
-                        <PhoneIncoming className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Phone className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
-                      )}
-                      <span className="font-semibold text-slate-100">{ev.title}</span>
-                      <span className="text-slate-400 truncate">{ev.detail}</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-sky-300 font-medium">{ev.statusLabel}</span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span className="text-slate-400 font-mono tabular-nums">{ev.timestamp}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Main Split: Conversation Console + System Diagnostics & Memory */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <section
-          aria-label="JARVIS Conversation Console"
-          className="lg:col-span-8 glass-panel rounded-xl flex flex-col"
-        >
-          <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between gap-4">
-            <h2 className="text-sm font-semibold text-slate-100">
-              Command &amp; Console Stream
-            </h2>
-            <span className="text-xs text-slate-400 font-mono tabular-nums">
-              {messages.length} {messages.length === 1 ? 'message' : 'messages'}
-            </span>
-          </div>
-
-          <div
-            ref={chatFeedRef}
-            data-testid="conversation-feed"
-            className="p-5 space-y-4 max-h-[440px] min-h-[220px] sm:min-h-[300px] overflow-y-auto"
-          >
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex flex-col gap-1 ${
-                  msg.role === 'user' ? 'items-end' : 'items-start'
-                }`}
-              >
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
-                  <span className="font-medium text-slate-200 whitespace-nowrap">
-                    {msg.role === 'user' ? 'You' : 'JARVIS'}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums whitespace-nowrap">{msg.timestamp}</span>
-                  {msg.actionSummary && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-sky-300">{msg.actionSummary}</span>
-                    </>
-                  )}
-                </div>
-                <div
-                  className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-line ${
-                    msg.role === 'user'
-                      ? 'bg-sky-400 text-slate-950 font-medium'
-                      : 'bg-slate-950/75 border border-slate-800 text-slate-100'
-                  }`}
-                >
-                  {msg.text}
-                </div>
-              </div>
-            ))}
-            {isProcessing && (
-              <div className="text-xs text-violet-300">
-                JARVIS is reasoning across active brains...
-              </div>
-            )}
-          </div>
-
-          {/* Inline Voice Confirmation Contact Profile Card */}
-          {inlineConfirmation && (
-            <div
-              data-testid="console-inline-confirmation"
-              className="px-5 py-4 border-t border-sky-400/30 bg-sky-500/10 space-y-3"
-            >
-              <div>
-                <p className="text-xs font-semibold text-sky-300">
-                  {inlineConfirmation.title}
-                </p>
-                <p className="text-xs text-slate-300">{inlineConfirmation.description}</p>
-              </div>
-
-              {confirmContacts.length > 1 && (
-                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Select matching contact">
-                  {confirmContacts.map((contact, idx) => (
-                    <button
-                      key={`${contact.name}-${contact.phone}-${idx}`}
-                      type="button"
-                      onClick={() => onSelectConfirmContact(idx)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                        idx === selectedConfirmIdx
-                          ? 'bg-sky-400 text-slate-950 border-sky-400'
-                          : 'bg-slate-900 text-slate-200 border-slate-700 hover:border-slate-500'
-                      }`}
-                    >
-                      {contact.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {inlineProfile && (
-                <ContactProfileCard
-                  profile={inlineProfile}
-                  selectedPhoneIndex={inlineConfirmation.selectedPhoneIndex ?? 0}
-                  onSelectPhone={onSelectConfirmPhone}
-                  onCall={onDirectCallFromCard}
-                  onWhatsAppCall={onDirectWhatsAppCallFromCard}
-                  onVideoCall={onDirectVideoFromCard}
-                  onMessage={onDirectMessageFromCard}
-                  confirmationPrompt={
-                    inlineConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'
-                      ? 'Say "Send", "Send message", "Yes", or "Confirm" to open WhatsApp — or "Cancel".'
-                      : 'Confirm call? Say "Yes", "Call", or "Confirm" — or select Call / WhatsApp Call / Video Call.'
-                  }
-                  voiceListeningStatus={
-                    isListening
-                      ? 'Listening for voice confirmation…'
-                      : 'Tap Microphone or type "Confirm" / "Yes" / "Call" / "Send".'
-                  }
-                  confirmButtonLabel={
-                    inlineConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'
-                      ? 'Send on WhatsApp'
-                      : 'Confirm & Call'
-                  }
-                  onConfirmAction={onConfirmInlineAction}
-                  onCancelAction={onCancelInlineAction}
-                />
-              )}
-            </div>
-          )}
-
-          {/* Quick Command Prompts */}
-          <div className="px-5 py-3 border-t border-slate-800/80 bg-slate-950/40">
-            <div className="flex flex-wrap items-center gap-2">
-              {QUICK_COMMAND_EXAMPLES.map((cmd) => (
-                <button
-                  key={cmd}
-                  type="button"
-                  disabled={isProcessing}
-                  onClick={() => void onSendCommand(cmd, { fromVoice: false })}
-                  className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700 hover:border-sky-400/50 hover:text-sky-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  {cmd}
+                  {contact.name}
                 </button>
               ))}
             </div>
-          </div>
-
-          {launchAction && (
-            <div className="px-4 py-2.5 border-t border-sky-400/30 bg-sky-500/10 flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-slate-300 truncate">
-                External link ready: <span className="text-slate-100">{launchAction.label}</span>
-              </span>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openExternalUrl(launchAction.url)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer"
-                >
-                  {launchAction.label}
-                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-                {onDismissLaunchAction && (
-                  <button
-                    type="button"
-                    onClick={onDismissLaunchAction}
-                    aria-label="Dismiss launch action"
-                    className="p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
           )}
-
-          {/* Input Form */}
-          <form
-            onSubmit={(e) => void handleSubmit(e)}
-            className="p-3 sm:p-4 border-t border-slate-800/80 flex items-center gap-2 sm:gap-3"
-          >
-            <label htmlFor="jarvis-command-input" className="sr-only">
-              Enter a command or question for JARVIS
-            </label>
-            <input
-              id="jarvis-command-input"
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder='Type command (e.g., "Jarvis, call Rahul", "start coding mode")...'
-              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400 focus:border-sky-400"
+          {inlineProfile && (
+            <ContactProfileCard
+              profile={inlineProfile}
+              selectedPhoneIndex={inlineConfirmation.selectedPhoneIndex ?? 0}
+              onSelectPhone={onSelectConfirmPhone}
+              onCall={onDirectCallFromCard}
+              onWhatsAppCall={onDirectWhatsAppCallFromCard}
+              onVideoCall={onDirectVideoFromCard}
+              onMessage={onDirectMessageFromCard}
+              confirmButtonLabel={
+                inlineConfirmation.actionType === 'LAUNCH_EXTERNAL_MESSAGE'
+                  ? 'Send on WhatsApp'
+                  : 'Confirm & Call'
+              }
+              onConfirmAction={onConfirmInlineAction}
+              onCancelAction={onCancelInlineAction}
             />
+          )}
+        </section>
+      )}
+
+      {/* Launch Action Banner */}
+      {launchAction && (
+        <div className="px-4 py-2.5 rounded-xl border border-sky-400/30 bg-sky-500/10 flex items-center justify-between gap-3">
+          <span className="text-xs text-slate-200 truncate">{launchAction.label}</span>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => (isListening ? stopListening() : startListening(false))}
-              aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
-              title={isListening ? 'Stop Listening' : 'Speak Command'}
-              className={`p-2.5 rounded-lg border transition-colors shrink-0 cursor-pointer ${
-                isListening
-                  ? 'bg-rose-500 text-white border-rose-500 hover:bg-rose-400'
-                  : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
-              }`}
+              onClick={() => openExternalUrl(launchAction.url)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
             >
-              {isListening ? (
-                <MicOff className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Mic className="w-4 h-4" aria-hidden="true" />
-              )}
+              Open
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            {onDismissLaunchAction && (
+              <button
+                type="button"
+                onClick={onDismissLaunchAction}
+                aria-label="Dismiss launch action"
+                className="p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Active Call Bar */}
+      {activeCall && (
+        <section
+          aria-label="Live Call Controls"
+          data-testid="console-live-status"
+          className="glass-panel rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {activeCall.status === 'incoming' ? (
+              <PhoneIncoming className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+            ) : (
+              <Phone className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-100 truncate">{activeCall.contactName}</p>
+              <p className="text-xs font-mono text-slate-400 truncate">{activeCall.phoneNumber}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {activeCall.status === 'incoming' && (
+              <button
+                type="button"
+                onClick={() => onCallControl('answer')}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-emerald-400 rounded-lg cursor-pointer"
+              >
+                Answer
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onCallControl(activeCall.muted ? 'unmute' : 'mute')}
+              className="px-3 py-1.5 text-xs text-slate-200 bg-slate-900 border border-slate-700 rounded-lg cursor-pointer"
+            >
+              {activeCall.muted ? 'Unmute' : 'Mute'}
             </button>
             <button
-              type="submit"
-              disabled={isProcessing || !input.trim()}
-              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 text-sm font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-800 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              type="button"
+              onClick={() => onCallControl(activeCall.onHold ? 'resume' : 'hold')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs text-slate-200 bg-slate-900 border border-slate-700 rounded-lg cursor-pointer"
             >
-              <Send className="w-4 h-4" aria-hidden="true" />
-              Send
+              {activeCall.onHold ? <Play className="w-3 h-3" aria-hidden="true" /> : <Pause className="w-3 h-3" aria-hidden="true" />}
+              {activeCall.onHold ? 'Resume' : 'Hold'}
             </button>
-          </form>
+            <button
+              type="button"
+              onClick={() => onCallControl(activeCall.speakerOn ? 'speaker_off' : 'speaker_on')}
+              className="px-3 py-1.5 text-xs text-slate-200 bg-slate-900 border border-slate-700 rounded-lg cursor-pointer"
+            >
+              {activeCall.speakerOn ? 'Speaker On' : 'Speaker Off'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onCallControl('end')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
+            >
+              <PhoneOff className="w-3 h-3" aria-hidden="true" />
+              End
+            </button>
+          </div>
         </section>
+      )}
 
-        {/* System Diagnostics, Device Controls & Memory (4 cols) */}
-        <aside className="lg:col-span-4 space-y-6">
-          <section className="glass-panel rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-100">
-                System &amp; Hardware Snapshot
+      {/* Multi-Agent Trace (only when active) */}
+      {!hudPrefs.stealthMode && agentTrace.length > 0 && (
+        <section
+          aria-label="Multi-Agent Trace"
+          data-testid="agent-collaboration-trace"
+          className="glass-panel-muted rounded-xl p-4 space-y-2"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+            <Layers className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            Pipeline Trace
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+            {agentTrace.map((step) => (
+              <div key={step.id} className="p-2.5 rounded-lg bg-slate-950/75 border border-slate-800 text-xs">
+                <p className="font-semibold text-sky-300">{step.agentLabel}</p>
+                <p className="text-slate-300 line-clamp-2 mt-0.5">{step.summary}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* MODULAR WIDGET DOCK (Hidden in Stealth HUD mode) */}
+      {!hudPrefs.stealthMode && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Quick Action Ring */}
+          {hudPrefs.showQuickActions && (
+            <section className="lg:col-span-5 glass-panel rounded-xl p-5 space-y-4">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Quick Action Ring
               </h2>
-              <button
-                type="button"
-                onClick={onRefreshHardware}
-                aria-label="Refresh hardware diagnostics"
-                className="p-1.5 text-slate-400 hover:text-sky-300 rounded-md hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <dl className="divide-y divide-slate-800/80 text-xs sm:text-sm">
-              <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-400">
-                  <Clock className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  Local Time
-                </dt>
-                <dd className="font-mono font-medium text-slate-100 tabular-nums">
-                  {now.toLocaleTimeString('en-US', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  })}
-                </dd>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-400">
-                  <Cpu className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  CPU / Cores
-                </dt>
-                <dd className="font-mono font-medium text-slate-100 tabular-nums text-right truncate">
-                  {hardware.cpuCores} cores · {hardware.cpuUsageLabel}
-                </dd>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-400">
-                  <HardDrive className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  RAM / Storage
-                </dt>
-                <dd className="font-mono font-medium text-slate-100 tabular-nums text-right">
-                  {hardware.ramTotalMb
-                    ? `${Math.round((hardware.ramTotalMb / 1024) * 10) / 10} GB RAM`
-                    : 'Browser RAM'}
-                  {hardware.storageFreeGb !== null ? ` · ${hardware.storageFreeGb} GB free` : ''}
-                </dd>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="flex items-center gap-2 text-slate-400">
-                  <Battery className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  Battery
-                </dt>
-                <dd className="font-mono font-medium text-slate-100 tabular-nums text-right">
-                  {hardware.batteryLevel !== null
-                    ? `${hardware.batteryLevel}%${hardware.batteryCharging ? ' (Charging)' : ''}${hardware.batteryTempC ? ` · ${hardware.batteryTempC}°C` : ''}`
-                    : 'AC / Browser'}
-                </dd>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="text-slate-400">Cameras / Mics</dt>
-                <dd className="font-mono font-medium text-slate-100 tabular-nums">
-                  {hardware.camerasCount} cam · {hardware.microphonesCount} mic
-                </dd>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="text-slate-400">Pending Tasks</dt>
-                <dd
-                  data-testid="pending-task-count"
-                  className="font-mono font-medium text-sky-300 tabular-nums"
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onToggleFlashlight(!hardware.flashlightOn)}
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium rounded-xl border cursor-pointer ${
+                    hardware.flashlightOn
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                      : 'bg-slate-950/70 text-slate-200 border-slate-800 hover:border-slate-600'
+                  }`}
                 >
-                  {pendingTasksCount}
-                </dd>
-              </div>
-              <div className="py-2 flex items-center justify-between gap-4">
-                <dt className="text-slate-400">Active Alarms</dt>
-                <dd
-                  data-testid="active-alarm-count"
-                  className="font-mono font-medium text-sky-300 tabular-nums"
+                  <Flashlight className="w-3.5 h-3.5" aria-hidden="true" />
+                  Torch {hardware.flashlightOn ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenDevicePanel('wifi')}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium rounded-xl border bg-slate-950/70 text-slate-200 border-slate-800 hover:border-slate-600 cursor-pointer"
                 >
-                  {activeAlarmsCount}
-                </dd>
+                  <Wifi className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                  Wi-Fi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenDevicePanel('bluetooth')}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium rounded-xl border bg-slate-950/70 text-slate-200 border-slate-800 hover:border-slate-600 cursor-pointer"
+                >
+                  <Bluetooth className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+                  Bluetooth
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetVolumePercent(hardware.volumePercent > 0 ? 0 : 70)}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium rounded-xl border bg-slate-950/70 text-slate-200 border-slate-800 hover:border-slate-600 cursor-pointer"
+                >
+                  {hardware.volumePercent > 0 ? (
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                  )}
+                  {hardware.volumePercent > 0 ? 'Mute' : 'Unmute'}
+                </button>
               </div>
-            </dl>
-          </section>
 
-          <section className="glass-panel rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-slate-100">
-              Device &amp; Network Controls
-            </h2>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onToggleFlashlight(!hardware.flashlightOn)}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                  hardware.flashlightOn
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
-                    : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-slate-500'
-                }`}
-              >
-                <Flashlight className="w-3.5 h-3.5" aria-hidden="true" />
-                {hardware.flashlightOn ? 'Flashlight On' : 'Flashlight Off'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenDevicePanel('wifi')}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:border-slate-500 border border-slate-700 rounded-lg transition-colors cursor-pointer"
-              >
-                <Wifi className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                {hardware.wifiSsid ? hardware.wifiSsid : 'WiFi Panel'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenDevicePanel('bluetooth')}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:border-slate-500 border border-slate-700 rounded-lg transition-colors cursor-pointer"
-              >
-                <Bluetooth className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                BT ({hardware.bluetoothDevices.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenDevicePanel('hotspot')}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:border-slate-500 border border-slate-700 rounded-lg transition-colors cursor-pointer"
-              >
-                Hotspot {hardware.hotspotEnabled ? 'On' : 'Panel'}
-              </button>
-            </div>
-
-            <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <label htmlFor="jarvis-volume-slider">Device Volume</label>
-                <span className="font-mono font-medium text-slate-100 tabular-nums">
-                  {hardware.volumePercent}%
-                </span>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <label htmlFor="hud-vol-slider">Volume</label>
+                  <span className="font-mono text-slate-200 tabular-nums">{hardware.volumePercent}%</span>
+                </div>
+                <input
+                  id="hud-vol-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={hardware.volumePercent}
+                  onChange={(e) => onSetVolumePercent(Number.parseInt(e.target.value, 10))}
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
               </div>
-              <input
-                id="jarvis-volume-slider"
-                type="range"
-                min={0}
-                max={100}
-                value={hardware.volumePercent}
-                onChange={(e) => onSetVolumePercent(Number.parseInt(e.target.value, 10))}
-                className="w-full accent-sky-400 cursor-pointer"
-              />
-            </div>
-          </section>
 
-          <section className="glass-panel rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-100">
-                Quick Memory
-              </h2>
-              <span className="text-xs text-slate-400 font-mono tabular-nums">
-                {preferences.length} saved
-              </span>
-            </div>
-
-            {preferences.length === 0 ? (
-              <p className="text-xs text-slate-400">
-                No memories stored yet. Say &ldquo;Jarvis remember this: ...&rdquo; or add one below.
-              </p>
-            ) : (
-              <ul className="divide-y divide-slate-800/80">
-                {preferences.map((pref) => (
-                  <li
-                    key={pref.id}
-                    className="py-2.5 flex items-start justify-between gap-3"
+              {onNavigateTab && (
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-800/80">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('whatsapp')}
+                    className="px-2.5 py-1.5 text-[11px] font-medium text-sky-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-100">
-                        {pref.key}
-                      </p>
-                      <p className="text-xs text-slate-400 break-words">
-                        {pref.value}
-                      </p>
+                    App Centre
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('automation')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-cyan-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg cursor-pointer"
+                  >
+                    <Workflow className="w-3 h-3" aria-hidden="true" />
+                    Automation v2
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('voice')}
+                    className="px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg cursor-pointer"
+                  >
+                    Voice Studio
+                  </button>
+                </div>
+              )}
+
+              {/* Compact Quick Memory Toggle */}
+              <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Memory ({preferences.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMemoryForm((v) => !v)}
+                    className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" aria-hidden="true" />
+                    Add
+                  </button>
+                </div>
+                {showMemoryForm && (
+                  <form onSubmit={handleAddPref} className="space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={prefKeyRef}
+                        type="text"
+                        value={prefKey}
+                        onChange={(e) => setPrefKey(e.target.value)}
+                        placeholder="Key"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+                      />
+                      <VoiceDictationButton
+                        value={prefKey}
+                        onChangeValue={setPrefKey}
+                        inputRef={prefKeyRef}
+                        size="xs"
+                        label="Dictate memory key"
+                      />
                     </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={prefValRef}
+                        type="text"
+                        value={prefValue}
+                        onChange={(e) => setPrefValue(e.target.value)}
+                        placeholder="Value"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+                      />
+                      <VoiceDictationButton
+                        value={prefValue}
+                        onChangeValue={setPrefValue}
+                        inputRef={prefValRef}
+                        size="xs"
+                        label="Dictate memory value"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-1.5 text-xs font-semibold bg-sky-400 text-slate-950 rounded-lg cursor-pointer"
+                    >
+                      Save Memory
+                    </button>
+                  </form>
+                )}
+                {preferences.slice(0, 2).map((pref) => (
+                  <div key={pref.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-300 truncate">
+                      <strong className="text-slate-100">{pref.key}:</strong> {pref.value}
+                    </span>
                     <button
                       type="button"
                       onClick={() => onDeletePreference(pref.id)}
-                      aria-label={`Remove preference ${pref.key}`}
-                      className="p-1 text-slate-500 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
+                      aria-label={`Remove ${pref.key}`}
+                      className="text-slate-500 hover:text-rose-400 cursor-pointer shrink-0"
                     >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
                     </button>
-                  </li>
+                  </div>
                 ))}
-              </ul>
-            )}
-
-            <form onSubmit={handleAddPref} className="space-y-2 pt-2 border-t border-slate-800/80">
-              <div className="grid grid-cols-1 gap-2">
-                <label htmlFor="pref-key" className="sr-only">
-                  Preference name
-                </label>
-                <input
-                  id="pref-key"
-                  type="text"
-                  value={prefKey}
-                  onChange={(e) => setPrefKey(e.target.value)}
-                  placeholder="Memory name (e.g., Frequent Contact)"
-                  className="px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
-                <label htmlFor="pref-val" className="sr-only">
-                  Preference value
-                </label>
-                <input
-                  id="pref-val"
-                  type="text"
-                  value={prefValue}
-                  onChange={(e) => setPrefValue(e.target.value)}
-                  placeholder="Value or shortcut"
-                  className="px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
               </div>
-              <button
-                type="submit"
-                disabled={!prefKey.trim() || !prefValue.trim()}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+            </section>
+          )}
+
+          {/* Compact Console (last 4 messages by default) */}
+          {hudPrefs.showCompactConsole && (
+            <section
+              aria-label="JARVIS Compact Console"
+              className={`${
+                hudPrefs.showQuickActions ? 'lg:col-span-7' : 'lg:col-span-12'
+              } glass-panel rounded-xl flex flex-col`}
+            >
+              <div className="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between gap-3">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Compact Console
+                </h2>
+                {messages.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setConsoleExpanded((v) => !v)}
+                    className="inline-flex items-center gap-1 text-xs text-sky-300 hover:text-sky-200 cursor-pointer"
+                  >
+                    {consoleExpanded ? (
+                      <>
+                        Show Last 4 <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <>
+                        All ({messages.length}) <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div
+                ref={chatFeedRef}
+                data-testid="conversation-feed"
+                className="p-4 space-y-3 max-h-[300px] overflow-y-auto"
               >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                Remember Entry
-              </button>
-            </form>
-          </section>
-        </aside>
-      </div>
+                {displayedMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col gap-0.5 ${
+                      msg.role === 'user' ? 'items-end' : 'items-start'
+                    }`}
+                  >
+                    <span className="text-[10px] text-slate-500">
+                      {msg.role === 'user' ? 'You' : 'JARVIS'} · {msg.timestamp}
+                    </span>
+                    <div
+                      className={`max-w-[88%] rounded-xl px-3.5 py-2 text-xs sm:text-sm leading-relaxed whitespace-pre-line ${
+                        msg.role === 'user'
+                          ? 'bg-sky-400 text-slate-950 font-medium'
+                          : 'bg-slate-950/75 border border-slate-800 text-slate-100'
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="px-4 py-2.5 border-t border-slate-800/80 flex flex-wrap gap-1.5 bg-slate-950/40">
+                {QUICK_COMMAND_EXAMPLES.slice(0, 4).map((cmd) => (
+                  <button
+                    key={cmd}
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => void onSendCommand(cmd, { fromVoice: false })}
+                    className="px-2.5 py-1 text-[11px] font-medium text-slate-300 bg-slate-900 border border-slate-700 hover:border-sky-400/50 hover:text-sky-300 rounded-md cursor-pointer"
+                  >
+                    {cmd}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Quick Commander Dial */}
+          {hudPrefs.showQuickCommander && (
+            <section className="lg:col-span-12 glass-panel rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Quick Commander Dial
+                </h2>
+                {onNavigateTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('contacts')}
+                    className="text-xs text-sky-300 hover:text-sky-200 cursor-pointer"
+                  >
+                    All Contacts
+                  </button>
+                )}
+              </div>
+              {quickContacts.length === 0 ? (
+                <p className="text-xs text-slate-400">Add contacts to enable quick dial.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                  {quickContacts.map((c) => {
+                    const profile = toContactProfile({
+                      name: c.name,
+                      label: c.label,
+                      phone: c.phone,
+                      phones: [{ number: c.phone, label: c.label || 'Mobile' }],
+                      email: c.email,
+                      photoUri: c.photoUri,
+                      telegramHandle: c.telegramHandle,
+                      whatsappAvailable: c.whatsappAvailable,
+                    });
+                    return (
+                      <div
+                        key={c.id}
+                        className="p-3 rounded-xl bg-slate-950/75 border border-slate-800 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-100 truncate">{c.name}</p>
+                          <p className="text-[11px] font-mono text-slate-400 truncate">{c.phone}</p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onDirectCallFromCard(c.phone, profile)}
+                            aria-label={`Call ${c.name}`}
+                            className="p-2 text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 rounded-lg cursor-pointer"
+                          >
+                            <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDirectMessageFromCard(c.phone, profile)}
+                            aria-label={`WhatsApp ${c.name}`}
+                            className="p-2 text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 rounded-lg cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* Compact Recent Event Footer */}
+      {!hudPrefs.stealthMode && consoleEvents.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 px-1">
+          <span className="font-semibold text-slate-300">Latest:</span>
+          <span>
+            {consoleEvents[0].title} — {consoleEvents[0].detail} ({consoleEvents[0].timestamp})
+          </span>
+        </div>
+      )}
     </div>
   );
 }

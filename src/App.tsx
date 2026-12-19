@@ -3148,6 +3148,7 @@ export function AppContent() {
               tasks={workspace.tasks}
               alarms={workspace.alarms}
               preferences={workspace.preferences}
+              contacts={workspace.contacts}
               hardware={hardware}
               activeCall={activeCall}
               consoleEvents={consoleEvents}

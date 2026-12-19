@@ -50,6 +50,7 @@ import {
   isNativeAndroid,
   openNativeExactAlarmSettings,
 } from '../lib/nativeBridge';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 type ProductivitySubTab = 'tasks' | 'clock' | 'schedule' | 'notes' | 'summarizer';
 type ClockSubTab = 'time' | 'alarm' | 'timer' | 'stopwatch';
@@ -561,14 +562,17 @@ export function ProductivityView({
                   <label htmlFor="new-task-text" className="sr-only">
                     New task description
                   </label>
-                  <input
-                    id="new-task-text"
-                    type="text"
-                    value={taskText}
-                    onChange={(e) => setTaskText(e.target.value)}
-                    placeholder="Add a task (e.g., Prepare sprint review slides)..."
-                    className="w-full px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="new-task-text"
+                      type="text"
+                      value={taskText}
+                      onChange={(e) => setTaskText(e.target.value)}
+                      placeholder="Add a task (e.g., Prepare sprint review slides)..."
+                      className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                    <VoiceDictationButton value={taskText} onChangeValue={setTaskText} size="xs" label="Dictate task" />
+                  </div>
                 </div>
                 <div className="md:col-span-2">
                   <label htmlFor="new-task-priority" className="sr-only">
@@ -589,14 +593,17 @@ export function ProductivityView({
                   <label htmlFor="new-task-due" className="sr-only">
                     Due time
                   </label>
-                  <input
-                    id="new-task-due"
-                    type="text"
-                    value={taskDue}
-                    onChange={(e) => setTaskDue(e.target.value)}
-                    placeholder="Due label"
-                    className="w-full px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="new-task-due"
+                      type="text"
+                      value={taskDue}
+                      onChange={(e) => setTaskDue(e.target.value)}
+                      placeholder="Due label"
+                      className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                    <VoiceDictationButton value={taskDue} onChangeValue={setTaskDue} size="xs" label="Dictate due label" />
+                  </div>
                 </div>
                 <div className="md:col-span-2">
                   <button
@@ -734,14 +741,17 @@ export function ProductivityView({
                 <label htmlFor="routine-item-text" className="sr-only">
                   Routine task description
                 </label>
-                <input
-                  id="routine-item-text"
-                  type="text"
-                  value={routineText}
-                  onChange={(e) => setRoutineText(e.target.value)}
-                  placeholder="Add routine habit (e.g., 20-minute evening walk)..."
-                  className="w-full px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="routine-item-text"
+                    type="text"
+                    value={routineText}
+                    onChange={(e) => setRoutineText(e.target.value)}
+                    placeholder="Add routine habit (e.g., 20-minute evening walk)..."
+                    className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                  <VoiceDictationButton value={routineText} onChangeValue={setRoutineText} size="xs" label="Dictate routine item" />
+                </div>
               </div>
               <div className="md:col-span-3">
                 <label htmlFor="routine-period-select" className="sr-only">
@@ -987,14 +997,17 @@ export function ProductivityView({
                     <label htmlFor="alarm-label-input" className="block text-xs font-medium text-slate-400 mb-1">
                       Label
                     </label>
-                    <input
-                      id="alarm-label-input"
-                      type="text"
-                      value={alarmLabel}
-                      onChange={(e) => setAlarmLabel(e.target.value)}
-                      placeholder="Morning Briefing"
-                      className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="alarm-label-input"
+                        type="text"
+                        value={alarmLabel}
+                        onChange={(e) => setAlarmLabel(e.target.value)}
+                        placeholder="Morning Briefing"
+                        className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                      />
+                      <VoiceDictationButton value={alarmLabel} onChangeValue={setAlarmLabel} size="xs" label="Dictate alarm label" />
+                    </div>
                   </div>
                   <div className="md:col-span-3">
                     <label htmlFor="alarm-days-select" className="block text-xs font-medium text-slate-400 mb-1">
@@ -1184,14 +1197,17 @@ export function ProductivityView({
                     <label htmlFor="timer-label-input" className="block text-xs font-medium text-slate-400 mb-1">
                       Label
                     </label>
-                    <input
-                      id="timer-label-input"
-                      type="text"
-                      value={timerLabel}
-                      onChange={(e) => setTimerLabel(e.target.value)}
-                      placeholder="Focus Timer"
-                      className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="timer-label-input"
+                        type="text"
+                        value={timerLabel}
+                        onChange={(e) => setTimerLabel(e.target.value)}
+                        placeholder="Focus Timer"
+                        className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                      />
+                      <VoiceDictationButton value={timerLabel} onChangeValue={setTimerLabel} size="xs" label="Dictate timer label" />
+                    </div>
                   </div>
                   <div className="md:col-span-3 flex items-end">
                     <button
@@ -1354,14 +1370,17 @@ export function ProductivityView({
                 <label htmlFor="event-title" className="block text-xs font-medium text-slate-400 mb-1">
                   Event Title
                 </label>
-                <input
-                  id="event-title"
-                  type="text"
-                  value={eventTitle}
-                  onChange={(e) => setEventTitle(e.target.value)}
-                  placeholder="Project milestone review"
-                  className="w-full px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="event-title"
+                    type="text"
+                    value={eventTitle}
+                    onChange={(e) => setEventTitle(e.target.value)}
+                    placeholder="Project milestone review"
+                    className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                  <VoiceDictationButton value={eventTitle} onChangeValue={setEventTitle} size="xs" label="Dictate event title" />
+                </div>
               </div>
               <div className="md:col-span-2">
                 <label htmlFor="event-start-time" className="block text-xs font-medium text-slate-400 mb-1">
@@ -1430,14 +1449,17 @@ export function ProductivityView({
                 <label htmlFor="event-location" className="sr-only">
                   Location
                 </label>
-                <input
-                  id="event-location"
-                  type="text"
-                  value={eventLocation}
-                  onChange={(e) => setEventLocation(e.target.value)}
-                  placeholder="Location (e.g., Google Meet / Office)"
-                  className="w-full px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="event-location"
+                    type="text"
+                    value={eventLocation}
+                    onChange={(e) => setEventLocation(e.target.value)}
+                    placeholder="Location (e.g., Google Meet / Office)"
+                    className="flex-1 min-w-0 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                  <VoiceDictationButton value={eventLocation} onChangeValue={setEventLocation} size="xs" label="Dictate event location" />
+                </div>
               </div>
               <div className="md:col-span-8">
                 <label className="inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
@@ -1521,59 +1543,71 @@ export function ProductivityView({
                 <label htmlFor="note-title" className="sr-only">
                   Note title
                 </label>
-                <input
-                  id="note-title"
-                  type="text"
-                  value={noteTitle}
-                  onChange={(e) => setNoteTitle(e.target.value)}
-                  placeholder="Note title"
-                  className="w-full px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="note-title"
+                    type="text"
+                    value={noteTitle}
+                    onChange={(e) => setNoteTitle(e.target.value)}
+                    placeholder="Note title"
+                    className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                  <VoiceDictationButton value={noteTitle} onChangeValue={setNoteTitle} size="xs" label="Dictate note title" />
+                </div>
               </div>
               <div>
                 <label htmlFor="note-category" className="sr-only">
                   Note category
                 </label>
-                <input
-                  id="note-category"
-                  type="text"
-                  value={noteCategory}
-                  onChange={(e) => setNoteCategory(e.target.value)}
-                  placeholder="Category (e.g., Work)"
-                  className="w-full px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="note-category"
+                    type="text"
+                    value={noteCategory}
+                    onChange={(e) => setNoteCategory(e.target.value)}
+                    placeholder="Category (e.g., Work)"
+                    className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                  <VoiceDictationButton value={noteCategory} onChangeValue={setNoteCategory} size="xs" label="Dictate note category" />
+                </div>
               </div>
             </div>
             <div>
               <label htmlFor="note-body" className="sr-only">
                 Note details
               </label>
-              <textarea
-                id="note-body"
-                rows={3}
-                value={noteBody}
-                onChange={(e) => setNoteBody(e.target.value)}
-                placeholder="Write down ideas, snippets, or reminders..."
-                className="w-full px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-              />
+              <div className="flex items-start gap-2">
+                <textarea
+                  id="note-body"
+                  rows={3}
+                  value={noteBody}
+                  onChange={(e) => setNoteBody(e.target.value)}
+                  placeholder="Write down ideas, snippets, or reminders..."
+                  className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+                <VoiceDictationButton value={noteBody} onChangeValue={setNoteBody} size="sm" label="Dictate note body" />
+              </div>
             </div>
             <div className="flex items-center justify-between gap-4">
-              <div className="relative flex-1 max-w-xs">
-                <Search
-                  className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-                <label htmlFor="note-search" className="sr-only">
-                  Search notes
-                </label>
-                <input
-                  id="note-search"
-                  type="search"
-                  value={noteQuery}
-                  onChange={(e) => setNoteQuery(e.target.value)}
-                  placeholder="Filter notes..."
-                  className="w-full pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                />
+              <div className="flex items-center gap-1.5 flex-1 max-w-sm">
+                <div className="relative flex-1 min-w-0">
+                  <Search
+                    className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <label htmlFor="note-search" className="sr-only">
+                    Search notes
+                  </label>
+                  <input
+                    id="note-search"
+                    type="search"
+                    value={noteQuery}
+                    onChange={(e) => setNoteQuery(e.target.value)}
+                    placeholder="Filter notes..."
+                    className="w-full pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                </div>
+                <VoiceDictationButton value={noteQuery} onChangeValue={setNoteQuery} size="xs" label="Search notes by voice" />
               </div>
               <button
                 type="submit"
@@ -1649,7 +1683,7 @@ export function ProductivityView({
               </div>
             </div>
 
-            <div>
+            <div className="flex items-start gap-2">
               <label htmlFor="summarize-input" className="sr-only">
                 Paste document, email, or conversation text
               </label>
@@ -1659,8 +1693,9 @@ export function ProductivityView({
                 value={sourceText}
                 onChange={(e) => setSourceText(e.target.value)}
                 placeholder="Paste a long email thread, meeting transcript, or document here..."
-                className="w-full px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                className="flex-1 min-w-0 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
               />
+              <VoiceDictationButton value={sourceText} onChangeValue={setSourceText} size="sm" label="Dictate text to summarize" />
             </div>
 
             <button

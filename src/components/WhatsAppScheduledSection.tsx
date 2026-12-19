@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarClock, CheckCircle2, Edit3, Send, Trash2, X } from 'lucide-react';
 import type { JarvisContact } from '../types/jarvis';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../utils/appCentre';
 import { normalizeInternationalPhone } from '../utils/jarvisCommands';
 import { openExternalUrl } from '../lib/nativeBridge';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface WhatsAppScheduledSectionProps {
   contacts: JarvisContact[];
@@ -44,6 +45,9 @@ export function WhatsAppScheduledSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  const phoneRef = useRef<HTMLInputElement | null>(null);
+  const msgRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 15_000);
@@ -183,35 +187,65 @@ export function WhatsAppScheduledSection({
             <label htmlFor="sched-wa-name" className="block text-xs font-medium text-slate-300 mb-1">
               Recipient Name
             </label>
-            <input
-              id="sched-wa-name"
-              type="text"
-              value={contactInput}
-              onChange={(e) => setContactInput(e.target.value)}
-              placeholder="e.g. Mom"
-              className="w-full px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={nameRef}
+                id="sched-wa-name"
+                type="text"
+                value={contactInput}
+                onChange={(e) => setContactInput(e.target.value)}
+                placeholder="e.g. Mom"
+                className="flex-1 min-w-0 px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+              />
+              <VoiceDictationButton
+                value={contactInput}
+                onChangeValue={setContactInput}
+                inputRef={nameRef}
+                size="xs"
+                label="Dictate recipient name"
+              />
+            </div>
           </div>
           <div className="md:col-span-4">
             <label htmlFor="sched-wa-phone" className="block text-xs font-medium text-slate-300 mb-1">
               Phone Number
             </label>
-            <input
-              id="sched-wa-phone"
-              type="text"
-              value={phoneInput}
-              onChange={(e) => setPhoneInput(e.target.value)}
-              placeholder="+919876543210"
-              className="w-full px-3 py-2 text-sm font-mono text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={phoneRef}
+                id="sched-wa-phone"
+                type="text"
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+                placeholder="+919876543210"
+                className="flex-1 min-w-0 px-3 py-2 text-sm font-mono text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+              />
+              <VoiceDictationButton
+                value={phoneInput}
+                onChangeValue={setPhoneInput}
+                inputRef={phoneRef}
+                size="xs"
+                label="Dictate phone number"
+              />
+            </div>
           </div>
         </div>
 
         <div>
-          <label htmlFor="sched-wa-message" className="block text-xs font-medium text-slate-300 mb-1">
-            Message
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label htmlFor="sched-wa-message" className="block text-xs font-medium text-slate-300">
+              Message
+            </label>
+            <VoiceDictationButton
+              value={messageText}
+              onChangeValue={setMessageText}
+              inputRef={msgRef}
+              size="xs"
+              label="Dictate scheduled message"
+            />
+          </div>
           <textarea
+            ref={msgRef}
             id="sched-wa-message"
             rows={2}
             value={messageText}
