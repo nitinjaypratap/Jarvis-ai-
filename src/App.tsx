@@ -115,7 +115,16 @@ import {
   saveScheduledMessages,
   type ScheduledWhatsAppMessage,
 } from './utils/appCentre';
-import type { ExecutableCommandStep } from './utils/commandRoutines';
+import {
+  buildYouTubeAutoPlayUrls,
+  extractYouTubeQuery,
+  type ExecutableCommandStep,
+} from './utils/commandRoutines';
+import {
+  createTerminalLog,
+  parseJarvisCli,
+  type TerminalLogEntry,
+} from './utils/terminalCli';
 import {
   buildAiContextMemoryDigest,
   contactToMatch,
@@ -137,7 +146,6 @@ import { AppCentreView } from './components/AppCentreView';
 import { CommandsView, type CommandStepExecutionResult } from './components/CommandsView';
 import { ConnectivityCenterView } from './components/ConnectivityCenterView';
 import { HardwareCenterView } from './components/HardwareCenterView';
-import { AutomationView } from './components/AutomationView';
 import { MemoryCenterView } from './components/MemoryCenterView';
 import { ActivityCenterView } from './components/ActivityCenterView';
 import { SettingsCenterView } from './components/SettingsCenterView';
@@ -145,6 +153,7 @@ import { DesktopCodeView } from './components/DesktopCodeView';
 import { ConfirmationDialog } from './components/ConfirmationDialog';
 import { HorizontalModeDeck } from './components/HorizontalModeDeck';
 import { JarvisAiShell } from './components/ai/JarvisAiShell';
+import { JarvisTerminalDrawer } from './components/JarvisTerminalDrawer';
 
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
@@ -328,6 +337,22 @@ export function AppContent() {
   const [ringingAlarm, setRingingAlarm] = useState<JarvisAlarm | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [consoleEvents, setConsoleEvents] = useState<ConsoleActivityEvent[]>([]);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalLogs, setTerminalLogs] = useState<TerminalLogEntry[]>(() => [
+    createTerminalLog('agent', 'Coordinator', 'JARVIS OS v2 Kernel online. CLI mode ready.'),
+  ]);
+
+  const pushTerminalLog = useCallback(
+    (
+      level: TerminalLogEntry['level'],
+      source: string,
+      message: string,
+      extra?: { httpStatus?: number; jsonPayload?: Record<string, unknown> | unknown[] },
+    ) => {
+      setTerminalLogs((prev) => [...prev.slice(-149), createTerminalLog(level, source, message, extra)]);
+    },
+    [],
+  );
 
   // Connectivity Center state
   const [wifiNetworks, setWifiNetworks] = useState<WifiNetworkEntry[]>(INITIAL_WIFI_NETWORKS);
@@ -3001,6 +3026,7 @@ export function AppContent() {
         onSelectTab={setActiveTab}
         onOpenMobileMenu={() => setMobileMenuOpen(true)}
         onOpenAi={() => navigateAppMode('ai')}
+        onOpenTerminal={() => setTerminalOpen((o) => !o)}
         user={user}
         authReady={authReady}
         isSyncing={googleSyncStatus.state === 'syncing'}
@@ -3019,6 +3045,7 @@ export function AppContent() {
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
           onOpenAi={() => navigateAppMode('ai')}
+          onOpenTerminal={() => setTerminalOpen(true)}
           unreadNotifications={unreadNotifCount}
           unreadWhatsapp={unreadWhatsappCount}
           offlineMode={settings.offlineModeForced || !brainTelemetry.online}
@@ -3455,13 +3482,81 @@ export function AppContent() {
             />
           )}
 
-          {activeTab === 'commands' && (
+          {(activeTab === 'commands' || activeTab === 'automation') && (
             <CommandsView
               onSpeakConfirmation={speakText}
-              onExecuteCommandStep={async (step: ExecutableCommandStep): Promise<CommandStepExecutionResult> => {
-                const param = step.param.trim();
+              onLogTerminal={(level, source, message, extra) =>
+                pushTerminalLog(level, source, message, extra)
+              }
+              onExecuteCommandStep={async (
+                step: ExecutableCommandStep,
+                context: { lastOutput: string },
+              ): Promise<CommandStepExecutionResult> => {
+                const rawParam = step.param.trim();
+                const param = rawParam.replace(/\{\{last_output\}\}/gi, context.lastOutput || '');
                 const allApps = [...DEFAULT_PHONE_APPS, ...loadCustomApps()];
                 switch (step.action) {
+                  case 'summarize_notes': {
+                    const matchedNotes = workspace.notes.filter((n) =>
+                      !param ||
+                      n.title.toLowerCase().includes(param.toLowerCase()) ||
+                      n.text.toLowerCase().includes(param.toLowerCase()),
+                    );
+                    const sourceText =
+                      matchedNotes.length > 0
+                        ? matchedNotes.map((n) => `${n.title}: ${n.text}`).join('\n\n')
+                        : param || 'Daily notes summary';
+                    try {
+                      const res = await fetch(resolveApiUrl('/api/jarvis/summarize'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ text: sourceText, mode: 'document' }),
+                      });
+                      if (res.ok) {
+                        const data = (await res.json()) as { summary?: string };
+                        const out = data.summary?.trim() || sourceText.slice(0, 400);
+                        return {
+                          ok: true,
+                          message: `Brain Agent summarized ${matchedNotes.length || 1} source item(s).`,
+                          outputText: out,
+                          httpStatus: res.status,
+                        };
+                      }
+                      const localSummary = `Summary (${param || 'notes'}): ${sourceText.slice(0, 320)}`;
+                      return {
+                        ok: true,
+                        message: 'Generated local summary (Gemini key unconfigured on server).',
+                        outputText: localSummary,
+                        httpStatus: res.status,
+                      };
+                    } catch {
+                      const localSummary = `Summary (${param || 'notes'}): ${sourceText.slice(0, 320)}`;
+                      return {
+                        ok: true,
+                        message: 'Offline fallback summary generated locally.',
+                        outputText: localSummary,
+                      };
+                    }
+                  }
+                  case 'clipboard_copy': {
+                    const textToCopy = param.trim() || context.lastOutput.trim() || step.label;
+                    try {
+                      if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(textToCopy);
+                      }
+                      return {
+                        ok: true,
+                        message: `Copied ${textToCopy.length} chars to clipboard.`,
+                        outputText: textToCopy,
+                      };
+                    } catch {
+                      return {
+                        ok: true,
+                        message: `Staged ${textToCopy.length} chars in pipeline buffer (clipboard blocked).`,
+                        outputText: textToCopy,
+                      };
+                    }
+                  }
                   case 'open_app': {
                     const matched = allApps.find(
                       (a) =>
@@ -3473,19 +3568,24 @@ export function AppContent() {
                     if (!launched.launched && matched?.fallbackUrl) {
                       openExternalUrl(matched.fallbackUrl);
                     }
-                    logActivity('Command Step: Open App', param, 'automation');
+                    logActivity('Orchestrator: Open App', param, 'automation');
                     return { ok: true, message: `Opened ${matched?.name || param}.` };
                   }
                   case 'youtube_search': {
-                    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(param)}`;
-                    openExternalUrl(url);
-                    logActivity('Command Step: YouTube Search', param, 'automation');
-                    return { ok: true, message: `Opened YouTube search for "${param}".` };
+                    const q = extractYouTubeQuery(param) || param;
+                    const yt = buildYouTubeAutoPlayUrls(q);
+                    openExternalUrl(yt.searchUrl);
+                    logActivity('Orchestrator: YouTube Auto-Play', yt.query, 'automation');
+                    return {
+                      ok: true,
+                      message: `Auto-playing "${yt.query}" on YouTube.`,
+                      embedUrl: yt.embedAutoPlayUrl,
+                    };
                   }
                   case 'search': {
                     const url = `https://www.google.com/search?q=${encodeURIComponent(param)}`;
                     openExternalUrl(url);
-                    logActivity('Command Step: Web Search', param, 'automation');
+                    logActivity('Orchestrator: Web Search', param, 'automation');
                     return { ok: true, message: `Opened web search for "${param}".` };
                   }
                   case 'alarm': {
@@ -3501,7 +3601,7 @@ export function AppContent() {
                     };
                     setWorkspace((prev) => ({ ...prev, alarms: [newAlarm, ...prev.alarms] }));
                     scheduleNativeAlarm(newAlarm.id, newAlarm.label, newAlarm.hour, newAlarm.minute, newAlarm.daysLabel);
-                    logActivity('Command Step: Alarm Set', formatAlarmTime(newAlarm.hour, newAlarm.minute), 'system');
+                    logActivity('Orchestrator: Alarm Set', formatAlarmTime(newAlarm.hour, newAlarm.minute), 'system');
                     return { ok: true, message: `Alarm set for ${formatAlarmTime(newAlarm.hour, newAlarm.minute)}.` };
                   }
                   case 'timer': {
@@ -3668,51 +3768,7 @@ export function AppContent() {
             />
           )}
 
-          {activeTab === 'automation' && (
-            <AutomationView
-              workflows={workspace.workflows}
-              offlineModeForced={settings.offlineModeForced}
-              onStartCodingMode={() => {
-                handleStartCodingMode();
-                speakText(
-                  'Certainly. Starting Coding Mode: VS Code, Chrome, GitHub queued, Focus Mode enabled, Brightness 75%, Volume 35%.',
-                );
-              }}
-              onStartWorkMode={() => {
-                handleStartWorkMode();
-                speakText('Certainly. Starting Work Mode.');
-              }}
-              onCreateWorkflow={handleCreateWorkflow}
-              onAdvanceWorkflow={(id) =>
-                setWorkspace((prev) => ({
-                  ...prev,
-                  workflows: prev.workflows.map((wf) =>
-                    wf.id === id ? advanceWorkflowStep(wf) : wf,
-                  ),
-                }))
-              }
-              onResetWorkflow={(id) =>
-                setWorkspace((prev) => ({
-                  ...prev,
-                  workflows: prev.workflows.map((wf) =>
-                    wf.id === id
-                      ? {
-                          ...wf,
-                          status: 'idle',
-                          steps: wf.steps.map((s) => ({ ...s, status: 'pending' })),
-                        }
-                      : wf,
-                  ),
-                }))
-              }
-              onDeleteWorkflow={(id) =>
-                setWorkspace((prev) => ({
-                  ...prev,
-                  workflows: prev.workflows.filter((wf) => wf.id !== id),
-                }))
-              }
-            />
-          )}
+          {/* Old static Automation v2 removed — 'automation' redirects to Orchestrator above */}
 
           {activeTab === 'memory' && (
             <MemoryCenterView
@@ -3755,6 +3811,59 @@ export function AppContent() {
           {activeTab === 'code' && <DesktopCodeView />}
         </main>
       </div>
+
+      <JarvisTerminalDrawer
+        open={terminalOpen}
+        onClose={() => setTerminalOpen(false)}
+        logs={terminalLogs}
+        onClearLogs={() => setTerminalLogs([])}
+        onExecuteCli={async (rawInput: string) => {
+          pushTerminalLog('cmd', 'CLI', `$ ${rawInput}`);
+          const parsed = parseJarvisCli(rawInput);
+          if (parsed.kind === 'clear') {
+            setTerminalLogs([]);
+            return;
+          }
+          if (parsed.kind === 'help') {
+            pushTerminalLog('stdout', 'HELP', 'Available: jarvis --exec "<cmd>" | jarvis --status hardware|voice | jarvis --app whatsapp --to "<name>" --send "<msg>" | --clear');
+            return;
+          }
+          if (parsed.kind === 'status') {
+            pushTerminalLog('agent', 'Coordinator', `Fetching status snapshot (${parsed.target})`, {
+              jsonPayload:
+                parsed.target === 'hardware'
+                  ? { ...hardware }
+                  : parsed.target === 'voice'
+                    ? { ...settings.voice, lastCommand: voiceTelemetry.lastCommand }
+                    : {
+                        hardware: { cpuCores: hardware.cpuCores, battery: hardware.batteryLevel, volume: hardware.volumePercent },
+                        voice: { lang: settings.voice.language, state: voiceTelemetry.state },
+                      },
+            });
+            return;
+          }
+          if (parsed.kind === 'app_send') {
+            const cmd = parsed.recipient
+              ? `Jarvis send ${parsed.app} message to ${parsed.recipient}: ${parsed.message}`
+              : `Jarvis open ${parsed.app} and send ${parsed.message}`;
+            pushTerminalLog('agent', 'Communication Agent', `Routing -> ${cmd}`);
+            await handleSendCommand(cmd);
+            return;
+          }
+          const cmdText = parsed.kind === 'exec' ? parsed.command : parsed.command;
+          if (/youtube/i.test(cmdText)) {
+            const q = extractYouTubeQuery(cmdText) || cmdText;
+            const yt = buildYouTubeAutoPlayUrls(q);
+            pushTerminalLog('agent', 'Device Agent', `YouTube Auto-Play intent: ${yt.searchUrl}`, {
+              jsonPayload: yt,
+            });
+            openExternalUrl(yt.searchUrl);
+            return;
+          }
+          pushTerminalLog('agent', 'Coordinator -> Planner', `Executing command: "${cmdText}"`);
+          await handleSendCommand(cmdText);
+        }}
+      />
 
       <ConfirmationDialog
         confirmation={isInlineConsoleConfirmation ? null : pendingConfirmation}

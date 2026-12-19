@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { Menu, Sparkles } from 'lucide-react';
+import { Code2, Menu, Sparkles } from 'lucide-react';
 import type { WorkspaceTab } from '../types/jarvis';
 
 interface TopBarProps {
@@ -7,6 +7,7 @@ interface TopBarProps {
   onSelectTab: (tab: WorkspaceTab) => void;
   onOpenMobileMenu: () => void;
   onOpenAi?: () => void;
+  onOpenTerminal?: () => void;
   user: User | null;
   authReady: boolean;
   isSyncing?: boolean;
@@ -18,8 +19,8 @@ const PRIMARY_LINKS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'command', label: 'Console' },
   { id: 'brain', label: 'AI Brain' },
   { id: 'productivity', label: 'Productivity' },
-  { id: 'whatsapp', label: 'WhatsApp' },
-  { id: 'automation', label: 'Automation' },
+  { id: 'whatsapp', label: 'App Centre' },
+  { id: 'commands', label: 'Automation v2' },
 ];
 
 export function TopBar({
@@ -27,6 +28,7 @@ export function TopBar({
   onSelectTab,
   onOpenMobileMenu,
   onOpenAi,
+  onOpenTerminal,
   user,
   authReady,
   isSyncing = false,
@@ -88,6 +90,18 @@ export function TopBar({
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
+          {onOpenTerminal && (
+            <button
+              type="button"
+              data-testid="open-terminal-btn"
+              onClick={onOpenTerminal}
+              aria-label="Open JARVIS Terminal / CLI Console"
+              title="Open JARVIS Terminal / CLI Console"
+              className="p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer"
+            >
+              <Code2 className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
           {onOpenAi && (
             <button
               type="button"

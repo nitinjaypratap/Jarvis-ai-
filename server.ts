@@ -750,6 +750,8 @@ async function startServer() {
     }
     const cleanGoal = body.goal.trim().slice(0, 600);
     const allowedActions = [
+      'summarize_notes',
+      'clipboard_copy',
       'open_app',
       'search',
       'youtube_search',
@@ -777,8 +779,8 @@ async function startServer() {
     try {
       const interaction = await ai.interactions.create({
         model: DEFAULT_GEMINI_MODEL,
-        input: `Break this user goal into 2 to 8 numbered executable steps for JARVIS. Use ONLY these action values: ${allowedActions.join(', ')}. Include concise label and exact param (for alarm use 24-hour HH:MM if specified, for youtube_search use search query, for whatsapp use "Contact: message").\n\nGoal: ${cleanGoal}`,
-        system_instruction: 'You decompose user goals into clean executable JARVIS command steps.',
+        input: `Break this user goal into 2 to 8 numbered executable steps for JARVIS Multi-Agent Orchestrator. Use ONLY these action values: ${allowedActions.join(', ')}. Include concise label, param (use "{{last_output}}" to chain output into clipboard_copy or whatsapp), stage ("reason_fetch" | "buffer_stage" | "execute_native"), and agent ("Brain Agent" | "Device Agent" | "Communication Agent" | "Coordinator").\n\nGoal: ${cleanGoal}`,
+        system_instruction: 'You decompose user goals into clean chained multi-agent JARVIS pipeline steps.',
         store: false,
         response_format: {
           type: 'text',

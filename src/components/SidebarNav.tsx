@@ -6,7 +6,6 @@ import {
   Cpu,
   Database,
   LayoutGrid,
-  ListChecks,
   Mic,
   Settings,
   Sparkles,
@@ -24,6 +23,7 @@ interface SidebarNavProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onOpenAi?: () => void;
+  onOpenTerminal?: () => void;
   unreadNotifications: number;
   unreadWhatsapp: number;
   offlineMode: boolean;
@@ -45,6 +45,7 @@ export function SidebarNav({
   mobileOpen,
   onCloseMobile,
   onOpenAi,
+  onOpenTerminal,
   unreadNotifications,
   unreadWhatsapp,
   offlineMode,
@@ -61,7 +62,7 @@ export function SidebarNav({
     {
       title: 'Productivity & Comms',
       items: [
-        { id: 'commands', label: 'Commands', icon: ListChecks },
+        { id: 'commands', label: 'Automation Engine v2', icon: Workflow },
         { id: 'productivity', label: 'Productivity Suite', icon: CalendarCheck },
         { id: 'contacts', label: 'Contacts Database', icon: Users },
         {
@@ -77,7 +78,6 @@ export function SidebarNav({
       items: [
         { id: 'connectivity', label: 'WiFi & Hotspot', icon: Wifi },
         { id: 'hardware', label: 'Hardware Center', icon: Cpu },
-        { id: 'automation', label: 'Automation v2', icon: Workflow },
         { id: 'memory', label: '3-Layer Memory', icon: Database },
         { id: 'activity', label: 'Activity Center', icon: Activity },
       ],
@@ -107,6 +107,22 @@ export function SidebarNav({
             <span>JARVIS AI</span>
           </span>
           <span className="text-[11px] font-mono text-cyan-300">Swipe →</span>
+        </button>
+      )}
+      {onOpenTerminal && (
+        <button
+          type="button"
+          onClick={() => {
+            onOpenTerminal();
+            if (isMobile) onCloseMobile();
+          }}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono font-semibold text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Terminal className="w-4 h-4 text-sky-400" aria-hidden="true" />
+            <span>CLI Terminal</span>
+          </span>
+          <span className="text-[10px] text-slate-400">&gt;_</span>
         </button>
       )}
       {groups.map((group) => (

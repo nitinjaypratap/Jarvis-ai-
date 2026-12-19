@@ -5,6 +5,7 @@ import type {
   JarvisNotification,
 } from '../types/jarvis';
 import { resolveApiUrl } from './api';
+import { getVoiceMoodPreset, loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
 
 interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
@@ -217,8 +218,13 @@ export function setNativeForegroundMicService(enabled: boolean): boolean {
   }
 }
 
-export function speakNativeOrWeb(text: string, enabled: boolean): void {
+export function speakNativeOrWeb(
+  text: string,
+  enabled: boolean,
+  moodOverride?: VoiceMoodId,
+): void {
   if (!enabled || typeof window === 'undefined' || !text.trim()) return;
+  const mood = getVoiceMoodPreset(moodOverride || loadActiveVoiceMood());
 
   if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
     try {
@@ -237,8 +243,9 @@ export function speakNativeOrWeb(text: string, enabled: boolean): void {
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 0.98;
-      utterance.pitch = 0.85;
+      utterance.rate = mood.rate;
+      utterance.pitch = mood.pitch;
+      utterance.volume = mood.volume;
       utterance.onstart = () => dispatchTtsState(true);
       utterance.onend = () => dispatchTtsState(false);
       utterance.onerror = () => dispatchTtsState(false);
