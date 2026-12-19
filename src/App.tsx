@@ -101,9 +101,21 @@ import {
   formatTimerCountdown,
   mergeIncomingNotifications,
   normalizeInternationalPhone,
+  parseAlarmTime,
   parseLocalCommand,
+  parseTimerDurationSeconds,
   parseVoiceConfirmationCommand,
 } from './utils/jarvisCommands';
+import {
+  DEFAULT_PHONE_APPS,
+  buildWaMeUrl,
+  getDueScheduledMessages,
+  loadCustomApps,
+  loadScheduledMessages,
+  saveScheduledMessages,
+  type ScheduledWhatsAppMessage,
+} from './utils/appCentre';
+import type { ExecutableCommandStep } from './utils/commandRoutines';
 import {
   buildAiContextMemoryDigest,
   contactToMatch,
@@ -121,7 +133,8 @@ import { BrainCenterView } from './components/BrainCenterView';
 import { VoiceCenterView } from './components/VoiceCenterView';
 import { ProductivityView } from './components/ProductivityView';
 import { ContactsCenterView } from './components/ContactsCenterView';
-import { WhatsAppCenterView } from './components/WhatsAppCenterView';
+import { AppCentreView } from './components/AppCentreView';
+import { CommandsView, type CommandStepExecutionResult } from './components/CommandsView';
 import { ConnectivityCenterView } from './components/ConnectivityCenterView';
 import { HardwareCenterView } from './components/HardwareCenterView';
 import { AutomationView } from './components/AutomationView';
@@ -136,6 +149,7 @@ import { JarvisAiShell } from './components/ai/JarvisAiShell';
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
 const SETTINGS_STORAGE_KEY = 'jarvis_settings_v2';
+const LAST_ALARM_MINUTE_KEY = 'jarvis_last_alarm_minute_v1';
 
 function loadLocalWorkspace(): JarvisWorkspaceState {
   try {
@@ -304,6 +318,9 @@ export function AppContent() {
   const [feelPhase, setFeelPhase] = useState<JarvisFeelPhase>('Monitoring');
   const [agentTrace, setAgentTrace] = useState<AgentCollaborationStep[]>([]);
   const [selectedWhatsAppContact, setSelectedWhatsAppContact] = useState<JarvisContact | null>(null);
+  const [scheduledMessages, setScheduledMessages] = useState<ScheduledWhatsAppMessage[]>(() =>
+    loadScheduledMessages(),
+  );
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [launchAction, setLaunchAction] = useState<{ label: string; url: string } | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
@@ -370,7 +387,19 @@ export function AppContent() {
     focusModeEnabled: false,
   }));
 
-  const lastTriggeredMinuteRef = useRef<string>('');
+  const lastTriggeredMinuteRef = useRef<string>(
+    (() => {
+      try {
+        return localStorage.getItem(LAST_ALARM_MINUTE_KEY) || '';
+      } catch {
+        return '';
+      }
+    })(),
+  );
+  const scheduledMessagesRef = useRef(scheduledMessages);
+  scheduledMessagesRef.current = scheduledMessages;
+  const alarmsRef = useRef(workspace.alarms);
+  alarmsRef.current = workspace.alarms;
   const hardwareRef = useRef(hardware);
   hardwareRef.current = hardware;
   const pendingConfirmationRef = useRef<PendingConfirmation | null>(null);
@@ -381,6 +410,10 @@ export function AppContent() {
   settingsRef.current = settings;
   const contactsRef = useRef(workspace.contacts);
   contactsRef.current = workspace.contacts;
+
+  useEffect(() => {
+    saveScheduledMessages(scheduledMessages);
+  }, [scheduledMessages]);
 
   // Persist workspace locally
   useEffect(() => {
@@ -699,23 +732,77 @@ export function AppContent() {
     return () => clearInterval(id);
   }, [settings.autoRefreshHardwareSec, refreshHardwareSnapshot]);
 
-  // Live Alarm + Countdown Timer checker
+  // Reliable 15s Alarm checker (also runs on mount, focus, and visibilitychange) + auto-disables Once alarms
   useEffect(() => {
-    const interval = setInterval(() => {
+    const checkAlarmsNow = () => {
       const result = findMatchingAlarm(
-        workspace.alarms,
+        alarmsRef.current,
         new Date(),
         lastTriggeredMinuteRef.current,
       );
-      if (result) {
-        lastTriggeredMinuteRef.current = result.minuteKey;
-        setRingingAlarm(result.alarm);
-        logActivity('Alarm Triggered', result.alarm.label, 'system', 'info');
-        speakText(
-          `Alarm. ${result.alarm.label}. It is ${formatAlarmTime(result.alarm.hour, result.alarm.minute)}.`,
-        );
+      if (!result) return;
+      lastTriggeredMinuteRef.current = result.minuteKey;
+      try {
+        localStorage.setItem(LAST_ALARM_MINUTE_KEY, result.minuteKey);
+      } catch {
+        // Ignore storage error
       }
+      setRingingAlarm(result.alarm);
+      logActivity('Alarm Triggered', result.alarm.label, 'system', 'info');
+      speakText(
+        `Alarm. ${result.alarm.label}. It is ${formatAlarmTime(result.alarm.hour, result.alarm.minute)}.`,
+      );
+      if (/^once$/i.test(result.alarm.daysLabel.trim())) {
+        setWorkspace((prev) => ({
+          ...prev,
+          alarms: prev.alarms.map((a) =>
+            a.id === result.alarm.id ? { ...a, enabled: false } : a,
+          ),
+        }));
+      }
+    };
 
+    checkAlarmsNow();
+    const alarmInterval = setInterval(checkAlarmsNow, 15_000);
+    const onFocusOrVisible = () => {
+      if (!document.hidden) checkAlarmsNow();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      clearInterval(alarmInterval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [speakText, logActivity]);
+
+  // Global 30s WhatsApp scheduled message checker
+  useEffect(() => {
+    const checkScheduled = () => {
+      const due = getDueScheduledMessages(scheduledMessagesRef.current, new Date());
+      if (due.length === 0) return;
+      const dueIds = new Set(due.map((m) => m.id));
+      const nowIso = new Date().toISOString();
+      setScheduledMessages((prev) =>
+        prev.map((m) =>
+          dueIds.has(m.id) ? { ...m, status: 'sent', sentAtIso: nowIso } : m,
+        ),
+      );
+      for (const msg of due) {
+        const waUrl = buildWaMeUrl(msg.phone, msg.message);
+        speakText(`Sending scheduled message to ${msg.contactName}`);
+        logActivity('Scheduled WhatsApp Due', `${msg.contactName}: ${msg.message.slice(0, 48)}`, 'comms', 'info');
+        openExternalUrl(waUrl);
+      }
+    };
+    checkScheduled();
+    const schedInterval = setInterval(checkScheduled, 30_000);
+    return () => clearInterval(schedInterval);
+  }, [speakText, logActivity]);
+
+  // Live 1s Countdown Timer checker
+  useEffect(() => {
+    const interval = setInterval(() => {
       setWorkspace((prev) => {
         const hasRunning = prev.timers.some((t) => t.running && !t.completed);
         if (!hasRunning) return prev;
@@ -737,7 +824,7 @@ export function AppContent() {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [workspace.alarms, speakText, logActivity]);
+  }, [speakText]);
 
   // Continuous alarm sound for at least 1 minute until dismissed
   useEffect(() => {
@@ -3266,12 +3353,36 @@ export function AppContent() {
           )}
 
           {activeTab === 'whatsapp' && (
-            <WhatsAppCenterView
+            <AppCentreView
               contacts={workspace.contacts}
               threads={workspace.whatsappThreads}
               notifications={workspace.notifications}
               offlineModeForced={settings.offlineModeForced}
               initialSelectedContact={selectedWhatsAppContact}
+              scheduledMessages={scheduledMessages}
+              onSaveScheduledMessage={(msg) => {
+                setScheduledMessages((prev) => {
+                  const exists = prev.some((m) => m.id === msg.id);
+                  if (exists) return prev.map((m) => (m.id === msg.id ? msg : m));
+                  return [msg, ...prev];
+                });
+                logActivity('Scheduled WhatsApp Saved', `${msg.contactName}`, 'comms');
+              }}
+              onCancelScheduledMessage={(id) => {
+                setScheduledMessages((prev) =>
+                  prev.map((m) => (m.id === id ? { ...m, status: 'cancelled' } : m)),
+                );
+              }}
+              onSendScheduledNow={(msg) => {
+                const nowIso = new Date().toISOString();
+                setScheduledMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === msg.id ? { ...m, status: 'sent', sentAtIso: nowIso } : m,
+                  ),
+                );
+                speakText(`Sending scheduled message to ${msg.contactName}`);
+                openExternalUrl(buildWaMeUrl(msg.phone, msg.message));
+              }}
               onSelectThread={(threadId) => {
                 setWorkspace((prev) => ({
                   ...prev,
@@ -3336,6 +3447,135 @@ export function AppContent() {
               onPlacePhoneCall={executeDirectPhoneCall}
               onOpenWhatsAppCall={executeDirectWhatsAppCall}
               onOpenWhatsAppVideo={executeDirectWhatsAppVideo}
+              onDelegateCommand={async (cmd) => {
+                await handleSendCommand(cmd);
+              }}
+              onOpenDevicePanel={handleOpenDevicePanel}
+              onSpeakFeedback={speakText}
+            />
+          )}
+
+          {activeTab === 'commands' && (
+            <CommandsView
+              onSpeakConfirmation={speakText}
+              onExecuteCommandStep={async (step: ExecutableCommandStep): Promise<CommandStepExecutionResult> => {
+                const param = step.param.trim();
+                const allApps = [...DEFAULT_PHONE_APPS, ...loadCustomApps()];
+                switch (step.action) {
+                  case 'open_app': {
+                    const matched = allApps.find(
+                      (a) =>
+                        a.name.toLowerCase() === param.toLowerCase() ||
+                        a.id === param.toLowerCase() ||
+                        a.keywords.some((k) => k.toLowerCase() === param.toLowerCase()),
+                    );
+                    const launched = launchInstalledApp(matched?.name || param);
+                    if (!launched.launched && matched?.fallbackUrl) {
+                      openExternalUrl(matched.fallbackUrl);
+                    }
+                    logActivity('Command Step: Open App', param, 'automation');
+                    return { ok: true, message: `Opened ${matched?.name || param}.` };
+                  }
+                  case 'youtube_search': {
+                    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(param)}`;
+                    openExternalUrl(url);
+                    logActivity('Command Step: YouTube Search', param, 'automation');
+                    return { ok: true, message: `Opened YouTube search for "${param}".` };
+                  }
+                  case 'search': {
+                    const url = `https://www.google.com/search?q=${encodeURIComponent(param)}`;
+                    openExternalUrl(url);
+                    logActivity('Command Step: Web Search', param, 'automation');
+                    return { ok: true, message: `Opened web search for "${param}".` };
+                  }
+                  case 'alarm': {
+                    const parsed = parseAlarmTime(param) || { hour: 7, minute: 0 };
+                    const newAlarm: JarvisAlarm = {
+                      id: `alm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                      label: step.label || 'Routine Alarm',
+                      hour: parsed.hour,
+                      minute: parsed.minute,
+                      enabled: true,
+                      daysLabel: 'Once',
+                      createdAt: new Date().toISOString(),
+                    };
+                    setWorkspace((prev) => ({ ...prev, alarms: [newAlarm, ...prev.alarms] }));
+                    scheduleNativeAlarm(newAlarm.id, newAlarm.label, newAlarm.hour, newAlarm.minute, newAlarm.daysLabel);
+                    logActivity('Command Step: Alarm Set', formatAlarmTime(newAlarm.hour, newAlarm.minute), 'system');
+                    return { ok: true, message: `Alarm set for ${formatAlarmTime(newAlarm.hour, newAlarm.minute)}.` };
+                  }
+                  case 'timer': {
+                    const secs = parseTimerDurationSeconds(param) || 600;
+                    const newTimer = {
+                      id: `tmr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                      label: step.label || 'Routine Timer',
+                      durationSeconds: secs,
+                      remainingSeconds: secs,
+                      running: true,
+                      completed: false,
+                      createdAt: new Date().toISOString(),
+                    };
+                    setWorkspace((prev) => ({ ...prev, timers: [newTimer, ...prev.timers] }));
+                    return { ok: true, message: `Timer started (${Math.round(secs / 60)} min).` };
+                  }
+                  case 'brightness': {
+                    const pct = Number.parseInt(param.replace(/[^\d]/g, ''), 10);
+                    const nextPct = Number.isNaN(pct)
+                      ? /down|low|dim/i.test(param)
+                        ? 40
+                        : 85
+                      : Math.max(0, Math.min(100, pct));
+                    setHardware((prev) => ({ ...prev, brightnessPercent: nextPct }));
+                    handleOpenDevicePanel('brightness');
+                    return { ok: true, message: `Brightness target set to ${nextPct}%.` };
+                  }
+                  case 'volume': {
+                    const pct = Number.parseInt(param.replace(/[^\d]/g, ''), 10);
+                    const nextPct = Number.isNaN(pct)
+                      ? /mute/i.test(param)
+                        ? 0
+                        : /down|low/i.test(param)
+                          ? 30
+                          : 75
+                      : Math.max(0, Math.min(100, pct));
+                    handleSetVolumePercent(nextPct);
+                    return { ok: true, message: `Volume set to ${nextPct}%.` };
+                  }
+                  case 'wifi': {
+                    handleOpenDevicePanel('wifi');
+                    return { ok: true, message: `Opened WiFi panel (${param || 'status'}).` };
+                  }
+                  case 'note': {
+                    const newNote = {
+                      id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                      title: step.label.slice(0, 48) || 'Routine Note',
+                      text: param || step.label,
+                      category: 'routine',
+                      createdAt: new Date().toISOString(),
+                    };
+                    setWorkspace((prev) => ({ ...prev, notes: [newNote, ...prev.notes] }));
+                    return { ok: true, message: `Saved note "${newNote.title}".` };
+                  }
+                  case 'call': {
+                    await handleSendCommand(`Jarvis call ${param}`);
+                    return {
+                      ok: true,
+                      needsConfirmation: true,
+                      message: `Prepared call confirmation for "${param}".`,
+                    };
+                  }
+                  case 'whatsapp': {
+                    await handleSendCommand(`Jarvis send whatsapp message ${param}`);
+                    return {
+                      ok: true,
+                      needsConfirmation: true,
+                      message: `Prepared WhatsApp confirmation for "${param}".`,
+                    };
+                  }
+                  default:
+                    return { ok: false, message: 'Unsupported step action.' };
+                }
+              }}
             />
           )}
 

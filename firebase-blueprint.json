@@ -185,11 +185,11 @@
         },
         "primaryBrain": {
           "type": "string",
-          "enum": ["gemini", "chatgpt", "copilot", "grok", "ollama"]
+          "enum": ["gemini", "chatgpt", "copilot", "grok", "ollama", "lmstudio", "custom"]
         },
         "fallbackBrain": {
           "type": "string",
-          "enum": ["gemini", "chatgpt", "copilot", "grok", "ollama"]
+          "enum": ["gemini", "chatgpt", "copilot", "grok", "ollama", "lmstudio", "custom"]
         },
         "reasoningMode": {
           "type": "string",

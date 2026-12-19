@@ -26,7 +26,16 @@ import {
   X,
 } from 'lucide-react';
 import { QUICK_COMMAND_EXAMPLES } from '../data/jarvisSeed';
-import { isNativeAndroid, openExternalUrl, startNativeVoiceInput } from '../lib/nativeBridge';
+import {
+  isNativeAndroid,
+  openExternalUrl,
+  releaseScreenWakeLock,
+  requestNativeScreenWake,
+  requestNativeUnlock,
+  requestScreenWakeLock,
+  setNativeForegroundMicService,
+  startNativeVoiceInput,
+} from '../lib/nativeBridge';
 import type {
   ActiveCallSession,
   AgentCollaborationStep,
@@ -43,6 +52,18 @@ import type {
   WorkspaceTab,
 } from '../types/jarvis';
 import { toContactProfile } from '../utils/jarvisCommands';
+import {
+  computeRestartDelayMs,
+  getWakeLoopStatusLabel,
+  loadAlwaysWakeEnabled,
+  loadQueuedVoiceCommands,
+  nextWakeLoopState,
+  saveAlwaysWakeEnabled,
+  saveQueuedVoiceCommands,
+  shouldPauseForEchoGuard,
+  type QueuedVoiceCommand,
+  type WakeWordLoopState,
+} from '../utils/wakeWordEngine';
 import { ContactProfileCard } from './ContactProfileCard';
 import { JarvisOrb } from './JarvisOrb';
 
@@ -159,6 +180,12 @@ export function CommandCenterView({
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [wakeWordMode, setWakeWordMode] = useState(false);
+  const [alwaysWake, setAlwaysWake] = useState<boolean>(() => loadAlwaysWakeEnabled());
+  const [wakeLoopState, setWakeLoopState] = useState<WakeWordLoopState>('OFF');
+  const [isTtsSpeaking, setIsTtsSpeaking] = useState(false);
+  const [queuedCommands, setQueuedCommands] = useState<QueuedVoiceCommand[]>(() =>
+    loadQueuedVoiceCommands(),
+  );
   const [voiceLang, setVoiceLang] = useState<'en-IN' | 'hi-IN'>('en-IN');
   const [speechHint, setSpeechHint] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -167,9 +194,21 @@ export function CommandCenterView({
   const [prefValue, setPrefValue] = useState('');
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const restartTimerRef = useRef<number | null>(null);
+  const lastRestartMsRef = useRef(0);
   const chatFeedRef = useRef<HTMLDivElement | null>(null);
   const wakeModeRef = useRef(wakeWordMode);
   wakeModeRef.current = wakeWordMode;
+  const alwaysWakeRef = useRef(alwaysWake);
+  alwaysWakeRef.current = alwaysWake;
+  const wakeLoopStateRef = useRef<WakeWordLoopState>(wakeLoopState);
+  wakeLoopStateRef.current = wakeLoopState;
+  const isTtsSpeakingRef = useRef(isTtsSpeaking);
+  isTtsSpeakingRef.current = isTtsSpeaking;
+  const queuedCommandsRef = useRef(queuedCommands);
+  queuedCommandsRef.current = queuedCommands;
+  const onSendCommandRef = useRef(onSendCommand);
+  onSendCommandRef.current = onSendCommand;
   const onListeningChangeRef = useRef(onListeningChange);
   onListeningChangeRef.current = onListeningChange;
   const prevListeningRef = useRef(isListening);
@@ -179,6 +218,22 @@ export function CommandCenterView({
     typeof window !== 'undefined' &&
     Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
   const speechSupported = nativeAndroid || webSpeechSupported;
+
+  const clearRestartTimer = () => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    saveAlwaysWakeEnabled(alwaysWake);
+    setNativeForegroundMicService(alwaysWake);
+  }, [alwaysWake]);
+
+  useEffect(() => {
+    saveQueuedVoiceCommands(queuedCommands);
+  }, [queuedCommands]);
 
   useEffect(() => {
     if (prevListeningRef.current === isListening) return;
@@ -199,7 +254,13 @@ export function CommandCenterView({
 
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
+      clearRestartTimer();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      void releaseScreenWakeLock();
     };
   }, []);
 
@@ -208,6 +269,7 @@ export function CommandCenterView({
       const detail = (event as CustomEvent<{ text?: string | null; error?: string | null }>).detail;
       setIsListening(false);
       setWakeWordMode(false);
+      setWakeLoopState('OFF');
       if (detail?.text) {
         setSpeechHint(null);
         void onSendCommand(detail.text, { fromVoice: true });
@@ -223,21 +285,127 @@ export function CommandCenterView({
     return () => window.removeEventListener('jarvis-native-speech', handleNativeSpeech);
   }, [onSendCommand]);
 
+  const scheduleSafeRestart = (delayOverride?: number) => {
+    clearRestartTimer();
+    if (!wakeModeRef.current || shouldPauseForEchoGuard(isTtsSpeakingRef.current)) return;
+    const nowMs = Date.now();
+    const { allowed, delayMs } = computeRestartDelayMs(
+      lastRestartMsRef.current,
+      nowMs,
+      alwaysWakeRef.current,
+    );
+    const waitMs = Math.max(delayOverride ?? 0, allowed ? delayMs : delayMs);
+    restartTimerRef.current = window.setTimeout(() => {
+      if (!wakeModeRef.current || shouldPauseForEchoGuard(isTtsSpeakingRef.current)) return;
+      const rec = recognitionRef.current;
+      if (!rec) {
+        startListening(true);
+        return;
+      }
+      lastRestartMsRef.current = Date.now();
+      try {
+        rec.start();
+        setIsListening(true);
+      } catch {
+        // Already running or temporarily blocked — retry once after min throttle
+        scheduleSafeRestart(alwaysWakeRef.current ? 2000 : 1000);
+      }
+    }, waitMs);
+  };
+
+  // Echo guard: pause SpeechRecognition while JARVIS TTS speaks, resume safely afterward
+  useEffect(() => {
+    const handleTtsState = (event: Event) => {
+      const speaking = Boolean((event as CustomEvent<{ speaking?: boolean }>).detail?.speaking);
+      setIsTtsSpeaking(speaking);
+      if (speaking) {
+        clearRestartTimer();
+        try {
+          recognitionRef.current?.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      } else if (wakeModeRef.current) {
+        scheduleSafeRestart(600);
+      }
+    };
+    window.addEventListener('jarvis-tts-state', handleTtsState);
+    return () => window.removeEventListener('jarvis-tts-state', handleTtsState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-execute queued voice commands when page becomes visible / unlocked
+  useEffect(() => {
+    const flushQueue = async () => {
+      if (document.hidden) return;
+      const pending = queuedCommandsRef.current;
+      if (pending.length === 0) return;
+      setQueuedCommands([]);
+      setWakeLoopState('EXECUTING');
+      for (const item of pending) {
+        try {
+          await onSendCommandRef.current(item.text, { fromVoice: true });
+        } catch {
+          // Continue flushing remaining queued items
+        }
+      }
+      setWakeLoopState(wakeModeRef.current ? 'IDLE_LISTENING' : 'OFF');
+    };
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void flushQueue();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Auto-start wake-word loop when Always Wake is enabled on mount
+  useEffect(() => {
+    if (alwaysWake && webSpeechSupported && !wakeWordMode) {
+      startListening(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const stopListening = () => {
+    clearRestartTimer();
     setWakeWordMode(false);
     setIsListening(false);
-    recognitionRef.current?.stop();
+    setWakeLoopState((prev) => nextWakeLoopState(prev, 'STOP'));
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore stop errors
+    }
     recognitionRef.current = null;
+    void releaseScreenWakeLock();
+  };
+
+  const handleToggleAlwaysWake = () => {
+    const next = !alwaysWake;
+    setAlwaysWake(next);
+    if (next) {
+      if (webSpeechSupported) {
+        startListening(true);
+      } else {
+        setSpeechHint('Always Wake preference saved. Continuous browser mic requires Web Speech support or native APK.');
+      }
+    } else if (wakeWordMode) {
+      stopListening();
+    }
   };
 
   const startListening = (continuousWakeMode: boolean) => {
     if (!webSpeechSupported && nativeAndroid) {
       setSpeechHint(null);
       setWakeWordMode(false);
+      setWakeLoopState('COMMAND_LISTENING');
       setIsListening(true);
       const started = startNativeVoiceInput();
       if (!started) {
         setIsListening(false);
+        setWakeLoopState('OFF');
         setSpeechHint('Could not start Android voice input. Type your command below.');
       }
       return;
@@ -253,7 +421,13 @@ export function CommandCenterView({
     const SpeechCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechCtor) return;
 
-    recognitionRef.current?.stop();
+    clearRestartTimer();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore prior stop errors
+    }
+
     const recognition = new SpeechCtor();
     recognition.continuous = continuousWakeMode;
     recognition.interimResults = false;
@@ -263,52 +437,115 @@ export function CommandCenterView({
       const lastIndex = event.results.length - 1;
       const transcript = event.results[lastIndex]?.[0]?.transcript?.trim() ?? '';
       if (!transcript) return;
+      if (shouldPauseForEchoGuard(isTtsSpeakingRef.current)) return;
 
       if (continuousWakeMode) {
         const lower = transcript.toLowerCase();
         const wakeIdx = lower.indexOf('jarvis');
-        if (wakeIdx !== -1) {
-          const commandPart = transcript.slice(wakeIdx);
-          void onSendCommand(commandPart, { fromVoice: true });
-        } else {
-          setSpeechHint(`Heard "${transcript}" — say "Jarvis" or "Hey Jarvis" first.`);
+        const waitingForCommand = wakeLoopStateRef.current === 'COMMAND_LISTENING';
+
+        if (wakeIdx === -1 && !waitingForCommand) {
+          return;
         }
+
+        const commandPart =
+          wakeIdx !== -1
+            ? transcript
+                .slice(wakeIdx + 'jarvis'.length)
+                .replace(/^[\s,.:;!?-]+/, '')
+                .trim()
+            : transcript;
+
+        if (!commandPart) {
+          setWakeLoopState((prev) => nextWakeLoopState(prev, 'WAKE_DETECTED'));
+          setSpeechHint('Yes, Commander? Say your command now.');
+          window.setTimeout(() => {
+            if (wakeLoopStateRef.current === 'WAKE_WORD_DETECTED') {
+              setWakeLoopState((prev) => nextWakeLoopState(prev, 'PROMPT_READY'));
+            }
+          }, 120);
+          return;
+        }
+
+        if (document.hidden) {
+          void requestScreenWakeLock();
+          requestNativeScreenWake();
+          requestNativeUnlock();
+          const queued: QueuedVoiceCommand = {
+            id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            text: commandPart,
+            capturedAtIso: new Date().toISOString(),
+          };
+          setQueuedCommands((prev) => [...prev, queued]);
+          setSpeechHint(`Queued: ${commandPart} (will execute when unlocked/visible)`);
+          setWakeLoopState('IDLE_LISTENING');
+          return;
+        }
+
+        setWakeLoopState('EXECUTING');
+        setSpeechHint(null);
+        void onSendCommandRef.current(`Jarvis ${commandPart}`, { fromVoice: true }).finally(() => {
+          if (wakeModeRef.current) {
+            setWakeLoopState('IDLE_LISTENING');
+          } else {
+            setWakeLoopState('OFF');
+          }
+        });
       } else {
         setIsListening(false);
-        void onSendCommand(transcript, { fromVoice: true });
+        setWakeLoopState('OFF');
+        void onSendCommandRef.current(transcript, { fromVoice: true });
       }
     };
 
     recognition.onerror = (event) => {
+      if (event.error === 'no-speech' || event.error === 'aborted') {
+        if (continuousWakeMode && wakeModeRef.current && !isTtsSpeakingRef.current) {
+          scheduleSafeRestart(500);
+        }
+        return;
+      }
       setSpeechHint(`Microphone notice: ${event.error}`);
       if (!continuousWakeMode) {
         setIsListening(false);
+        setWakeLoopState('OFF');
+      } else if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setWakeWordMode(false);
+        setIsListening(false);
+        setWakeLoopState('OFF');
+      } else if (wakeModeRef.current) {
+        scheduleSafeRestart(1200);
       }
     };
 
     recognition.onend = () => {
       if (wakeModeRef.current) {
-        try {
-          recognition.start();
-        } catch {
-          setIsListening(false);
-          setWakeWordMode(false);
+        if (!shouldPauseForEchoGuard(isTtsSpeakingRef.current)) {
+          scheduleSafeRestart(500);
         }
       } else {
         setIsListening(false);
+        setWakeLoopState('OFF');
       }
     };
 
     recognitionRef.current = recognition;
     setSpeechHint(null);
     setWakeWordMode(continuousWakeMode);
+    setWakeLoopState(continuousWakeMode ? 'IDLE_LISTENING' : 'COMMAND_LISTENING');
     setIsListening(true);
+    lastRestartMsRef.current = Date.now();
     try {
       recognition.start();
     } catch {
-      setIsListening(false);
-      setWakeWordMode(false);
-      setSpeechHint('Could not access microphone. Check browser permissions.');
+      if (continuousWakeMode) {
+        scheduleSafeRestart(alwaysWakeRef.current ? 2000 : 1000);
+      } else {
+        setIsListening(false);
+        setWakeWordMode(false);
+        setWakeLoopState('OFF');
+        setSpeechHint('Could not access microphone. Check browser permissions.');
+      }
     }
   };
 
@@ -428,6 +665,25 @@ export function CommandCenterView({
               {wakeWordMode ? 'Wake Word Active ("Jarvis")' : 'Enable Wake Word'}
             </button>
 
+            <button
+              type="button"
+              role="switch"
+              aria-checked={alwaysWake}
+              onClick={handleToggleAlwaysWake}
+              data-testid="always-wake-toggle"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                alwaysWake
+                  ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                  : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:border-slate-500'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${alwaysWake ? 'bg-sky-400' : 'bg-slate-500'}`}
+                aria-hidden="true"
+              />
+              Always Wake: {alwaysWake ? 'ON' : 'OFF'}
+            </button>
+
             <select
               aria-label="Voice recognition language"
               value={voiceLang}
@@ -467,7 +723,8 @@ export function CommandCenterView({
                 { id: 'brain', label: 'AI Brain' },
                 { id: 'voice', label: 'Voice' },
                 { id: 'contacts', label: 'Contacts' },
-                { id: 'whatsapp', label: 'WhatsApp' },
+                { id: 'whatsapp', label: 'App Centre' },
+                { id: 'commands', label: 'Commands' },
                 { id: 'connectivity', label: 'WiFi & Hotspot' },
                 { id: 'hardware', label: 'Hardware' },
                 { id: 'memory', label: 'Memory' },
@@ -483,6 +740,32 @@ export function CommandCenterView({
                 {item.label}
               </button>
             ))}
+          </div>
+        )}
+
+        {(wakeWordMode || queuedCommands.length > 0 || isTtsSpeaking) && (
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span
+              data-testid="wake-loop-status-pill"
+              className={`inline-flex items-center gap-2 px-3 py-1 rounded-md border font-medium ${
+                queuedCommands.length > 0
+                  ? 'bg-amber-500/15 text-amber-200 border-amber-400/40'
+                  : wakeLoopState === 'EXECUTING'
+                    ? 'bg-violet-500/15 text-violet-200 border-violet-400/40'
+                    : wakeLoopState === 'WAKE_WORD_DETECTED' || wakeLoopState === 'COMMAND_LISTENING'
+                      ? 'bg-sky-500/15 text-sky-200 border-sky-400/40'
+                      : 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40'
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
+              {getWakeLoopStatusLabel(
+                wakeLoopState,
+                queuedCommands[0]?.text ?? null,
+              )}
+            </span>
+            {isTtsSpeaking && (
+              <span className="text-slate-400">Echo guard active (mic paused while speaking)</span>
+            )}
           </div>
         )}
 

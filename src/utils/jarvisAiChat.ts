@@ -370,6 +370,8 @@ export function hasAnyConnectedLocalAi(discovery: AiDiscoveryResponse | null): b
   );
 }
 
+export const PC_ONLY_LOCAL_WARNING = 'Requires PC server — not for phone';
+
 export function buildModelSelectorOptions(
   discovery: AiDiscoveryResponse | null,
 ): ModelSelectorOption[] {
@@ -395,6 +397,38 @@ export function buildModelSelectorOptions(
     {
       id: 'gemini-3.5-flash-lite',
       displayName: 'Gemini 3.5 Flash Lite (Free Tier)',
+      providerId: 'gemini' as const,
+      isFreeTier: true,
+      supportsVision: true,
+      supportsCode: true,
+    },
+    {
+      id: 'gemini-helium',
+      displayName: 'Gemini Helium (Free Tier)',
+      providerId: 'gemini' as const,
+      isFreeTier: true,
+      supportsVision: true,
+      supportsCode: true,
+    },
+    {
+      id: 'gemini-2.5-flash',
+      displayName: 'Gemini 2.5 Flash',
+      providerId: 'gemini' as const,
+      isFreeTier: true,
+      supportsVision: true,
+      supportsCode: true,
+    },
+    {
+      id: 'gemini-2.5-flash-lite',
+      displayName: 'Gemini 2.5 Flash Lite',
+      providerId: 'gemini' as const,
+      isFreeTier: true,
+      supportsVision: true,
+      supportsCode: true,
+    },
+    {
+      id: 'gemini-flash-latest',
+      displayName: 'Gemini Flash Latest',
       providerId: 'gemini' as const,
       isFreeTier: true,
       supportsVision: true,
@@ -431,8 +465,8 @@ export function buildModelSelectorOptions(
       modelId: localModel.id,
       label:
         localModel.providerId === 'custom'
-          ? `Local AI (${localModel.id})`
-          : `${prefix} · ${localModel.id}`,
+          ? `Local AI (${localModel.id}) — ${PC_ONLY_LOCAL_WARNING}`
+          : `${prefix} · ${localModel.id} — ${PC_ONLY_LOCAL_WARNING}`,
     });
   }
 
@@ -443,7 +477,7 @@ export function buildModelSelectorOptions(
     pushUnique({
       providerId: 'custom',
       modelId: defaultLocalModel,
-      label: `Local AI (${defaultLocalModel})`,
+      label: `Local AI (${defaultLocalModel}) — ${PC_ONLY_LOCAL_WARNING}`,
     });
   }
 

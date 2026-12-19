@@ -17,9 +17,10 @@ import {
   formatLocalAiError,
   formatPromptWithAttachmentText,
   isFreeTierGeminiTextModel,
-  isPlaceholderApiKey,
+  isModelNotFoundError,
   isQuotaExhaustedError,
   resolveGeminiModel,
+  resolveServerGeminiApiKey,
   sanitizeErrorMessage,
 } from './validation';
 
@@ -34,8 +35,8 @@ function estimateUsage(promptText: string, responseText: string) {
 }
 
 function createGeminiClient(): GoogleGenAI | null {
-  const rawKey = process.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
-  if (!rawKey || isPlaceholderApiKey(rawKey)) return null;
+  const rawKey = resolveServerGeminiApiKey(process.env);
+  if (!rawKey) return null;
   return new GoogleGenAI({
     apiKey: rawKey,
     httpOptions: {
@@ -71,7 +72,7 @@ export class GeminiFreeProvider implements AIProvider {
   readonly isLocal = false;
   readonly defaultModel = DEFAULT_GEMINI_MODEL;
   readonly models = [...BASELINE_FREE_GEMINI_MODELS];
-  readonly envHint = 'GEMINI_API_KEY (server env)';
+  readonly envHint = 'GEMINI_API_KEY or API_KEY (server env)';
   readonly supportsVision = true;
   readonly supportsEmbeddings = true;
   readonly supportsToolCalling = true;
@@ -119,6 +120,42 @@ export class GeminiFreeProvider implements AIProvider {
         supportsVision: true,
         supportsCode: true,
         description: 'Lightweight high-speed free-tier model.',
+      },
+      {
+        id: 'gemini-helium',
+        displayName: 'Gemini Helium (Free Tier Balanced)',
+        providerId: 'gemini',
+        isFreeTier: true,
+        supportsVision: true,
+        supportsCode: true,
+        description: 'General-purpose fast text and reasoning model.',
+      },
+      {
+        id: 'gemini-2.5-flash',
+        displayName: 'Gemini 2.5 Flash',
+        providerId: 'gemini',
+        isFreeTier: true,
+        supportsVision: true,
+        supportsCode: true,
+        description: 'Fast balanced Gemini 2.5 model.',
+      },
+      {
+        id: 'gemini-2.5-flash-lite',
+        displayName: 'Gemini 2.5 Flash Lite',
+        providerId: 'gemini',
+        isFreeTier: true,
+        supportsVision: true,
+        supportsCode: true,
+        description: 'Ultra-lightweight Gemini 2.5 Flash Lite model.',
+      },
+      {
+        id: 'gemini-flash-latest',
+        displayName: 'Gemini Flash Latest',
+        providerId: 'gemini',
+        isFreeTier: true,
+        supportsVision: true,
+        supportsCode: true,
+        description: 'Latest rolling Gemini Flash alias.',
       },
     ];
 
@@ -254,7 +291,7 @@ export class GeminiFreeProvider implements AIProvider {
         latencyMs: Date.now() - startedAt,
         modelTested: modelToTest,
         message:
-          '401 Invalid API Key: Gemini API Key missing or placeholder on server. Configure GEMINI_API_KEY in Settings > Secrets.',
+          '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.',
       };
     }
 
@@ -315,7 +352,7 @@ export class GeminiFreeProvider implements AIProvider {
     const ai = createGeminiClient();
     if (!ai) {
       throw new Error(
-        '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
+        '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.',
       );
     }
 
@@ -324,50 +361,63 @@ export class GeminiFreeProvider implements AIProvider {
       throw new Error(resolvedModel.error);
     }
 
-    const modelUsed = resolvedModel.model;
     const systemInstruction = buildPersonalAiSystemInstruction(req);
     const input = this.buildInteractionInput(req);
     const promptBody = formatPromptWithAttachmentText(req);
+    const candidateModels =
+      resolvedModel.model === this.defaultModel
+        ? [resolvedModel.model]
+        : [resolvedModel.model, this.defaultModel];
 
-    try {
-      const interaction = await ai.interactions.create(
-        {
-          model: modelUsed,
-          input,
-          system_instruction: systemInstruction,
-          store: false,
-          ...(req.outputMode === 'structured_json'
-            ? { response_format: { type: 'text' as const, mime_type: 'application/json' } }
-            : {}),
-        },
-        { signal },
-      );
+    let lastErr: unknown = null;
+    for (let i = 0; i < candidateModels.length; i += 1) {
+      const modelUsed = candidateModels[i];
+      try {
+        const interaction = await ai.interactions.create(
+          {
+            model: modelUsed,
+            input,
+            system_instruction: systemInstruction,
+            store: false,
+            ...(req.outputMode === 'structured_json'
+              ? { response_format: { type: 'text' as const, mime_type: 'application/json' } }
+              : {}),
+          },
+          { signal },
+        );
 
-      const text = interaction.output_text?.trim() || '';
-      if (!text) {
-        throw new Error('Gemini returned an empty response.');
+        const text = interaction.output_text?.trim() || '';
+        if (!text) {
+          throw new Error('Gemini returned an empty response.');
+        }
+
+        const usageMeta = interaction.usage;
+        const fallbackUsage = estimateUsage(promptBody, text);
+        return {
+          providerId: this.id,
+          modelUsed,
+          text,
+          latencyMs: Date.now() - startedAt,
+          usage: {
+            promptTokens: usageMeta?.total_input_tokens ?? fallbackUsage.promptTokens,
+            completionTokens: usageMeta?.total_output_tokens ?? fallbackUsage.completionTokens,
+            totalTokens: usageMeta?.total_tokens ?? fallbackUsage.totalTokens,
+          },
+          citations: [],
+        };
+      } catch (err) {
+        if (signal.aborted) {
+          throw new Error('Request cancelled.');
+        }
+        lastErr = err;
+        if (i === 0 && candidateModels.length > 1 && isModelNotFoundError(err)) {
+          continue;
+        }
+        throw new Error(formatGeminiUserError(err));
       }
-
-      const usageMeta = interaction.usage;
-      const fallbackUsage = estimateUsage(promptBody, text);
-      return {
-        providerId: this.id,
-        modelUsed,
-        text,
-        latencyMs: Date.now() - startedAt,
-        usage: {
-          promptTokens: usageMeta?.total_input_tokens ?? fallbackUsage.promptTokens,
-          completionTokens: usageMeta?.total_output_tokens ?? fallbackUsage.completionTokens,
-          totalTokens: usageMeta?.total_tokens ?? fallbackUsage.totalTokens,
-        },
-        citations: [],
-      };
-    } catch (err) {
-      if (signal.aborted) {
-        throw new Error('Request cancelled.');
-      }
-      throw new Error(formatGeminiUserError(err));
     }
+
+    throw new Error(formatGeminiUserError(lastErr));
   }
 
   async streamText(
@@ -379,7 +429,7 @@ export class GeminiFreeProvider implements AIProvider {
     const ai = createGeminiClient();
     if (!ai) {
       throw new Error(
-        '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
+        '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.',
       );
     }
 
@@ -388,54 +438,71 @@ export class GeminiFreeProvider implements AIProvider {
       throw new Error(resolvedModel.error);
     }
 
-    const modelUsed = resolvedModel.model;
     const systemInstruction = buildPersonalAiSystemInstruction(req);
     const input = this.buildInteractionInput(req);
     const promptBody = formatPromptWithAttachmentText(req);
+    const candidateModels =
+      resolvedModel.model === this.defaultModel
+        ? [resolvedModel.model]
+        : [resolvedModel.model, this.defaultModel];
 
     let fullText = '';
     let usageMeta:
       | { total_input_tokens?: number; total_output_tokens?: number; total_tokens?: number }
       | undefined;
+    let finalModelUsed = candidateModels[0];
 
-    try {
-      const stream = await ai.interactions.create(
-        {
-          model: modelUsed,
-          input,
-          system_instruction: systemInstruction,
-          stream: true,
-          store: false,
-          ...(req.outputMode === 'structured_json'
-            ? { response_format: { type: 'text' as const, mime_type: 'application/json' } }
-            : {}),
-        },
-        { signal },
-      );
+    for (let i = 0; i < candidateModels.length; i += 1) {
+      const modelUsed = candidateModels[i];
+      finalModelUsed = modelUsed;
+      try {
+        const stream = await ai.interactions.create(
+          {
+            model: modelUsed,
+            input,
+            system_instruction: systemInstruction,
+            stream: true,
+            store: false,
+            ...(req.outputMode === 'structured_json'
+              ? { response_format: { type: 'text' as const, mime_type: 'application/json' } }
+              : {}),
+          },
+          { signal },
+        );
 
-      for await (const event of stream) {
+        for await (const event of stream) {
+          if (signal.aborted) {
+            throw new Error('Request cancelled.');
+          }
+          if (
+            event.event_type === 'step.delta' &&
+            event.delta?.type === 'text' &&
+            event.delta.text
+          ) {
+            fullText += event.delta.text;
+            onDelta(event.delta.text);
+          } else if (
+            event.event_type === 'interaction.completed' &&
+            event.interaction?.usage
+          ) {
+            usageMeta = event.interaction.usage;
+          }
+        }
+        break;
+      } catch (err) {
         if (signal.aborted) {
           throw new Error('Request cancelled.');
         }
         if (
-          event.event_type === 'step.delta' &&
-          event.delta?.type === 'text' &&
-          event.delta.text
+          i === 0 &&
+          candidateModels.length > 1 &&
+          !fullText &&
+          isModelNotFoundError(err)
         ) {
-          fullText += event.delta.text;
-          onDelta(event.delta.text);
-        } else if (
-          event.event_type === 'interaction.completed' &&
-          event.interaction?.usage
-        ) {
-          usageMeta = event.interaction.usage;
+          continue;
         }
+        throw new Error(formatGeminiUserError(err));
       }
-    } catch (err) {
-      if (signal.aborted) {
-        throw new Error('Request cancelled.');
-      }
-      throw new Error(formatGeminiUserError(err));
     }
 
     if (!fullText.trim()) {
@@ -445,7 +512,7 @@ export class GeminiFreeProvider implements AIProvider {
     const fallbackUsage = estimateUsage(promptBody, fullText);
     return {
       providerId: this.id,
-      modelUsed,
+      modelUsed: finalModelUsed,
       text: fullText,
       latencyMs: Date.now() - startedAt,
       usage: {

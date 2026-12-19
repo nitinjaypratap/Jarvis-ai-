@@ -210,6 +210,7 @@ export function ProductivityView({
   const [noteQuery, setNoteQuery] = useState('');
 
   const [alarmTimeText, setAlarmTimeText] = useState('06:00');
+  const [alarmPeriod, setAlarmPeriod] = useState<'24H' | 'AM' | 'PM'>('AM');
   const [alarmTimeError, setAlarmTimeError] = useState<string | null>(null);
   const [alarmLabel, setAlarmLabel] = useState('Morning Alarm');
   const [alarmDays, setAlarmDays] = useState('Daily');
@@ -308,9 +309,16 @@ export function ProductivityView({
 
   const handleAlarmSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = parseDigitalTimeInput(alarmTimeText);
+    const raw = alarmTimeText.trim();
+    const hasInlinePeriod = /\b(am|pm)\b/i.test(raw);
+    const inputForParse = hasInlinePeriod || alarmPeriod === '24H' ? raw : `${raw} ${alarmPeriod}`;
+    const parsed = parseDigitalTimeInput(inputForParse);
     if (!parsed) {
-      setAlarmTimeError('Enter a valid 24-hour time (00:00 to 23:59), e.g., type 0830 for 08:30.');
+      setAlarmTimeError(
+        alarmPeriod === '24H'
+          ? 'Enter a valid 24-hour time (00:00 to 23:59), e.g., 18:30.'
+          : 'Enter a valid 12-hour time (1:00 to 12:59) with AM or PM selected.',
+      );
       return;
     }
     setAlarmTimeError(null);
@@ -322,8 +330,10 @@ export function ProductivityView({
       googleSignedIn && syncAlarmToGoogle,
     );
     const countdown = formatRelativeAlarmCountdown(parsed.hour, parsed.minute, alarmDays, new Date());
+    const hh24 = String(parsed.hour).padStart(2, '0');
+    const mm24 = String(parsed.minute).padStart(2, '0');
     setAlarmFeedback(
-      `${countdown} · Scheduled for ${formatAlarmTime(parsed.hour, parsed.minute)} (${alarmDays}).`,
+      `${countdown} · Scheduled for ${formatAlarmTime(parsed.hour, parsed.minute)} (${hh24}:${mm24} · ${alarmDays}).`,
     );
   };
 
@@ -912,7 +922,7 @@ export function ProductivityView({
                   <h2 className="text-sm font-semibold text-slate-100">Alarms &amp; Background Alerts</h2>
                 </div>
                 <span className="text-xs text-slate-400">
-                  Type 4 digits (e.g., 0830 → 08:30)
+                  Stored in 24h format · supports AM, PM &amp; 24H
                 </span>
               </div>
 
@@ -933,25 +943,47 @@ export function ProductivityView({
 
               <form onSubmit={handleAlarmSubmit} className="space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                  <div className="md:col-span-3">
-                    <label htmlFor="alarm-time-input" className="block text-xs font-medium text-slate-400 mb-1">
-                      Digital Time (24h HH:MM)
-                    </label>
-                    <input
-                      id="alarm-time-input"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={5}
-                      value={alarmTimeText}
-                      onChange={(e) => {
-                        setAlarmTimeText(formatDigitalTimeInput(e.target.value));
-                        if (alarmTimeError) setAlarmTimeError(null);
-                      }}
-                      placeholder="06:00"
-                      className="w-full px-3 py-2 text-base font-mono font-semibold tracking-wider text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                    />
-                  </div>
                   <div className="md:col-span-4">
+                    <label htmlFor="alarm-time-input" className="block text-xs font-medium text-slate-400 mb-1">
+                      Alarm Time ({alarmPeriod})
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="alarm-time-input"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={8}
+                        value={alarmTimeText}
+                        onChange={(e) => {
+                          setAlarmTimeText(formatDigitalTimeInput(e.target.value));
+                          if (alarmTimeError) setAlarmTimeError(null);
+                        }}
+                        placeholder="06:30"
+                        className="flex-1 min-w-0 px-3 py-2 text-base font-mono font-semibold tracking-wider text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                      />
+                      <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 shrink-0" role="group" aria-label="AM PM mode">
+                        {(['AM', 'PM', '24H'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              setAlarmPeriod(mode);
+                              if (alarmTimeError) setAlarmTimeError(null);
+                            }}
+                            aria-pressed={alarmPeriod === mode}
+                            className={`px-2 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                              alarmPeriod === mode
+                                ? 'bg-sky-400 text-slate-950'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="md:col-span-3">
                     <label htmlFor="alarm-label-input" className="block text-xs font-medium text-slate-400 mb-1">
                       Label
                     </label>
@@ -976,6 +1008,7 @@ export function ProductivityView({
                     >
                       <option value="Daily">Daily</option>
                       <option value="Weekdays">Weekdays</option>
+                      <option value="Weekends">Weekends</option>
                       <option value="Once">Once</option>
                     </select>
                   </div>
@@ -992,17 +1025,24 @@ export function ProductivityView({
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {['06:00', '07:30', '08:30', '14:45', '21:00'].map((preset) => (
+                    {[
+                      { label: '6:00 AM', time: '06:00', period: 'AM' as const },
+                      { label: '8:30 AM', time: '08:30', period: 'AM' as const },
+                      { label: '12:30 PM', time: '12:30', period: 'PM' as const },
+                      { label: '2:45 PM', time: '02:45', period: 'PM' as const },
+                      { label: '9:00 PM', time: '09:00', period: 'PM' as const },
+                    ].map((preset) => (
                       <button
-                        key={preset}
+                        key={preset.label}
                         type="button"
                         onClick={() => {
-                          setAlarmTimeText(preset);
+                          setAlarmTimeText(preset.time);
+                          setAlarmPeriod(preset.period);
                           setAlarmTimeError(null);
                         }}
                         className="px-2.5 py-1 text-xs font-mono text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-md cursor-pointer"
                       >
-                        {preset}
+                        {preset.label}
                       </button>
                     ))}
                   </div>

@@ -43,6 +43,9 @@ interface JarvisNativeInterface {
   openSystemPanel?: (panel: string) => boolean;
   getDeviceHardwareSnapshot?: () => string;
   setArenaActive?: (active: boolean) => void;
+  requestScreenWake?: () => boolean;
+  requestUnlock?: () => boolean;
+  setForegroundMicService?: (enabled: boolean) => boolean;
 }
 
 declare global {
@@ -148,14 +151,84 @@ export function setNativeArenaActive(active: boolean): void {
   }
 }
 
+function dispatchTtsState(speaking: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent('jarvis-tts-state', { detail: { speaking } }),
+    );
+  } catch {
+    // Ignore event dispatch errors
+  }
+}
+
+let activeWakeLock: { release: () => Promise<void> } | null = null;
+
+export async function requestScreenWakeLock(): Promise<boolean> {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & {
+    wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+  };
+  if (!nav.wakeLock) return false;
+  try {
+    activeWakeLock = await nav.wakeLock.request('screen');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function releaseScreenWakeLock(): Promise<void> {
+  if (!activeWakeLock) return;
+  try {
+    await activeWakeLock.release();
+  } catch {
+    // Ignore release errors
+  } finally {
+    activeWakeLock = null;
+  }
+}
+
+export function requestNativeScreenWake(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.JarvisNative?.requestScreenWake?.());
+  } catch {
+    return false;
+  }
+}
+
+export function requestNativeUnlock(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.dispatchEvent(new CustomEvent('jarvis-unlock-request'));
+    return Boolean(window.JarvisNative?.requestUnlock?.());
+  } catch {
+    return false;
+  }
+}
+
+export function setNativeForegroundMicService(enabled: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.JarvisNative?.setForegroundMicService?.(enabled));
+  } catch {
+    return false;
+  }
+}
+
 export function speakNativeOrWeb(text: string, enabled: boolean): void {
   if (!enabled || typeof window === 'undefined' || !text.trim()) return;
 
   if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
     try {
+      dispatchTtsState(true);
       window.JarvisNative.speak(text);
+      const estMs = Math.min(9000, Math.max(1200, text.length * 60));
+      setTimeout(() => dispatchTtsState(false), estMs);
       return;
     } catch {
+      dispatchTtsState(false);
       // Fall back to Web SpeechSynthesis
     }
   }
@@ -164,10 +237,15 @@ export function speakNativeOrWeb(text: string, enabled: boolean): void {
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.02;
-      utterance.pitch = 0.95;
+      utterance.rate = 0.98;
+      utterance.pitch = 0.85;
+      utterance.onstart = () => dispatchTtsState(true);
+      utterance.onend = () => dispatchTtsState(false);
+      utterance.onerror = () => dispatchTtsState(false);
+      dispatchTtsState(true);
       window.speechSynthesis.speak(utterance);
     } catch {
+      dispatchTtsState(false);
       // Speech synthesis unavailable
     }
   }

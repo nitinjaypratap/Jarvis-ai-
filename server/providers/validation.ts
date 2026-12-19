@@ -19,6 +19,10 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 export const BASELINE_FREE_GEMINI_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
+  'gemini-helium',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-flash-latest',
 ] as const;
 
 export const PAID_ONLY_GEMINI_MODELS = new Set([
@@ -413,28 +417,49 @@ export function extractHttpStatusCode(err: unknown): number {
   return 502;
 }
 
+export function isModelNotFoundError(err: unknown): boolean {
+  const status = extractHttpStatusCode(err);
+  const lower = sanitizeErrorMessage(err).toLowerCase();
+  return (
+    status === 404 ||
+    lower.includes('model not found') ||
+    lower.includes('model not available') ||
+    lower.includes('is not found for api version')
+  );
+}
+
+export function isRetryableNetworkError(err: unknown): boolean {
+  const lower = sanitizeErrorMessage(err).toLowerCase();
+  return (
+    lower.includes('fetch failed') ||
+    lower.includes('enotfound') ||
+    lower.includes('econnrefused') ||
+    lower.includes('etimedout') ||
+    lower.includes('econnreset') ||
+    lower.includes('network') ||
+    lower.includes('socket') ||
+    lower.includes('timed out')
+  );
+}
+
 export function formatGeminiUserError(err: unknown): string {
   const clean = sanitizeErrorMessage(err);
   const lower = clean.toLowerCase();
   const status = extractHttpStatusCode(err);
 
   if (status === 429 || isQuotaExhaustedError(err)) {
-    return '429 Rate Limit Exceeded: Free AI limit reached.';
+    return '429 Rate Limit Exceeded: Free AI limit reached. Free limit hit (15 requests/min).';
   }
   if (lower.includes('requires a paid plan') || lower.includes('paid-only')) {
     return `403 Permission Denied: ${clean}`;
   }
-  if (status === 401) {
-    return '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.';
+  if (status === 401 || lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
+    return '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.';
   }
   if (status === 403) {
     return '403 Permission Denied: Your GEMINI_API_KEY does not have permission for this model or endpoint.';
   }
-  if (
-    status === 404 ||
-    lower.includes('model not available') ||
-    lower.includes('is not found for api version')
-  ) {
+  if (isModelNotFoundError(err)) {
     return `404 Model Not Found: Model not available. Try ${DEFAULT_GEMINI_MODEL}.`;
   }
   if (status === 503) {
@@ -443,16 +468,8 @@ export function formatGeminiUserError(err: unknown): string {
   if (status === 500) {
     return '500 Server Error: Gemini API returned an internal server error. Please retry.';
   }
-  if (
-    lower.includes('fetch failed') ||
-    lower.includes('enotfound') ||
-    lower.includes('econnrefused') ||
-    lower.includes('etimedout') ||
-    lower.includes('econnreset') ||
-    lower.includes('network') ||
-    lower.includes('socket')
-  ) {
-    return '503 Service Unavailable: Network error contacting Gemini API. Check your internet connection.';
+  if (isRetryableNetworkError(err)) {
+    return '503 Service Unavailable: Network issue hai. Internet connection check karo.';
   }
   return clean;
 }
@@ -483,8 +500,20 @@ export function formatLocalAiError(err: unknown): string {
   return clean;
 }
 
+export function resolveServerGeminiApiKey(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  for (const raw of [env.GEMINI_API_KEY, env.API_KEY]) {
+    const cleaned = (raw || '').trim().replace(/^["']|["']$/g, '').trim();
+    if (cleaned && !isPlaceholderApiKey(cleaned)) {
+      return cleaned;
+    }
+  }
+  return null;
+}
+
 export function hasPrimaryProviderConfigured(env: Record<string, string | undefined>): boolean {
-  return !isPlaceholderApiKey(env.GEMINI_API_KEY);
+  return Boolean(resolveServerGeminiApiKey(env));
 }
 
 export function buildProviderPublicInfo(provider: AIProvider): ProviderPublicInfo {

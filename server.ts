@@ -11,9 +11,9 @@ import {
   DEFAULT_GEMINI_MODEL,
   extractHttpStatusCode,
   formatGeminiUserError,
-  isPlaceholderApiKey,
   isQuotaExhaustedError,
   resolveGeminiModel,
+  resolveServerGeminiApiKey,
 } from './server/providers/validation';
 import {
   discoverAllFreeAndLocalModels,
@@ -205,7 +205,10 @@ const WORKFLOW_SCHEMA = {
 
 function extractReadableGeminiError(error: unknown): { status: number; message: string } {
   if (isQuotaExhaustedError(error)) {
-    return { status: 429, message: '429 Rate Limit Exceeded: Free AI limit reached.' };
+    return {
+      status: 429,
+      message: '429 Rate Limit Exceeded: Free AI limit reached. Free limit hit (15 requests/min).',
+    };
   }
   const friendly = formatGeminiUserError(error);
   const status = extractHttpStatusCode(error);
@@ -213,8 +216,8 @@ function extractReadableGeminiError(error: unknown): { status: number; message: 
 }
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
-  if (!apiKey || isPlaceholderApiKey(apiKey)) return null;
+  const apiKey = resolveServerGeminiApiKey(process.env);
+  if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -485,7 +488,7 @@ async function startServer() {
     if (!ai) {
       res.status(401).json({
         error:
-          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
+          '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.',
       });
       return;
     }
@@ -585,7 +588,7 @@ async function startServer() {
     if (!ai) {
       res.status(401).json({
         error:
-          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
+          '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.',
       });
       return;
     }
@@ -738,11 +741,85 @@ async function startServer() {
     }
   });
 
+  app.post('/api/jarvis/commands/decompose', async (req, res) => {
+    const ai = getGeminiClient();
+    const body = req.body as { goal?: string };
+    if (!body?.goal || typeof body.goal !== 'string' || !body.goal.trim()) {
+      res.status(400).json({ error: 'Please provide a goal to decompose.' });
+      return;
+    }
+    const cleanGoal = body.goal.trim().slice(0, 600);
+    const allowedActions = [
+      'open_app',
+      'search',
+      'youtube_search',
+      'call',
+      'whatsapp',
+      'alarm',
+      'timer',
+      'brightness',
+      'volume',
+      'wifi',
+      'note',
+    ] as const;
+
+    const buildFallback = () => ({
+      title: cleanGoal.slice(0, 48),
+      fallback: true,
+      steps: [],
+    });
+
+    if (!ai) {
+      res.json(buildFallback());
+      return;
+    }
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: DEFAULT_GEMINI_MODEL,
+        input: `Break this user goal into 2 to 8 numbered executable steps for JARVIS. Use ONLY these action values: ${allowedActions.join(', ')}. Include concise label and exact param (for alarm use 24-hour HH:MM if specified, for youtube_search use search query, for whatsapp use "Contact: message").\n\nGoal: ${cleanGoal}`,
+        system_instruction: 'You decompose user goals into clean executable JARVIS command steps.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              steps: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    action: { type: 'string', enum: [...allowedActions] },
+                    label: { type: 'string' },
+                    param: { type: 'string' },
+                  },
+                  required: ['action', 'label', 'param'],
+                },
+              },
+            },
+            required: ['title', 'steps'],
+          },
+        },
+      });
+      const text = interaction.output_text;
+      if (!text) {
+        res.json(buildFallback());
+        return;
+      }
+      res.json({ ...JSON.parse(text), fallback: false });
+    } catch {
+      res.json(buildFallback());
+    }
+  });
+
   app.post('/api/jarvis/summarize', async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(500).json({
-        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to enable AI summarization.',
+        error: 'GEMINI_API_KEY is not configured. Add it in AI Studio top-right ⚙️ (Settings) > Secrets to enable AI summarization.',
       });
       return;
     }

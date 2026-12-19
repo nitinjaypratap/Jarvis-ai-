@@ -200,15 +200,41 @@ export function JarvisAiShell({
   const [quotaBanner, setQuotaBanner] = useState(false);
   const [connectionProbe, setConnectionProbe] = useState<AiProviderTestResponse | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
+  const [geminiStartupChip, setGeminiStartupChip] = useState<{
+    status: 'checking' | 'connected' | 'invalid' | 'offline';
+    model: string;
+    reasonLabel?: string;
+    detail?: string;
+  }>({ status: 'checking', model: brain.selectedModels?.gemini || 'gemini-4-hydrogen' });
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+  const [retryCountdownSec, setRetryCountdownSec] = useState<number | null>(null);
   const [pendingSafety, setPendingSafety] = useState<PendingSafetyAction | null>(null);
   const [summarySavedToast, setSummarySavedToast] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
+  const didAutoPingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+
+  const isOffline = offlineModeForced || !browserOnline;
+
+  // Track real browser connectivity (Offline Guard activates only when offline or forced)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => setBrowserOnline(true);
+    const handleOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // Persist sessions to localStorage cleanly
   useEffect(() => {
@@ -243,6 +269,64 @@ export function JarvisAiShell({
   useEffect(() => {
     void refreshModelDiscovery();
   }, [refreshModelDiscovery]);
+
+  const runStartupGeminiPing = useCallback(() => {
+    if (isOffline) {
+      setGeminiStartupChip({
+        status: 'offline',
+        model: brain.selectedModels?.gemini || 'gemini-4-hydrogen',
+      });
+      return;
+    }
+    const targetGeminiModel = brain.selectedModels?.gemini || 'gemini-4-hydrogen';
+    setGeminiStartupChip({ status: 'checking', model: targetGeminiModel });
+    void testAiProviderConnection('gemini', targetGeminiModel)
+      .then((res) => {
+        if (res.ok && res.reachable) {
+          setGeminiStartupChip({
+            status: 'connected',
+            model: res.modelTested || targetGeminiModel,
+          });
+        } else {
+          const msgLower = (res.message || '').toLowerCase();
+          const reasonLabel =
+            res.quotaExhausted || res.statusCode === 429 || msgLower.includes('quota') || msgLower.includes('rate limit')
+              ? 'Gemini Quota Limit'
+              : res.statusCode === 401 || res.statusCode === 403 || msgLower.includes('invalid') || msgLower.includes('api key')
+                ? 'Gemini Invalid Key • AI Studio ⚙️ > Secrets'
+                : res.statusCode === 503 || msgLower.includes('network') || msgLower.includes('fetch') || msgLower.includes('timeout')
+                  ? 'Gemini Network Error'
+                  : 'Gemini Connection Error';
+          setGeminiStartupChip({
+            status: 'invalid',
+            model: res.modelTested || targetGeminiModel,
+            reasonLabel,
+            detail: res.message,
+          });
+        }
+      })
+      .catch(() => {
+        setGeminiStartupChip({
+          status: 'invalid',
+          model: targetGeminiModel,
+          reasonLabel: 'Gemini Network Error',
+          detail: 'Could not reach server to verify Gemini connection.',
+        });
+      });
+  }, [isOffline, brain.selectedModels?.gemini]);
+
+  useEffect(() => {
+    if (isOffline) {
+      setGeminiStartupChip({
+        status: 'offline',
+        model: brain.selectedModels?.gemini || 'gemini-4-hydrogen',
+      });
+      return;
+    }
+    if (didAutoPingRef.current) return;
+    didAutoPingRef.current = true;
+    runStartupGeminiPing();
+  }, [isOffline, brain.selectedModels?.gemini, runStartupGeminiPing]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? createEmptyAiSession(false),
@@ -300,11 +384,13 @@ export function JarvisAiShell({
 
     const localLabel = localConnected ? 'Local AI Ready' : 'Local AI Not Connected';
 
-    if (offlineModeForced) {
+    if (isOffline) {
       return {
         state: 'idle',
         phase: 'Idle',
-        subtext: `Offline Mode · Cloud paused · ${localLabel}`,
+        subtext: offlineModeForced
+          ? `Force Offline Mode · Cloud paused · ${localLabel}`
+          : `Device Offline · Check internet connection · ${localLabel}`,
       };
     }
 
@@ -348,6 +434,7 @@ export function JarvisAiShell({
     selectedModel,
     activeProvider,
     offlineModeForced,
+    isOffline,
     discovery,
     localConnected,
     connectionProbe,
@@ -464,6 +551,25 @@ export function JarvisAiShell({
     });
   };
 
+  const handleSwitchToGemini = () => {
+    const geminiModel =
+      availableModelOptions.find((opt) => opt.providerId === 'gemini')?.modelId ||
+      brain.selectedModels?.gemini ||
+      'gemini-4-hydrogen';
+    setActiveProvider('gemini');
+    setSelectedModel(geminiModel);
+    setQuotaBanner(false);
+    setErrorBanner(null);
+    setConnectionProbe(null);
+    onUpdateBrain({
+      primaryBrain: 'gemini',
+      selectedModels: {
+        ...brain.selectedModels,
+        gemini: geminiModel,
+      },
+    });
+  };
+
   const handleTestConnection = async () => {
     if (testingConnection) return;
     setTestingConnection(true);
@@ -473,6 +579,17 @@ export function JarvisAiShell({
         refreshModelDiscovery(),
       ]);
       setConnectionProbe(probeRes);
+      if (activeProvider === 'gemini') {
+        setGeminiStartupChip(
+          probeRes.ok && probeRes.reachable
+            ? { status: 'connected', model: probeRes.modelTested || selectedModel }
+            : {
+                status: 'invalid',
+                model: probeRes.modelTested || selectedModel,
+                detail: probeRes.message,
+              },
+        );
+      }
       if (probeRes.ok && probeRes.reachable) {
         setErrorBanner(null);
         setQuotaBanner(false);
@@ -480,6 +597,10 @@ export function JarvisAiShell({
         setQuotaBanner(true);
       }
     } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : '503 Service Unavailable: Network issue hai. Internet connection check karo.';
       setConnectionProbe({
         ok: false,
         providerId: activeProvider,
@@ -488,8 +609,15 @@ export function JarvisAiShell({
         statusCode: 503,
         latencyMs: 0,
         modelTested: selectedModel,
-        message: err instanceof Error ? err.message : '503 Service Unavailable: Connection check failed.',
+        message: msg,
       });
+      if (activeProvider === 'gemini') {
+        setGeminiStartupChip({
+          status: 'invalid',
+          model: selectedModel,
+          detail: msg,
+        });
+      }
     } finally {
       setTestingConnection(false);
     }
@@ -520,6 +648,7 @@ export function JarvisAiShell({
       void cancelAiRequest(activeRequestIdRef.current);
       activeRequestIdRef.current = null;
     }
+    setRetryCountdownSec(null);
     setIsStreaming(false);
     setHasReceivedToken(false);
   };
@@ -685,11 +814,11 @@ export function JarvisAiShell({
       return;
     }
 
-    // 3. Enforce Strict Offline Mode Guard when user forced offline mode with cloud Gemini selected
-    if (offlineModeForced && activeProvider === 'gemini') {
-      const offlineMsg = localConnected
-        ? 'Offline Mode is enabled, so cloud Gemini requests are paused. Disable Offline Mode (click Go Online) or select a connected Local AI model.'
-        : 'Offline Mode is enabled, so cloud Gemini requests are paused. Click Go Online to allow Gemini requests, or run local JARVIS commands.';
+    // 3. Enforce Offline Guard ONLY when navigator.onLine === false OR user enabled Force Offline Mode
+    if (isOffline && activeProvider === 'gemini') {
+      const offlineMsg = offlineModeForced
+        ? 'Force Offline Mode is enabled, so cloud Gemini requests are paused. Click Go Online to allow Gemini requests.'
+        : 'Device is offline. Internet connection check karo.';
       setErrorBanner(offlineMsg);
       const offlineNoticeMsg: PersonalAiMessage = {
         id: createAiId('a'),
@@ -762,10 +891,40 @@ export function JarvisAiShell({
       .join('');
     const promptWithDocs = `${effectivePrompt}${textAttachments}`;
 
-    try {
+    const waitWithCountdown = async (seconds: number, label: string, signal: AbortSignal) => {
+      for (let remaining = seconds; remaining > 0; remaining -= 1) {
+        if (signal.aborted) return false;
+        setRetryCountdownSec(remaining);
+        setErrorBanner(label.replace('{s}', String(remaining)));
+        await new Promise<void>((resolve) => {
+          const timer = window.setTimeout(resolve, 1000);
+          signal.addEventListener(
+            'abort',
+            () => {
+              window.clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      }
+      setRetryCountdownSec(null);
+      return !signal.aborted;
+    };
+
+    type StreamAttemptError = {
+      message: string;
+      statusCode?: number;
+      quotaExhausted?: boolean;
+    };
+
+    const runStreamAttempt = async (
+      attemptRequestId: string,
+    ): Promise<StreamAttemptError | null> => {
+      const captured: { error: StreamAttemptError | null } = { error: null };
       await streamPersonalAiResponse(
         {
-          requestId,
+          requestId: attemptRequestId,
           providerId: activeProvider,
           model: selectedModel,
           prompt: promptWithDocs,
@@ -790,6 +949,7 @@ export function JarvisAiShell({
           onDelta: (delta) => {
             streamedText += delta;
             setHasReceivedToken(true);
+            setRetryCountdownSec(null);
             updateSessionMessages(targetSessionId, (s) => ({
               ...s,
               messages: s.messages.map((m) =>
@@ -800,6 +960,15 @@ export function JarvisAiShell({
           onDone: (done) => {
             const elapsed = Math.round(performance.now() - startedAt);
             const finalText = streamedText || done.text || '';
+            setErrorBanner(null);
+            setQuotaBanner(false);
+            setRetryCountdownSec(null);
+            if (activeProvider === 'gemini') {
+              setGeminiStartupChip({
+                status: 'connected',
+                model: done.modelUsed || selectedModel,
+              });
+            }
             updateSessionMessages(targetSessionId, (s) => ({
               ...s,
               updatedAt: new Date().toISOString(),
@@ -818,6 +987,7 @@ export function JarvisAiShell({
             }));
           },
           onCancelled: () => {
+            setRetryCountdownSec(null);
             updateSessionMessages(targetSessionId, (s) => ({
               ...s,
               messages: s.messages.map((m) =>
@@ -832,44 +1002,118 @@ export function JarvisAiShell({
             }));
           },
           onError: (errPayload) => {
-            const msg = errPayload.message || 'AI request failed.';
-            const isQuota = Boolean(
-              errPayload.quotaExhausted || /Free AI limit reached/i.test(msg),
-            );
-            setErrorBanner(msg);
-            if (isQuota) {
-              setQuotaBanner(true);
-              workspaceBridge.onQuotaError('Free AI limit reached.');
-            }
-            updateSessionMessages(targetSessionId, (s) => ({
-              ...s,
-              messages: s.messages.map((m) =>
-                m.id === assistantMsgId
-                  ? {
-                      ...m,
-                      content: streamedText || msg,
-                      status: 'error',
-                      errorMessage: msg,
-                      quotaExhausted: isQuota,
-                    }
-                  : m,
-              ),
-            }));
+            captured.error = {
+              message: errPayload.message || 'AI request failed.',
+              statusCode: errPayload.statusCode,
+              quotaExhausted: errPayload.quotaExhausted,
+            };
           },
         },
         controller.signal,
       );
+      return captured.error;
+    };
+
+    try {
+      let attemptErr = await runStreamAttempt(requestId);
+
+      // 1 automatic retry for HTTP 429 (10s countdown) or transient network error (4s countdown)
+      if (attemptErr && !streamedText && !controller.signal.aborted && activeProvider === 'gemini') {
+        const isQuota = Boolean(
+          attemptErr.quotaExhausted ||
+            attemptErr.statusCode === 429 ||
+            /429|Free AI limit reached|Free limit hit/i.test(attemptErr.message),
+        );
+        const isNet =
+          !isQuota &&
+          (attemptErr.statusCode === 503 ||
+            /Network issue|fetch failed|ECONN|ENOTFOUND|timed out/i.test(attemptErr.message));
+        if (isQuota) {
+          setQuotaBanner(true);
+          const okToRetry = await waitWithCountdown(
+            10,
+            'Free limit hit (15 requests/min). {s} second me auto-retry ho raha hai…',
+            controller.signal,
+          );
+          if (okToRetry) {
+            const retryId = createAiId('req');
+            activeRequestIdRef.current = retryId;
+            attemptErr = await runStreamAttempt(retryId);
+          }
+        } else if (isNet) {
+          const okToRetry = await waitWithCountdown(
+            4,
+            'Network issue hai. {s} second me auto-retry ho raha hai…',
+            controller.signal,
+          );
+          if (okToRetry) {
+            const retryId = createAiId('req');
+            activeRequestIdRef.current = retryId;
+            attemptErr = await runStreamAttempt(retryId);
+          }
+        }
+      }
+
+      if (controller.signal.aborted) {
+        setRetryCountdownSec(null);
+        updateSessionMessages(targetSessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  content: streamedText || '[Generation stopped]',
+                  status: 'stopped',
+                }
+              : m,
+          ),
+        }));
+      } else if (attemptErr) {
+        const msg =
+          /fetch failed|NetworkError|Failed to fetch/i.test(attemptErr.message)
+            ? 'Network issue hai. Internet connection check karo.'
+            : attemptErr.message;
+        const isQuota = Boolean(
+          attemptErr.quotaExhausted ||
+            attemptErr.statusCode === 429 ||
+            /429|Free AI limit reached|Free limit hit/i.test(msg),
+        );
+        setRetryCountdownSec(null);
+        setErrorBanner(msg);
+        if (isQuota) {
+          setQuotaBanner(true);
+          workspaceBridge.onQuotaError('Free AI limit reached.');
+        }
+        if (activeProvider === 'gemini' && (attemptErr.statusCode === 401 || /401|API key galat/i.test(msg))) {
+          setGeminiStartupChip({ status: 'invalid', model: selectedModel, detail: msg });
+        }
+        updateSessionMessages(targetSessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  content: streamedText || msg,
+                  status: 'error',
+                  errorMessage: msg,
+                  quotaExhausted: isQuota,
+                }
+              : m,
+          ),
+        }));
+      }
     } catch (err) {
-      const errMsg =
-        err instanceof Error && err.name === 'AbortError'
-          ? 'Generation stopped.'
-          : err instanceof Error
-            ? err.message
-            : 'Connection error while contacting AI service.';
       const isAbort = err instanceof Error && err.name === 'AbortError';
+      const rawMsg = err instanceof Error ? err.message : 'Network issue hai. Internet connection check karo.';
+      const isNetCatch = /fetch failed|NetworkError|Failed to fetch|network/i.test(rawMsg);
+      const errMsg = isAbort
+        ? 'Generation stopped.'
+        : isNetCatch
+          ? 'Network issue hai. Internet connection check karo.'
+          : rawMsg;
       if (!isAbort) {
         setErrorBanner(errMsg);
-        if (/Free AI limit reached/i.test(errMsg)) {
+        if (/Free AI limit reached|429/i.test(errMsg)) {
           setQuotaBanner(true);
           workspaceBridge.onQuotaError('Free AI limit reached.');
         }
@@ -890,6 +1134,7 @@ export function JarvisAiShell({
     } finally {
       abortRef.current = null;
       activeRequestIdRef.current = null;
+      setRetryCountdownSec(null);
       setIsStreaming(false);
       setHasReceivedToken(false);
     }
@@ -1189,6 +1434,44 @@ export function JarvisAiShell({
             </button>
 
             <span
+              data-testid="gemini-status-chip"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border font-medium ${
+                geminiStartupChip.status === 'connected'
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                  : geminiStartupChip.status === 'invalid'
+                    ? 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+                    : 'bg-slate-900/80 border-slate-800 text-slate-400'
+              }`}
+              title={
+                geminiStartupChip.detail ||
+                (geminiStartupChip.status === 'connected'
+                  ? `Connected to ${geminiStartupChip.model}`
+                  : 'Set GEMINI_API_KEY in AI Studio top-right ⚙️ (Settings) > Secrets')
+              }
+            >
+              {geminiStartupChip.status === 'connected' ? (
+                <>
+                  <CheckCircle2 className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                  <span>Gemini Connected • {geminiStartupChip.model}</span>
+                </>
+              ) : geminiStartupChip.status === 'invalid' ? (
+                <button
+                  type="button"
+                  onClick={runStartupGeminiPing}
+                  className="inline-flex items-center gap-1 cursor-pointer hover:underline"
+                  title="Tap to re-test Gemini connection"
+                >
+                  <AlertTriangle className="w-3 h-3 text-rose-400" aria-hidden="true" />
+                  <span>{geminiStartupChip.reasonLabel || 'Gemini Invalid Key • AI Studio ⚙️ > Secrets'}</span>
+                </button>
+              ) : geminiStartupChip.status === 'offline' ? (
+                <span>Gemini Paused (Offline)</span>
+              ) : (
+                <span>Checking Gemini...</span>
+              )}
+            </span>
+
+            <span
               data-testid="ai-local-status-badge"
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border ${
                 localConnected
@@ -1298,14 +1581,26 @@ export function JarvisAiShell({
             <span className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
               <span>
-                {quotaBanner
-                  ? errorBanner && /429/.test(errorBanner)
-                    ? errorBanner
-                    : '429 Rate Limit Exceeded: Free AI limit reached.'
-                  : errorBanner}
+                {retryCountdownSec !== null && errorBanner
+                  ? errorBanner
+                  : quotaBanner
+                    ? errorBanner && /429|Free limit/i.test(errorBanner)
+                      ? errorBanner
+                      : '429 Rate Limit Exceeded: Free AI limit reached. Free limit hit (15 requests/min).'
+                    : errorBanner}
               </span>
             </span>
             <div className="flex items-center gap-2">
+              {activeProvider !== 'gemini' && (
+                <button
+                  type="button"
+                  data-testid="switch-to-gemini-btn"
+                  onClick={handleSwitchToGemini}
+                  className="px-2.5 py-1 font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-md cursor-pointer"
+                >
+                  Switch to Gemini
+                </button>
+              )}
               {offlineModeForced && onToggleOfflineMode && (
                 <button
                   type="button"
@@ -1316,7 +1611,7 @@ export function JarvisAiShell({
                   Go Online
                 </button>
               )}
-              {localSwitchTarget && (
+              {localSwitchTarget && activeProvider === 'gemini' && (
                 <button
                   type="button"
                   data-testid="switch-to-local-ai-btn"
@@ -1611,11 +1906,22 @@ export function JarvisAiShell({
                       ) : (
                         <>
                           <MarkdownMessage content={msg.content} />
-                          {!isUser &&
-                            msg.status === 'error' &&
-                            (msg.providerId === 'gemini' || msg.quotaExhausted) && (
-                              <div className="pt-1 flex flex-wrap items-center gap-2">
-                                {localSwitchTarget ? (
+                          {!isUser && msg.status === 'error' && (
+                            <div className="pt-1 flex flex-wrap items-center gap-2">
+                              {msg.providerId &&
+                                msg.providerId !== 'gemini' &&
+                                msg.providerId !== 'jarvis_local' && (
+                                  <button
+                                    type="button"
+                                    data-testid="msg-switch-to-gemini-btn"
+                                    onClick={handleSwitchToGemini}
+                                    className="px-2.5 py-1 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-md cursor-pointer"
+                                  >
+                                    Switch to Gemini
+                                  </button>
+                                )}
+                              {(msg.providerId === 'gemini' || msg.quotaExhausted) &&
+                                (localSwitchTarget ? (
                                   <button
                                     type="button"
                                     data-testid="msg-switch-to-local-ai-btn"
@@ -1628,16 +1934,16 @@ export function JarvisAiShell({
                                   <span className="text-[11px] text-slate-400">
                                     Local AI Not Connected
                                   </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => void handleTestConnection()}
-                                  className="px-2.5 py-1 text-xs font-medium text-cyan-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer"
-                                >
-                                  Test Connection
-                                </button>
-                              </div>
-                            )}
+                                ))}
+                              <button
+                                type="button"
+                                onClick={() => void handleTestConnection()}
+                                className="px-2.5 py-1 text-xs font-medium text-cyan-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-md cursor-pointer"
+                              >
+                                Test Connection
+                              </button>
+                            </div>
+                          )}
                         </>
                       )}
 

@@ -343,8 +343,50 @@ test('Clock helpers format digital inputs, relative alarm countdowns, 1-year dat
   assert.equal(parseDigitalTimeInput('25:99'), null);
 
   const now = new Date('2026-12-14T06:00:00');
-  assert.equal(formatRelativeAlarmCountdown(8, 15, 'Daily', now), 'Alarm in 2 hours 15 minutes');
-  assert.equal(formatRelativeAlarmCountdown(5, 30, 'Daily', now), 'Alarm in 23 hours 30 minutes');
+  assert.equal(formatRelativeAlarmCountdown(8, 15, 'Daily', now), 'Next alarm in 2h 15m');
+  assert.equal(formatRelativeAlarmCountdown(5, 30, 'Daily', now), 'Next alarm in 23h 30m');
+
+  // 12-hour AM/PM conversion into 24-hour format
+  assert.deepEqual(parseDigitalTimeInput('12:00 PM'), { hour: 12, minute: 0 });
+  assert.deepEqual(parseDigitalTimeInput('12:59 PM'), { hour: 12, minute: 59 });
+  assert.deepEqual(parseDigitalTimeInput('12:30 AM'), { hour: 0, minute: 30 });
+  assert.deepEqual(parseDigitalTimeInput('1:00 PM'), { hour: 13, minute: 0 });
+  assert.deepEqual(parseDigitalTimeInput('6:30 PM'), { hour: 18, minute: 30 });
+  assert.deepEqual(parseDigitalTimeInput('11:45 PM'), { hour: 23, minute: 45 });
+
+  // Weekends vs Weekdays for PM alarms (2026-12-18 is Friday, 2026-12-19 is Saturday)
+  const fridayNight = new Date('2026-12-18T20:00:00');
+  assert.equal(
+    findMatchingAlarm(
+      [{ id: 'wknd', label: 'Weekend PM', hour: 20, minute: 0, enabled: true, daysLabel: 'Weekends', createdAt: '' }],
+      fridayNight,
+      '',
+    ),
+    null,
+  );
+  const saturdayNight = new Date('2026-12-19T20:00:00');
+  assert.ok(
+    findMatchingAlarm(
+      [{ id: 'wknd', label: 'Weekend PM', hour: 20, minute: 0, enabled: true, daysLabel: 'Weekends', createdAt: '' }],
+      saturdayNight,
+      '',
+    ),
+  );
+  assert.equal(
+    findMatchingAlarm(
+      [{ id: 'wkdy', label: 'Weekday PM', hour: 20, minute: 0, enabled: true, daysLabel: 'Weekdays', createdAt: '' }],
+      saturdayNight,
+      '',
+    ),
+    null,
+  );
+  assert.ok(
+    findMatchingAlarm(
+      [{ id: 'pm-daily', label: 'Evening PM', hour: 20, minute: 0, enabled: true, daysLabel: 'Daily', createdAt: '' }],
+      saturdayNight,
+      '',
+    ),
+  );
 
   const bounds = getOneYearDateBounds(now);
   assert.equal(bounds.minIso, '2026-12-14');

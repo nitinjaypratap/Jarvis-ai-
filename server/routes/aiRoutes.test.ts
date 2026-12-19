@@ -388,3 +388,45 @@ test('POST /api/ai/stream verifies Hello Jarvis, Explain photosynthesis, Python 
   }
 });
 
+test('POST /api/ai/stream auto-falls back once to gemini-4-hydrogen on 404 model not found', async () => {
+  const attemptedModels: string[] = [];
+  const baseProvider = makeMockGeminiProvider({ configured: true });
+  const fallbackProvider: AIProvider = {
+    ...baseProvider,
+    streamText: async (req, onDelta) => {
+      attemptedModels.push(req.model || '');
+      if (req.model === 'gemini-2.5-flash') {
+        throw new Error('404 NOT_FOUND: model not found');
+      }
+      onDelta('Recovered via fallback!');
+      return {
+        providerId: 'gemini',
+        modelUsed: req.model || 'gemini-4-hydrogen',
+        text: 'Recovered via fallback!',
+        latencyMs: 14,
+        usage: { promptTokens: 4, completionTokens: 5, totalTokens: 9 },
+        citations: [],
+      };
+    },
+  };
+
+  await withServer(fallbackProvider, async (baseUrl) => {
+    const resp = await fetch(`${baseUrl}/api/ai/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req_404_fallback',
+        providerId: 'gemini',
+        model: 'gemini-2.5-flash',
+        prompt: 'Explain photosynthesis',
+      }),
+    });
+    assert.equal(resp.status, 200);
+    const sse = await resp.text();
+    assert.deepEqual(attemptedModels, ['gemini-2.5-flash', 'gemini-4-hydrogen']);
+    assert.match(sse, /Recovered via fallback!/);
+    assert.match(sse, /event: done/);
+  });
+});
+
+

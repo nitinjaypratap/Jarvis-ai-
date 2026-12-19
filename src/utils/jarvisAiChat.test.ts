@@ -159,7 +159,13 @@ test('buildModelSelectorOptions includes Gemini Free Tier and shows Ollama/LM St
   };
   const connectedOptions = buildModelSelectorOptions(connectedLocalDiscovery);
   assert.ok(connectedOptions.some((o) => o.providerId === 'gemini' && o.modelId === 'gemini-4-hydrogen'));
-  assert.ok(connectedOptions.some((o) => o.providerId === 'ollama' && o.modelId === 'llama3:latest'));
+  const ollamaOpt = connectedOptions.find((o) => o.providerId === 'ollama' && o.modelId === 'llama3:latest');
+  assert.ok(ollamaOpt);
+  assert.match(ollamaOpt.label, /Requires PC server — not for phone/);
+  assert.ok(baseline.some((o) => o.modelId === 'gemini-helium'));
+  assert.ok(baseline.some((o) => o.modelId === 'gemini-2.5-flash'));
+  assert.ok(baseline.some((o) => o.modelId === 'gemini-2.5-flash-lite'));
+  assert.ok(baseline.some((o) => o.modelId === 'gemini-flash-latest'));
   assert.equal(connectedOptions.some((o) => o.providerId === 'lmstudio'), false);
   assert.deepEqual(resolveLocalSwitchTarget(connectedLocalDiscovery), {
     providerId: 'ollama',

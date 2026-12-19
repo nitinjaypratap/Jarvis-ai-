@@ -9,7 +9,9 @@ import {
 import type { ServerAiProviderId } from '../providers/types';
 import {
   ALLOWED_SERVER_PROVIDERS,
+  DEFAULT_GEMINI_MODEL,
   extractHttpStatusCode,
+  isModelNotFoundError,
   isQuotaExhaustedError,
   sanitizeErrorMessage,
   validateAiRequestBody,
@@ -157,7 +159,7 @@ export function createPersonalAiRouter(deps?: {
         code: 'INVALID_API_KEY',
         providerId: provider.id,
         error:
-          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
+          '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.',
       });
       return;
     }
@@ -228,7 +230,7 @@ export function createPersonalAiRouter(deps?: {
         code: 'INVALID_API_KEY',
         providerId: provider.id,
         error:
-          '401 Invalid API Key: Gemini API Key missing or invalid. Configure GEMINI_API_KEY in Settings > Secrets.',
+          '401 Invalid API Key: API key galat hai. AI Studio ke top-right ⚙️ (Settings) > Secrets me free Gemini key update karo.',
       });
       return;
     }
@@ -254,16 +256,48 @@ export function createPersonalAiRouter(deps?: {
       model: payload.model || provider.defaultModel,
     });
 
+    let emittedAnyDelta = false;
     try {
-      const result = await provider.streamText(
-        payload,
-        (chunk) => {
-          if (!clientDisconnected && !controller.signal.aborted) {
-            writeSseEvent(res, 'delta', { text: chunk });
-          }
-        },
-        controller.signal,
-      );
+      let result;
+      try {
+        result = await provider.streamText(
+          payload,
+          (chunk) => {
+            if (!clientDisconnected && !controller.signal.aborted) {
+              emittedAnyDelta = true;
+              writeSseEvent(res, 'delta', { text: chunk });
+            }
+          },
+          controller.signal,
+        );
+      } catch (firstErr) {
+        if (
+          !provider.isLocal &&
+          !emittedAnyDelta &&
+          !controller.signal.aborted &&
+          payload.model !== DEFAULT_GEMINI_MODEL &&
+          isModelNotFoundError(firstErr)
+        ) {
+          const fallbackPayload = { ...payload, model: DEFAULT_GEMINI_MODEL };
+          writeSseEvent(res, 'start', {
+            requestId: payload.requestId,
+            providerId: provider.id,
+            model: DEFAULT_GEMINI_MODEL,
+          });
+          result = await provider.streamText(
+            fallbackPayload,
+            (chunk) => {
+              if (!clientDisconnected && !controller.signal.aborted) {
+                emittedAnyDelta = true;
+                writeSseEvent(res, 'delta', { text: chunk });
+              }
+            },
+            controller.signal,
+          );
+        } else {
+          throw firstErr;
+        }
+      }
 
       if (!clientDisconnected) {
         writeSseEvent(res, 'done', {
@@ -278,7 +312,7 @@ export function createPersonalAiRouter(deps?: {
             requestId: payload.requestId,
             providerId: provider.id,
             statusCode: 503,
-            error: '503 Service Unavailable: Request timed out waiting for AI response. Please retry.',
+            error: '503 Service Unavailable: Network issue hai. Internet connection check karo.',
           });
         } else if (controller.signal.aborted) {
           writeSseEvent(res, 'cancelled', {
@@ -294,7 +328,9 @@ export function createPersonalAiRouter(deps?: {
             providerId: provider.id,
             statusCode,
             quotaExhausted,
-            error: quotaExhausted ? '429 Rate Limit Exceeded: Free AI limit reached.' : clean,
+            error: quotaExhausted
+              ? '429 Rate Limit Exceeded: Free AI limit reached. Free limit hit (15 requests/min).'
+              : clean,
           });
         }
       }

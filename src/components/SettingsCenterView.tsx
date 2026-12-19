@@ -148,8 +148,14 @@ export function SettingsCenterView({
     </div>
   );
 
-  const geminiModels =
-    discovery?.gemini.models.map((m) => m.id) || ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  const geminiModels = discovery?.gemini.models.map((m) => m.id) || [
+    'gemini-4-hydrogen',
+    'gemini-3.5-flash-lite',
+    'gemini-helium',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-flash-latest',
+  ];
   const localModels =
     discovery?.local.models.map((m) => `${m.providerId}:${m.id}`) || [];
 
@@ -213,8 +219,12 @@ export function SettingsCenterView({
                   type="text"
                   value={settings.operatorName}
                   onChange={(e) => onUpdateSettings({ operatorName: e.target.value })}
+                  placeholder="e.g. Sir, Boss, or your name"
                   className="w-full max-w-sm px-3 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
                 />
+                <p className="mt-1.5 text-[11px] text-slate-400">
+                  Your display name for JARVIS greetings only. Do not paste API keys here.
+                </p>
               </div>
               {renderToggleRow(
                 'Zero-Budget Strict Mode ($0 / ₹0)',
@@ -223,8 +233,8 @@ export function SettingsCenterView({
                 () => undefined,
               )}
               {renderToggleRow(
-                'Offline Mode',
-                'Run local rule commands and local AI models without outbound cloud calls.',
+                'Force Offline Mode',
+                'Manually pause outbound cloud Gemini calls even when the device is online.',
                 settings.offlineModeForced,
                 () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
               )}
@@ -241,7 +251,9 @@ export function SettingsCenterView({
                     {discovery?.gemini.configured ? (
                       <span className="text-emerald-300 font-medium">Server Key Present</span>
                     ) : (
-                      <span className="text-amber-300 font-medium">Unconfigured (Set server GEMINI_API_KEY)</span>
+                      <span className="text-amber-300 font-medium">
+                        Unconfigured (Set GEMINI_API_KEY in AI Studio top-right ⚙️ → Secrets, not in JARVIS Settings)
+                      </span>
                     )}
                   </p>
                   <label htmlFor="settings-gemini-model" className="block text-[11px] text-slate-400">
@@ -298,10 +310,10 @@ export function SettingsCenterView({
                     }
                     className="w-full px-2.5 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
                   >
-                    <option value="custom">Local AI (llama3 · localhost:11434/v1)</option>
-                    <option value="ollama">Ollama (localhost:11434)</option>
-                    <option value="lmstudio">LM Studio (localhost:1234/v1)</option>
-                    <option value="gemini">Gemini Free Tier</option>
+                    <option value="gemini">Gemini Free Tier (Recommended)</option>
+                    <option value="custom">Local AI (llama3 · Requires PC server — not for phone)</option>
+                    <option value="ollama">Ollama (localhost:11434 · Requires PC server — not for phone)</option>
+                    <option value="lmstudio">LM Studio (localhost:1234/v1 · Requires PC server — not for phone)</option>
                   </select>
                 </div>
               </div>
@@ -380,6 +392,9 @@ export function SettingsCenterView({
                     voice: { ...settings.voice, voiceOutputEnabled: !settings.voice.voiceOutputEnabled },
                   }),
               )}
+              <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg p-3">
+                Voice screen-unlock works only in native APK build, not in browser.
+              </p>
               <button
                 type="button"
                 onClick={() => onNavigateCenter('voice')}
@@ -531,8 +546,8 @@ export function SettingsCenterView({
           {section === 'offline_ai' && (
             <div className="space-y-4">
               {renderToggleRow(
-                'Enable Offline Mode',
-                'Disable cloud Gemini calls and use local rule engine + Ollama / LM Studio.',
+                'Force Offline Mode',
+                'Manually pause cloud Gemini calls and use local rule engine + PC-only Ollama / LM Studio.',
                 settings.offlineModeForced,
                 () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
               )}

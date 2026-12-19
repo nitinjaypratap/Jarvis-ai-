@@ -5,7 +5,8 @@ import {
   Code2,
   Cpu,
   Database,
-  MessageCircle,
+  LayoutGrid,
+  ListChecks,
   Mic,
   Settings,
   Sparkles,
@@ -60,12 +61,13 @@ export function SidebarNav({
     {
       title: 'Productivity & Comms',
       items: [
+        { id: 'commands', label: 'Commands', icon: ListChecks },
         { id: 'productivity', label: 'Productivity Suite', icon: CalendarCheck },
         { id: 'contacts', label: 'Contacts Database', icon: Users },
         {
           id: 'whatsapp',
-          label: 'WhatsApp Center',
-          icon: MessageCircle,
+          label: 'App Centre',
+          icon: LayoutGrid,
           badge: unreadWhatsapp + unreadNotifications,
         },
       ],

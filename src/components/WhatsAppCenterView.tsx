@@ -88,6 +88,8 @@ interface WhatsAppCenterViewProps {
   onPlacePhoneCall: (phone: string, profile?: ContactProfile | null) => void;
   onOpenWhatsAppCall: (phone: string, profile?: ContactProfile | null) => void;
   onOpenWhatsAppVideo: (phone: string, profile?: ContactProfile | null) => void;
+  embedded?: boolean;
+  scheduledSection?: React.ReactNode;
 }
 
 interface DraftSpeechRecognitionInstance {
@@ -122,6 +124,8 @@ export function WhatsAppCenterView({
   onPlacePhoneCall,
   onOpenWhatsAppCall,
   onOpenWhatsAppVideo,
+  embedded = false,
+  scheduledSection,
 }: WhatsAppCenterViewProps) {
   const [platform, setPlatform] = useState<'whatsapp' | 'telegram' | 'email'>('whatsapp');
   const [recipient, setRecipient] = useState(initialSelectedContact?.phone || '');
@@ -754,12 +758,15 @@ export function WhatsAppCenterView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-slate-100">WhatsApp Center &amp; Comms</h1>
-        <p className="text-sm text-slate-400">
-          Recent WhatsApp threads with unread tracking, AI tone rewriting, voice dictation, WhatsApp voice/video calls, and live notifications.
-        </p>
-      </div>
+      {!embedded && (
+        <div>
+          <h1 className="text-xl font-bold text-slate-100">WhatsApp Center &amp; Comms</h1>
+          <p className="text-sm text-slate-400">
+            Recent WhatsApp threads with unread tracking, AI tone rewriting, voice dictation, WhatsApp voice/video calls, and live notifications.
+          </p>
+        </div>
+      )}
+      {scheduledSection}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Recent Chats & Contact Quick Picker */}

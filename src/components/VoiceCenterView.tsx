@@ -208,7 +208,7 @@ export function VoiceCenterView({
       <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
         <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
         <p>
-          <strong>Platform note:</strong> Always-on background offline wake-word detection is not supported inside standard web browser tabs; browsers require the page to stay open with granted microphone access (or use the Android APK / Desktop Python companion for offline Vosk wake-word listening).
+          <strong>Platform note:</strong> Always-on background offline wake-word detection is not supported inside standard web browser tabs; browsers require the page to stay open with granted microphone access (or use the Android APK / Desktop Python companion for offline Vosk wake-word listening). Voice screen-unlock works only in native APK build, not in browser.
         </p>
       </div>
 

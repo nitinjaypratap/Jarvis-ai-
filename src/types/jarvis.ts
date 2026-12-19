@@ -12,6 +12,7 @@ export type WorkspaceTab =
   | 'automation'
   | 'memory'
   | 'activity'
+  | 'commands'
   | 'settings'
   | 'code';
 

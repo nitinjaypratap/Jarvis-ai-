@@ -148,8 +148,43 @@ export function formatDigitalTimeInput(raw: string): string {
   return `${digits.slice(0, 2)}:${digits.slice(2)}`;
 }
 
+export function convert12HourTo24Hour(
+  hour12: number,
+  minute: number,
+  period: 'AM' | 'PM',
+): { hour: number; minute: number } | null {
+  if (
+    Number.isNaN(hour12) ||
+    Number.isNaN(minute) ||
+    hour12 < 1 ||
+    hour12 > 12 ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    return null;
+  }
+  let hour24 = hour12;
+  if (period === 'PM' && hour12 !== 12) {
+    hour24 = hour12 + 12; // 1–11 PM -> 13–23
+  } else if (period === 'PM' && hour12 === 12) {
+    hour24 = 12; // 12:00–12:59 PM stays 12:xx
+  } else if (period === 'AM' && hour12 === 12) {
+    hour24 = 0; // 12:00–12:59 AM -> 00:xx
+  }
+  return { hour: hour24, minute };
+}
+
 export function parseDigitalTimeInput(value: string): { hour: number; minute: number } | null {
-  const normalized = value.trim().replace('-', ':');
+  const trimmed = value.trim();
+  const ampmMatch = trimmed.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i);
+  if (ampmMatch) {
+    const h12 = Number.parseInt(ampmMatch[1], 10);
+    const min = Number.parseInt(ampmMatch[2] ?? '0', 10);
+    const period = ampmMatch[3].toUpperCase() as 'AM' | 'PM';
+    return convert12HourTo24Hour(h12, min, period);
+  }
+
+  const normalized = trimmed.replace('-', ':');
   const match = normalized.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) {
     const rawDigits = normalized.replace(/[^\d]/g, '');
@@ -178,11 +213,21 @@ export function getNextAlarmDate(
 ): Date {
   const candidate = new Date(now.getTime());
   candidate.setHours(hour, minute, 0, 0);
+  // Schedule for tomorrow if the time already passed today (exact 24h comparison)
   if (candidate.getTime() <= now.getTime()) {
     candidate.setDate(candidate.getDate() + 1);
   }
-  if (daysLabel.toLowerCase() === 'weekdays') {
+  const repeat = daysLabel.trim().toLowerCase();
+  if (repeat === 'tomorrow') {
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hour, minute, 0, 0);
+    return tomorrow;
+  }
+  if (repeat === 'weekdays') {
     while (candidate.getDay() === 0 || candidate.getDay() === 6) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+  } else if (repeat === 'weekends') {
+    while (candidate.getDay() !== 0 && candidate.getDay() !== 6) {
       candidate.setDate(candidate.getDate() + 1);
     }
   }
@@ -199,16 +244,15 @@ export function formatRelativeAlarmCountdown(
   const diffMs = Math.max(0, next.getTime() - now.getTime());
   const totalMinutes = Math.ceil(diffMs / 60_000);
   if (totalMinutes <= 1) {
-    return 'Alarm in less than 1 minute';
+    return 'Next alarm in <1m';
   }
   const days = Math.floor(totalMinutes / (24 * 60));
   const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
   const minutes = totalMinutes % 60;
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
-  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
-  if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
-  return `Alarm in ${parts.join(' ')}`;
+  if (days > 0) {
+    return `Next alarm in ${days}d ${hours}h ${minutes}m`;
+  }
+  return `Next alarm in ${hours}h ${minutes}m`;
 }
 
 function toLocalIsoDate(date: Date): string {
@@ -258,17 +302,23 @@ export function findMatchingAlarm(
   now: Date,
   lastTriggeredMinuteKey: string,
 ): { alarm: JarvisAlarm; minuteKey: string } | null {
-  const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}:${now.getMinutes()}`;
+  const currentHour24 = now.getHours();
+  const currentMinute = now.getMinutes();
+  const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${currentHour24}:${currentMinute}`;
   if (lastTriggeredMinuteKey === minuteKey) {
     return null;
   }
   const day = now.getDay();
   const match = alarms.find((a) => {
     if (!a.enabled) return false;
-    if (a.daysLabel.toLowerCase() === 'weekdays' && (day === 0 || day === 6)) {
+    const repeat = a.daysLabel.trim().toLowerCase();
+    if (repeat === 'weekdays' && (day === 0 || day === 6)) {
       return false;
     }
-    return a.hour === now.getHours() && a.minute === now.getMinutes();
+    if (repeat === 'weekends' && day !== 0 && day !== 6) {
+      return false;
+    }
+    return Number(a.hour) === currentHour24 && Number(a.minute) === currentMinute;
   });
   return match ? { alarm: match, minuteKey } : null;
 }
@@ -1186,7 +1236,7 @@ export function parseLocalCommand(
 
   // Open JARVIS OS v2 Internal Centers
   const centerNavMatch = lower.match(
-    /^(?:open|show|go to)\s+(ai brain|brain center|voice center|contacts|whatsapp center|hotspot dashboard|hotspot center|wifi center|hardware center|activity center|memory center|memory system|settings center|settings)$/,
+    /^(?:open|show|go to)\s+(ai brain|brain center|voice center|contacts|whatsapp center|app centre|app center|commands|hotspot dashboard|hotspot center|wifi center|hardware center|activity center|memory center|memory system|settings center|settings)$/,
   );
   if (centerNavMatch) {
     const label = centerNavMatch[1];
@@ -1197,17 +1247,19 @@ export function parseLocalCommand(
           ? 'voice'
           : label.includes('contact')
             ? 'contacts'
-            : label.includes('whatsapp')
+            : label.includes('whatsapp') || label.includes('app cent')
               ? 'whatsapp'
-              : label.includes('hotspot') || label.includes('wifi')
-                ? 'connectivity'
-                : label.includes('hardware')
-                  ? 'hardware'
-                  : label.includes('activity')
-                    ? 'activity'
-                    : label.includes('memory')
-                      ? 'memory'
-                      : 'settings';
+              : label === 'commands'
+                ? 'commands'
+                : label.includes('hotspot') || label.includes('wifi')
+                  ? 'connectivity'
+                  : label.includes('hardware')
+                    ? 'hardware'
+                    : label.includes('activity')
+                      ? 'activity'
+                      : label.includes('memory')
+                        ? 'memory'
+                        : 'settings';
     return {
       acknowledgement: 'Certainly.',
       intendedAction: `Switching JARVIS viewport to ${label}.`,

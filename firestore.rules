@@ -22,7 +22,13 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true
+        || (
+          'firebase' in request.auth.token
+          && request.auth.token.firebase.sign_in_provider == 'google.com'
+        )
+      );
     }
 
     function isOwner(uid) {
@@ -38,7 +44,7 @@ service cloud.firestore {
     }
 
     function isValidBrainProvider(val) {
-      return val in ['gemini', 'chatgpt', 'copilot', 'grok', 'ollama'];
+      return val in ['gemini', 'chatgpt', 'copilot', 'grok', 'ollama', 'lmstudio', 'custom'];
     }
 
     function isValidReasoningMode(val) {
@@ -233,7 +239,7 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'deviceTarget', 'updatedAt']);
       allow delete: if false;
     }
 

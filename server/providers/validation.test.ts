@@ -73,14 +73,18 @@ test('isPaidGeminiModel and resolveGeminiModel block paid models and allow disco
   }
 });
 
-test('formatGeminiUserError returns meaningful messages with exact status codes for 401, 403, 404, 429, 500, and 503', () => {
+test('formatGeminiUserError returns meaningful Hinglish/English messages with exact status codes for 400/401, 403, 404, 429, 500, and 503', () => {
   assert.match(
     formatGeminiUserError(new Error('429 RESOURCE_EXHAUSTED quota exceeded')),
-    /429 Rate Limit Exceeded: Free AI limit reached\./,
+    /429 Rate Limit Exceeded: Free AI limit reached\. Free limit hit \(15 requests\/min\)\./,
   );
   assert.match(
     formatGeminiUserError(new Error('401 UNAUTHENTICATED: API_KEY_INVALID')),
-    /401 Invalid API Key:/,
+    /401 Invalid API Key: API key galat hai\. AI Studio ke top-right ⚙️ \(Settings\) > Secrets me free Gemini key update karo\./,
+  );
+  assert.match(
+    formatGeminiUserError(new Error('400 API_KEY_INVALID: API key not valid')),
+    /401 Invalid API Key: API key galat hai\. AI Studio ke top-right ⚙️ \(Settings\) > Secrets me free Gemini key update karo\./,
   );
   assert.match(
     formatGeminiUserError(new Error('403 PERMISSION_DENIED: Caller does not have permission')),
@@ -100,7 +104,7 @@ test('formatGeminiUserError returns meaningful messages with exact status codes 
   );
   assert.match(
     formatGeminiUserError(new Error('fetch failed: ENOTFOUND generativelanguage.googleapis.com')),
-    /503 Service Unavailable: Network error contacting Gemini API/i,
+    /503 Service Unavailable: Network issue hai\. Internet connection check karo\./i,
   );
 });
 
@@ -189,7 +193,7 @@ test('sanitizeErrorMessage redacts secret tokens, AQ keys, and Bearer credential
   assert.match(clean, /REDACTED/);
 });
 
-test('hasPrimaryProviderConfigured checks GEMINI_API_KEY and rejects placeholder keys', () => {
+test('hasPrimaryProviderConfigured checks GEMINI_API_KEY and API_KEY fallback while rejecting placeholder keys', () => {
   assert.equal(isPlaceholderApiKey(''), true);
   assert.equal(isPlaceholderApiKey('MY_GEMINI_API_KEY'), true);
   assert.equal(isPlaceholderApiKey('__AISTUDIO_PLACEHOLDER__'), true);
@@ -197,6 +201,12 @@ test('hasPrimaryProviderConfigured checks GEMINI_API_KEY and rejects placeholder
   assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'MY_GEMINI_API_KEY' }), false);
   assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: '__AISTUDIO_KEY__' }), false);
   assert.equal(hasPrimaryProviderConfigured({ GEMINI_API_KEY: 'real-gemini-key' }), true);
+  assert.equal(hasPrimaryProviderConfigured({ API_KEY: ' "auto-injected-key" ' }), true);
+  assert.equal(
+    hasPrimaryProviderConfigured({ GEMINI_API_KEY: '__AISTUDIO_KEY__', API_KEY: 'real-fallback-key' }),
+    true,
+  );
+  assert.equal(hasPrimaryProviderConfigured({ API_KEY: '__AISTUDIO_KEY__' }), false);
 });
 
 test('formatLocalAiError returns explicit message when Ollama/LM Studio is not running', () => {
