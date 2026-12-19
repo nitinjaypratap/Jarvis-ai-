@@ -4,8 +4,8 @@ import {
   Bluetooth,
   Brain,
   Check,
+  Dna,
   ExternalLink,
-  Feather,
   Headphones,
   Heart,
   Link2,
@@ -16,34 +16,41 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Rocket,
   Shield,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Square,
   Trash2,
   Upload,
+  Users,
   Volume2,
   X,
-  Zap,
 } from 'lucide-react';
 import { speakNativeOrWeb } from '../lib/nativeBridge';
 import type { VoiceSettings, VoiceTelemetry } from '../types/jarvis';
 import { isSafeAppUrl } from '../utils/appCentre';
 import {
   VOICE_MOOD_PRESETS,
+  applyActivePersonaSelection,
   classifyAudioInputDevice,
+  deriveVoiceDnaFromMetrics,
   getVoiceMoodPreset,
+  loadNeuralVoiceDnaProfile,
   loadOwnerAuthConfig,
   loadSavedVoiceSamples,
   loadVoiceHabitStore,
   loadVoiceTtsConfig,
   recordVoiceCommandHabit,
   resolveHabitShortcut,
+  saveNeuralVoiceDnaProfile,
   saveOwnerAuthConfig,
   saveVoiceHabitStore,
   saveVoiceSamples,
   saveVoiceTtsConfig,
   verifyOwnerAuthorization,
+  type NeuralVoiceDnaProfile,
   type OwnerVoiceAuthConfig,
   type SavedVoiceSample,
   type VoiceHabitStore,
@@ -69,11 +76,12 @@ const HINGLISH_SAMPLES = [
 ];
 
 const PERSONA_ICONS = {
-  shield: Shield,
-  brain: Brain,
   heart: Heart,
-  feather: Feather,
-  zap: Zap,
+  users: Users,
+  rocket: Rocket,
+  sparkles: Sparkles,
+  brain: Brain,
+  dna: Dna,
 };
 
 const WAVEFORM_BARS = 24;
@@ -85,6 +93,59 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = () => reject(new Error('Failed to read audio file'));
     reader.readAsDataURL(blob);
   });
+}
+
+async function analyzeAudioBlobForDna(
+  source: Blob | ArrayBuffer,
+  sourceName: string,
+): Promise<NeuralVoiceDnaProfile | null> {
+  const AudioCtx =
+    typeof window !== 'undefined'
+      ? window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      : undefined;
+  if (!AudioCtx) return null;
+  let ctx: AudioContext | null = null;
+  try {
+    const buffer = source instanceof ArrayBuffer ? source.slice(0) : await source.arrayBuffer();
+    ctx = new AudioCtx();
+    const decoded = await ctx.decodeAudioData(buffer);
+    const data = decoded.getChannelData(0);
+    if (!data || data.length === 0) return null;
+    let sumSq = 0;
+    let zeroCrossings = 0;
+    const step = Math.max(1, Math.floor(data.length / 40_000));
+    let count = 0;
+    let prev = data[0] ?? 0;
+    for (let i = 0; i < data.length; i += step) {
+      const sample = data[i] ?? 0;
+      sumSq += sample * sample;
+      if ((sample >= 0 && prev < 0) || (sample < 0 && prev >= 0)) {
+        zeroCrossings += 1;
+      }
+      prev = sample;
+      count += 1;
+    }
+    const avgRms = Math.sqrt(sumSq / Math.max(1, count));
+    const zeroCrossingRate = zeroCrossings / Math.max(1, count);
+    return deriveVoiceDnaFromMetrics({
+      sourceName,
+      durationSec: decoded.duration || 1,
+      avgRms,
+      zeroCrossingRate,
+    });
+  } catch {
+    return null;
+  } finally {
+    if (ctx) {
+      void ctx.close().catch(() => undefined);
+    }
+  }
+}
+
+async function dataUrlToArrayBuffer(dataUrl: string): Promise<ArrayBuffer> {
+  const resp = await fetch(dataUrl);
+  return resp.arrayBuffer();
 }
 
 export function VoiceCenterView({
@@ -107,16 +168,20 @@ export function VoiceCenterView({
 
   // Real Browser TTS Config & Voices
   const [ttsConfig, setTtsConfig] = useState<VoiceTtsConfig>(() => loadVoiceTtsConfig());
+  const [dnaProfile, setDnaProfile] = useState<NeuralVoiceDnaProfile | null>(() =>
+    loadNeuralVoiceDnaProfile(),
+  );
   const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [sampleText, setSampleText] = useState(
-    'Systems online. All voice settings are calibrated and ready for your command.',
+    () => getVoiceMoodPreset(loadVoiceTtsConfig().personaId).samplePhrase,
   );
 
-  // Custom Voice Lab (honest local samples + YouTube reference links only)
+  // Custom Voice Lab (honest local samples + real acoustic RMS/ZCR DNA calibration + YouTube reference links)
   const [samples, setSamples] = useState<SavedVoiceSample[]>(() => loadSavedVoiceSamples());
   const [sampleName, setSampleName] = useState('');
   const [ytReferenceUrl, setYtReferenceUrl] = useState('');
   const [isRecordingSample, setIsRecordingSample] = useState(false);
+  const [isAnalyzingDnaId, setIsAnalyzingDnaId] = useState<string | null>(null);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [studioNotice, setStudioNotice] = useState<string | null>(null);
 
@@ -184,8 +249,27 @@ export function VoiceCenterView({
       const speaking = Boolean((e as CustomEvent<{ speaking?: boolean }>).detail?.speaking);
       setIsSpeakingPreview(speaking);
     };
+    const onPersonaSync = () => {
+      const next = loadVoiceTtsConfig();
+      setTtsConfig((prev) =>
+        prev.personaId === next.personaId &&
+        prev.pitch === next.pitch &&
+        prev.rate === next.rate &&
+        prev.volume === next.volume &&
+        prev.voiceName === next.voiceName
+          ? prev
+          : next,
+      );
+      setDnaProfile(loadNeuralVoiceDnaProfile());
+    };
     window.addEventListener('jarvis-tts-state', onTtsState);
-    return () => window.removeEventListener('jarvis-tts-state', onTtsState);
+    window.addEventListener('jarvis-persona-changed', onPersonaSync);
+    window.addEventListener('storage', onPersonaSync);
+    return () => {
+      window.removeEventListener('jarvis-tts-state', onTtsState);
+      window.removeEventListener('jarvis-persona-changed', onPersonaSync);
+      window.removeEventListener('storage', onPersonaSync);
+    };
   }, []);
 
   // Visual waveform animation during speech preview (not recording)
@@ -270,14 +354,48 @@ export function VoiceCenterView({
   };
 
   const handleSelectPersona = (personaId: VoiceMoodId) => {
+    const nextCfg = applyActivePersonaSelection(personaId);
     const preset = getVoiceMoodPreset(personaId);
-    setTtsConfig((prev) => ({
-      ...prev,
-      personaId,
-      pitch: preset.pitch,
-      rate: preset.rate,
-      volume: preset.volume,
-    }));
+    setTtsConfig(nextCfg);
+    setSampleText(preset.samplePhrase);
+  };
+
+  const handleAnalyzeSampleDna = async (item: SavedVoiceSample) => {
+    if (!item.dataUrl) return;
+    setIsAnalyzingDnaId(item.id);
+    setStudioNotice(null);
+    try {
+      const buf = await dataUrlToArrayBuffer(item.dataUrl);
+      const profile = await analyzeAudioBlobForDna(buf, item.name);
+      if (!profile) {
+        setStudioNotice('Could not decode audio metrics in this browser.');
+        return;
+      }
+      saveNeuralVoiceDnaProfile(profile);
+      setDnaProfile(profile);
+      const updatedSamples = samples.map((s) =>
+        s.id === item.id
+          ? {
+              ...s,
+              durationSec: s.durationSec ?? Math.max(1, Math.round(profile.durationSec)),
+              dnaPitchHint: profile.suggestedPitch,
+              dnaRateHint: profile.suggestedRate,
+              dnaRms: profile.avgRms,
+            }
+          : s,
+      );
+      persistSamples(updatedSamples);
+      const nextCfg = applyActivePersonaSelection('neural_dna');
+      setTtsConfig(nextCfg);
+      setSampleText(getVoiceMoodPreset('neural_dna').samplePhrase);
+      setStudioNotice(
+        `Applied Neural Voice DNA from "${item.name}" → Pitch ${profile.suggestedPitch.toFixed(2)}, Rate ${profile.suggestedRate.toFixed(2)}×, Volume ${Math.round(profile.suggestedVolume * 100)}%.`,
+      );
+    } catch {
+      setStudioNotice('Unable to analyze audio clip locally.');
+    } finally {
+      setIsAnalyzingDnaId(null);
+    }
   };
 
   const handleAuditionVoice = () => {
@@ -681,12 +799,24 @@ export function VoiceCenterView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Persona Grid + Real Browser Voice Sliders */}
           <section className="lg:col-span-6 glass-panel rounded-xl p-5 sm:p-6 space-y-5">
-            <h2 className="text-sm font-semibold text-slate-100">Persona Grid</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-100">Persona Matrix</h2>
+              <span className="text-[11px] font-mono text-cyan-300">
+                {VOICE_MOOD_PRESETS.length} profiles synced
+              </span>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {VOICE_MOOD_PRESETS.map((mood) => {
+                const resolvedMood = mood.id === 'neural_dna' ? getVoiceMoodPreset('neural_dna') : mood;
                 const selected = ttsConfig.personaId === mood.id;
                 const Icon = PERSONA_ICONS[mood.iconKey];
+                const genderBadge =
+                  mood.gender === 'female'
+                    ? 'Female'
+                    : mood.gender === 'male'
+                      ? 'Male'
+                      : 'DNA Auto';
                 return (
                   <button
                     key={mood.id}
@@ -700,13 +830,32 @@ export function VoiceCenterView({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-200">
-                        <Icon className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
-                        {mood.label}
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-200 min-w-0">
+                        <span aria-hidden="true">{mood.emoji}</span>
+                        <Icon className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{mood.label}</span>
                       </span>
-                      {selected && <span className="w-2 h-2 rounded-full bg-cyan-300" aria-hidden="true" />}
+                      {selected && <span className="w-2 h-2 rounded-full bg-cyan-300 shrink-0" aria-hidden="true" />}
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-1">{mood.tagline}</p>
+                    <p className="text-[11px] text-slate-400 mt-1">{resolvedMood.tagline}</p>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2 text-[10px] font-mono tabular-nums text-slate-400">
+                      <span
+                        className={`px-1.5 py-0.5 rounded border ${
+                          mood.gender === 'female'
+                            ? 'bg-rose-500/10 border-rose-400/30 text-rose-200'
+                            : mood.gender === 'male'
+                              ? 'bg-sky-500/10 border-sky-400/30 text-sky-200'
+                              : 'bg-violet-500/10 border-violet-400/30 text-violet-200'
+                        }`}
+                      >
+                        {genderBadge}
+                      </span>
+                      <span>P {resolvedMood.pitch.toFixed(2)}</span>
+                      <span>·</span>
+                      <span>R {resolvedMood.rate.toFixed(2)}×</span>
+                      <span>·</span>
+                      <span>V {Math.round(resolvedMood.volume * 100)}%</span>
+                    </div>
                   </button>
                 );
               })}
@@ -823,9 +972,30 @@ export function VoiceCenterView({
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
               <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
               <p>
-                Neural voice cloning is <strong>unavailable</strong> without a configured server TTS provider. You can record or upload local audio clips for playback, and save YouTube URLs as reference links only. SpeechSynthesis plays directly through your browser voices without Web Audio DSP routing.
+                Server-side neural voice cloning is <strong>unavailable</strong> without a configured cloning TTS backend. Here you can analyze real acoustic metrics (RMS energy, zero-crossing rate, duration) from local audio clips to tune your <strong>Neural Voice DNA</strong> SpeechSynthesis pitch, rate, and volume.
               </p>
             </div>
+
+            {dnaProfile && (
+              <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-400/35 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="font-semibold inline-flex items-center gap-1.5">
+                    <Dna className="w-3.5 h-3.5 text-violet-300" aria-hidden="true" />
+                    Active DNA: {dnaProfile.sourceName}
+                  </p>
+                  <p className="text-[11px] text-violet-200/80 font-mono tabular-nums">
+                    {dnaProfile.durationSec.toFixed(1)}s · RMS {dnaProfile.avgRms.toFixed(2)} · ZCR {dnaProfile.zeroCrossingRate.toFixed(2)} → P {dnaProfile.suggestedPitch.toFixed(2)} / R {dnaProfile.suggestedRate.toFixed(2)}×
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectPersona('neural_dna')}
+                  className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-violet-400 text-slate-950 hover:bg-violet-300 cursor-pointer"
+                >
+                  Use DNA
+                </button>
+              </div>
+            )}
 
             <div className="flex items-center gap-2">
               <input
@@ -955,6 +1125,17 @@ export function VoiceCenterView({
                           </p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          {item.dataUrl && item.source !== 'youtube_reference' && (
+                            <button
+                              type="button"
+                              disabled={isAnalyzingDnaId === item.id}
+                              onClick={() => void handleAnalyzeSampleDna(item)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-violet-200 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/40 rounded-md cursor-pointer"
+                            >
+                              <Dna className="w-3 h-3" aria-hidden="true" />
+                              {isAnalyzingDnaId === item.id ? 'Analyzing…' : 'Analyze & Apply Voice DNA'}
+                            </button>
+                          )}
                           {item.source === 'youtube_reference' && item.referenceUrl && (
                             <a
                               href={item.referenceUrl}
@@ -976,6 +1157,12 @@ export function VoiceCenterView({
                           </button>
                         </div>
                       </div>
+                      {typeof item.dnaPitchHint === 'number' && typeof item.dnaRateHint === 'number' && (
+                        <p className="text-[10px] font-mono text-violet-300 tabular-nums">
+                          DNA Hint: P {item.dnaPitchHint.toFixed(2)} · R {item.dnaRateHint.toFixed(2)}×
+                          {typeof item.dnaRms === 'number' ? ` · RMS ${item.dnaRms.toFixed(2)}` : ''}
+                        </p>
+                      )}
                       {item.dataUrl && (
                         <audio controls src={item.dataUrl} className="w-full h-8" />
                       )}

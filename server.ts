@@ -203,6 +203,32 @@ const WORKFLOW_SCHEMA = {
   required: ['title', 'goal', 'steps'],
 };
 
+const MONITORING_CHECKIN_SCHEMA = {
+  type: 'object',
+  properties: {
+    conversational_reply: { type: 'string' },
+    detected_tasks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          time: { type: 'string' },
+          category: { type: 'string', enum: ['Work', 'Personal', 'Health'] },
+        },
+        required: ['title', 'time', 'category'],
+      },
+    },
+  },
+  required: ['conversational_reply', 'detected_tasks'],
+};
+
+function withPersonaInstruction(baseInstruction: string, personaDirective?: string): string {
+  const clean = typeof personaDirective === 'string' ? personaDirective.trim().slice(0, 1200) : '';
+  if (!clean) return baseInstruction;
+  return `${clean}\n\nIMPORTANT: Every user-facing response text MUST stay 100% strictly in this persona's exact tone, vocabulary, slang, and emotional cadence. Never revert to a generic assistant voice.\n\n${baseInstruction}`;
+}
+
 function extractReadableGeminiError(error: unknown): { status: number; message: string } {
   if (isQuotaExhaustedError(error)) {
     return {
@@ -405,6 +431,8 @@ async function startServer() {
 
     const body = req.body as {
       command?: string;
+      personaId?: string;
+      personaDirective?: string;
       history?: Array<{ role: string; text: string }>;
       context?: Record<string, unknown>;
       brainConfig?: {
@@ -499,7 +527,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: modelName,
         input: promptText,
-        system_instruction: JARVIS_SYSTEM_INSTRUCTION,
+        system_instruction: withPersonaInstruction(JARVIS_SYSTEM_INSTRUCTION, body.personaDirective),
         store: false,
         response_format: {
           type: 'text',
@@ -539,6 +567,8 @@ async function startServer() {
     const startedAt = Date.now();
     const body = req.body as {
       prompt?: string;
+      personaId?: string;
+      personaDirective?: string;
       primaryBrain?: string;
       fallbackBrain?: string;
       model?: string;
@@ -599,8 +629,10 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: modelName,
         input: fullPrompt,
-        system_instruction:
+        system_instruction: withPersonaInstruction(
           'You are JARVIS Personal AI Brain. Give concise, decisive, helpful responses in the user language (English, Hindi, or Hinglish).',
+          body.personaDirective,
+        ),
         store: false,
       });
       const text = interaction.output_text?.trim() || 'No response generated.';
@@ -626,7 +658,13 @@ async function startServer() {
 
   app.post('/api/jarvis/rewrite', async (req, res) => {
     const ai = getGeminiClient();
-    const body = req.body as { draft?: string; tone?: string; recipientName?: string };
+    const body = req.body as {
+      draft?: string;
+      tone?: string;
+      recipientName?: string;
+      personaId?: string;
+      personaDirective?: string;
+    };
     if (!body?.draft || typeof body.draft !== 'string' || !body.draft.trim()) {
       res.status(400).json({ error: 'Please provide a message draft to rewrite.' });
       return;
@@ -674,7 +712,10 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: DEFAULT_GEMINI_MODEL,
         input: `Rewrite this WhatsApp message for ${body.recipientName || 'the recipient'} in a ${tone} tone. Keep it clear, natural, and ready to send:\n\n"${cleanDraft}"`,
-        system_instruction: 'You rewrite WhatsApp messages concisely without unnecessary filler.',
+        system_instruction: withPersonaInstruction(
+          'You rewrite WhatsApp messages concisely without unnecessary filler.',
+          body.personaDirective,
+        ),
         store: false,
         response_format: {
           type: 'text',
@@ -826,7 +867,12 @@ async function startServer() {
       return;
     }
 
-    const body = req.body as { text?: string; mode?: string };
+    const body = req.body as {
+      text?: string;
+      mode?: string;
+      personaId?: string;
+      personaDirective?: string;
+    };
     if (!body?.text || typeof body.text !== 'string' || !body.text.trim()) {
       res.status(400).json({ error: 'Please provide text to summarize.' });
       return;
@@ -838,7 +884,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: DEFAULT_GEMINI_MODEL,
         input: `Summarize this ${mode} concisely like JARVIS, extracting key points and a clear suggested next step:\n\n${body.text.trim().slice(0, 12000)}`,
-        system_instruction: JARVIS_SYSTEM_INSTRUCTION,
+        system_instruction: withPersonaInstruction(JARVIS_SYSTEM_INSTRUCTION, body.personaDirective),
         store: false,
         response_format: {
           type: 'text',
@@ -857,6 +903,83 @@ async function startServer() {
     } catch (error: unknown) {
       const parsed = extractReadableGeminiError(error);
       console.error('JARVIS summarize error:', parsed.message);
+      res.status(parsed.status).json({ error: parsed.message });
+    }
+  });
+
+  app.post('/api/jarvis/monitoring-checkin', async (req, res) => {
+    const ai = getGeminiClient();
+    const body = req.body as {
+      transcript?: string;
+      personaId?: string;
+      personaDirective?: string;
+      greetingWindow?: string;
+    };
+
+    const transcript = typeof body?.transcript === 'string' ? body.transcript.trim() : '';
+    if (!transcript) {
+      res.status(400).json({ error: 'A non-empty spoken transcript is required.' });
+      return;
+    }
+
+    if (!ai) {
+      res.status(401).json({
+        error: 'GEMINI_API_KEY is not configured. Add it in AI Studio top-right ⚙️ (Settings) > Secrets.',
+      });
+      return;
+    }
+
+    const baseInstruction = `You are the JARVIS Interactive Life Companion during a ${body.greetingWindow || 'daily'} voice check-in.
+Your job is two-fold:
+1. conversational_reply: Give a natural, warm, concise 1-2 sentence response reacting directly to what the user shared or felt (strictly obeying your active persona).
+2. detected_tasks: Extract EVERY actionable task, errand, habit, reminder, workout, meeting, or deadline mentioned in the user's words. Return an empty array [] if no tasks were mentioned.
+Each task must have: title (short clean task name), time (extracted time like "5pm", "tomorrow morning", or "today"), and category ("Work" | "Personal" | "Health").`;
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: DEFAULT_GEMINI_MODEL,
+        input: `User reply during check-in (${new Date().toLocaleTimeString('en-US')}):\n"${transcript.slice(0, 1500)}"`,
+        system_instruction: withPersonaInstruction(baseInstruction, body.personaDirective),
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: MONITORING_CHECKIN_SCHEMA,
+        },
+      });
+
+      const text = interaction.output_text;
+      if (!text) {
+        res.status(502).json({ error: 'Monitoring check-in returned an empty response.' });
+        return;
+      }
+
+      const parsed = JSON.parse(text) as {
+        conversational_reply?: string;
+        detected_tasks?: Array<{ title?: string; time?: string; category?: string }>;
+      };
+
+      const safeTasks = Array.isArray(parsed.detected_tasks)
+        ? parsed.detected_tasks
+            .filter((t) => t && typeof t.title === 'string' && t.title.trim())
+            .slice(0, 5)
+            .map((t) => ({
+              title: String(t.title).trim().slice(0, 90),
+              time: typeof t.time === 'string' && t.time.trim() ? t.time.trim().slice(0, 40) : 'today',
+              category:
+                t.category === 'Work' || t.category === 'Personal' || t.category === 'Health'
+                  ? t.category
+                  : ('Personal' as const),
+            }))
+        : [];
+
+      res.json({
+        conversational_reply: String(parsed.conversational_reply || '').trim() || 'Got it — I am right here with you.',
+        detected_tasks: safeTasks,
+      });
+    } catch (error: unknown) {
+      const parsed = extractReadableGeminiError(error);
+      console.error('JARVIS monitoring check-in error:', parsed.message);
       res.status(parsed.status).json({ error: parsed.message });
     }
   });

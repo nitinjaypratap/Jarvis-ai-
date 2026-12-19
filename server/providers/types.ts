@@ -52,6 +52,8 @@ export interface AiGenerateRequest {
   outputMode?: 'balanced' | 'concise' | 'deep_reasoning' | 'code_first' | 'structured_json' | 'bilingual';
   language?: 'en' | 'hi' | 'hinglish';
   privacyMode?: 'standard' | 'ask_before_cloud' | 'local_only';
+  personaId?: string;
+  personaDirective?: string;
   systemInstruction?: string;
   attachments?: AiGenerateAttachmentInput[];
 }

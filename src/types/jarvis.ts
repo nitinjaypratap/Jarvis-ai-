@@ -14,6 +14,7 @@ export type WorkspaceTab =
   | 'activity'
   | 'commands'
   | 'settings'
+  | 'home_studio'
   | 'code';
 
 export type OrbState =

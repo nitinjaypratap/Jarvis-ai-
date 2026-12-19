@@ -7,6 +7,7 @@ import {
   Database,
   LayoutGrid,
   Mic,
+  Palette,
   Settings,
   Sparkles,
   Terminal,
@@ -54,9 +55,10 @@ export function SidebarNav({
     {
       title: 'Core OS',
       items: [
-        { id: 'command', label: 'Console & Orb', icon: Terminal },
+        { id: 'command', label: 'Home Dashboard', icon: Terminal },
+        { id: 'home_studio', label: 'Home Studio', icon: Palette },
         { id: 'brain', label: 'AI Brain Center', icon: Brain },
-        { id: 'voice', label: 'Voice Center', icon: Mic },
+        { id: 'voice', label: 'Voice Studio', icon: Mic },
       ],
     },
     {

@@ -49,6 +49,7 @@ import {
 } from '../lib/nativeBridge';
 import { ContactProfileCard } from './ContactProfileCard';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import { getActivePersonaPayload } from '../utils/voicePersona';
 
 export type VoiceFlowState =
   | 'idle'
@@ -684,6 +685,7 @@ export function WhatsAppCenterView({
           draft: message,
           tone,
           recipientName: selectedProfile?.name || recipient,
+          ...getActivePersonaPayload(),
         }),
       });
       const data = await res.json();
@@ -712,7 +714,7 @@ export function WhatsAppCenterView({
       const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: prompt }),
+        body: JSON.stringify({ command: prompt, ...getActivePersonaPayload() }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not draft message.');

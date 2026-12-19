@@ -51,6 +51,7 @@ import {
   openNativeExactAlarmSettings,
 } from '../lib/nativeBridge';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import { getActivePersonaPayload } from '../utils/voicePersona';
 
 type ProductivitySubTab = 'tasks' | 'clock' | 'schedule' | 'notes' | 'summarizer';
 type ClockSubTab = 'time' | 'alarm' | 'timer' | 'stopwatch';
@@ -378,7 +379,11 @@ export function ProductivityView({
       const res = await fetch(resolveApiUrl('/api/jarvis/summarize'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: sourceText.trim(), mode: summaryMode }),
+        body: JSON.stringify({
+          text: sourceText.trim(),
+          mode: summaryMode,
+          ...getActivePersonaPayload(),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {

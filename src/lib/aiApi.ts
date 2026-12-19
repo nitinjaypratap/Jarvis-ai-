@@ -41,6 +41,8 @@ export interface PersonalAiStreamPayload {
   language: AiLanguage;
   privacyMode: AiPrivacyMode;
   attachments: AiAttachment[];
+  personaId?: string;
+  personaDirective?: string;
 }
 
 export async function fetchPersonalAiProviders(): Promise<AiProviderSummary[]> {
@@ -124,6 +126,8 @@ export async function streamPersonalAiResponse(
         outputMode: payload.outputMode,
         language: payload.language,
         privacyMode: payload.privacyMode,
+        personaId: payload.personaId,
+        personaDirective: payload.personaDirective,
         attachments: payload.attachments.map((att) => ({
           name: att.name,
           mimeType: att.mimeType,

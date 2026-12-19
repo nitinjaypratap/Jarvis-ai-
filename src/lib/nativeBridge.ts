@@ -8,6 +8,7 @@ import { resolveApiUrl } from './api';
 import {
   getVoiceMoodPreset,
   loadVoiceTtsConfig,
+  selectBestVoiceForPersona,
   type VoiceMoodId,
 } from '../utils/voicePersona';
 
@@ -226,17 +227,30 @@ export function speakNativeOrWeb(
   text: string,
   enabled: boolean,
   moodOverride?: VoiceMoodId,
+  options?: { onDone?: () => void },
 ): void {
-  if (!enabled || typeof window === 'undefined' || !text.trim()) return;
+  if (!enabled || typeof window === 'undefined' || !text.trim()) {
+    options?.onDone?.();
+    return;
+  }
   const cfg = loadVoiceTtsConfig();
-  const mood = moodOverride ? getVoiceMoodPreset(moodOverride) : null;
+  const activePreset = getVoiceMoodPreset(moodOverride || cfg.personaId);
+  const usingActivePersonaCfg = !moodOverride || moodOverride === cfg.personaId;
+
+  let doneCalled = false;
+  const finish = () => {
+    if (doneCalled) return;
+    doneCalled = true;
+    dispatchTtsState(false);
+    options?.onDone?.();
+  };
 
   if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
     try {
       dispatchTtsState(true);
       window.JarvisNative.speak(text);
       const estMs = Math.min(9000, Math.max(1200, text.length * 60));
-      setTimeout(() => dispatchTtsState(false), estMs);
+      setTimeout(finish, estMs);
       return;
     } catch {
       dispatchTtsState(false);
@@ -248,27 +262,45 @@ export function speakNativeOrWeb(
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      if (cfg.voiceName) {
-        const matchedVoice = window.speechSynthesis
-          .getVoices()
-          .find((v) => v.name === cfg.voiceName);
-        if (matchedVoice) {
-          utterance.voice = matchedVoice;
-        }
+      const voices = window.speechSynthesis.getVoices();
+      const preferredName = usingActivePersonaCfg ? cfg.voiceName : '';
+      const matchedVoice = selectBestVoiceForPersona(
+        voices,
+        activePreset.gender,
+        preferredName,
+        activePreset.langHint,
+      );
+      if (matchedVoice) {
+        utterance.voice = matchedVoice;
+        if (matchedVoice.lang) utterance.lang = matchedVoice.lang;
+      } else {
+        utterance.lang = activePreset.langHint;
       }
-      utterance.rate = mood ? mood.rate : cfg.rate;
-      utterance.pitch = mood ? mood.pitch : cfg.pitch;
-      utterance.volume = mood ? mood.volume : cfg.volume;
+      utterance.rate = usingActivePersonaCfg ? cfg.rate : activePreset.rate;
+      utterance.pitch = usingActivePersonaCfg ? cfg.pitch : activePreset.pitch;
+      utterance.volume = usingActivePersonaCfg ? cfg.volume : activePreset.volume;
+      const safetyTimer = setTimeout(
+        finish,
+        Math.min(12000, Math.max(2000, text.length * 85)),
+      );
       utterance.onstart = () => dispatchTtsState(true);
-      utterance.onend = () => dispatchTtsState(false);
-      utterance.onerror = () => dispatchTtsState(false);
+      utterance.onend = () => {
+        clearTimeout(safetyTimer);
+        finish();
+      };
+      utterance.onerror = () => {
+        clearTimeout(safetyTimer);
+        finish();
+      };
       dispatchTtsState(true);
       window.speechSynthesis.speak(utterance);
+      return;
     } catch {
-      dispatchTtsState(false);
-      // Speech synthesis unavailable
+      finish();
+      return;
     }
   }
+  finish();
 }
 
 export function startNativeAlarmSound(): boolean {

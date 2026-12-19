@@ -281,6 +281,14 @@ export function validateAiRequestBody(
       outputMode,
       language,
       privacyMode,
+      personaId:
+        typeof record.personaId === 'string'
+          ? record.personaId.trim().slice(0, 40)
+          : undefined,
+      personaDirective:
+        typeof record.personaDirective === 'string'
+          ? record.personaDirective.trim().slice(0, 1200)
+          : undefined,
       systemInstruction:
         typeof record.systemInstruction === 'string'
           ? record.systemInstruction.trim().slice(0, 2000)
@@ -319,6 +327,10 @@ export function buildPersonalAiSystemInstruction(req: AiGenerateRequest): string
     parts.push('Prefer natural Hindi (Devanagari script) while keeping code and technical identifiers in English.');
   } else if (req.language === 'hinglish') {
     parts.push('Prefer natural Hinglish (conversational Hindi in Roman script mixed with English technical terms).');
+  }
+
+  if (req.personaDirective) {
+    parts.unshift(req.personaDirective);
   }
 
   if (req.systemInstruction) {

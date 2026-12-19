@@ -95,6 +95,7 @@ import {
 } from '../../utils/jarvisCommands';
 import { JarvisOrb } from '../JarvisOrb';
 import { MarkdownMessage } from './MarkdownMessage';
+import { getActivePersonaPayload } from '../../utils/voicePersona';
 
 export interface JarvisAiWorkspaceBridge {
   executeCommandPlan: (
@@ -937,6 +938,7 @@ export function JarvisAiShell({
             ? `${workspaceBridge.memoryDigest} | ${compactedSummary}`
             : workspaceBridge.memoryDigest,
           attachments: activeAttachments.filter((a) => a.kind === 'image' && a.base64Data),
+          ...getActivePersonaPayload(),
         },
         {
           onStart: (meta) => {

@@ -154,6 +154,17 @@ import { ConfirmationDialog } from './components/ConfirmationDialog';
 import { HorizontalModeDeck } from './components/HorizontalModeDeck';
 import { JarvisAiShell } from './components/ai/JarvisAiShell';
 import { JarvisTerminalDrawer } from './components/JarvisTerminalDrawer';
+import { HomeStudioView } from './components/HomeStudioView';
+import {
+  applyHomeThemeCssVars,
+  loadHomeStudioConfig,
+  saveHomeStudioConfig,
+  type HomeStudioConfig,
+} from './utils/homeStudio';
+import {
+  JARVIS_TASKS_STORAGE_KEY,
+  getActivePersonaPayload,
+} from './utils/voicePersona';
 
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
@@ -312,6 +323,7 @@ export function AppContent() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
   const [settings, setSettings] = useState<JarvisSettingsState>(loadLocalSettings);
+  const [homeConfig, setHomeConfig] = useState<HomeStudioConfig>(() => loadHomeStudioConfig());
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [googleSyncStatus, setGoogleSyncStatus] = useState<GoogleSyncStatus>({
@@ -444,6 +456,7 @@ export function AppContent() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
+      localStorage.setItem(JARVIS_TASKS_STORAGE_KEY, JSON.stringify(workspace.tasks));
     } catch {
       // Storage quota error ignored
     }
@@ -457,6 +470,16 @@ export function AppContent() {
       // Storage quota error ignored
     }
   }, [settings]);
+
+  // Persist Home Studio V3 config & apply live CSS theme variables
+  useEffect(() => {
+    saveHomeStudioConfig(homeConfig);
+  }, [homeConfig]);
+
+  useEffect(() => {
+    applyHomeThemeCssVars(homeConfig.themeId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync enabled alarms to Android AlarmManager
   useEffect(() => {
@@ -2858,6 +2881,7 @@ export function AppContent() {
               events: workspace.events.map((e) => `${e.title} (${e.timeRange})`),
               preferences: workspace.preferences.map((p) => `${p.key}: ${p.value}`),
             },
+            ...getActivePersonaPayload(),
           }),
         });
         const contentType = res.headers.get('content-type') || '';
@@ -3147,6 +3171,9 @@ export function AppContent() {
               messages={workspace.messages}
               tasks={workspace.tasks}
               alarms={workspace.alarms}
+              events={workspace.events}
+              notes={workspace.notes}
+              notifications={workspace.notifications}
               preferences={workspace.preferences}
               contacts={workspace.contacts}
               hardware={hardware}
@@ -3161,6 +3188,18 @@ export function AppContent() {
               activeProviderLabel={activeProviderLabel}
               agentTrace={agentTrace}
               launchAction={launchAction}
+              online={brainTelemetry.online}
+              homeConfig={homeConfig}
+              onUpdateHomeConfig={setHomeConfig}
+              onOpenHomeStudio={() => setActiveTab('home_studio')}
+              onOpenVoiceStudio={() => setActiveTab('voice')}
+              onStopSpeaking={() => {
+                if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                }
+                setOrbState('idle');
+                setFeelPhase('Idle');
+              }}
               onDismissLaunchAction={() => setLaunchAction(null)}
               onToggleVoiceOutput={() =>
                 updateSettings({
@@ -3173,6 +3212,8 @@ export function AppContent() {
               onListeningChange={handleListeningChange}
               onNavigateTab={setActiveTab}
               onSendCommand={handleSendCommand}
+              onAddTask={handleAddTask}
+              offlineModeForced={settings.offlineModeForced}
               onSelectConfirmContact={(idx) =>
                 setPendingConfirmation((prev) =>
                   prev ? { ...prev, selectedContactIndex: idx, selectedPhoneIndex: 0 } : null,
@@ -3511,7 +3552,11 @@ export function AppContent() {
                       const res = await fetch(resolveApiUrl('/api/jarvis/summarize'), {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ text: sourceText, mode: 'document' }),
+                        body: JSON.stringify({
+                          text: sourceText,
+                          mode: 'document',
+                          ...getActivePersonaPayload(),
+                        }),
                       });
                       if (res.ok) {
                         const data = (await res.json()) as { summary?: string };
@@ -3806,6 +3851,15 @@ export function AppContent() {
               }}
               onNavigateCenter={setActiveTab}
               onClearConversationMemory={() => setClearAiHistoryToken((t) => t + 1)}
+            />
+          )}
+
+          {activeTab === 'home_studio' && (
+            <HomeStudioView
+              config={homeConfig}
+              onUpdateConfig={setHomeConfig}
+              onBackToHome={() => setActiveTab('command')}
+              onOpenVoiceStudio={() => setActiveTab('voice')}
             />
           )}
 

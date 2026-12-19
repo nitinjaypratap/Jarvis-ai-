@@ -38,6 +38,7 @@ import {
   stopNativeDraftVoiceTyping,
 } from '../lib/nativeBridge';
 import { ContactProfileCard } from './ContactProfileCard';
+import { getActivePersonaPayload } from '../utils/voicePersona';
 
 export type VoiceFlowState =
   | 'idle'
@@ -774,7 +775,7 @@ export function CommsView({
       const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: prompt }),
+        body: JSON.stringify({ command: prompt, ...getActivePersonaPayload() }),
       });
       const data = await res.json();
       if (!res.ok) {

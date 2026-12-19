@@ -24,6 +24,7 @@ import type {
   ReasoningMode,
 } from '../types/jarvis';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import { getActivePersonaPayload } from '../utils/voicePersona';
 
 interface BrainCenterViewProps {
   brain: BrainSettings;
@@ -212,6 +213,7 @@ export function BrainCenterView({
           model: brain.selectedModels[brain.primaryBrain],
           reasoningMode: brain.reasoningMode,
           memoryContext: memoryDigest,
+          ...getActivePersonaPayload(),
         }),
       });
       const data = await res.json();
