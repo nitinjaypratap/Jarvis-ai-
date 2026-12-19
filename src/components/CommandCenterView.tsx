@@ -2,22 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlarmClock,
   Calendar,
-  Check,
   CheckSquare,
   CloudSun,
-  Copy,
   ExternalLink,
   Heart,
   Mic,
   Music,
   Palette,
-  RefreshCw,
-  Send,
-  Share2,
   Sparkles,
   Trash2,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { openExternalUrl, isNativeAndroid, speakNativeOrWeb } from '../lib/nativeBridge';
@@ -43,25 +36,31 @@ import type {
 } from '../types/jarvis';
 import {
   DEFAULT_HOME_STUDIO_CONFIG,
-  WALLPAPER_ASSETS,
-  WALLPAPER_GRADIENTS,
   buildSmartRecommendations,
   formatNextEnabledAlarm,
   formatPersonalizedGreeting,
-  getDailyQuote,
-  getGreetingTimeSlot,
-  loadFavoriteQuoteIds,
-  saveFavoriteQuoteIds,
   type HomeQuickAction,
   type HomeStudioConfig,
   type HomeWidgetConfig,
 } from '../utils/homeStudio';
 import { toContactProfile } from '../utils/jarvisCommands';
+import {
+  V4_OFFLINE_QUOTES,
+  loadLastQuoteState,
+  loadLikedQuoteIdsV4,
+  pickFreshQuote,
+  pickNextQuoteTypoStyle,
+  saveLastQuoteState,
+  saveLikedQuoteIdsV4,
+  toggleLikedQuoteId,
+  type QuoteTypographyStyle,
+  type V4Quote,
+} from '../utils/v4Experience';
 import { getVoiceMoodPreset, loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
 import { ContactProfileCard } from './ContactProfileCard';
 import { QUICK_ACTION_ICONS } from './HomeStudioView';
-import { SmartJarvisOrb } from './SmartJarvisOrb';
-import { VoiceDictationButton } from './VoiceDictationButton';
+import { JarvisNeuralCore, type NeuralCoreState } from './JarvisNeuralCore';
+import { NeonCommandBar } from './NeonCommandBar';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -195,13 +194,61 @@ export function CommandCenterView({
   const [isTtsSpeaking, setIsTtsSpeaking] = useState(false);
   const [micPermissionLabel, setMicPermissionLabel] = useState<string>('Unavailable');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [quoteCopied, setQuoteCopied] = useState(false);
-  const [favoriteQuoteIds, setFavoriteQuoteIds] = useState<string[]>(() => loadFavoriteQuoteIds());
-  const [bgFailed, setBgFailed] = useState(false);
+  const [docHidden, setDocHidden] = useState(false);
+  const [justCompleted, setJustCompleted] = useState(false);
+  const [responseRevealing, setResponseRevealing] = useState(false);
 
-  const commandInputRef = useRef<HTMLInputElement | null>(null);
+  // V4 Fresh Quote + Typography variation on every open/refresh (no immediate repeat)
+  const [quoteBundle] = useState<{ quote: V4Quote; style: QuoteTypographyStyle }>(() => {
+    const last = loadLastQuoteState();
+    const quote = pickFreshQuote(V4_OFFLINE_QUOTES, last.quoteId);
+    const style = pickNextQuoteTypoStyle(last.styleId);
+    saveLastQuoteState(quote.id, style.id);
+    return { quote, style };
+  });
+  const [likedQuoteIds, setLikedQuoteIds] = useState<string[]>(() => loadLikedQuoteIdsV4());
+  const [heartFlash, setHeartFlash] = useState<{ key: number; liked: boolean } | null>(null);
+
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const greetedRef = useRef(false);
+  const prevProcessingRef = useRef(isProcessing);
+  const quoteLastTapRef = useRef(0);
+  const heartTimerRef = useRef<number | null>(null);
+  const completedTimerRef = useRef<number | null>(null);
+  const responseTimerRef = useRef<number | null>(null);
+
+  // Pause decorative animations when tab/app is hidden (low CPU & battery)
+  useEffect(() => {
+    const onVisibility = () => setDocHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Track real completion/response reveal flash after AI command finishes
+  useEffect(() => {
+    if (prevProcessingRef.current && !isProcessing) {
+      if (orbState === 'error') {
+        setJustCompleted(false);
+        setResponseRevealing(false);
+      } else {
+        setJustCompleted(true);
+        setResponseRevealing(true);
+        if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
+        if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+        completedTimerRef.current = window.setTimeout(() => setJustCompleted(false), 1800);
+        responseTimerRef.current = window.setTimeout(() => setResponseRevealing(false), 2600);
+      }
+    }
+    prevProcessingRef.current = isProcessing;
+  }, [isProcessing, orbState]);
+
+  useEffect(() => {
+    return () => {
+      if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
+      if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
+      if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+    };
+  }, []);
 
   // Live clock tick — updates greeting & time automatically without page reload
   useEffect(() => {
@@ -284,21 +331,7 @@ export function CommandCenterView({
     };
   }, []);
 
-  // Reset image error when wallpaper source changes
-  const activeTimeSlot =
-    homeConfig.wallpaperMode === 'static'
-      ? homeConfig.staticTimeSlot
-      : getGreetingTimeSlot(now);
-  const wallpaperSrc =
-    homeConfig.wallpaperMode === 'custom' && homeConfig.customWallpaperUrl
-      ? homeConfig.customWallpaperUrl
-      : homeConfig.wallpaperMode === 'gradient'
-        ? ''
-        : WALLPAPER_ASSETS[activeTimeSlot];
-
-  useEffect(() => {
-    setBgFailed(false);
-  }, [wallpaperSrc]);
+  // Uniform dark futuristic canvas (no automatic full-page time-of-day wallpaper switching)
 
   const showNotice = (msg: string) => {
     setActionNotice(msg);
@@ -443,51 +476,34 @@ export function CommandCenterView({
     }
   };
 
-  const handleSubmitCommand = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
+  const handleSubmitCommand = async (overrideText?: string) => {
+    const trimmed = (overrideText ?? input).trim();
     if (!trimmed || isProcessing) return;
     setInput('');
     await onSendCommand(trimmed, { fromVoice: false });
   };
 
-  // Daily quote state
-  const currentQuote = useMemo(
-    () => getDailyQuote(now, homeConfig.quoteOffset),
-    [now, homeConfig.quoteOffset],
-  );
-  const quoteText = homeConfig.quoteLanguage === 'hi' ? currentQuote.hi : currentQuote.en;
-  const isFavoriteQuote = favoriteQuoteIds.includes(currentQuote.id);
+  // Daily quote embedded inside Smart Greeting Card (double-tap to like/unlike, zero visible icons)
+  const quoteText = homeConfig.quoteLanguage === 'hi' ? quoteBundle.quote.hi : quoteBundle.quote.en;
+  const isQuoteLiked = likedQuoteIds.includes(quoteBundle.quote.id);
 
-  const handleToggleFavoriteQuote = () => {
-    const next = isFavoriteQuote
-      ? favoriteQuoteIds.filter((id) => id !== currentQuote.id)
-      : [...favoriteQuoteIds, currentQuote.id];
-    setFavoriteQuoteIds(next);
-    saveFavoriteQuoteIds(next);
+  const triggerQuoteLikeToggle = () => {
+    const res = toggleLikedQuoteId(likedQuoteIds, quoteBundle.quote.id);
+    setLikedQuoteIds(res.next);
+    saveLikedQuoteIdsV4(res.next);
+    setHeartFlash({ key: Date.now(), liked: res.liked });
+    if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
+    heartTimerRef.current = window.setTimeout(() => setHeartFlash(null), 900);
   };
 
-  const handleCopyQuote = async () => {
-    try {
-      await navigator.clipboard.writeText(quoteText);
-      setQuoteCopied(true);
-      window.setTimeout(() => setQuoteCopied(false), 1800);
-    } catch {
-      showNotice('Clipboard access unavailable in this browser.');
+  const handleQuoteTap = () => {
+    const ts = Date.now();
+    if (ts - quoteLastTapRef.current < 350) {
+      quoteLastTapRef.current = 0;
+      triggerQuoteLikeToggle();
+    } else {
+      quoteLastTapRef.current = ts;
     }
-  };
-
-  const handleShareQuote = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({ text: quoteText });
-        return;
-      } catch {
-        // User cancelled or unsupported
-      }
-    }
-    await handleCopyQuote();
-    showNotice('Quote copied to clipboard for sharing.');
   };
 
   // Real data summaries (zero fabricated numbers!)
@@ -529,13 +545,19 @@ export function CommandCenterView({
     return found?.text || null;
   }, [messages]);
 
-  const effectiveOrbState: OrbState = isListening
+  const effectiveCoreState: NeuralCoreState = isListening
     ? 'listening'
     : isTtsSpeaking
-      ? 'responding'
+      ? 'speaking'
       : isProcessing
         ? 'thinking'
-        : orbState;
+        : justCompleted
+          ? 'completed'
+          : orbState === 'processing'
+            ? 'executing'
+            : orbState === 'error'
+              ? 'error'
+              : 'idle';
 
   const confirmContacts = inlineConfirmation?.contacts ?? [];
   const selectedConfirmIdx = inlineConfirmation?.selectedContactIndex ?? 0;
@@ -574,209 +596,141 @@ export function CommandCenterView({
         return (
           <section
             key={widget.id}
-            data-testid="home-greeting-section"
-            className={`${getWidgetSpanClass(widget)} flex flex-col sm:flex-row sm:items-end justify-between gap-4 px-1 pt-1`}
+            data-testid="smart-greeting-card"
+            className={`${getWidgetSpanClass(widget)} greeting-card-surface rounded-3xl p-5 sm:p-7 space-y-5`}
           >
-            <div className="space-y-1.5 min-w-0">
-              {homeConfig.showGreetingTime && (
-                <p className="text-xs font-mono tabular-nums text-slate-300/90">
-                  {dateFormatted} · {timeFormatted}
-                </p>
-              )}
-              <h1
-                className="font-display font-bold tracking-tight text-white leading-tight text-balance"
-                style={{ fontSize: 'clamp(1.75rem, 3.8vw, 2.75rem)' }}
-              >
-                {greetingInfo.headline}
-              </h1>
-            </div>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="space-y-1.5 min-w-0">
+                {homeConfig.showGreetingTime && (
+                  <p className="text-xs font-mono tabular-nums text-cyan-200/80">
+                    {dateFormatted} · {timeFormatted}
+                  </p>
+                )}
+                <h1
+                  className="font-display font-bold tracking-tight text-white leading-tight text-balance"
+                  style={{ fontSize: 'clamp(1.65rem, 3.6vw, 2.55rem)' }}
+                >
+                  {greetingInfo.headline}
+                </h1>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="active-personality-chip"
-                onClick={() => (onOpenVoiceStudio ? onOpenVoiceStudio() : onNavigateTab?.('voice'))}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-sky-100 glass-panel hover:border-sky-400/60 rounded-full cursor-pointer min-h-[40px] whitespace-nowrap transition-colors"
-              >
-                <span aria-hidden="true">{activePersonaPreset.emoji}</span>
-                <span>Voice: {activePersonaPreset.label}</span>
-              </button>
-
-              {onOpenHomeStudio && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  data-testid="open-home-studio-btn"
-                  onClick={onOpenHomeStudio}
-                  className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-slate-100 glass-panel hover:border-sky-400/60 rounded-full cursor-pointer min-h-[40px] whitespace-nowrap transition-colors"
+                  data-testid="active-personality-chip"
+                  onClick={() => (onOpenVoiceStudio ? onOpenVoiceStudio() : onNavigateTab?.('voice'))}
+                  className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-sky-100 bg-slate-900/70 hover:bg-slate-800/80 border border-sky-400/35 hover:border-cyan-300/60 rounded-full cursor-pointer min-h-[40px] whitespace-nowrap transition-colors"
                 >
-                  <Palette className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
-                  <span>Home Studio</span>
+                  <span aria-hidden="true">{activePersonaPreset.emoji}</span>
+                  <span>Voice: {activePersonaPreset.label}</span>
                 </button>
-              )}
+
+                {onOpenHomeStudio && (
+                  <button
+                    type="button"
+                    data-testid="open-home-studio-btn"
+                    onClick={onOpenHomeStudio}
+                    className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-slate-100 bg-slate-900/70 hover:bg-slate-800/80 border border-sky-400/30 hover:border-cyan-300/60 rounded-full cursor-pointer min-h-[40px] whitespace-nowrap transition-colors"
+                  >
+                    <Palette className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
+                    <span>Home Studio</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {homeConfig.showQuote && (
+              <div
+                data-testid="daily-quote-area"
+                data-quote-id={quoteBundle.quote.id}
+                data-quote-liked={isQuoteLiked ? 'true' : 'false'}
+                data-quote-font={quoteBundle.style.id}
+                onClick={handleQuoteTap}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    triggerQuoteLikeToggle();
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                aria-label="Daily Quote. Double tap to like or unlike."
+                className="relative pt-4 border-t border-sky-400/18 select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 rounded-xl"
+              >
+                <p className="text-[11px] font-medium tracking-wide text-cyan-300/80 mb-1.5">
+                  Daily Quote
+                </p>
+                <p
+                  className={`text-sm sm:text-base md:text-lg text-slate-100/95 max-w-3xl ${quoteBundle.style.className}`}
+                  style={{ fontFamily: quoteBundle.style.fontFamily }}
+                >
+                  &ldquo;{quoteText}&rdquo;
+                </p>
+
+                {heartFlash && (
+                  <span
+                    key={heartFlash.key}
+                    data-testid="quote-heart-flash"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-2 top-3 flex items-center justify-center animate-heart-pop"
+                  >
+                    <Heart
+                      className={`w-7 h-7 ${heartFlash.liked ? 'text-rose-400' : 'text-slate-400'}`}
+                      fill={heartFlash.liked ? 'currentColor' : 'none'}
+                    />
+                  </span>
+                )}
+              </div>
+            )}
           </section>
         );
 
       case 'quote':
-        if (!homeConfig.showQuote) return null;
-        return (
-          <section
-            key={widget.id}
-            data-testid="daily-quote-card"
-            className={`${getWidgetSpanClass(widget)} glass-panel-muted rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
-          >
-            <div className="space-y-1 min-w-0">
-              <p className="text-[11px] font-medium text-slate-400">Daily Quote</p>
-              <p className="text-sm sm:text-base font-medium text-slate-100 leading-relaxed">
-                &ldquo;{quoteText}&rdquo;
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateHomeConfig?.({
-                    ...homeConfig,
-                    quoteLanguage: homeConfig.quoteLanguage === 'en' ? 'hi' : 'en',
-                  })
-                }
-                aria-label="Switch quote language"
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 rounded-lg cursor-pointer min-h-[36px]"
-              >
-                {homeConfig.quoteLanguage === 'en' ? 'HI' : 'EN'}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateHomeConfig?.({
-                    ...homeConfig,
-                    quoteOffset: homeConfig.quoteOffset + 1,
-                  })
-                }
-                aria-label="Change quote"
-                title="Change quote"
-                className="p-2 text-slate-300 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 rounded-lg cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
-              >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleFavoriteQuote}
-                aria-label={isFavoriteQuote ? 'Unfavorite quote' : 'Favorite quote'}
-                aria-pressed={isFavoriteQuote}
-                className={`p-2 border rounded-lg cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center ${
-                  isFavoriteQuote
-                    ? 'text-rose-300 bg-rose-500/15 border-rose-400/40'
-                    : 'text-slate-300 hover:text-white bg-slate-900/70 border-slate-700/80'
-                }`}
-              >
-                <Heart className="w-3.5 h-3.5" fill={isFavoriteQuote ? 'currentColor' : 'none'} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopyQuote()}
-                aria-label="Copy quote"
-                className="p-2 text-slate-300 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 rounded-lg cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
-              >
-                {quoteCopied ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleShareQuote()}
-                aria-label="Share quote"
-                className="p-2 text-slate-300 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 rounded-lg cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
-              >
-                <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdateHomeConfig?.({ ...homeConfig, showQuote: false })}
-                aria-label="Hide quote"
-                className="p-2 text-slate-400 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 rounded-lg cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </section>
-        );
+        // Daily Quote is now integrated directly inside the standalone Smart Greeting Card.
+        return null;
 
       case 'orb':
         return (
           <section
             key={widget.id}
-            className={`${getWidgetSpanClass(widget)} glass-panel rounded-3xl ${
-              homeConfig.density === 'compact' ? 'p-4 sm:p-5' : 'p-4 sm:p-8'
-            } flex flex-col items-center gap-4 sm:gap-5`}
+            className={`${getWidgetSpanClass(widget)} rounded-3xl border border-sky-400/20 bg-[#050c1f]/75 backdrop-blur-xl ${
+              homeConfig.density === 'compact' ? 'p-4 sm:p-6' : 'p-5 sm:p-8'
+            } flex flex-col items-center gap-5 shadow-[0_18px_50px_rgba(2,6,23,0.52)]`}
           >
-            <SmartJarvisOrb
-              orbState={effectiveOrbState}
+            <JarvisNeuralCore
+              coreState={effectiveCoreState}
+              orbState={orbState}
               phaseLabel={feelPhase}
               isListening={isListening}
               isSpeaking={isTtsSpeaking}
               orbStyle={homeConfig.orbStyle}
               orbSize={homeConfig.orbSize}
-              animationsEnabled={homeConfig.animationsEnabled}
+              animationsEnabled={homeConfig.animationsEnabled && !docHidden}
               onTap={handleOrbTap}
               onDoubleTap={handleOrbDoubleTap}
               onLongPress={handleOrbLongPress}
             />
 
             {latestJarvisReply && (
-              <p className="max-w-xl text-center text-xs sm:text-sm text-slate-200/95 leading-relaxed line-clamp-2">
+              <p className="max-w-2xl text-center text-xs sm:text-sm text-slate-200/95 leading-relaxed line-clamp-2">
                 {latestJarvisReply}
               </p>
             )}
 
-            <form
-              onSubmit={(e) => void handleSubmitCommand(e)}
-              className="w-full max-w-xl flex items-center gap-1.5 sm:gap-2"
-            >
-              <label htmlFor="home-command-input" className="sr-only">
-                Ask or command JARVIS
-              </label>
-              <input
-                ref={commandInputRef}
-                id="home-command-input"
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask JARVIS…"
-                className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-400 bg-slate-950/75 border border-slate-700/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-400 min-h-[44px]"
-              />
-              <VoiceDictationButton
-                value={input}
-                onChangeValue={setInput}
-                inputRef={commandInputRef}
-                lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
-                label="Dictate command"
-              />
-              <button
-                type="button"
-                onClick={onToggleVoiceOutput}
-                aria-label={voiceOutputEnabled ? 'Mute voice output' : 'Unmute voice output'}
-                aria-pressed={voiceOutputEnabled}
-                className="p-2.5 text-slate-200 bg-slate-950/75 hover:bg-slate-900 border border-slate-700/90 rounded-xl cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
-              >
-                {voiceOutputEnabled ? (
-                  <Volume2 className="w-4 h-4 text-sky-300" aria-hidden="true" />
-                ) : (
-                  <VolumeX className="w-4 h-4 text-slate-400" aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="submit"
-                disabled={isProcessing || !input.trim()}
-                aria-label="Send command"
-                className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 text-sm font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-800 disabled:text-slate-500 rounded-xl cursor-pointer min-h-[44px] min-w-[44px] shrink-0"
-              >
-                <Send className="w-4 h-4" aria-hidden="true" />
-                <span className="hidden sm:inline">Send</span>
-              </button>
-            </form>
+            <NeonCommandBar
+              value={input}
+              onChangeValue={setInput}
+              onSubmit={handleSubmitCommand}
+              onStopProcessing={handleOrbDoubleTap}
+              isProcessing={isProcessing}
+              isResponseRevealing={responseRevealing}
+              voiceOutputEnabled={voiceOutputEnabled}
+              onToggleVoiceOutput={onToggleVoiceOutput}
+              isListening={isListening}
+              onToggleMic={handleOrbTap}
+              lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
+              placeholder="Ask JARVIS..."
+            />
           </section>
         );
 
@@ -1103,36 +1057,23 @@ export function CommandCenterView({
   const orderedWidgets = [...homeConfig.widgets].sort((a, b) => a.order - b.order);
 
   return (
-    <div className="relative rounded-3xl overflow-hidden min-h-[calc(100vh-7rem)]">
-      {/* Cinematic Time-of-Day Background Layer */}
+    <div
+      className={`relative rounded-3xl overflow-hidden min-h-[calc(100vh-7rem)] ${
+        docHidden ? 'jarvis-paused' : ''
+      }`}
+    >
+      {/* Consistent Dark Futuristic Ambient Background (no full-page time-of-day image switching) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"
-        style={{ background: WALLPAPER_GRADIENTS[activeTimeSlot] }}
-      >
-        {wallpaperSrc && !bgFailed && (
-          <img
-            src={wallpaperSrc}
-            alt=""
-            referrerPolicy="no-referrer"
-            onError={() => setBgFailed(true)}
-            className="w-full h-full object-cover"
-            style={{
-              filter: `blur(${homeConfig.wallpaperBlur}px) brightness(${homeConfig.wallpaperBrightness})`,
-              transform: homeConfig.wallpaperBlur > 0 ? 'scale(1.06)' : undefined,
-            }}
-          />
-        )}
-        <div
-          className="absolute inset-0"
-          style={{
-            background: `linear-gradient(180deg, rgba(2,6,23,${Math.max(0.25, homeConfig.overlayOpacity - 0.14)}) 0%, rgba(2,6,23,${homeConfig.overlayOpacity}) 55%, rgba(2,6,23,${Math.min(0.95, homeConfig.overlayOpacity + 0.18)}) 100%)`,
-          }}
-        />
-      </div>
+        style={{
+          background:
+            'radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.1), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.1), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)',
+        }}
+      />
 
       {/* Main Responsive Dashboard Content */}
-      <div className={`relative z-10 ${homeConfig.density === 'compact' ? 'p-3.5 sm:p-5 space-y-4' : 'p-3.5 sm:p-7 space-y-4 sm:space-y-5'}`}>
+      <div className={`relative z-10 ${homeConfig.density === 'compact' ? 'p-3 sm:p-5 space-y-4' : 'p-3 sm:p-6 space-y-4 sm:space-y-5'}`}>
         {activeCall && activeCall.status !== 'ended' && (
           <div
             role="status"

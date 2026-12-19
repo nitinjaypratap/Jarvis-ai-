@@ -618,10 +618,31 @@ export function getActivePersonaPayload(): {
   personaDirective: string;
 } {
   const preset = getVoiceMoodPreset(loadActiveVoiceMood());
+  let directive = preset.systemDirective;
+  let label = preset.label;
+  try {
+    const raw = localStorage.getItem('jarvis_unified_voice_profile_v4');
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        personaId?: string;
+        displayName?: string;
+        personalityInstructions?: string;
+        vocabularyStyle?: string;
+      };
+      if (parsed.personaId === preset.id && parsed.personalityInstructions) {
+        label = parsed.displayName || label;
+        directive = parsed.vocabularyStyle
+          ? `${parsed.personalityInstructions}\nVocabulary Style: ${parsed.vocabularyStyle}`
+          : parsed.personalityInstructions;
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
   return {
     personaId: preset.id,
-    personaLabel: preset.label,
-    personaDirective: preset.systemDirective,
+    personaLabel: label,
+    personaDirective: directive,
   };
 }
 

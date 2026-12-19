@@ -57,7 +57,18 @@ import {
   type VoiceMoodId,
   type VoiceTtsConfig,
 } from '../utils/voicePersona';
+import {
+  VOICE_ENGINES_COMPAT,
+  buildSubPresetDirective,
+  loadCustomVoiceProfiles,
+  saveCustomVoiceProfiles,
+  saveSelectedSubPresetId,
+  saveUnifiedVoiceProfile,
+  type CustomVoiceProfile,
+  type VoiceSubPreset,
+} from '../utils/v4Experience';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import { VoicePresetBottomSheet } from './VoicePresetBottomSheet';
 
 interface VoiceCenterViewProps {
   voice: VoiceSettings;
@@ -184,6 +195,13 @@ export function VoiceCenterView({
   const [isAnalyzingDnaId, setIsAnalyzingDnaId] = useState<string | null>(null);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [studioNotice, setStudioNotice] = useState<string | null>(null);
+
+  // V4 Bottom-sheet Voice Studio Popups + Authorized Custom Voice Profiles
+  const [presetSheetMode, setPresetSheetMode] = useState<'girlfriend' | 'bestie' | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [customProfiles, setCustomProfiles] = useState<CustomVoiceProfile[]>(() =>
+    loadCustomVoiceProfiles(),
+  );
 
   // User Input & Habits
   const [habits, setHabits] = useState<VoiceHabitStore>(() => loadVoiceHabitStore());
@@ -358,6 +376,128 @@ export function VoiceCenterView({
     const preset = getVoiceMoodPreset(personaId);
     setTtsConfig(nextCfg);
     setSampleText(preset.samplePhrase);
+    saveUnifiedVoiceProfile({
+      profileId: `unified_${personaId}`,
+      personaId,
+      displayName: preset.label,
+      ttsEngine: 'browser_speech',
+      voiceId: nextCfg.voiceName,
+      language: voice.language === 'hi-IN' ? 'hi-IN' : preset.langHint === 'en-US' ? 'en-US' : 'en-IN',
+      speed: nextCfg.rate,
+      pitch: nextCfg.pitch,
+      volume: nextCfg.volume,
+      expressiveness: 0.72,
+      personalityInstructions: preset.systemDirective,
+      vocabularyStyle: preset.tagline,
+      responseStyle: preset.label,
+      memoryPreferences: 'Keep active conversation context.',
+      aiGeneratedDisclosure: true,
+      updatedAtIso: new Date().toISOString(),
+    });
+    if (personaId === 'girlfriend' || personaId === 'bestie') {
+      setPresetSheetMode(personaId);
+    }
+  };
+
+  const handlePreviewSubPreset = (
+    preset: VoiceSubPreset,
+    customRate: number,
+    customExpressiveness: number,
+  ) => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    const nextCfg: VoiceTtsConfig = {
+      ...ttsConfig,
+      personaId: preset.modeId,
+      voiceName: '',
+      pitch: Number(Math.max(0.75, Math.min(1.4, preset.pitch + (customExpressiveness - 0.7) * 0.12)).toFixed(2)),
+      rate: customRate,
+      volume: ttsConfig.volume,
+    };
+    saveVoiceTtsConfig(nextCfg);
+    speakNativeOrWeb(preset.samplePhrase, true, preset.modeId);
+  };
+
+  const handleSaveSubPreset = (
+    preset: VoiceSubPreset,
+    customRate: number,
+    customExpressiveness: number,
+  ) => {
+    saveSelectedSubPresetId(preset.modeId, preset.id);
+    const calibratedPitch = Number(
+      Math.max(0.75, Math.min(1.4, preset.pitch + (customExpressiveness - 0.7) * 0.12)).toFixed(2),
+    );
+    const nextCfg: VoiceTtsConfig = {
+      personaId: preset.modeId,
+      voiceName: '',
+      pitch: calibratedPitch,
+      rate: customRate,
+      volume: ttsConfig.volume,
+    };
+    saveVoiceTtsConfig(nextCfg);
+    setTtsConfig(nextCfg);
+    setSampleText(preset.samplePhrase);
+    saveUnifiedVoiceProfile({
+      profileId: `unified_${preset.id}`,
+      personaId: preset.modeId,
+      subPresetId: preset.id,
+      displayName: `${preset.modeId === 'girlfriend' ? 'Girlfriend' : 'Bestie'} · ${preset.name}`,
+      ttsEngine: 'browser_speech',
+      voiceId: '',
+      language: 'en-IN',
+      speed: customRate,
+      pitch: calibratedPitch,
+      volume: ttsConfig.volume,
+      expressiveness: customExpressiveness,
+      personalityInstructions: buildSubPresetDirective(preset),
+      vocabularyStyle: preset.vocabularyHints.join(', '),
+      responseStyle: preset.name,
+      memoryPreferences: 'Remember active companion tone across sessions.',
+      aiGeneratedDisclosure: true,
+      updatedAtIso: new Date().toISOString(),
+    });
+    setStudioNotice(`Activated "${preset.name}" (${preset.modeId === 'girlfriend' ? 'Sweet Companion' : 'Bestie'} AI-generated profile).`);
+    setPresetSheetMode(null);
+  };
+
+  const handleActivateCustomProfile = (cp: CustomVoiceProfile) => {
+    const nextCfg: VoiceTtsConfig = {
+      personaId: 'neural_dna',
+      voiceName: ttsConfig.voiceName,
+      pitch: cp.pitch,
+      rate: cp.rate,
+      volume: cp.volume,
+    };
+    saveVoiceTtsConfig(nextCfg);
+    setTtsConfig(nextCfg);
+    saveUnifiedVoiceProfile({
+      profileId: cp.id,
+      personaId: 'neural_dna',
+      customProfileId: cp.id,
+      displayName: cp.displayName,
+      ttsEngine: cp.engine,
+      voiceId: ttsConfig.voiceName,
+      language: voice.language === 'hi-IN' ? 'hi-IN' : 'en-IN',
+      speed: cp.rate,
+      pitch: cp.pitch,
+      volume: cp.volume,
+      expressiveness: 0.72,
+      personalityInstructions: getVoiceMoodPreset('neural_dna').systemDirective,
+      vocabularyStyle: 'Personal calibrated acoustic cadence',
+      responseStyle: cp.displayName,
+      memoryPreferences: 'Local private profile.',
+      aiGeneratedDisclosure: true,
+      updatedAtIso: new Date().toISOString(),
+    });
+    setStudioNotice(`Activated authorized profile "${cp.displayName}".`);
+  };
+
+  const handleDeleteCustomProfile = (id: string) => {
+    const next = customProfiles.filter((p) => p.id !== id);
+    setCustomProfiles(next);
+    saveCustomVoiceProfiles(next);
+    setStudioNotice('Deleted custom voice profile from local storage.');
   };
 
   const handleAnalyzeSampleDna = async (item: SavedVoiceSample) => {
@@ -388,6 +528,27 @@ export function VoiceCenterView({
       const nextCfg = applyActivePersonaSelection('neural_dna');
       setTtsConfig(nextCfg);
       setSampleText(getVoiceMoodPreset('neural_dna').samplePhrase);
+      if (consentChecked) {
+        const newProfile: CustomVoiceProfile = {
+          id: `cvp_${Date.now()}`,
+          displayName: item.name,
+          consentConfirmed: true,
+          consentNote: 'Confirmed own voice or explicit permission.',
+          source: item.source === 'recorded' ? 'recorded' : 'uploaded',
+          mimeType: item.mimeType,
+          durationSec: Math.max(1, Math.round(profile.durationSec)),
+          pitch: profile.suggestedPitch,
+          rate: profile.suggestedRate,
+          volume: profile.suggestedVolume,
+          rms: profile.avgRms,
+          zcr: profile.zeroCrossingRate,
+          engine: 'browser_speech',
+          createdAtIso: new Date().toISOString(),
+        };
+        const updatedProfiles = [newProfile, ...customProfiles];
+        setCustomProfiles(updatedProfiles);
+        saveCustomVoiceProfiles(updatedProfiles);
+      }
       setStudioNotice(
         `Applied Neural Voice DNA from "${item.name}" → Pitch ${profile.suggestedPitch.toFixed(2)}, Rate ${profile.suggestedRate.toFixed(2)}×, Volume ${Math.round(profile.suggestedVolume * 100)}%.`,
       );
@@ -861,6 +1022,27 @@ export function VoiceCenterView({
               })}
             </div>
 
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="open-girlfriend-studio-btn"
+                onClick={() => setPresetSheetMode('girlfriend')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-rose-200 bg-rose-500/12 hover:bg-rose-500/20 border border-rose-400/35 rounded-xl cursor-pointer min-h-[40px]"
+              >
+                <Heart className="w-3.5 h-3.5" aria-hidden="true" />
+                Sweet Companion Presets
+              </button>
+              <button
+                type="button"
+                data-testid="open-bestie-studio-btn"
+                onClick={() => setPresetSheetMode('bestie')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-cyan-200 bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-400/35 rounded-xl cursor-pointer min-h-[40px]"
+              >
+                <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                Bestie Presets
+              </button>
+            </div>
+
             {/* Real Browser Voice Selector + Pitch / Rate / Volume */}
             <div className="pt-4 border-t border-slate-800 space-y-4">
               <div>
@@ -972,9 +1154,68 @@ export function VoiceCenterView({
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
               <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
               <p>
-                Server-side neural voice cloning is <strong>unavailable</strong> without a configured cloning TTS backend. Here you can analyze real acoustic metrics (RMS energy, zero-crossing rate, duration) from local audio clips to tune your <strong>Neural Voice DNA</strong> SpeechSynthesis pitch, rate, and volume.
+                Local neural voice cloning (Coqui XTTS-v2 / F5-TTS) is <strong>not connected</strong> inside a browser-only session; a separate local Python/GPU server is required. Samples stay private locally and drive real acoustic tuning (RMS energy, zero-crossing rate, duration) for your <strong>Neural Voice DNA</strong> profile.
               </p>
             </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/75 border border-slate-700/80 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                onChange={(e) => setConsentChecked(e.target.checked)}
+                className="mt-0.5 accent-cyan-400"
+              />
+              <span>
+                I confirm this recording is my own voice or I have <strong>explicit permission</strong> from the speaker. Do not clone celebrities or unauthorized voices.
+              </span>
+            </label>
+
+            {customProfiles.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-200">
+                  Authorized Custom Profiles ({customProfiles.length})
+                </p>
+                <ul className="space-y-2">
+                  {customProfiles.map((cp) => (
+                    <li
+                      key={cp.id}
+                      className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-white truncate">{cp.displayName}</p>
+                        <p className="text-[11px] font-mono text-slate-400 tabular-nums">
+                          P {cp.pitch.toFixed(2)} · R {cp.rate.toFixed(2)}× · Consent Verified
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => speakNativeOrWeb(`Testing authorized voice profile ${cp.displayName}.`, true, 'neural_dna')}
+                          className="px-2.5 py-1 text-[11px] text-cyan-200 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleActivateCustomProfile(cp)}
+                          className="px-2.5 py-1 text-[11px] font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-lg cursor-pointer"
+                        >
+                          Activate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomProfile(cp.id)}
+                          aria-label={`Delete profile ${cp.displayName}`}
+                          className="p-1 text-slate-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {dnaProfile && (
               <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-400/35 text-xs text-violet-100 flex flex-wrap items-center justify-between gap-2">
@@ -1577,6 +1818,43 @@ export function VoiceCenterView({
           </p>
         )}
       </section>
+
+      {/* Honest Zero-Budget Voice & Cloning Engine Compatibility */}
+      <section className="glass-panel rounded-xl p-5 sm:p-6 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-100">
+            Zero-Budget Voice Engine Compatibility (₹0)
+          </h2>
+          <span className="text-[11px] text-cyan-300 font-medium">No paid TTS APIs</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {VOICE_ENGINES_COMPAT.map((eng) => (
+            <div
+              key={eng.id}
+              className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-semibold text-slate-100">{eng.name}</p>
+                <span className="text-[10px] font-mono text-emerald-300 shrink-0">{eng.cost}</span>
+              </div>
+              <p className="text-[11px] text-slate-300">{eng.hardwareNote}</p>
+              <p className="text-[11px] text-slate-400">
+                <strong className="text-slate-300">License:</strong> {eng.license}
+              </p>
+              <p className="text-[11px] text-cyan-200/90">
+                {eng.runsInBrowser ? 'Active in browser' : eng.requiresLocalServer ? 'Needs separate local server' : 'Native Android APK'} · {eng.hiEnSupport}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <VoicePresetBottomSheet
+        mode={presetSheetMode}
+        onClose={() => setPresetSheetMode(null)}
+        onPreview={handlePreviewSubPreset}
+        onSaveAndActivate={handleSaveSubPreset}
+      />
     </div>
   );
 }
