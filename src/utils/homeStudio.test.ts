@@ -6,6 +6,7 @@ import {
   DEFAULT_WIDGETS,
   HOME_THEMES,
   OFFLINE_QUOTES,
+  buildBossGreeting,
   buildSmartRecommendations,
   formatPersonalizedGreeting,
   getDailyQuote,
@@ -43,15 +44,27 @@ const BASE_HARDWARE: DeviceHardwareSnapshot = {
   notificationsPaused: false,
 };
 
-test('getGreetingTimeSlot matches exact requested V3 hour ranges', () => {
-  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 5, 0)), 'morning');
+test('getGreetingTimeSlot matches exact requested hour ranges (04-11, 12-16, 17-21, 22-03)', () => {
+  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 4, 0)), 'morning');
   assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 11, 59)), 'morning');
   assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 12, 0)), 'afternoon');
   assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 16, 59)), 'afternoon');
   assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 17, 0)), 'evening');
-  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 20, 59)), 'evening');
-  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 21, 0)), 'night');
-  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 4, 59)), 'night');
+  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 21, 59)), 'evening');
+  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 22, 0)), 'night');
+  assert.equal(getGreetingTimeSlot(new Date(2026, 11, 19, 3, 59)), 'night');
+});
+
+test('buildBossGreeting formats card label and voice launch greeting cleanly', () => {
+  const m = buildBossGreeting(new Date(2026, 11, 19, 8, 15));
+  assert.equal(m.slot, 'morning');
+  assert.equal(m.cardLabel, 'Good Morning, Boss');
+  assert.equal(m.speechGreeting, 'Good morning, Boss. All systems online. How can I help you today?');
+
+  const n = buildBossGreeting(new Date(2026, 11, 19, 22, 30));
+  assert.equal(n.slot, 'night');
+  assert.equal(n.cardLabel, 'Good Night, Boss');
+  assert.equal(n.speechGreeting, 'Good night, Boss. All systems online. How can I help you today?');
 });
 
 test('formatPersonalizedGreeting formats Boss Nitinjay Pratap across English, Hindi, and Hinglish', () => {

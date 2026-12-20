@@ -231,7 +231,7 @@ export function SmartJarvisOrb({
             onLongPress();
           }}
           onClick={handleClick}
-          aria-label={`JARVIS Orb (${visual.colorName}). Tap to listen, double tap to stop speaking, long press for Voice Studio.`}
+          aria-label={`JARVIS Orb — ${visual.colorName}`}
           className={`relative ${sizeClass.core} rounded-full border-2 ${visual.ringBorder} bg-gradient-to-br ${visual.core} ${visual.glow} flex flex-col items-center justify-center gap-1 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 cursor-pointer ${
             animationsEnabled && isBusy ? 'animate-orb-breathe' : ''
           }`}
@@ -246,10 +246,6 @@ export function SmartJarvisOrb({
           </span>
         </button>
       </div>
-
-      <p className="text-xs text-slate-300/90 text-center">
-        Tap to listen · Double tap to stop speaking · Hold for Voice Studio
-      </p>
     </div>
   );
 }

@@ -1553,9 +1553,9 @@ export function buildOfflineFallbackPlan(rawCommand: string, ctx: LocalContextSn
   const pendingCount = ctx.tasks.filter((t) => !t.completed).length;
 
   return {
-    acknowledgement: 'Understood.',
-    intendedAction: 'Operating in local device mode while cloud AI is unreachable.',
-    resultText: `I heard "${query}". You currently have ${pendingCount} pending tasks and ${ctx.alarms.filter((a) => a.enabled).length} active alarms. You can ask me to toggle flashlight, adjust volume, inspect battery/CPU/RAM/WiFi, set alarms or timers, call contacts, or run Work Mode offline.`,
+    acknowledgement: '',
+    intendedAction: '',
+    resultText: `Cloud Gemini is currently unreachable. Saved "${query}" (${pendingCount} pending tasks, ${ctx.alarms.filter((a) => a.enabled).length} active alarms). Check your Gemini API key in Settings → AI Brain or your internet connection.`,
     actionType: 'SPEAK_ONLY',
     requiresConfirmation: false,
   };

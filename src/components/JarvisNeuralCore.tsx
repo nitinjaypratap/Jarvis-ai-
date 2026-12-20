@@ -42,8 +42,8 @@ const STATE_VISUALS: Record<
   }
 > = {
   idle: {
-    badge: 'Idle',
-    prompt: 'Ready when you are',
+    badge: 'READY',
+    prompt: 'ONLINE / READY',
     primary: '#00f0ff',
     secondary: '#0070f3',
     accent: '#a855f7',
@@ -53,8 +53,8 @@ const STATE_VISUALS: Record<
     waveGradient: 'linear-gradient(180deg, #00f0ff 0%, #0070f3 52%, #a855f7 100%)',
   },
   listening: {
-    badge: 'Listening',
-    prompt: 'Listening... speak now',
+    badge: 'LISTENING',
+    prompt: 'LISTENING...',
     primary: '#00f0ff',
     secondary: '#0070f3',
     accent: '#38bdf8',
@@ -64,8 +64,8 @@ const STATE_VISUALS: Record<
     waveGradient: 'linear-gradient(180deg, #67e8f9 0%, #00f0ff 50%, #0070f3 100%)',
   },
   thinking: {
-    badge: 'Thinking',
-    prompt: 'Processing neural request...',
+    badge: 'THINKING',
+    prompt: 'THINKING...',
     primary: '#a855f7',
     secondary: '#00f0ff',
     accent: '#0070f3',
@@ -75,8 +75,8 @@ const STATE_VISUALS: Record<
     waveGradient: 'linear-gradient(180deg, #a855f7 0%, #6366f1 52%, #00f0ff 100%)',
   },
   speaking: {
-    badge: 'Responding',
-    prompt: 'Speaking response...',
+    badge: 'SPEAKING',
+    prompt: 'SPEAKING...',
     primary: '#00f0ff',
     secondary: '#a855f7',
     accent: '#ec4899',
@@ -86,8 +86,8 @@ const STATE_VISUALS: Record<
     waveGradient: 'linear-gradient(180deg, #00f0ff 0%, #0070f3 42%, #a855f7 76%, #ec4899 100%)',
   },
   executing: {
-    badge: 'Executing',
-    prompt: 'Executing action...',
+    badge: 'ACTIVE',
+    prompt: 'EXECUTING...',
     primary: '#ffd700',
     secondary: '#00f0ff',
     accent: '#a855f7',
@@ -97,8 +97,8 @@ const STATE_VISUALS: Record<
     waveGradient: 'linear-gradient(180deg, #ffd700 0%, #00f0ff 55%, #0070f3 100%)',
   },
   completed: {
-    badge: 'Done',
-    prompt: 'Complete',
+    badge: 'DONE',
+    prompt: 'COMPLETE',
     primary: '#00f0ff',
     secondary: '#a855f7',
     accent: '#22d3ee',
@@ -108,8 +108,8 @@ const STATE_VISUALS: Record<
     waveGradient: 'linear-gradient(180deg, #00f0ff 0%, #0070f3 55%, #a855f7 100%)',
   },
   error: {
-    badge: 'Warning',
-    prompt: 'Action interrupted',
+    badge: 'OFFLINE',
+    prompt: 'CONNECTION ERROR',
     primary: '#fb7185',
     secondary: '#a855f7',
     accent: '#ef4444',
@@ -472,10 +472,10 @@ export function JarvisNeuralCore({
 
   const sizeMap =
     orbSize === 'compact'
-      ? { wrap: 'w-40 h-40', core: 'w-24 h-24', icon: 'w-7 h-7', waveH: 40 }
+      ? { wrap: 'w-36 h-36 sm:w-40 sm:h-40', core: 'w-22 h-22 sm:w-24 sm:h-24', icon: 'w-7 h-7', waveH: 38 }
       : orbSize === 'large'
-        ? { wrap: 'w-56 h-56 sm:w-60 sm:h-60', core: 'w-36 h-36 sm:w-40 sm:h-40', icon: 'w-10 h-10', waveH: 62 }
-        : { wrap: 'w-48 h-48 sm:w-52 sm:h-52', core: 'w-32 h-32 sm:w-34 sm:h-34', icon: 'w-9 h-9', waveH: 54 };
+        ? { wrap: 'w-48 h-48 sm:w-56 sm:h-56', core: 'w-32 h-32 sm:w-36 sm:h-36', icon: 'w-9 h-9', waveH: 56 }
+        : { wrap: 'w-44 h-44 sm:w-52 sm:h-52', core: 'w-28 h-28 sm:w-32 sm:h-32', icon: 'w-8 h-8 sm:w-9 sm:h-9', waveH: 48 };
 
   const isBusy =
     effectiveState === 'listening' ||
@@ -623,7 +623,7 @@ export function JarvisNeuralCore({
       data-testid="jarvis-neural-core"
       data-orb-state={effectiveState}
       data-phase={phaseLabel}
-      className="w-full flex flex-col items-center gap-3 select-none"
+      className="w-full flex flex-col items-center gap-2 sm:gap-2.5 select-none"
     >
       {/* Core + Left/Right Symmetric Waveforms */}
       <div className="w-full flex items-center justify-center gap-4 sm:gap-7">
@@ -631,7 +631,7 @@ export function JarvisNeuralCore({
 
         <div
           className={`relative ${
-            effectiveState === 'speaking' ? 'w-full max-w-[340px] h-44 sm:h-48' : sizeMap.wrap
+            effectiveState === 'speaking' ? 'w-full max-w-[320px] h-40 sm:h-44' : sizeMap.wrap
           } flex items-center justify-center shrink-0 transition-all duration-300`}
         >
           {/* Ambient radial aura behind reactor */}
@@ -765,7 +765,7 @@ export function JarvisNeuralCore({
               onLongPress();
             }}
             onClick={handleClick}
-            aria-label={`JARVIS Neural Core (${visual.prompt}). Tap to listen, double tap to stop speaking, long press for Voice Studio.`}
+            aria-label={`JARVIS Neural Core — ${visual.prompt}`}
             className={`relative flex items-center justify-center border-2 transition-all duration-300 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${
               effectiveState === 'speaking'
                 ? 'w-full h-28 sm:h-32 rounded-[999px] px-4'
@@ -816,20 +816,29 @@ export function JarvisNeuralCore({
         </div>
       )}
 
-      {/* Live State Label */}
-      <div className="text-center space-y-1">
-        <p
-          data-testid="neural-core-status-label"
-          className={`text-xs sm:text-sm font-medium tracking-wide ${
-            effectiveState === 'idle' ? 'text-slate-300/90' : visual.textColor
+      {/* Clean HUD Status Indicator (all hint/debug subtitles permanently removed) */}
+      <p
+        data-testid="neural-core-status-label"
+        className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[11px] font-mono uppercase tracking-[0.2em] ${
+          effectiveState === 'idle'
+            ? 'border-[#00f0ff]/35 bg-[#060f26]/80 text-cyan-200'
+            : effectiveState === 'error'
+              ? 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+              : 'border-[#00f0ff]/60 bg-[#00f0ff]/12 text-[#e0fbff]'
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`w-1.5 h-1.5 rounded-full ${
+            effectiveState === 'error'
+              ? 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
+              : effectiveState === 'thinking'
+                ? 'bg-violet-400 shadow-[0_0_8px_#a855f7] animate-pulse'
+                : 'bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] animate-pulse'
           }`}
-        >
-          {visual.prompt}
-        </p>
-        <p className="text-[11px] text-slate-400">
-          Tap to listen · Double tap to stop speaking · Hold for Voice Studio
-        </p>
-      </div>
+        />
+        {visual.prompt}
+      </p>
     </div>
   );
 }

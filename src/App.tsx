@@ -20,7 +20,11 @@ import {
   pushTaskToGoogleTasks,
   syncGoogleCalendarAndTasks,
 } from './lib/googleWorkspace';
-import { resolveApiUrl } from './lib/api';
+import { isDirectClientMode, resolveApiUrl } from './lib/api';
+import {
+  generateDirectGeminiText,
+  getSavedGeminiKeyStatus,
+} from './lib/directGemini';
 import {
   adjustNativeVolume,
   answerNativeCall,
@@ -201,14 +205,37 @@ import {
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
 const SETTINGS_STORAGE_KEY = 'jarvis_settings_v2';
+const CHAT_HISTORY_STORAGE_KEY = 'jarvis_chat_history_v1';
 const LAST_ALARM_MINUTE_KEY = 'jarvis_last_alarm_minute_v1';
+
+function loadSavedChatHistory(): JarvisWorkspaceState['messages'] {
+  try {
+    const raw = localStorage.getItem(CHAT_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 function loadLocalWorkspace(): JarvisWorkspaceState {
   try {
+    const savedHistory = loadSavedChatHistory();
     const raw =
       localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (!raw) return INITIAL_WORKSPACE_STATE;
+    if (!raw) {
+      return savedHistory.length > 0
+        ? { ...INITIAL_WORKSPACE_STATE, messages: savedHistory }
+        : INITIAL_WORKSPACE_STATE;
+    }
     const parsed = JSON.parse(raw) as Partial<JarvisWorkspaceState>;
+    const hydratedMessages =
+      Array.isArray(parsed.messages) && parsed.messages.length > 0
+        ? parsed.messages
+        : savedHistory.length > 0
+          ? savedHistory
+          : INITIAL_WORKSPACE_STATE.messages;
     return {
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : INITIAL_WORKSPACE_STATE.tasks,
       routines: Array.isArray(parsed.routines)
@@ -239,10 +266,7 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
       activities: Array.isArray(parsed.activities)
         ? parsed.activities
         : INITIAL_WORKSPACE_STATE.activities,
-      messages:
-        Array.isArray(parsed.messages) && parsed.messages.length > 0
-          ? parsed.messages
-          : INITIAL_WORKSPACE_STATE.messages,
+      messages: hydratedMessages,
     };
   } catch {
     return INITIAL_WORKSPACE_STATE;
@@ -522,11 +546,12 @@ export function AppContent() {
     };
   }, []);
 
-  // Persist workspace locally
+  // Persist workspace and dedicated chat/search history locally
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
       localStorage.setItem(JARVIS_TASKS_STORAGE_KEY, JSON.stringify(workspace.tasks));
+      localStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(workspace.messages));
     } catch {
       // Storage quota error ignored
     }
@@ -3209,6 +3234,96 @@ export function AppContent() {
       setFeelPhase('Thinking');
       try {
         const memoryDigest = buildAiContextMemoryDigest(workspace.memories, 8);
+        const keyStatus = getSavedGeminiKeyStatus();
+        const useDirectGemini = keyStatus.hasKey || isDirectClientMode();
+
+        if (useDirectGemini) {
+          const personaPayload = getActivePersonaPayload();
+          const historyContext = workspace.messages
+            .slice(-10)
+            .filter((m) => m.text && !/Operating in local device mode/i.test(m.text))
+            .map((m) => `${m.role === 'user' ? 'Boss' : 'JARVIS'}: ${m.text}`)
+            .join('\n');
+          const pendingTasksList = workspace.tasks
+            .filter((t) => !t.completed)
+            .slice(0, 6)
+            .map((t) => `- ${t.text}`)
+            .join('\n');
+          const systemInstruction = [
+            'You are JARVIS, a sharp, concise Tony Stark-style voice assistant.',
+            'Reply in 1 to 3 short, clear sentences suitable for speaking aloud via TTS. Never use markdown symbols.',
+            personaPayload?.personaDirective
+              ? `Active persona (${personaPayload.personaLabel}): ${personaPayload.personaDirective}`
+              : '',
+            memoryDigest ? `Remembered context:\n${memoryDigest}` : '',
+            pendingTasksList ? `Pending tasks:\n${pendingTasksList}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+          const fullPrompt = historyContext
+            ? `Recent conversation:\n${historyContext}\n\nBoss: ${rawCommand}`
+            : rawCommand;
+
+          try {
+            const gemRes = await generateDirectGeminiText({
+              requestId: `jarvis_home_${Date.now()}`,
+              prompt: fullPrompt,
+              systemInstruction,
+              model: settings.brain.selectedModels.gemini || keyStatus.model,
+            });
+            setFeelPhase('Executing');
+            executePlan(
+              {
+                acknowledgement: '',
+                intendedAction: '',
+                resultText: gemRes.text,
+                actionType: 'SPEAK_ONLY',
+                requiresConfirmation: false,
+              },
+              'gemini',
+              rawCommand,
+            );
+            const latencyMs =
+              gemRes.latencyMs > 0
+                ? gemRes.latencyMs
+                : Math.max(1, Math.round(performance.now() - startedAt));
+            setBrainTelemetry((prev) => {
+              const nextCount = prev.requestCount + 1;
+              const avgLatencyMs =
+                prev.avgLatencyMs === null
+                  ? latencyMs
+                  : Math.round((prev.avgLatencyMs * prev.requestCount + latencyMs) / nextCount);
+              return {
+                ...prev,
+                lastLatencyMs: latencyMs,
+                avgLatencyMs,
+                requestCount: nextCount,
+                activeProviderUsed: `gemini (${gemRes.modelUsed})`,
+                online: true,
+              };
+            });
+            setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+            setOrbState('idle');
+            setFeelPhase('Monitoring');
+            return;
+          } catch (directErr) {
+            const errMsg =
+              directErr instanceof Error && directErr.message
+                ? directErr.message
+                : 'Could not reach Cloud Gemini. Check your API key in Settings → AI Brain.';
+            setBannerError(errMsg);
+            appendMessage({
+              role: 'jarvis',
+              text: errMsg,
+              source: 'system',
+            });
+            speakText(errMsg);
+            setOrbState('error');
+            setFeelPhase('Monitoring');
+            return;
+          }
+        }
+
         const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -3398,8 +3513,14 @@ export function AppContent() {
     Boolean(bannerWallpaper.imageUrl) &&
     bannerWallpaper.scope === 'fullscreen';
 
+  const isCompactHomeHud = activeTab === 'command';
+
   const homeScreen = (
-    <div className="min-h-full text-slate-100 flex flex-col relative">
+    <div
+      className={`text-slate-100 flex flex-col relative ${
+        isCompactHomeHud ? 'h-[100dvh] overflow-hidden' : 'min-h-full'
+      }`}
+    >
       {hasFullscreenCustomWallpaper && (
         <div
           aria-hidden="true"
@@ -3426,7 +3547,7 @@ export function AppContent() {
         </div>
       )}
 
-      <div className="relative z-10">
+      <div className="relative z-10 shrink-0">
         <TopBar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -3450,7 +3571,13 @@ export function AppContent() {
         />
       </div>
 
-      <div className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 flex gap-6 items-start">
+      <div
+        className={`relative z-10 flex-1 max-w-[1440px] w-full mx-auto flex gap-6 ${
+          isCompactHomeHud
+            ? 'min-h-0 overflow-hidden px-2.5 sm:px-6 py-2 sm:py-3 items-stretch'
+            : 'px-4 sm:px-6 py-6 items-start'
+        }`}
+      >
         <SidebarNav
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -3463,7 +3590,11 @@ export function AppContent() {
           offlineMode={settings.offlineModeForced || !brainTelemetry.online}
         />
 
-        <main className="flex-1 min-w-0 space-y-4">
+        <main
+          className={`flex-1 min-w-0 ${
+            isCompactHomeHud ? 'min-h-0 flex flex-col gap-2' : 'space-y-4'
+          }`}
+        >
           {/* Active Ringing Alarm Banner */}
           {ringingAlarm && (
             <div

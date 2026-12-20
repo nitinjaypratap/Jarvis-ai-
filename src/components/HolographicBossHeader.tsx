@@ -1,15 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Heart, Palette } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Heart } from 'lucide-react';
 import {
   DEFAULT_SHARED_ANIMATION_SETTINGS,
   loadSharedAnimationSettings,
   type SharedAnimationSettings,
 } from '../utils/animationTagRegistry';
-import {
-  DEFAULT_NAME_ANIMATION_CONFIG,
-  loadNameAnimationConfig,
-  type NameAnimationConfig,
-} from '../utils/decryptText';
+import type { NameAnimationConfig } from '../utils/decryptText';
 import {
   DEFAULT_OPERATOR_VIDEO_SETTINGS,
   loadOperatorVideoSettings,
@@ -23,7 +19,7 @@ import {
   type CustomBannerWallpaperConfig,
 } from '../utils/wallpaperEngine';
 import type { QuoteTypographyStyle } from '../utils/v4Experience';
-import { AnimatedOperatorIdentity } from './AnimatedOperatorIdentity';
+import { AnimatedTextTag } from './AnimatedTextTag';
 
 interface HolographicBossHeaderProps {
   dateFormatted: string;
@@ -117,8 +113,6 @@ export function HolographicBossHeader({
   dateFormatted,
   timeFormatted,
   periodLabel,
-  operatorTitle,
-  operatorName,
   showGreetingTime,
   showQuote,
   quoteId,
@@ -137,7 +131,6 @@ export function HolographicBossHeader({
   videoPlaybackCommand,
   onQuoteTap,
   onQuoteKeyDown,
-  onOpenHomeStudio,
 }: HolographicBossHeaderProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bannerVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -146,18 +139,10 @@ export function HolographicBossHeader({
     bannerVideoRef.current = node;
     setBannerVideoEl(node);
   }, []);
-
-  const fullOperatorLabel = useMemo(() => {
-    const t = operatorTitle.trim();
-    const n = operatorName.trim() || 'Nitinjay Pratap';
-    return t ? `${t} ${n}` : n;
-  }, [operatorTitle, operatorName]);
+  const greetingHeadline = `${periodLabel}, Boss`;
 
   const [localWallpaper, setLocalWallpaper] = useState<CustomBannerWallpaperConfig>(() =>
     wallpaperConfig ?? loadCustomBannerWallpaperSync(),
-  );
-  const [localNameAnim, setLocalNameAnim] = useState<NameAnimationConfig>(() =>
-    nameAnimationConfig ?? loadNameAnimationConfig(),
   );
   const [localSharedAnim, setLocalSharedAnim] = useState<SharedAnimationSettings>(() =>
     sharedAnimationSettings ?? loadSharedAnimationSettings(),
@@ -174,10 +159,6 @@ export function HolographicBossHeader({
       setImgError(false);
     }
   }, [wallpaperConfig]);
-
-  useEffect(() => {
-    if (nameAnimationConfig) setLocalNameAnim(nameAnimationConfig);
-  }, [nameAnimationConfig]);
 
   useEffect(() => {
     if (sharedAnimationSettings) setLocalSharedAnim(sharedAnimationSettings);
@@ -210,16 +191,6 @@ export function HolographicBossHeader({
   }, [wallpaperConfig]);
 
   useEffect(() => {
-    if (nameAnimationConfig) return;
-    const onAnimChanged = (ev: Event) => {
-      const detail = (ev as CustomEvent<NameAnimationConfig>).detail;
-      setLocalNameAnim(detail ?? loadNameAnimationConfig());
-    };
-    window.addEventListener('jarvis-name-animation-changed', onAnimChanged);
-    return () => window.removeEventListener('jarvis-name-animation-changed', onAnimChanged);
-  }, [nameAnimationConfig]);
-
-  useEffect(() => {
     if (sharedAnimationSettings) return;
     const onTagChanged = (ev: Event) => {
       const detail = (ev as CustomEvent<SharedAnimationSettings>).detail;
@@ -230,7 +201,6 @@ export function HolographicBossHeader({
   }, [sharedAnimationSettings]);
 
   const activeWallpaper = wallpaperConfig ?? localWallpaper ?? DEFAULT_CUSTOM_BANNER_WALLPAPER;
-  const activeAnimConfig = nameAnimationConfig ?? localNameAnim ?? DEFAULT_NAME_ANIMATION_CONFIG;
   const activeSharedAnim =
     sharedAnimationSettings ?? localSharedAnim ?? DEFAULT_SHARED_ANIMATION_SETTINGS;
   const activeVideoCfg = videoSettings ?? localVideoSettings ?? DEFAULT_OPERATOR_VIDEO_SETTINGS;
@@ -476,15 +446,15 @@ export function HolographicBossHeader({
   return (
     <section
       data-testid="smart-greeting-card"
-      data-operator-label={fullOperatorLabel}
+      data-operator-label={greetingHeadline}
       data-wallpaper-mode={
         renderBannerBgVideo ? 'video' : hasCustomImage ? activeWallpaper.sourceType : 'default'
       }
       data-wallpaper-scope={activeWallpaper.scope}
       data-video-mode={hasActiveVideo ? activeVideoCfg.mode : 'none'}
-      className={`relative lg:col-span-12 rounded-3xl overflow-hidden ${
+      className={`relative shrink-0 w-full rounded-2xl overflow-hidden ${
         renderTransparentForFullscreen
-          ? 'bg-[#030712]/35 border border-[#00f0ff]/35 backdrop-blur-md shadow-[0_22px_60px_rgba(2,6,23,0.62)]'
+          ? 'bg-[#030712]/40 border border-[#00f0ff]/35 backdrop-blur-md shadow-[0_12px_32px_rgba(2,6,23,0.58)]'
           : 'greeting-card-surface'
       }`}
     >
@@ -569,70 +539,58 @@ export function HolographicBossHeader({
       {/* Subtle Sci-Fi HUD Corner Brackets */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute top-2.5 left-2.5 w-6 h-6 border-t-2 border-l-2 border-[#00f0ff]/75 rounded-tl-lg"
+        className="pointer-events-none absolute top-1.5 left-1.5 w-3.5 h-3.5 border-t border-l border-[#00f0ff]/75 rounded-tl"
       />
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute top-2.5 right-2.5 w-6 h-6 border-t-2 border-r-2 border-[#00f0ff]/75 rounded-tr-lg"
+        className="pointer-events-none absolute top-1.5 right-1.5 w-3.5 h-3.5 border-t border-r border-[#00f0ff]/75 rounded-tr"
       />
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-2.5 left-2.5 w-6 h-6 border-b-2 border-l-2 border-[#00f0ff]/65 rounded-bl-lg"
+        className="pointer-events-none absolute bottom-1.5 left-1.5 w-3.5 h-3.5 border-b border-l border-[#00f0ff]/65 rounded-bl"
       />
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-2.5 right-2.5 w-6 h-6 border-b-2 border-r-2 border-[#00f0ff]/65 rounded-br-lg"
+        className="pointer-events-none absolute bottom-1.5 right-1.5 w-3.5 h-3.5 border-b border-r border-[#00f0ff]/65 rounded-br"
       />
 
-      {/* Foreground Cinematic Content */}
-      <div className="relative z-10 px-4 sm:px-8 py-6 sm:py-8 flex flex-col items-center text-center gap-4">
+      {/* Sleek Compact Single-Card HUD Content (~50% reduced height) */}
+      <div className="relative z-10 px-3.5 sm:px-5 py-2.5 sm:py-3.5 flex flex-col items-center text-center gap-1.5 sm:gap-2">
         {showGreetingTime && (
-          <div className="w-full flex items-center justify-between gap-2 text-[11px] sm:text-xs font-mono tabular-nums text-cyan-200/90">
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#060f26]/75 border border-[#00f0ff]/25 backdrop-blur-md">
+          <div className="w-full flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-cyan-200/90">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#060f26]/80 border border-[#00f0ff]/30 backdrop-blur-md">
               <span
-                className="w-1.5 h-1.5 rounded-full bg-[#00f0ff] shadow-[0_0_8px_#00f0ff]"
+                className="w-1.5 h-1.5 rounded-full bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]"
                 aria-hidden="true"
               />
               {dateFormatted} · {timeFormatted}
             </span>
-            <span className="hidden sm:inline text-cyan-300/75 tracking-widest uppercase text-[10px]">
-              JARVIS OS
+            <span className="text-cyan-300/70 tracking-[0.18em] uppercase text-[9px] sm:text-[10px]">
+              JARVIS HUD
             </span>
           </div>
         )}
 
-        {/* Dynamic Crown + Animated Operator Identity (with optional Name Video Texture) */}
-        <div className="mt-1 w-full flex justify-center">
-          <AnimatedOperatorIdentity
-            operatorTitle={operatorTitle}
-            operatorName={operatorName}
-            sharedAnimation={activeSharedAnim}
-            crownStyle={activeAnimConfig.crownStyle}
-            animationsEnabled={animationsEnabled}
-            replayTrigger={retriggerKey}
-            periodLabel={periodLabel}
+        {/* Dynamic Time Greeting (Zero user name / subtitle clutter) */}
+        <h1
+          data-testid="boss-decrypt-name"
+          className="font-display font-bold tracking-tight leading-tight text-[17px] sm:text-xl w-full flex items-center justify-center flex-wrap gap-1.5 drop-shadow-[0_0_16px_rgba(0,240,255,0.45)]"
+        >
+          <AnimatedTextTag
+            text={greetingHeadline}
+            target="operator_name"
+            settings={{
+              ...activeSharedAnim,
+              animationsEnabled: animationsEnabled && activeSharedAnim.animationsEnabled,
+            }}
+            replayKey={retriggerKey}
             videoElement={renderNameTextureVideo ? bannerVideoEl : null}
             videoTextureActive={renderNameTextureVideo}
-            showHorizonFlare
+            testId="boss-decrypt-name-tag"
           />
-        </div>
+        </h1>
 
-        {/* Home Studio Button ONLY (Voice Persona Shortcut Removed as Requested) */}
-        {onOpenHomeStudio && (
-          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-            <button
-              type="button"
-              data-testid="open-home-studio-btn"
-              onClick={onOpenHomeStudio}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-100 bg-[#07122b]/82 hover:bg-[#0d1e42]/92 border border-[#00f0ff]/35 hover:border-[#a855f7]/75 rounded-full cursor-pointer min-h-[40px] whitespace-nowrap transition-all shadow-[0_0_18px_rgba(168,85,247,0.18)] hover:shadow-[0_0_22px_rgba(0,240,255,0.3)] backdrop-blur-md"
-            >
-              <Palette className="w-3.5 h-3.5 text-[#00f0ff]" aria-hidden="true" />
-              <span>Home Studio</span>
-            </button>
-          </div>
-        )}
-
-        {/* Embedded Daily Quote (Unchanged) */}
+        {/* Condensed Embedded Daily Quote */}
         {showQuote && (
           <div
             data-testid="daily-quote-area"
@@ -644,13 +602,10 @@ export function HolographicBossHeader({
             role="button"
             tabIndex={0}
             aria-label="Daily Quote. Double tap to like or unlike."
-            className="relative w-full max-w-2xl mt-1 px-5 py-3.5 rounded-2xl bg-[#050d22]/78 border border-[#00f0ff]/30 backdrop-blur-md select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff]/70 shadow-[inset_0_0_20px_rgba(0,112,243,0.14)]"
+            className="relative w-full max-w-xl px-3 py-1.5 rounded-xl bg-[#050d22]/75 border border-[#00f0ff]/25 backdrop-blur-md select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff]/70"
           >
-            <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#00f0ff]/80 mb-1">
-              Daily Quote
-            </p>
             <p
-              className={`text-sm sm:text-base text-slate-100/95 ${quoteStyle.className}`}
+              className={`text-[11px] sm:text-xs text-slate-200/95 leading-snug line-clamp-2 ${quoteStyle.className}`}
               style={{ fontFamily: quoteStyle.fontFamily }}
             >
               &ldquo;{quoteText}&rdquo;
@@ -661,10 +616,10 @@ export function HolographicBossHeader({
                 key={heartFlash.key}
                 data-testid="quote-heart-flash"
                 aria-hidden="true"
-                className="pointer-events-none absolute right-3 top-2.5 flex items-center justify-center animate-heart-pop"
+                className="pointer-events-none absolute right-2 top-1 flex items-center justify-center animate-heart-pop"
               >
                 <Heart
-                  className={`w-6 h-6 ${heartFlash.liked ? 'text-rose-400' : 'text-slate-400'}`}
+                  className={`w-4 h-4 ${heartFlash.liked ? 'text-rose-400' : 'text-slate-400'}`}
                   fill={heartFlash.liked ? 'currentColor' : 'none'}
                 />
               </span>

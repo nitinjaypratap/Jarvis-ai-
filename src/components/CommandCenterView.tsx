@@ -1,17 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlarmClock,
-  Calendar,
-  CheckSquare,
-  CloudSun,
   ExternalLink,
-  Mic,
-  Music,
-  Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
-import { openExternalUrl, isNativeAndroid, speakNativeOrWeb } from '../lib/nativeBridge';
+import {
+  openExternalUrl,
+  isNativeAndroid,
+  speakNativeOrWeb,
+  startNativeVoiceInput,
+} from '../lib/nativeBridge';
 import type {
   ActiveCallSession,
   AgentCollaborationStep,
@@ -34,12 +31,8 @@ import type {
 } from '../types/jarvis';
 import {
   DEFAULT_HOME_STUDIO_CONFIG,
-  buildSmartRecommendations,
-  formatNextEnabledAlarm,
-  formatPersonalizedGreeting,
-  type HomeQuickAction,
+  buildBossGreeting,
   type HomeStudioConfig,
-  type HomeWidgetConfig,
 } from '../utils/homeStudio';
 import type { SharedAnimationSettings } from '../utils/animationTagRegistry';
 import type { NameAnimationConfig } from '../utils/decryptText';
@@ -58,10 +51,9 @@ import {
   type QuoteTypographyStyle,
   type V4Quote,
 } from '../utils/v4Experience';
-import { getVoiceMoodPreset, loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
+import { loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
 import { ContactProfileCard } from './ContactProfileCard';
 import { HolographicBossHeader } from './HolographicBossHeader';
-import { QUICK_ACTION_ICONS } from './HomeStudioView';
 import { JarvisNeuralCore, type NeuralCoreState } from './JarvisNeuralCore';
 import { NeonCommandBar } from './NeonCommandBar';
 
@@ -157,22 +149,13 @@ interface CommandCenterViewProps {
 
 export function CommandCenterView({
   messages,
-  tasks,
-  alarms,
-  events = [],
-  notes = [],
-  notifications = [],
-  preferences,
-  hardware,
   activeCall,
   inlineConfirmation,
   isProcessing,
   voiceOutputEnabled,
   orbState,
   feelPhase,
-  activeProviderLabel,
   launchAction,
-  online = true,
   homeConfig = DEFAULT_HOME_STUDIO_CONFIG,
   bannerWallpaper,
   nameAnimationConfig,
@@ -180,8 +163,6 @@ export function CommandCenterView({
   videoSettings,
   videoObjectUrl,
   videoPlaybackCommand,
-  onUpdateHomeConfig,
-  onOpenHomeStudio,
   onOpenVoiceStudio,
   onStopSpeaking,
   onDismissLaunchAction,
@@ -197,9 +178,6 @@ export function CommandCenterView({
   onDirectWhatsAppCallFromCard,
   onDirectVideoFromCard,
   onDirectMessageFromCard,
-  onDeletePreference,
-  onToggleFlashlight,
-  onOpenDevicePanel,
   onCallControl,
 }: CommandCenterViewProps) {
   const [now, setNow] = useState(() => new Date());
@@ -207,7 +185,6 @@ export function CommandCenterView({
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isTtsSpeaking, setIsTtsSpeaking] = useState(false);
-  const [micPermissionLabel, setMicPermissionLabel] = useState<string>('Unavailable');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [docHidden, setDocHidden] = useState(false);
   const [justCompleted, setJustCompleted] = useState(false);
@@ -304,41 +281,35 @@ export function CommandCenterView({
     return () => window.removeEventListener('jarvis-tts-state', onTts);
   }, []);
 
-  // Query real microphone permission / availability (no fake statuses)
-  useEffect(() => {
-    const hasSpeech =
-      typeof window !== 'undefined' &&
-      Boolean(window.SpeechRecognition || window.webkitSpeechRecognition || isNativeAndroid());
-    if (!hasSpeech) {
-      setMicPermissionLabel('Unavailable');
-      return;
-    }
-    if (navigator.permissions?.query) {
-      navigator.permissions
-        .query({ name: 'microphone' as PermissionName })
-        .then((status) => {
-          const map = (state: PermissionState) =>
-            state === 'granted' ? 'Ready' : state === 'denied' ? 'Blocked' : 'Prompt';
-          setMicPermissionLabel(map(status.state));
-          status.onchange = () => setMicPermissionLabel(map(status.state));
-        })
-        .catch(() => setMicPermissionLabel('Available'));
-    } else {
-      setMicPermissionLabel('Available');
-    }
-  }, []);
+  // Time-aware launch greeting ("Good morning/afternoon/evening/night, Boss.")
+  const bossGreeting = useMemo(() => buildBossGreeting(now), [now]);
 
-  // Optional speak greeting once on load if enabled in Home Studio
-  const greetingInfo = useMemo(
-    () => formatPersonalizedGreeting(homeConfig, now),
-    [homeConfig, now],
-  );
-
+  // Automatically trigger brief voice greeting once on app launch
   useEffect(() => {
-    if (!homeConfig.speakGreetingOnOpen || greetedRef.current || !voiceOutputEnabled) return;
+    if (greetedRef.current || !voiceOutputEnabled) return;
     greetedRef.current = true;
-    speakNativeOrWeb(greetingInfo.headline, true, activePersonaId);
-  }, [homeConfig.speakGreetingOnOpen, greetingInfo.headline, voiceOutputEnabled, activePersonaId]);
+    try {
+      speakNativeOrWeb(bossGreeting.speechGreeting, true, activePersonaId);
+    } catch {
+      // Autoplay blocked by browser policy before first user gesture
+    }
+  }, [bossGreeting.speechGreeting, voiceOutputEnabled, activePersonaId]);
+
+  // Listen for native Android SpeechRecognizer transcript events -> send directly to Cloud Gemini
+  useEffect(() => {
+    const onNativeSpeech = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; error?: string }>).detail;
+      setIsListening(false);
+      const transcript = detail?.text?.trim() ?? '';
+      if (transcript) {
+        void onSendCommand(transcript, { fromVoice: true });
+      } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
+        showNotice(`Microphone: ${detail.error}`);
+      }
+    };
+    window.addEventListener('jarvis-native-speech', onNativeSpeech);
+    return () => window.removeEventListener('jarvis-native-speech', onNativeSpeech);
+  }, [onSendCommand]);
 
   useEffect(() => {
     onListeningChange?.(isListening);
@@ -375,6 +346,17 @@ export function CommandCenterView({
       stopListening();
       return;
     }
+
+    // Native Android APK: invoke Android SpeechRecognizer directly (fires 'jarvis-native-speech' -> Cloud Gemini)
+    if (isNativeAndroid()) {
+      setActionNotice(null);
+      const started = startNativeVoiceInput();
+      if (started) {
+        setIsListening(true);
+        return;
+      }
+    }
+
     const SpeechCtor =
       typeof window !== 'undefined'
         ? window.SpeechRecognition || window.webkitSpeechRecognition
@@ -384,6 +366,7 @@ export function CommandCenterView({
       return;
     }
     try {
+      setActionNotice(null);
       const rec = new SpeechCtor();
       rec.continuous = false;
       rec.interimResults = false;
@@ -398,7 +381,6 @@ export function CommandCenterView({
       rec.onerror = (ev) => {
         setIsListening(false);
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-          setMicPermissionLabel('Blocked');
           showNotice('Microphone permission blocked. Allow mic access in browser settings.');
         } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
           showNotice(`Microphone notice: ${ev.error}.`);
@@ -434,71 +416,6 @@ export function CommandCenterView({
     }
   };
 
-  const handleQuickAction = async (action: HomeQuickAction) => {
-    switch (action.actionType) {
-      case 'flashlight': {
-        onToggleFlashlight(!hardware.flashlightOn);
-        showNotice(
-          isNativeAndroid()
-            ? `Flashlight turned ${!hardware.flashlightOn ? 'ON' : 'OFF'}.`
-            : 'Flashlight state toggled. Physical camera torch requires the Android APK.',
-        );
-        return;
-      }
-      case 'wifi': {
-        onOpenDevicePanel('wifi');
-        if (!isNativeAndroid()) {
-          showNotice('Browser cannot toggle system WiFi directly — opened Connectivity settings.');
-        }
-        return;
-      }
-      case 'bluetooth': {
-        onOpenDevicePanel('bluetooth');
-        if (!isNativeAndroid()) {
-          showNotice('Browser cannot toggle system Bluetooth directly — opened device controls.');
-        }
-        return;
-      }
-      case 'whatsapp': {
-        if (onNavigateTab) onNavigateTab('whatsapp');
-        else openExternalUrl('https://web.whatsapp.com');
-        return;
-      }
-      case 'music': {
-        openExternalUrl(action.target || 'https://music.youtube.com');
-        return;
-      }
-      case 'camera': {
-        if (isNativeAndroid()) {
-          openExternalUrl('intent://camera#Intent;action=android.media.action.IMAGE_CAPTURE;end');
-          return;
-        }
-        if (navigator.mediaDevices?.getUserMedia) {
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-            stream.getTracks().forEach((t) => t.stop());
-            showNotice('Camera permission verified and ready. Full capture app runs on Android.');
-          } catch {
-            showNotice('Camera access denied or unavailable in this browser.');
-          }
-        } else {
-          showNotice('Camera API is unavailable on this browser.');
-        }
-        return;
-      }
-      case 'tab': {
-        if (action.target && onNavigateTab) {
-          onNavigateTab(action.target as WorkspaceTab);
-        }
-        return;
-      }
-      case 'url': {
-        if (action.target) openExternalUrl(action.target);
-        return;
-      }
-    }
-  };
-
   const handleSubmitCommand = async (overrideText?: string) => {
     const trimmed = (overrideText ?? input).trim();
     if (!trimmed || isProcessing) return;
@@ -529,42 +446,23 @@ export function CommandCenterView({
     }
   };
 
-  // Real data summaries (zero fabricated numbers!)
-  const pendingTasks = useMemo(() => tasks.filter((t) => !t.completed), [tasks]);
-  const enabledAlarms = useMemo(() => alarms.filter((a) => a.enabled), [alarms]);
-  const nextAlarmLabel = useMemo(() => formatNextEnabledAlarm(alarms), [alarms]);
-  const remindersCount = useMemo(
-    () => notes.filter((n) => /remind/i.test(`${n.title} ${n.category}`)).length + notifications.filter((n) => n.unread).length,
-    [notes, notifications],
-  );
-  const recommendations = useMemo(
-    () =>
-      buildSmartRecommendations({
-        tasks,
-        alarms,
-        events,
-        notifications,
-        hardware,
-      }),
-    [tasks, alarms, events, notifications, hardware],
-  );
-
-  const activePersonaPreset = getVoiceMoodPreset(activePersonaId);
   const timeFormatted = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const dateFormatted = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-  const networkStatus =
-    typeof navigator !== 'undefined'
-      ? online
-        ? 'Online'
-        : 'Offline'
-      : 'Unavailable';
-  const batteryStatus =
-    hardware.batteryLevel !== null
-      ? `${hardware.batteryLevel}%${hardware.batteryCharging ? ' Charging' : ''}`
-      : 'Unavailable';
+  const periodLabel = bossGreeting.cardLabel.replace(/,\s*Boss$/i, '');
 
   const latestJarvisReply = useMemo(() => {
-    const found = [...messages].reverse().find((m) => m.role === 'jarvis');
+    const found = [...messages]
+      .reverse()
+      .find(
+        (m) =>
+          m.role === 'jarvis' &&
+          m.id !== 'welcome' &&
+          m.text &&
+          !/Operating in local device mode while cloud AI is unreachable/i.test(m.text) &&
+          !/All seven internal agents, 3-layer memory, and voice pipelines are standing by/i.test(
+            m.text,
+          ),
+      );
     return found?.text || null;
   }, [messages]);
 
@@ -605,423 +503,6 @@ export function CommandCenterView({
         : null
     : null;
 
-  const getWidgetSpanClass = (widget: HomeWidgetConfig): string => {
-    if (widget.size === 'wide') return 'lg:col-span-12';
-    if (widget.size === 'compact') return 'lg:col-span-4';
-    return 'lg:col-span-6';
-  };
-
-  const renderWidget = (widget: HomeWidgetConfig) => {
-    if (!widget.visible) return null;
-
-    switch (widget.id) {
-      case 'greeting':
-        return (
-          <HolographicBossHeader
-            key={widget.id}
-            dateFormatted={dateFormatted}
-            timeFormatted={timeFormatted}
-            periodLabel={greetingInfo.periodLabel}
-            operatorTitle={homeConfig.preferredTitle}
-            operatorName={homeConfig.displayName}
-            showGreetingTime={homeConfig.showGreetingTime}
-            showQuote={homeConfig.showQuote}
-            quoteId={quoteBundle.quote.id}
-            quoteText={quoteText}
-            quoteStyle={quoteBundle.style}
-            isQuoteLiked={isQuoteLiked}
-            heartFlash={heartFlash}
-            animationsEnabled={homeConfig.animationsEnabled}
-            docHidden={docHidden}
-            retriggerKey={decryptRetriggerKey}
-            wallpaperConfig={bannerWallpaper}
-            nameAnimationConfig={nameAnimationConfig}
-            sharedAnimationSettings={sharedAnimationSettings}
-            videoSettings={videoSettings}
-            videoObjectUrl={videoObjectUrl}
-            videoPlaybackCommand={videoPlaybackCommand}
-            onQuoteTap={handleQuoteTap}
-            onQuoteKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                triggerQuoteLikeToggle();
-              }
-            }}
-            onOpenHomeStudio={onOpenHomeStudio}
-          />
-        );
-
-      case 'quote':
-        // Daily Quote is now integrated directly inside the standalone Smart Greeting Card.
-        return null;
-
-      case 'orb':
-        return (
-          <section
-            key={widget.id}
-            className={`${getWidgetSpanClass(widget)} rounded-3xl border border-sky-400/20 bg-[#050c1f]/75 backdrop-blur-xl ${
-              homeConfig.density === 'compact' ? 'p-4 sm:p-6' : 'p-5 sm:p-8'
-            } flex flex-col items-center gap-5 shadow-[0_18px_50px_rgba(2,6,23,0.52)]`}
-          >
-            <JarvisNeuralCore
-              coreState={effectiveCoreState}
-              orbState={orbState}
-              phaseLabel={feelPhase}
-              isListening={isListening}
-              isSpeaking={isTtsSpeaking}
-              orbStyle={homeConfig.orbStyle}
-              orbSize={homeConfig.orbSize}
-              animationsEnabled={homeConfig.animationsEnabled && !docHidden}
-              onTap={handleOrbTap}
-              onDoubleTap={handleOrbDoubleTap}
-              onLongPress={handleOrbLongPress}
-            />
-
-            {latestJarvisReply && (
-              <p className="max-w-2xl text-center text-xs sm:text-sm text-slate-200/95 leading-relaxed line-clamp-2">
-                {latestJarvisReply}
-              </p>
-            )}
-
-            <NeonCommandBar
-              value={input}
-              onChangeValue={setInput}
-              onSubmit={handleSubmitCommand}
-              onStopProcessing={handleOrbDoubleTap}
-              isProcessing={isProcessing}
-              isResponseRevealing={responseRevealing}
-              latestReplyPreview={latestJarvisReply}
-              voiceOutputEnabled={voiceOutputEnabled}
-              onToggleVoiceOutput={onToggleVoiceOutput}
-              isListening={isListening}
-              onToggleMic={handleOrbTap}
-              lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
-              placeholder="Ask JARVIS..."
-            />
-          </section>
-        );
-
-      case 'status':
-        return (
-          <section
-            key={widget.id}
-            data-testid="smart-status-bar"
-            aria-label="System Status"
-            className={`${getWidgetSpanClass(widget)} flex flex-wrap items-center justify-center sm:justify-between gap-x-5 gap-y-2 px-4 py-3 glass-panel-muted rounded-2xl text-xs text-slate-200 tabular-nums`}
-          >
-            <span>
-              <span className="text-slate-400">AI:</span>{' '}
-              <span className="font-medium text-white">{activeProviderLabel || 'Unavailable'}</span>
-            </span>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-            <span>
-              <span className="text-slate-400">Battery:</span>{' '}
-              <span className="font-mono font-medium text-white">{batteryStatus}</span>
-            </span>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-            <span>
-              <span className="text-slate-400">Network:</span>{' '}
-              <span className="font-medium text-white">{networkStatus}</span>
-            </span>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-            <span>
-              <span className="text-slate-400">Mic:</span>{' '}
-              <span className="font-medium text-white">{micPermissionLabel}</span>
-            </span>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-            <span>
-              <span className="text-slate-400">Voice:</span>{' '}
-              <span className="font-medium text-white">{activePersonaPreset.label}</span>
-            </span>
-          </section>
-        );
-
-      case 'recommendations':
-        if (!homeConfig.showSmartRecommendations || recommendations.length === 0) return null;
-        return (
-          <section
-            key={widget.id}
-            data-testid="smart-recommendations"
-            className={`${getWidgetSpanClass(widget)} glass-panel-muted rounded-2xl px-4 py-3.5 flex flex-wrap items-center gap-3`}
-          >
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 shrink-0">
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              Suggestions
-            </span>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-200">
-              {recommendations.map((rec) => (
-                <button
-                  key={rec.id}
-                  type="button"
-                  onClick={() => onNavigateTab?.(rec.targetTab)}
-                  className={`text-left hover:text-white underline decoration-slate-600 hover:decoration-sky-400 underline-offset-4 cursor-pointer ${
-                    rec.priority === 'high' ? 'text-amber-300 font-medium' : ''
-                  }`}
-                >
-                  {rec.text}
-                </button>
-              ))}
-            </div>
-          </section>
-        );
-
-      case 'quick_actions':
-        return (
-          <section
-            key={widget.id}
-            data-testid="quick-actions-grid"
-            className={`${getWidgetSpanClass(widget)} glass-panel rounded-2xl p-5 space-y-4`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-100">Quick Actions</h2>
-              {onOpenHomeStudio && (
-                <button
-                  type="button"
-                  onClick={onOpenHomeStudio}
-                  className="text-xs text-sky-300 hover:text-sky-200 cursor-pointer"
-                >
-                  Edit
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-2.5">
-              {homeConfig.quickActions.map((action) => {
-                const Icon = QUICK_ACTION_ICONS[action.icon] ?? Sparkles;
-                const isTorchActive = action.actionType === 'flashlight' && hardware.flashlightOn;
-                return (
-                  <button
-                    key={action.id}
-                    type="button"
-                    data-testid={`quick-action-${action.id}`}
-                    onClick={() => void handleQuickAction(action)}
-                    className={`min-h-[76px] p-3 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
-                      isTorchActive
-                        ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
-                        : 'bg-slate-950/60 border-slate-800/90 text-slate-200 hover:border-sky-400/50 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-5 h-5" aria-hidden="true" />
-                    <span className="text-xs font-medium truncate max-w-full">{action.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        );
-
-      case 'overview':
-        return (
-          <section
-            key={widget.id}
-            data-testid="todays-overview"
-            className={`${getWidgetSpanClass(widget)} glass-panel rounded-2xl p-5 space-y-4`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-100">Today&apos;s Overview</h2>
-              <button
-                type="button"
-                onClick={() => onNavigateTab?.('productivity')}
-                className="text-xs text-sky-300 hover:text-sky-200 cursor-pointer"
-              >
-                Open Suite
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => onNavigateTab?.('productivity')}
-                className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/90 hover:border-sky-400/45 text-left space-y-1 cursor-pointer min-h-[76px]"
-              >
-                <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <CheckSquare className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
-                  Tasks Pending
-                </div>
-                <p className="text-2xl font-bold font-mono tabular-nums text-white">
-                  {pendingTasks.length}
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab?.('productivity')}
-                className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/90 hover:border-sky-400/45 text-left space-y-1 cursor-pointer min-h-[76px]"
-              >
-                <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <AlarmClock className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
-                  Alarms
-                </div>
-                <p className="text-2xl font-bold font-mono tabular-nums text-white">
-                  {enabledAlarms.length}
-                </p>
-                {nextAlarmLabel && (
-                  <p className="text-[11px] text-slate-400 font-mono tabular-nums">
-                    Next {nextAlarmLabel}
-                  </p>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab?.('productivity')}
-                className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/90 hover:border-sky-400/45 text-left space-y-1 cursor-pointer min-h-[76px]"
-              >
-                <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <Calendar className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                  Reminders
-                </div>
-                <p className="text-2xl font-bold font-mono tabular-nums text-white">
-                  {remindersCount}
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab?.('productivity')}
-                className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/90 hover:border-sky-400/45 text-left space-y-1 cursor-pointer min-h-[76px]"
-              >
-                <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <Mic className="w-3.5 h-3.5 text-violet-300" aria-hidden="true" />
-                  Next Event
-                </div>
-                <p className="text-xs font-medium text-white truncate">
-                  {events[0] ? events[0].title : 'No upcoming event'}
-                </p>
-                {events[0] && (
-                  <p className="text-[11px] text-slate-400 truncate">{events[0].timeRange}</p>
-                )}
-              </button>
-            </div>
-          </section>
-        );
-
-      case 'tasks':
-        return (
-          <section key={widget.id} className={`${getWidgetSpanClass(widget)} glass-panel rounded-2xl p-5 space-y-3`}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">Tasks</h2>
-              <button type="button" onClick={() => onNavigateTab?.('productivity')} className="text-xs text-sky-300 cursor-pointer">
-                View All
-              </button>
-            </div>
-            {pendingTasks.length === 0 ? (
-              <p className="text-xs text-slate-400">All caught up — no pending tasks.</p>
-            ) : (
-              <ul className="space-y-2 text-xs text-slate-200">
-                {pendingTasks.slice(0, 4).map((t) => (
-                  <li key={t.id} className="flex items-center justify-between gap-2 py-1 border-b border-slate-800/70 last:border-0">
-                    <span className="truncate">{t.text}</span>
-                    <span className="text-slate-400 shrink-0">{t.dueLabel}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-
-      case 'alarms':
-        return (
-          <section key={widget.id} className={`${getWidgetSpanClass(widget)} glass-panel rounded-2xl p-5 space-y-3`}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">Alarms</h2>
-              <button type="button" onClick={() => onNavigateTab?.('productivity')} className="text-xs text-sky-300 cursor-pointer">
-                Manage
-              </button>
-            </div>
-            {enabledAlarms.length === 0 ? (
-              <p className="text-xs text-slate-400">No active alarms set.</p>
-            ) : (
-              <ul className="space-y-2 text-xs text-slate-200 font-mono tabular-nums">
-                {enabledAlarms.slice(0, 3).map((a) => (
-                  <li key={a.id} className="flex items-center justify-between gap-2">
-                    <span className="font-sans truncate">{a.label}</span>
-                    <span className="text-sky-300">
-                      {String(a.hour).padStart(2, '0')}:{String(a.minute).padStart(2, '0')}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-
-      case 'memory':
-        return (
-          <section key={widget.id} className={`${getWidgetSpanClass(widget)} glass-panel rounded-2xl p-5 space-y-3`}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">Memory</h2>
-              <button type="button" onClick={() => onNavigateTab?.('memory')} className="text-xs text-sky-300 cursor-pointer">
-                Open Memory
-              </button>
-            </div>
-            {preferences.length === 0 ? (
-              <p className="text-xs text-slate-400">No saved memory preferences yet.</p>
-            ) : (
-              <ul className="space-y-2 text-xs text-slate-200">
-                {preferences.slice(0, 4).map((p) => (
-                  <li key={p.id} className="flex items-center justify-between gap-2">
-                    <span className="truncate">
-                      <span className="text-slate-400">{p.key}:</span> {p.value}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onDeletePreference(p.id)}
-                      aria-label={`Remove ${p.key}`}
-                      className="text-slate-500 hover:text-rose-300 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-
-      case 'weather':
-        return (
-          <section key={widget.id} className={`${getWidgetSpanClass(widget)} glass-panel rounded-2xl p-5 space-y-2`}>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <CloudSun className="w-4 h-4 text-amber-300" aria-hidden="true" />
-              Weather
-            </div>
-            <p className="text-xs text-slate-300">
-              Unavailable offline (zero-budget mode uses no paid weather API).
-            </p>
-            <button
-              type="button"
-              onClick={() => openExternalUrl('https://weather.google.com')}
-              className="text-xs font-medium text-sky-300 hover:text-sky-200 underline underline-offset-4 cursor-pointer"
-            >
-              Open Live Weather
-            </button>
-          </section>
-        );
-
-      case 'music':
-        return (
-          <section key={widget.id} className={`${getWidgetSpanClass(widget)} glass-panel rounded-2xl p-5 space-y-2`}>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <Music className="w-4 h-4 text-cyan-300" aria-hidden="true" />
-              Music
-            </div>
-            <p className="text-xs text-slate-300">Launch your music app quickly.</p>
-            <button
-              type="button"
-              onClick={() => openExternalUrl('https://music.youtube.com')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
-            >
-              Open YouTube Music
-              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-            </button>
-          </section>
-        );
-
-      default:
-        return null;
-    }
-  };
-
-  const orderedWidgets = [...homeConfig.widgets].sort((a, b) => a.order - b.order);
   const hasFullscreenCustomWallpaper = Boolean(
     bannerWallpaper &&
       bannerWallpaper.sourceType !== 'default' &&
@@ -1031,7 +512,8 @@ export function CommandCenterView({
 
   return (
     <div
-      className={`relative rounded-3xl overflow-hidden min-h-[calc(100vh-7rem)] ${
+      data-testid="home-hud-viewport"
+      className={`relative rounded-2xl sm:rounded-3xl overflow-hidden flex-1 min-h-0 flex flex-col ${
         docHidden ? 'jarvis-paused' : ''
       }`}
     >
@@ -1042,12 +524,12 @@ export function CommandCenterView({
         style={{
           background: hasFullscreenCustomWallpaper
             ? 'rgba(3, 7, 18, 0.14)'
-            : 'radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.1), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.1), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)',
+            : 'radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.12), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.12), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)',
         }}
       />
 
-      {/* Main Responsive Dashboard Content */}
-      <div className={`relative z-10 ${homeConfig.density === 'compact' ? 'p-3 sm:p-5 space-y-4' : 'p-3 sm:p-6 space-y-4 sm:space-y-5'}`}>
+      {/* Single-Screen Zero-Scroll Tony Stark HUD Stack */}
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between gap-2.5 sm:gap-3.5 p-2.5 sm:p-4">
         {activeCall && activeCall.status !== 'ended' && (
           <div
             role="status"
@@ -1183,10 +665,87 @@ export function CommandCenterView({
           </section>
         )}
 
-        {/* Dynamic Ordered Widget Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-          {orderedWidgets.map((w) => renderWidget(w))}
-        </div>
+        {/* 1. Ultra-Compact Top HUD Card (Date, Time, Dynamic Boss Greeting & Quote) */}
+        <HolographicBossHeader
+          dateFormatted={dateFormatted}
+          timeFormatted={timeFormatted}
+          periodLabel={periodLabel}
+          operatorTitle={homeConfig.preferredTitle}
+          operatorName={homeConfig.displayName}
+          showGreetingTime={homeConfig.showGreetingTime}
+          showQuote={homeConfig.showQuote}
+          quoteId={quoteBundle.quote.id}
+          quoteText={quoteText}
+          quoteStyle={quoteBundle.style}
+          isQuoteLiked={isQuoteLiked}
+          heartFlash={heartFlash}
+          animationsEnabled={homeConfig.animationsEnabled}
+          docHidden={docHidden}
+          retriggerKey={decryptRetriggerKey}
+          wallpaperConfig={bannerWallpaper}
+          nameAnimationConfig={nameAnimationConfig}
+          sharedAnimationSettings={sharedAnimationSettings}
+          videoSettings={videoSettings}
+          videoObjectUrl={videoObjectUrl}
+          videoPlaybackCommand={videoPlaybackCommand}
+          onQuoteTap={handleQuoteTap}
+          onQuoteKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              triggerQuoteLikeToggle();
+            }
+          }}
+        />
+
+        {/* 2. Central Animated Mic Core + Status + Response Readout (Fills Available Viewport Space) */}
+        <section
+          data-testid="home-orb-panel"
+          className="flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl border border-sky-400/25 bg-[#050c1f]/75 backdrop-blur-xl px-3 sm:px-6 py-3 sm:py-4 flex flex-col items-center justify-between gap-2.5 shadow-[0_14px_40px_rgba(2,6,23,0.52)]"
+        >
+          <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-2 sm:gap-3">
+            <JarvisNeuralCore
+              coreState={effectiveCoreState}
+              orbState={orbState}
+              phaseLabel={feelPhase}
+              isListening={isListening}
+              isSpeaking={isTtsSpeaking}
+              orbStyle={homeConfig.orbStyle}
+              orbSize={homeConfig.orbSize}
+              animationsEnabled={homeConfig.animationsEnabled && !docHidden}
+              onTap={handleOrbTap}
+              onDoubleTap={handleOrbDoubleTap}
+              onLongPress={handleOrbLongPress}
+            />
+
+            {latestJarvisReply && (
+              <div
+                data-testid="home-latest-reply"
+                className="w-full max-w-2xl max-h-24 sm:max-h-28 overflow-y-auto px-3.5 py-2 rounded-xl bg-[#040a1a]/75 border border-[#00f0ff]/20 text-center text-xs sm:text-sm text-cyan-50/95 leading-snug"
+              >
+                {latestJarvisReply}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Anchored Bottom Command Bar (Zero Scroll Needed) */}
+          <div className="shrink-0 w-full pt-1">
+            <NeonCommandBar
+              value={input}
+              onChangeValue={setInput}
+              onSubmit={handleSubmitCommand}
+              onStopProcessing={handleOrbDoubleTap}
+              isProcessing={isProcessing}
+              isResponseRevealing={responseRevealing}
+              latestReplyPreview={null}
+              voiceOutputEnabled={voiceOutputEnabled}
+              onToggleVoiceOutput={onToggleVoiceOutput}
+              isListening={isListening}
+              onToggleMic={handleOrbTap}
+              lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
+              placeholder="Ask JARVIS..."
+            />
+          </div>
+        </section>
       </div>
     </div>
   );

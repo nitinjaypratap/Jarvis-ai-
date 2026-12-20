@@ -536,10 +536,35 @@ export function saveHomeStudioConfig(config: HomeStudioConfig): void {
 
 export function getGreetingTimeSlot(date: Date = new Date()): GreetingTimeSlot {
   const hour = date.getHours();
-  if (hour >= 5 && hour <= 11) return 'morning';
+  if (hour >= 4 && hour <= 11) return 'morning';
   if (hour >= 12 && hour <= 16) return 'afternoon';
-  if (hour >= 17 && hour <= 20) return 'evening';
+  if (hour >= 17 && hour <= 21) return 'evening';
   return 'night';
+}
+
+export function buildBossGreeting(date: Date = new Date()): {
+  slot: GreetingTimeSlot;
+  cardLabel: string;
+  speechGreeting: string;
+} {
+  const slot = getGreetingTimeSlot(date);
+  const labelMap: Record<GreetingTimeSlot, string> = {
+    morning: 'Good Morning, Boss',
+    afternoon: 'Good Afternoon, Boss',
+    evening: 'Good Evening, Boss',
+    night: 'Good Night, Boss',
+  };
+  const speechSlotMap: Record<GreetingTimeSlot, string> = {
+    morning: 'Good morning, Boss.',
+    afternoon: 'Good afternoon, Boss.',
+    evening: 'Good evening, Boss.',
+    night: 'Good night, Boss.',
+  };
+  return {
+    slot,
+    cardLabel: labelMap[slot],
+    speechGreeting: `${speechSlotMap[slot]} All systems online. How can I help you today?`,
+  };
 }
 
 export function formatPersonalizedGreeting(
