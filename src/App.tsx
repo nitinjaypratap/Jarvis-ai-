@@ -164,6 +164,7 @@ import { HorizontalModeDeck } from './components/HorizontalModeDeck';
 import { JarvisAiShell } from './components/ai/JarvisAiShell';
 import { JarvisTerminalDrawer } from './components/JarvisTerminalDrawer';
 import { HomeStudioView } from './components/HomeStudioView';
+import { ChronosQuantumSuite } from './chronos/ChronosQuantumSuite';
 import {
   applyHomeThemeCssVars,
   loadHomeStudioConfig,
@@ -374,6 +375,7 @@ function playGentleChime(): void {
 }
 
 export function AppContent() {
+  const [showChronosQuantum, setShowChronosQuantum] = useState(true);
   const [appMode, setAppMode] = useState<AppMode>('home');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -3554,6 +3556,7 @@ export function AppContent() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenAi={() => navigateAppMode('ai')}
           onOpenTerminal={() => setTerminalOpen((o) => !o)}
+          onOpenChronos={() => setShowChronosQuantum(true)}
           user={user}
           authReady={authReady}
           isSigningIn={isSigningIn}
@@ -4513,6 +4516,14 @@ export function AppContent() {
       />
     </div>
   );
+
+  if (showChronosQuantum) {
+    return (
+      <ChronosQuantumSuite
+        onOpenJarvisOs={() => setShowChronosQuantum(false)}
+      />
+    );
+  }
 
   return (
     <>

@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { Code2, LogIn, LogOut, Menu, RefreshCw, Sparkles } from 'lucide-react';
+import { Clock, Code2, LogIn, LogOut, Menu, RefreshCw, Sparkles } from 'lucide-react';
 import type { WorkspaceTab } from '../types/jarvis';
 import {
   DEFAULT_SHARED_ANIMATION_SETTINGS,
@@ -14,6 +14,7 @@ interface TopBarProps {
   onOpenMobileMenu: () => void;
   onOpenAi?: () => void;
   onOpenTerminal?: () => void;
+  onOpenChronos?: () => void;
   user: User | null;
   authReady: boolean;
   isSigningIn?: boolean;
@@ -40,6 +41,7 @@ export function TopBar({
   onOpenMobileMenu,
   onOpenAi,
   onOpenTerminal,
+  onOpenChronos,
   user,
   authReady,
   isSigningIn = false,
@@ -118,6 +120,18 @@ export function TopBar({
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onOpenChronos && (
+            <button
+              type="button"
+              data-testid="open-chronos-btn"
+              onClick={onOpenChronos}
+              aria-label="Open Chronos & Quantum suite"
+              title="Open Chronos & Quantum suite"
+              className="p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer"
+            >
+              <Clock className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
           {onOpenTerminal && (
             <button
               type="button"
