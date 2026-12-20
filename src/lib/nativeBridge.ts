@@ -58,6 +58,20 @@ interface JarvisNativeInterface {
   getLocalLlmStatus?: () => string;
   generateLocalLlmResponse?: (requestId: string, prompt: string) => boolean;
   cancelLocalLlmGeneration?: () => void;
+  saveGeminiApiKey?: (apiKey: string) => string;
+  getGeminiKeyStatus?: () => string;
+  clearGeminiApiKey?: () => void;
+  saveGeminiModel?: (model: string) => void;
+  testGeminiApiKey?: (requestId: string, apiKeyOverride: string, modelOverride: string) => boolean;
+  generateGeminiDirectResponse?: (
+    requestId: string,
+    prompt: string,
+    systemInstruction: string,
+    modelOverride: string,
+  ) => boolean;
+  cancelGeminiDirectRequest?: (requestId: string) => void;
+  releaseWebMicrophone?: () => void;
+  getMicrophoneState?: () => string;
 }
 
 declare global {

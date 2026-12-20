@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Mic, Sparkles } from 'lucide-react';
 import type { JarvisFeelPhase, OrbState } from '../types/jarvis';
 import type { OrbSizeId, OrbStyleId } from '../utils/homeStudio';
+import { isNativeAndroid } from '../lib/nativeBridge';
 
 export type NeuralCoreState =
   | 'idle'
@@ -286,13 +287,61 @@ export function JarvisNeuralCore({
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
 
+  // Release helper shared by unmount and native MicrophoneStateManager handoff
+  const releaseWebMicResources = () => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (ctxRef.current) {
+      void ctxRef.current.close().catch(() => undefined);
+      ctxRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const onNativeRelease = () => {
+      releaseWebMicResources();
+      setLiveBars(null);
+      setMicLevel(0);
+    };
+    window.addEventListener('jarvis-release-web-mic', onNativeRelease);
+    return () => window.removeEventListener('jarvis-release-web-mic', onNativeRelease);
+  }, []);
+
   // Microphone AnalyserNode reactivity during STATE 2 (LISTENING)
+  // On native Android APK, do NOT call getUserMedia while Android SpeechRecognizer owns the mic HAL —
+  // animate reactive bars smoothly without opening a competing AudioRecord stream.
   useEffect(() => {
     if (effectiveState !== 'listening' || !animationsEnabled) {
+      releaseWebMicResources();
       setLiveBars(null);
       setMicLevel(0);
       return;
     }
+
+    if (isNativeAndroid()) {
+      const start = performance.now();
+      const simTick = (now: number) => {
+        const t = (now - start) * 0.008;
+        const mapped = SIDE_BARS.map((_, i) => {
+          const wave = 0.48 + 0.36 * Math.abs(Math.sin(t + i * 0.72));
+          return Math.max(0.24, Math.min(0.95, wave));
+        });
+        setLiveBars(mapped);
+        setMicLevel(0.45 + 0.25 * Math.abs(Math.sin(t * 0.9)));
+        rafRef.current = window.requestAnimationFrame(simTick);
+      };
+      rafRef.current = window.requestAnimationFrame(simTick);
+      return () => {
+        releaseWebMicResources();
+      };
+    }
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
     let cancelled = false;
     navigator.mediaDevices
@@ -305,7 +354,10 @@ export function JarvisNeuralCore({
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
+        if (!AudioCtx) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         streamRef.current = stream;
         const ctx = new AudioCtx();
         ctxRef.current = ctx;
@@ -336,15 +388,7 @@ export function JarvisNeuralCore({
 
     return () => {
       cancelled = true;
-      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-      if (ctxRef.current) {
-        void ctxRef.current.close().catch(() => undefined);
-        ctxRef.current = null;
-      }
+      releaseWebMicResources();
     };
   }, [effectiveState, animationsEnabled]);
 

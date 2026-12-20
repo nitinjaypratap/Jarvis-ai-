@@ -22,7 +22,6 @@ import {
   detectAuthEnvironment,
   formatGoogleAuthErrorMessage,
   isWebViewBlockedAuthError,
-  JARVIS_WEB_APP_URL,
   resolveSignInOutcome,
   shouldFallbackFromWorkspaceError,
   shouldFallbackToRedirect,
@@ -76,14 +75,18 @@ export function getAuthEnvironment() {
   return detectAuthEnvironment({ isNativeAndroid: isNativeAndroid() });
 }
 
-export function getExternalWebLoginUrl(): string {
+export function getExternalWebLoginUrl(): string | null {
   if (typeof window !== 'undefined') {
     const host = window.location.hostname;
     if (host && host !== 'localhost' && host !== '127.0.0.1' && window.location.protocol.startsWith('http')) {
       return window.location.href;
     }
   }
-  return JARVIS_WEB_APP_URL;
+  const configured =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? String(import.meta.env.VITE_PUBLIC_APP_URL || '').trim()
+      : '';
+  return configured && configured.startsWith('https://') ? configured : null;
 }
 
 export { isWebViewBlockedAuthError };

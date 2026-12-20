@@ -14,9 +14,6 @@ export interface AuthEnvInput {
   port?: string;
 }
 
-export const JARVIS_WEB_APP_URL =
-  'https://ais-pre-szgw2pzmcfbgurtdzg7si4-897009698086.asia-southeast1.run.app';
-
 export function extractAuthErrorCode(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     return String((error as { code?: unknown }).code || '').trim();

@@ -7,7 +7,10 @@ import {
   Code2,
   Cpu,
   Database,
+  Eye,
+  EyeOff,
   ExternalLink,
+  KeyRound,
   Lock,
   LogIn,
   LogOut,
@@ -25,6 +28,17 @@ import {
   discoverFreeAndLocalModels,
   testAiProviderConnection,
 } from '../lib/aiApi';
+import {
+  clearPersonalGeminiKey,
+  DEFAULT_DIRECT_GEMINI_MODEL,
+  DIRECT_GEMINI_MODELS,
+  getSavedGeminiKeyStatus,
+  savePersonalGeminiKey,
+  savePersonalGeminiModel,
+  testDirectGeminiKey,
+  type GeminiKeyStatus,
+} from '../lib/directGemini';
+import { isDirectClientMode } from '../lib/api';
 import type { AiDiscoveryResponse, AiProviderTestResponse } from '../types/ai';
 import type {
   AiBrainProviderId,
@@ -114,6 +128,11 @@ export function SettingsCenterView({
   const [checking, setChecking] = useState(false);
   const [clearedBanner, setClearedBanner] = useState(false);
   const [ownerAuth, setOwnerAuth] = useState<OwnerVoiceAuthConfig>(() => loadOwnerAuthConfig());
+  const [keyStatus, setKeyStatus] = useState<GeminiKeyStatus>(() => getSavedGeminiKeyStatus());
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [keyNotice, setKeyNotice] = useState<string | null>(null);
+  const [testingKey, setTestingKey] = useState(false);
   const operatorInputRef = useRef<HTMLInputElement | null>(null);
   const authPassRef = useRef<HTMLInputElement | null>(null);
 
@@ -160,6 +179,58 @@ export function SettingsCenterView({
     }
   };
 
+  const handleSaveGeminiKey = () => {
+    const clean = apiKeyDraft.trim();
+    if (!clean) {
+      setKeyNotice('Paste your Google AI Studio Gemini API key before saving.');
+      return;
+    }
+    const targetModel = keyStatus.model || DEFAULT_DIRECT_GEMINI_MODEL;
+    const updated = savePersonalGeminiKey(clean, targetModel);
+    setKeyStatus(updated);
+    setApiKeyDraft('');
+    setShowApiKey(false);
+    setKeyNotice(
+      updated.source === 'android_keystore'
+        ? 'API key saved securely in Android EncryptedSharedPreferences (AES-256).'
+        : 'API key saved locally for direct browser requests.',
+    );
+    onUpdateSettings({
+      brain: {
+        ...settings.brain,
+        primaryBrain: 'gemini',
+        selectedModels: {
+          ...settings.brain.selectedModels,
+          gemini: updated.model || DEFAULT_DIRECT_GEMINI_MODEL,
+        },
+      },
+    });
+    void loadDiscovery();
+  };
+
+  const handleTestDirectKey = async () => {
+    setTestingKey(true);
+    setKeyNotice(null);
+    try {
+      const res = await testDirectGeminiKey(
+        apiKeyDraft.trim() || undefined,
+        keyStatus.model || DEFAULT_DIRECT_GEMINI_MODEL,
+      );
+      setProbe(res);
+      setKeyNotice(res.ok ? `Connected (${res.latencyMs} ms)` : res.message);
+    } finally {
+      setTestingKey(false);
+    }
+  };
+
+  const handleClearGeminiKey = () => {
+    const updated = clearPersonalGeminiKey();
+    setKeyStatus(updated);
+    setApiKeyDraft('');
+    setKeyNotice('Saved Gemini API key cleared.');
+    void loadDiscovery();
+  };
+
   const renderToggleRow = (
     title: string,
     description: string,
@@ -187,14 +258,13 @@ export function SettingsCenterView({
     </div>
   );
 
-  const geminiModels = discovery?.gemini.models.map((m) => m.id) || [
-    'gemini-4-hydrogen',
-    'gemini-3.5-flash-lite',
-    'gemini-helium',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-flash-latest',
-  ];
+  const geminiModels = Array.from(
+    new Set([
+      DEFAULT_DIRECT_GEMINI_MODEL,
+      ...DIRECT_GEMINI_MODELS,
+      ...(discovery?.gemini.models.map((m) => m.id) || []),
+    ]),
+  );
 
   return (
     <div className="space-y-6">
@@ -375,41 +445,134 @@ export function SettingsCenterView({
             <div className="space-y-4">
               <OnDeviceModelLoaderCard />
 
+              <div
+                data-testid="direct-gemini-key-card"
+                className="rounded-xl border border-sky-500/35 bg-slate-900/85 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                    <p className="text-xs font-semibold text-sky-200">
+                      Direct Google AI Studio Gemini API Key
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                      keyStatus.hasKey
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                    }`}
+                  >
+                    {keyStatus.hasKey
+                      ? keyStatus.source === 'android_keystore'
+                        ? `Saved · AES-256 (${keyStatus.maskedKey})`
+                        : `Saved · Local (${keyStatus.maskedKey})`
+                      : 'No Personal Key Saved'}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Works directly from your device without any backend proxy or login. On Android APK, your key is stored in hardware-backed <span className="font-mono text-slate-300">EncryptedSharedPreferences</span>.
+                </p>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type={showApiKey ? 'text' : 'password'}
+                      value={apiKeyDraft}
+                      onChange={(e) => setApiKeyDraft(e.target.value)}
+                      placeholder={keyStatus.hasKey ? 'Paste new AIza... key to replace' : 'Paste Google AI Studio key (AIza...)'}
+                      aria-label="Personal Gemini API key"
+                      data-testid="gemini-api-key-input"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full pl-3 pr-9 py-2 text-xs font-mono text-slate-100 bg-slate-950 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowApiKey((v) => !v)}
+                      aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="save-gemini-key-btn"
+                    onClick={handleSaveGeminiKey}
+                    className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg shrink-0 cursor-pointer"
+                  >
+                    Save Key
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="test-gemini-key-btn"
+                    onClick={() => void handleTestDirectKey()}
+                    disabled={testingKey}
+                    className="px-3 py-2 text-xs font-medium text-cyan-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-60 rounded-lg shrink-0 cursor-pointer"
+                  >
+                    {testingKey ? 'Testing...' : 'Test Key'}
+                  </button>
+                  {keyStatus.hasKey && (
+                    <button
+                      type="button"
+                      data-testid="clear-gemini-key-btn"
+                      onClick={handleClearGeminiKey}
+                      className="px-3 py-2 text-xs font-medium text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 rounded-lg shrink-0 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {keyNotice && (
+                  <p className="text-[11px] text-cyan-200">{keyNotice}</p>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 space-y-2">
-                  <p className="text-xs font-semibold text-cyan-300">Primary: Gemini Free Tier</p>
+                  <p className="text-xs font-semibold text-cyan-300">Primary: Gemini Direct / Free Tier</p>
                   <p className="text-xs text-slate-300">
-                    Server Status:{' '}
-                    {discovery?.gemini.configured ? (
+                    Status:{' '}
+                    {keyStatus.hasKey ? (
+                      <span className="text-emerald-300 font-medium">Personal Key Ready (Direct API)</span>
+                    ) : discovery?.gemini.configured ? (
                       <span className="text-emerald-300 font-medium">Server Key Present</span>
                     ) : (
                       <span className="text-amber-300 font-medium">
-                        Unconfigured (Set GEMINI_API_KEY in AI Studio top-right ⚙️ → Secrets, not in JARVIS Settings)
+                        {isDirectClientMode()
+                          ? 'Add your Gemini API key above'
+                          : 'Unconfigured — add a key above or configure server env'}
                       </span>
                     )}
                   </p>
                   <label htmlFor="settings-gemini-model" className="block text-[11px] text-slate-400">
-                    Discovered Free-Tier Model
+                    Default Gemini Model
                   </label>
                   <select
                     id="settings-gemini-model"
                     value={
-                      geminiModels.includes(settings.brain.selectedModels.gemini)
-                        ? settings.brain.selectedModels.gemini
-                        : geminiModels[0]
+                      geminiModels.includes(keyStatus.model || settings.brain.selectedModels.gemini)
+                        ? keyStatus.model || settings.brain.selectedModels.gemini
+                        : DEFAULT_DIRECT_GEMINI_MODEL
                     }
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextModel = e.target.value;
+                      savePersonalGeminiModel(nextModel);
+                      setKeyStatus(getSavedGeminiKeyStatus());
                       onUpdateSettings({
                         brain: {
                           ...settings.brain,
                           primaryBrain: 'gemini',
                           selectedModels: {
                             ...settings.brain.selectedModels,
-                            gemini: e.target.value,
+                            gemini: nextModel,
                           },
                         },
-                      })
-                    }
+                      });
+                    }}
                     className="w-full px-2.5 py-1.5 text-xs font-mono text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
                   >
                     {geminiModels.map((m) => (
@@ -493,7 +656,7 @@ export function SettingsCenterView({
               )}
 
               <p className="text-[11px] text-slate-400">
-                API keys are read only from server environment variables (never stored in browser localStorage, client JS, or APK). Paid providers and paid video/image generation are disabled under $0 / ₹0 policy.
+                On Android APK, your personal Gemini API key is stored encrypted inside <span className="font-mono text-slate-300">EncryptedSharedPreferences</span> and sent directly to Google AI Studio (<span className="font-mono text-slate-300">generativelanguage.googleapis.com</span>) with zero intermediary backend.
               </p>
             </div>
           )}
@@ -759,7 +922,7 @@ export function SettingsCenterView({
                   Token &amp; Sampling Limits: <span className="font-mono text-cyan-300">maxTokens: 512 · topK: 40 · temp: 0.7</span>
                 </p>
                 <p className="text-xs text-slate-400">
-                  Storage Access: Android SAF (<span className="font-mono text-slate-300">ACTION_OPEN_DOCUMENT</span>) zero-copy file descriptor streaming.
+                  Storage Access: Android SAF (<span className="font-mono text-slate-300">ACTION_OPEN_DOCUMENT</span>) copied once into private sandbox (<span className="font-mono text-slate-300">files/models/</span>).
                 </p>
               </div>
             </div>

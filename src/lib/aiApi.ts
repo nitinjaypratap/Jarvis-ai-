@@ -1,4 +1,12 @@
-import { resolveApiUrl } from './api';
+import { isDirectClientMode, resolveApiUrl } from './api';
+import {
+  DEFAULT_DIRECT_GEMINI_MODEL,
+  DIRECT_GEMINI_MODELS,
+  generateDirectGeminiText,
+  getSavedGeminiKeyStatus,
+  normalizeDirectGeminiModel,
+  testDirectGeminiKey,
+} from './directGemini';
 import type {
   AiAttachment,
   AiDiscoveryResponse,
@@ -45,7 +53,101 @@ export interface PersonalAiStreamPayload {
   personaDirective?: string;
 }
 
+function shouldUseDirectGemini(providerId: AiProviderId): boolean {
+  if (providerId !== 'gemini') return isDirectClientMode();
+  return isDirectClientMode() || getSavedGeminiKeyStatus().hasKey;
+}
+
+function buildDirectSystemInstruction(payload: PersonalAiStreamPayload): string {
+  const parts: string[] = [];
+  if (payload.personaDirective?.trim()) {
+    parts.push(payload.personaDirective.trim());
+  } else {
+    parts.push('You are JARVIS, a concise, accurate, helpful personal AI assistant.');
+  }
+  if (payload.language === 'hi') {
+    parts.push('Respond naturally in Hindi.');
+  } else if (payload.language === 'hinglish') {
+    parts.push('Respond naturally in Hinglish (Hindi written in Roman script mixed with English).');
+  }
+  if (payload.outputMode === 'concise') {
+    parts.push('Keep the response crisp and concise.');
+  } else if (payload.outputMode === 'code_first') {
+    parts.push('Lead directly with clean, working code followed by a brief explanation.');
+  } else if (payload.outputMode === 'structured_json') {
+    parts.push('Return valid structured JSON.');
+  } else if (payload.outputMode === 'deep_reasoning') {
+    parts.push('Reason step by step carefully before answering.');
+  }
+  if (payload.memoryContext?.trim()) {
+    parts.push(`Personal Memory Context:\n${payload.memoryContext.trim()}`);
+  }
+  return parts.join('\n\n');
+}
+
+function buildDirectPromptWithHistory(payload: PersonalAiStreamPayload): string {
+  const blocks: string[] = [];
+  if (payload.conversationHistory && payload.conversationHistory.length > 0) {
+    const historyLines = payload.conversationHistory
+      .slice(-8)
+      .map((turn) => `${turn.role === 'user' ? 'User' : 'JARVIS'}: ${turn.content}`);
+    blocks.push(`[Conversation History]\n${historyLines.join('\n')}`);
+  }
+  blocks.push(payload.prompt.trim());
+  return blocks.join('\n\n');
+}
+
+function buildClientDiscoveryResponse(): AiDiscoveryResponse {
+  const keyStatus = getSavedGeminiKeyStatus();
+  return {
+    ok: true,
+    zeroBudgetOnly: true,
+    gemini: {
+      configured: keyStatus.hasKey,
+      discoveredLive: false,
+      models: DIRECT_GEMINI_MODELS.map((id) => ({
+        id,
+        displayName: id,
+        providerId: 'gemini' as const,
+        isFreeTier: true,
+        supportsVision: true,
+        supportsCode: true,
+      })),
+    },
+    local: {
+      ollamaReachable: false,
+      lmStudioReachable: false,
+      localAiReachable: false,
+      models: [],
+    },
+  };
+}
+
 export async function fetchPersonalAiProviders(): Promise<AiProviderSummary[]> {
+  if (isDirectClientMode()) {
+    const keyStatus = getSavedGeminiKeyStatus();
+    return [
+      {
+        id: 'gemini',
+        label: 'Gemini (Direct API)',
+        isLocal: false,
+        configured: keyStatus.hasKey,
+        statusLabel: keyStatus.hasKey ? 'Direct API Key Ready' : 'Add Key in Settings → AI Brain',
+        envHint: 'Settings → AI Brain → Gemini API Key',
+        defaultModel: keyStatus.model || DEFAULT_DIRECT_GEMINI_MODEL,
+        models: [...DIRECT_GEMINI_MODELS],
+        capabilities: {
+          text: true,
+          vision: true,
+          code: true,
+          embeddings: false,
+          toolCalling: false,
+          streaming: false,
+          local: false,
+        },
+      },
+    ];
+  }
   const resp = await fetch(resolveApiUrl('/api/ai/providers'));
   if (!resp.ok) {
     throw new Error(`Failed to load providers (HTTP ${resp.status}).`);
@@ -55,17 +157,51 @@ export async function fetchPersonalAiProviders(): Promise<AiProviderSummary[]> {
 }
 
 export async function discoverFreeAndLocalModels(): Promise<AiDiscoveryResponse> {
-  const resp = await fetch(resolveApiUrl('/api/ai/models'));
-  if (!resp.ok) {
-    throw new Error(`Failed to discover available models (HTTP ${resp.status}).`);
+  // On standalone Android APK, never probe dead backend or localhost Ollama/LM Studio
+  if (isDirectClientMode()) {
+    return buildClientDiscoveryResponse();
   }
-  return (await resp.json()) as AiDiscoveryResponse;
+  try {
+    const resp = await fetch(resolveApiUrl('/api/ai/models'));
+    if (!resp.ok) {
+      return buildClientDiscoveryResponse();
+    }
+    const serverData = (await resp.json()) as AiDiscoveryResponse;
+    const keyStatus = getSavedGeminiKeyStatus();
+    if (keyStatus.hasKey && !serverData.gemini.configured) {
+      return {
+        ...serverData,
+        gemini: {
+          ...serverData.gemini,
+          configured: true,
+        },
+      };
+    }
+    return serverData;
+  } catch {
+    return buildClientDiscoveryResponse();
+  }
 }
 
 export async function testAiProviderConnection(
   providerId: AiProviderId,
   model?: string,
 ): Promise<AiProviderTestResponse> {
+  if (providerId === 'gemini' && (isDirectClientMode() || getSavedGeminiKeyStatus().hasKey)) {
+    return testDirectGeminiKey(undefined, model || DEFAULT_DIRECT_GEMINI_MODEL);
+  }
+  if (isDirectClientMode()) {
+    return {
+      ok: false,
+      providerId,
+      configured: false,
+      reachable: false,
+      latencyMs: 0,
+      modelTested: model || '',
+      message:
+        'Desktop localhost AI servers (Ollama / LM Studio) are optional and not required on Android. Use Direct Gemini API or Offline On-Device MediaPipe instead.',
+    };
+  }
   const resp = await fetch(resolveApiUrl('/api/ai/test'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -75,6 +211,14 @@ export async function testAiProviderConnection(
 }
 
 export async function cancelAiRequest(requestId: string): Promise<void> {
+  if (isDirectClientMode()) {
+    try {
+      window.JarvisNative?.cancelGeminiDirectRequest?.(requestId);
+    } catch {
+      // Ignore cancel error
+    }
+    return;
+  }
   try {
     await fetch(resolveApiUrl('/api/ai/cancel'), {
       method: 'POST',
@@ -110,6 +254,59 @@ export async function streamPersonalAiResponse(
     terminalEventFired = true;
     callbacks.onCancelled?.();
   };
+
+  // Direct client-side Google AI Studio Gemini REST (APK or BYOK Guest Mode)
+  if (shouldUseDirectGemini(payload.providerId)) {
+    const modelToUse = normalizeDirectGeminiModel(
+      payload.providerId === 'gemini' ? payload.model : getSavedGeminiKeyStatus().model,
+    );
+    callbacks.onStart?.({
+      requestId: payload.requestId,
+      providerId: 'gemini',
+      model: modelToUse,
+    });
+    try {
+      const result = await generateDirectGeminiText({
+        requestId: payload.requestId,
+        prompt: buildDirectPromptWithHistory(payload),
+        systemInstruction: buildDirectSystemInstruction(payload),
+        model: modelToUse,
+        signal,
+      });
+      if (result.text) {
+        callbacks.onDelta(result.text);
+      }
+      emitDone({
+        requestId: payload.requestId,
+        providerId: 'gemini',
+        modelUsed: result.modelUsed,
+        text: result.text,
+        latencyMs: result.latencyMs,
+        usage: {
+          promptTokens: Math.ceil(payload.prompt.length / 4),
+          completionTokens: Math.ceil(result.text.length / 4),
+          totalTokens: Math.ceil((payload.prompt.length + result.text.length) / 4),
+        },
+      });
+    } catch (err) {
+      if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        emitCancelled();
+      } else {
+        const typed = err as Error & {
+          statusCode?: number;
+          code?: string;
+          quotaExhausted?: boolean;
+        };
+        emitError({
+          message: typed.message || 'Direct Gemini API request failed.',
+          code: typed.code,
+          statusCode: typed.statusCode,
+          quotaExhausted: Boolean(typed.quotaExhausted),
+        });
+      }
+    }
+    return;
+  }
 
   try {
     const resp = await fetch(resolveApiUrl('/api/ai/stream'), {

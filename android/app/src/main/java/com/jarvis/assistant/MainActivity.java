@@ -21,8 +21,6 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
-import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -40,6 +38,7 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.telecom.TelecomManager;
 import android.view.View;
 import android.webkit.JavascriptInterface;
@@ -90,6 +89,9 @@ public class MainActivity extends BridgeActivity {
     private MediaPlayer alarmPlayer;
     private final Handler alarmHandler = new Handler(Looper.getMainLooper());
     private final Runnable stopAlarmRunnable = this::stopAlarmInternal;
+    private SettingsRepository settingsRepository;
+    private GeminiService geminiService;
+    private final MicrophoneStateManager micManager = new MicrophoneStateManager();
 
     private static final Map<String, String[]> KNOWN_APP_PACKAGES = new HashMap<>();
 
@@ -126,6 +128,7 @@ public class MainActivity extends BridgeActivity {
         speechLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
             result -> {
+                micManager.onSpeechRecognitionFinished();
                 if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                     ArrayList<String> matches = result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
                     if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {
@@ -259,12 +262,32 @@ public class MainActivity extends BridgeActivity {
         controller.setAppearanceLightStatusBars(true);
         controller.setAppearanceLightNavigationBars(true);
 
+        settingsRepository = SettingsRepository.getInstance(this);
+        geminiService = new GeminiService(this);
+        micManager.registerWebMicReleaser(() -> dispatchSimpleEvent("jarvis-release-web-mic"));
+
         textToSpeech = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
                 int res = textToSpeech.setLanguage(new Locale("en", "IN"));
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     textToSpeech.setLanguage(Locale.US);
                 }
+                textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override
+                    public void onStart(String utteranceId) {
+                        micManager.onTtsStarted();
+                    }
+
+                    @Override
+                    public void onDone(String utteranceId) {
+                        micManager.onTtsFinished();
+                    }
+
+                    @Override
+                    public void onError(String utteranceId) {
+                        micManager.onTtsFinished();
+                    }
+                });
                 ttsReady = true;
             }
         });
@@ -360,6 +383,12 @@ public class MainActivity extends BridgeActivity {
     private void dispatchLocalLlmEvent(String eventName, JSONObject payload) {
         if (getBridge() == null || getBridge().getWebView() == null || payload == null) return;
         final String script = "window.dispatchEvent(new CustomEvent('" + eventName + "', { detail: " + payload.toString() + " }));";
+        runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+    }
+
+    private void dispatchSimpleEvent(String eventName) {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        final String script = "window.dispatchEvent(new CustomEvent('" + eventName + "'));";
         runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
     }
 
@@ -566,8 +595,9 @@ public class MainActivity extends BridgeActivity {
 
     private void startSpeechRecognizerInternal(String mode) {
         final String targetMode = "contact".equals(mode) ? "contact" : "message";
-        runOnUiThread(() -> {
+        micManager.prepareForSpeechRecognition(() -> runOnUiThread(() -> {
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                micManager.onSpeechRecognitionFinished();
                 dispatchModeSpeechEvent(targetMode, null, true, "not-available");
                 return;
             }
@@ -580,6 +610,7 @@ public class MainActivity extends BridgeActivity {
                 draftSpeechRecognizer = null;
             }
             draftSpeechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            micManager.attachSpeechRecognizer(draftSpeechRecognizer);
             draftSpeechRecognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) {}
                 @Override public void onBeginningOfSpeech() {}
@@ -590,6 +621,8 @@ public class MainActivity extends BridgeActivity {
 
                 @Override
                 public void onError(int error) {
+                    micManager.onSpeechRecognitionFinished();
+                    draftSpeechRecognizer = null;
                     dispatchModeSpeechEvent(targetMode, null, true, "speech-error-" + error);
                 }
 
@@ -603,6 +636,8 @@ public class MainActivity extends BridgeActivity {
 
                 @Override
                 public void onResults(Bundle results) {
+                    micManager.onSpeechRecognitionFinished();
+                    draftSpeechRecognizer = null;
                     ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
                         dispatchModeSpeechEvent(targetMode, matches.get(0).trim(), true, null);
@@ -617,7 +652,7 @@ public class MainActivity extends BridgeActivity {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             draftSpeechRecognizer.startListening(intent);
-        });
+        }));
     }
 
     private void stopDraftSpeechInternal() {
@@ -629,6 +664,8 @@ public class MainActivity extends BridgeActivity {
                     // Ignore stop errors
                 }
             }
+            draftSpeechRecognizer = null;
+            micManager.onSpeechRecognitionFinished();
         });
     }
 
@@ -691,9 +728,24 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onPause() {
+        micManager.releaseAll();
+        draftSpeechRecognizer = null;
+        if (textToSpeech != null) {
+            try {
+                textToSpeech.stop();
+            } catch (Exception ignored) {
+                // Ignore stop errors
+            }
+        }
+        super.onPause();
+    }
+
+    @Override
     public void onDestroy() {
         JarvisNotificationListenerService.setCallback(null);
         JarvisNotificationListenerService.setCallCallback(null);
+        micManager.releaseAll();
         stopAlarmInternal();
         if (draftSpeechRecognizer != null) {
             try {
@@ -1107,7 +1159,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void startVoiceInput() {
-            runOnUiThread(() -> {
+            micManager.prepareForSpeechRecognition(() -> runOnUiThread(() -> {
                 Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
@@ -1115,14 +1167,16 @@ public class MainActivity extends BridgeActivity {
                 try {
                     speechLauncher.launch(intent);
                 } catch (ActivityNotFoundException e) {
+                    micManager.onSpeechRecognitionFinished();
                     dispatchSpeechEvent(null, "not-available");
                 }
-            });
+            }));
         }
 
         @JavascriptInterface
         public void speak(String text) {
             if (!ttsReady || textToSpeech == null || text == null || text.trim().isEmpty()) return;
+            micManager.onTtsStarted();
             runOnUiThread(() -> textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-tts"));
         }
 
@@ -1131,6 +1185,7 @@ public class MainActivity extends BridgeActivity {
             if (textToSpeech != null) {
                 runOnUiThread(() -> textToSpeech.stop());
             }
+            micManager.onTtsFinished();
         }
 
         @JavascriptInterface
@@ -1544,10 +1599,6 @@ public class MainActivity extends BridgeActivity {
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType("*/*");
-                    intent.putExtra(
-                        Intent.EXTRA_MIME_TYPES,
-                        new String[] { "application/octet-stream", "*/*" }
-                    );
                     intent.addFlags(
                         Intent.FLAG_GRANT_READ_URI_PERMISSION |
                         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -1623,6 +1674,144 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void cancelLocalLlmGeneration() {
             LocalLlmManager.getInstance(MainActivity.this).cancelGeneration();
+        }
+
+        @JavascriptInterface
+        public String saveGeminiApiKey(String apiKey) {
+            JSONObject out = new JSONObject();
+            try {
+                SettingsRepository repo = settingsRepository != null
+                    ? settingsRepository
+                    : SettingsRepository.getInstance(MainActivity.this);
+                repo.saveGeminiApiKey(apiKey);
+                out.put("ok", true);
+                out.put("hasKey", repo.hasGeminiApiKey());
+                out.put("maskedKey", repo.getMaskedGeminiApiKey());
+                out.put("model", repo.getGeminiModel());
+                out.put("encrypted", repo.isUsingEncryptedStorage());
+            } catch (Exception e) {
+                try { out.put("ok", false); out.put("error", e.getMessage()); } catch (Exception ignored) {}
+            }
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public String getGeminiKeyStatus() {
+            JSONObject out = new JSONObject();
+            try {
+                SettingsRepository repo = settingsRepository != null
+                    ? settingsRepository
+                    : SettingsRepository.getInstance(MainActivity.this);
+                out.put("hasKey", repo.hasGeminiApiKey());
+                out.put("maskedKey", repo.getMaskedGeminiApiKey());
+                out.put("model", repo.getGeminiModel());
+                out.put("encrypted", repo.isUsingEncryptedStorage());
+            } catch (Exception ignored) {}
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public void clearGeminiApiKey() {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.clearGeminiApiKey();
+        }
+
+        @JavascriptInterface
+        public void saveGeminiModel(String model) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.saveGeminiModel(model);
+        }
+
+        @JavascriptInterface
+        public boolean testGeminiApiKey(String requestId, String apiKeyOverride, String modelOverride) {
+            GeminiService svc = geminiService != null ? geminiService : new GeminiService(MainActivity.this);
+            svc.testConnection(apiKeyOverride, modelOverride, new GeminiService.GeminiCallback() {
+                @Override
+                public void onSuccess(String text, String modelUsed, long latencyMs) {
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("requestId", requestId);
+                        payload.put("ok", true);
+                        payload.put("model", modelUsed);
+                        payload.put("latencyMs", latencyMs);
+                        payload.put("reply", text);
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-gemini-test-result", payload);
+                }
+
+                @Override
+                public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("requestId", requestId);
+                        payload.put("ok", false);
+                        payload.put("statusCode", statusCode);
+                        payload.put("errorCode", errorCode);
+                        payload.put("message", humanMessage);
+                        payload.put("quotaExhausted", quotaExhausted);
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-gemini-test-result", payload);
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean generateGeminiDirectResponse(
+            String requestId,
+            String prompt,
+            String systemInstruction,
+            String modelOverride
+        ) {
+            GeminiService svc = geminiService != null ? geminiService : new GeminiService(MainActivity.this);
+            svc.generateContent(requestId, null, modelOverride, prompt, systemInstruction, new GeminiService.GeminiCallback() {
+                @Override
+                public void onSuccess(String text, String modelUsed, long latencyMs) {
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("requestId", requestId);
+                        payload.put("text", text);
+                        payload.put("model", modelUsed);
+                        payload.put("latencyMs", latencyMs);
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-gemini-direct-done", payload);
+                }
+
+                @Override
+                public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("requestId", requestId);
+                        payload.put("statusCode", statusCode);
+                        payload.put("errorCode", errorCode);
+                        payload.put("message", humanMessage);
+                        payload.put("quotaExhausted", quotaExhausted);
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-gemini-direct-error", payload);
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public void cancelGeminiDirectRequest(String requestId) {
+            if (geminiService != null) {
+                geminiService.cancelRequest(requestId);
+            }
+        }
+
+        @JavascriptInterface
+        public void releaseWebMicrophone() {
+            micManager.releaseAll();
+        }
+
+        @JavascriptInterface
+        public String getMicrophoneState() {
+            return micManager.getState().name();
         }
     }
 }

@@ -886,7 +886,14 @@ export function AppContent() {
   }, [runGoogleWorkspaceSync]);
 
   const handleOpenWebLogin = useCallback(() => {
-    openExternalUrl(getExternalWebLoginUrl());
+    const targetUrl = getExternalWebLoginUrl();
+    if (!targetUrl) {
+      setBannerError(
+        'Google Sign-In is optional and not required in offline APK mode. All AI features work directly in Guest mode — add your Gemini API key under Settings → AI Brain.',
+      );
+      return;
+    }
+    openExternalUrl(targetUrl);
   }, []);
 
   const handleSignIn = useCallback(async () => {

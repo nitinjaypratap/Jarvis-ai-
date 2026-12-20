@@ -3,17 +3,25 @@ import { getActivePersonaPayload } from './voicePersona';
 export type AiExecutionMode = 'cloud' | 'offline_on_device';
 export type LocalLlmLoadState = 'unloaded' | 'loading' | 'ready' | 'error';
 
+export type LocalLlmPhase = 'unloaded' | 'copying' | 'initializing' | 'ready' | 'error';
+
 export interface OnDeviceModelConfig {
   mode: AiExecutionMode;
   modelUri: string;
   modelName: string;
+  modelPath?: string;
   modelSizeBytes: number;
   loadState: LocalLlmLoadState;
+  phase?: LocalLlmPhase;
+  copyProgress?: number;
+  copiedBytes?: number;
+  totalBytes?: number;
   backend: 'cpu';
   availableRamMb?: number;
   totalRamMb?: number;
   errorCode?: string;
   errorMessage?: string;
+  diagnostics?: string;
   updatedAt: string;
 }
 
@@ -55,7 +63,7 @@ export const REQUIRED_CPU_MODEL_FILENAME = 'gemma-2b-it-cpu-int4.bin';
 export const ERR_LOW_RAM_MESSAGE =
   '⚠️ Low RAM Error: Close background apps to free 1.5 GB RAM, then tap retry.';
 export const ERR_INVALID_MODEL_MESSAGE =
-  "⚠️ Invalid Model: Please select 'gemma-2b-it-cpu-int4.bin' (CPU model only).";
+  "⚠️ Invalid Model: Please select 'gemma-2b-it-cpu-int4.bin' (or .task / .litertlm CPU model only).";
 
 const CONFIG_CHANGED_EVENT = 'jarvis-local-llm-config-changed';
 const FALLBACK_TOAST_EVENT = 'jarvis-ai-fallback-toast';
@@ -90,6 +98,9 @@ export function validateLocalModelFileName(fileName: string): {
   }
   if (lower.endsWith('.task')) {
     return { valid: true, extension: '.task' };
+  }
+  if (lower.endsWith('.litertlm')) {
+    return { valid: true, extension: '.litertlm' };
   }
   return {
     valid: false,
@@ -161,6 +172,16 @@ export function readLiveFreeRamMb(): number | undefined {
 
 export function formatOnDeviceStatusChip(config: OnDeviceModelConfig): OnDeviceStatusChip {
   if (config.loadState === 'loading') {
+    if (config.phase === 'copying') {
+      const pct = Math.max(0, Math.min(100, Math.round(config.copyProgress || 0)));
+      const copied = config.copiedBytes ? formatModelSizeLabel(config.copiedBytes) : '';
+      const total = config.totalBytes ? formatModelSizeLabel(config.totalBytes) : '';
+      const detail = copied && total ? `${copied} / ${total}` : copied || `${pct}%`;
+      return {
+        tone: 'loading',
+        text: `🟡 Copying model to private storage (${pct}% • ${detail})...`,
+      };
+    }
     const sizeText = config.modelSizeBytes > 0 ? formatModelSizeLabel(config.modelSizeBytes) : 'approx. 1.2 GB';
     return {
       tone: 'loading',
@@ -276,13 +297,19 @@ export function loadOnDeviceLlmConfig(): OnDeviceModelConfig {
       mode,
       modelUri: typeof parsed.modelUri === 'string' ? parsed.modelUri : '',
       modelName: typeof parsed.modelName === 'string' ? parsed.modelName : '',
+      modelPath: typeof parsed.modelPath === 'string' ? parsed.modelPath : undefined,
       modelSizeBytes: typeof parsed.modelSizeBytes === 'number' ? parsed.modelSizeBytes : 0,
       loadState,
+      phase: typeof parsed.phase === 'string' ? (parsed.phase as LocalLlmPhase) : undefined,
+      copyProgress: typeof parsed.copyProgress === 'number' ? parsed.copyProgress : undefined,
+      copiedBytes: typeof parsed.copiedBytes === 'number' ? parsed.copiedBytes : undefined,
+      totalBytes: typeof parsed.totalBytes === 'number' ? parsed.totalBytes : undefined,
       backend: 'cpu',
       availableRamMb: typeof parsed.availableRamMb === 'number' ? parsed.availableRamMb : undefined,
       totalRamMb: typeof parsed.totalRamMb === 'number' ? parsed.totalRamMb : undefined,
       errorCode: typeof parsed.errorCode === 'string' ? parsed.errorCode : undefined,
       errorMessage: typeof parsed.errorMessage === 'string' ? parsed.errorMessage : undefined,
+      diagnostics: typeof parsed.diagnostics === 'string' ? parsed.diagnostics : undefined,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : DEFAULT_ON_DEVICE_CONFIG.updatedAt,
     };
   } catch {
@@ -324,14 +351,20 @@ export function subscribeOnDeviceLlmConfig(
   const handleNativeStatus = (event: Event) => {
     const detail = (event as CustomEvent<{
       status?: string;
+      phase?: string;
       ready?: boolean;
+      copyProgress?: number;
+      copiedBytes?: number;
+      totalBytes?: number;
       modelUri?: string;
       modelName?: string;
+      modelPath?: string;
       modelSizeBytes?: number;
       availableRamMb?: number;
       totalRamMb?: number;
       errorCode?: string;
       errorMessage?: string;
+      diagnostics?: string;
     }>).detail;
     if (!detail) return;
     const statusMap: Record<string, LocalLlmLoadState> = {
@@ -344,8 +377,13 @@ export function subscribeOnDeviceLlmConfig(
     const prev = loadOnDeviceLlmConfig();
     const updated = saveOnDeviceLlmConfig({
       loadState: nextState,
+      phase: (detail.phase as LocalLlmPhase) || (nextState === 'ready' ? 'ready' : nextState === 'error' ? 'error' : nextState === 'loading' ? 'initializing' : 'unloaded'),
+      copyProgress: typeof detail.copyProgress === 'number' ? detail.copyProgress : prev.copyProgress,
+      copiedBytes: typeof detail.copiedBytes === 'number' ? detail.copiedBytes : prev.copiedBytes,
+      totalBytes: typeof detail.totalBytes === 'number' ? detail.totalBytes : prev.totalBytes,
       modelUri: detail.modelUri ?? prev.modelUri,
       modelName: detail.modelName ?? prev.modelName,
+      modelPath: detail.modelPath ?? prev.modelPath,
       modelSizeBytes:
         typeof detail.modelSizeBytes === 'number' ? detail.modelSizeBytes : prev.modelSizeBytes,
       availableRamMb:
@@ -355,6 +393,7 @@ export function subscribeOnDeviceLlmConfig(
       backend: 'cpu',
       errorCode: detail.errorCode || undefined,
       errorMessage: detail.errorMessage || undefined,
+      diagnostics: detail.diagnostics || undefined,
     });
     listener(updated);
   };
@@ -437,14 +476,20 @@ export function syncNativeLocalLlmStatus(): OnDeviceModelConfig {
     const raw = window.JarvisNative.getLocalLlmStatus();
     const parsed = JSON.parse(raw) as {
       status?: string;
+      phase?: string;
       ready?: boolean;
+      copyProgress?: number;
+      copiedBytes?: number;
+      totalBytes?: number;
       modelUri?: string;
       modelName?: string;
+      modelPath?: string;
       modelSizeBytes?: number;
       availableRamMb?: number;
       totalRamMb?: number;
       errorCode?: string;
       errorMessage?: string;
+      diagnostics?: string;
     };
     const nextState: LocalLlmLoadState =
       parsed.status === 'ready' || parsed.ready
@@ -456,8 +501,13 @@ export function syncNativeLocalLlmStatus(): OnDeviceModelConfig {
             : 'unloaded';
     return saveOnDeviceLlmConfig({
       loadState: nextState,
+      phase: (parsed.phase as LocalLlmPhase) || undefined,
+      copyProgress: typeof parsed.copyProgress === 'number' ? parsed.copyProgress : current.copyProgress,
+      copiedBytes: typeof parsed.copiedBytes === 'number' ? parsed.copiedBytes : current.copiedBytes,
+      totalBytes: typeof parsed.totalBytes === 'number' ? parsed.totalBytes : current.totalBytes,
       modelUri: parsed.modelUri || current.modelUri,
       modelName: parsed.modelName || current.modelName,
+      modelPath: parsed.modelPath || current.modelPath,
       modelSizeBytes:
         typeof parsed.modelSizeBytes === 'number' && parsed.modelSizeBytes > 0
           ? parsed.modelSizeBytes
@@ -469,6 +519,7 @@ export function syncNativeLocalLlmStatus(): OnDeviceModelConfig {
       backend: 'cpu',
       errorCode: parsed.errorCode || undefined,
       errorMessage: parsed.errorMessage || undefined,
+      diagnostics: parsed.diagnostics || undefined,
     });
   } catch {
     return current;
@@ -519,11 +570,17 @@ export function unloadLocalOnDeviceModel(): OnDeviceModelConfig {
   return saveOnDeviceLlmConfig({
     modelUri: '',
     modelName: '',
+    modelPath: undefined,
     modelSizeBytes: 0,
     loadState: 'unloaded',
+    phase: 'unloaded',
+    copyProgress: 0,
+    copiedBytes: 0,
+    totalBytes: 0,
     backend: 'cpu',
     errorCode: undefined,
     errorMessage: undefined,
+    diagnostics: undefined,
   });
 }
 

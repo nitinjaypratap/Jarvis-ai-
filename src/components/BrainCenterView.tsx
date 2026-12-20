@@ -11,11 +11,16 @@ import {
   Sparkles,
   WifiOff,
 } from 'lucide-react';
-import { resolveApiUrl } from '../lib/api';
+import { isDirectClientMode, resolveApiUrl } from '../lib/api';
 import {
   discoverFreeAndLocalModels,
   testAiProviderConnection,
 } from '../lib/aiApi';
+import {
+  DEFAULT_DIRECT_GEMINI_MODEL,
+  generateDirectGeminiText,
+  getSavedGeminiKeyStatus,
+} from '../lib/directGemini';
 import type { AiDiscoveryResponse, AiProviderTestResponse } from '../types/ai';
 import type {
   AiBrainProviderId,
@@ -58,42 +63,40 @@ const ZERO_BUDGET_PROVIDERS: Array<{
 }> = [
   {
     id: 'gemini',
-    name: 'Gemini Free Tier',
+    name: 'Gemini Direct / Free Tier',
     badge: 'Primary · Free Tier',
-    envVar: 'GEMINI_API_KEY (Server)',
+    envVar: 'Settings → AI Brain API Key (or Server Env)',
     description:
-      'Google Gemini free-tier models discovered automatically from your server-side GEMINI_API_KEY.',
+      'Calls Google AI Studio Gemini API directly (default: gemini-1.5-flash) with no remote proxy required.',
     fallbackModels: [
-      'gemini-4-hydrogen',
-      'gemini-3.5-flash-lite',
-      'gemini-helium',
+      'gemini-1.5-flash',
+      'gemini-2.0-flash',
       'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
-      'gemini-flash-latest',
+      'gemini-1.5-pro',
     ],
   },
   {
     id: 'ollama',
-    name: 'Ollama (Local AI)',
-    badge: 'Advanced · Requires PC server — not for phone',
-    envVar: 'OLLAMA_BASE_URL',
-    description: 'Requires PC server — not for phone. Local open-source models running on localhost Ollama with zero cloud cost.',
+    name: 'Ollama (Optional Desktop Only)',
+    badge: 'Optional · Desktop Only',
+    envVar: 'OLLAMA_BASE_URL (optional — not required on Android)',
+    description: 'Optional desktop-only server. Not required on Android phones — use Direct Gemini API or MediaPipe On-Device instead.',
     fallbackModels: ['llama3.2:latest', 'qwen2.5:7b', 'mistral:latest', 'gemma2:9b'],
   },
   {
     id: 'lmstudio',
-    name: 'LM Studio (Local AI)',
-    badge: 'Advanced · Requires PC server — not for phone',
-    envVar: 'LMSTUDIO_BASE_URL (http://localhost:1234/v1)',
-    description: 'Requires PC server — not for phone. OpenAI-compatible local inference server running on your PC.',
+    name: 'LM Studio (Optional Desktop Only)',
+    badge: 'Optional · Desktop Only',
+    envVar: 'LMSTUDIO_BASE_URL (optional — not required on Android)',
+    description: 'Optional desktop-only server. Not required on Android phones — use Direct Gemini API or MediaPipe On-Device instead.',
     fallbackModels: ['local-model'],
   },
   {
     id: 'custom',
-    name: 'Local AI (llama3)',
-    badge: 'Advanced · Requires PC server — not for phone',
-    envVar: 'LOCAL_AI_BASE_URL (http://localhost:11434/v1)',
-    description: 'Requires PC server — not for phone. Local OpenAI-compatible endpoint for Ollama or LM Studio (default model: llama3).',
+    name: 'Local AI Server (Optional Desktop Only)',
+    badge: 'Optional · Desktop Only',
+    envVar: 'LOCAL_AI_BASE_URL (optional — not required on Android)',
+    description: 'Optional desktop-only OpenAI-compatible server. Suppressed automatically on Android.',
     fallbackModels: ['llama3'],
   },
 ];
@@ -239,6 +242,32 @@ export function BrainCenterView({
       return;
     }
 
+    // Direct client-side Gemini REST path (Android APK or personal API key saved)
+    if (isDirectClientMode() || getSavedGeminiKeyStatus().hasKey) {
+      try {
+        const directRes = await generateDirectGeminiText({
+          requestId: `brain_direct_${Date.now()}`,
+          prompt: cleanPrompt,
+          systemInstruction: getActivePersonaPayload()?.personaDirective || 'You are JARVIS, a concise AI assistant.',
+          model: getSavedGeminiKeyStatus().model || brain.selectedModels.gemini || DEFAULT_DIRECT_GEMINI_MODEL,
+        });
+        setAnswer(directRes.text);
+        setRunMeta(`Provider: Gemini Direct API · Model: ${directRes.modelUsed} · ${directRes.latencyMs} ms`);
+        onRecordBrainRun({
+          providerUsed: 'gemini',
+          latencyMs: directRes.latencyMs,
+          promptTokens: Math.ceil(cleanPrompt.length / 4),
+          completionTokens: Math.ceil(directRes.text.length / 4),
+          totalTokens: Math.ceil((cleanPrompt.length + directRes.text.length) / 4),
+        });
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Direct Gemini API request failed.');
+      } finally {
+        setRunning(false);
+      }
+      return;
+    }
+
     try {
       const res = await fetch(resolveApiUrl('/api/jarvis/brain'), {
         method: 'POST',
@@ -283,7 +312,7 @@ export function BrainCenterView({
         <div>
           <h1 className="text-xl font-bold text-slate-100">Zero-Budget AI Brain Center ($0 / ₹0)</h1>
           <p className="text-sm text-slate-400">
-            Primary: Gemini Free Tier via server GEMINI_API_KEY. Optional Fallback: Local Ollama or LM Studio. Paid providers disabled.
+            Primary: Direct Google AI Studio Gemini API (default: gemini-1.5-flash) or Offline On-Device MediaPipe CPU. Localhost PC servers are optional.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -527,8 +556,8 @@ export function BrainCenterView({
                               <>
                                 <WifiOff className="w-3 h-3" aria-hidden="true" />
                                 {provider.id === 'gemini'
-                                  ? 'Not Configured on Server'
-                                  : 'Local AI Not Connected'}
+                                  ? 'Add Key in Settings → AI Brain'
+                                  : 'Optional (Desktop Only)'}
                               </>
                             )}
                           </span>

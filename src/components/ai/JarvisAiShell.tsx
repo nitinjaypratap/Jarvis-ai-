@@ -286,7 +286,7 @@ export function JarvisAiShell({
       });
       return;
     }
-    const targetGeminiModel = brain.selectedModels?.gemini || 'gemini-4-hydrogen';
+    const targetGeminiModel = brain.selectedModels?.gemini || 'gemini-1.5-flash';
     setGeminiStartupChip({ status: 'checking', model: targetGeminiModel });
     void testAiProviderConnection('gemini', targetGeminiModel)
       .then((res) => {
@@ -300,11 +300,13 @@ export function JarvisAiShell({
           const reasonLabel =
             res.quotaExhausted || res.statusCode === 429 || msgLower.includes('quota') || msgLower.includes('rate limit')
               ? 'Gemini Quota Limit'
-              : res.statusCode === 401 || res.statusCode === 403 || msgLower.includes('invalid') || msgLower.includes('api key')
-                ? 'Gemini Invalid Key • AI Studio ⚙️ > Secrets'
-                : res.statusCode === 503 || msgLower.includes('network') || msgLower.includes('fetch') || msgLower.includes('timeout')
-                  ? 'Gemini Network Error'
-                  : 'Gemini Connection Error';
+              : !res.configured || msgLower.includes('no gemini api key')
+                ? 'Add Key in Settings → AI Brain'
+                : res.statusCode === 401 || res.statusCode === 403 || msgLower.includes('invalid') || msgLower.includes('api key')
+                  ? 'Invalid Gemini Key • Settings → AI Brain'
+                  : res.statusCode === 503 || msgLower.includes('network') || msgLower.includes('fetch') || msgLower.includes('timeout')
+                    ? 'Gemini Network Error'
+                    : 'Gemini Connection Error';
           setGeminiStartupChip({
             status: 'invalid',
             model: res.modelTested || targetGeminiModel,
@@ -317,8 +319,8 @@ export function JarvisAiShell({
         setGeminiStartupChip({
           status: 'invalid',
           model: targetGeminiModel,
-          reasonLabel: 'Gemini Network Error',
-          detail: 'Could not reach server to verify Gemini connection.',
+          reasonLabel: 'Add Key in Settings → AI Brain',
+          detail: 'Add your Google AI Studio Gemini API key under Settings → AI Brain.',
         });
       });
   }, [isOffline, brain.selectedModels?.gemini]);

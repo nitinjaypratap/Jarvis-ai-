@@ -162,7 +162,7 @@ export function OnDeviceModelLoaderCard({ compact = false }: OnDeviceModelLoader
           >
             <p className="text-xs font-semibold">☁️ Cloud (Gemini)</p>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Free-tier Google Gemini via server GEMINI_API_KEY
+              Direct Google AI Studio Gemini API (gemini-1.5-flash)
             </p>
           </button>
 
@@ -211,12 +211,39 @@ export function OnDeviceModelLoaderCard({ compact = false }: OnDeviceModelLoader
           {statusChip.text}
         </div>
 
+        {/* Sandbox Copy Progress Bar */}
+        {config.loadState === 'loading' && config.phase === 'copying' && (
+          <div className="space-y-1">
+            <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-400 transition-all duration-150"
+                style={{ width: `${Math.max(2, Math.min(100, config.copyProgress || 0))}%` }}
+              />
+            </div>
+            <p className="text-[10px] font-mono text-slate-400">
+              Streaming safely to app-private POSIX storage (requires &gt; 1.8 GB free space)...
+            </p>
+          </div>
+        )}
+
+        {/* Diagnostic Trace on Error */}
+        {config.loadState === 'error' && config.diagnostics && (
+          <details className="rounded-lg border border-rose-500/25 bg-slate-950/90 px-3 py-2 text-[11px] text-slate-300">
+            <summary className="cursor-pointer font-mono text-rose-300">
+              Diagnostic details (file, size &amp; trace)
+            </summary>
+            <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[10px] text-slate-400 leading-relaxed">
+              {config.diagnostics}
+            </pre>
+          </details>
+        )}
+
         {/* Required CPU File Validation Helper */}
         <p
           data-testid="required-model-helper"
           className="text-[11px] font-mono text-cyan-300/90"
         >
-          Required file: {REQUIRED_CPU_MODEL_FILENAME}
+          Required file: {REQUIRED_CPU_MODEL_FILENAME} (.bin / .task / .litertlm)
         </p>
 
         {/* Action Buttons */}
@@ -224,9 +251,9 @@ export function OnDeviceModelLoaderCard({ compact = false }: OnDeviceModelLoader
           <input
             ref={fileInputRef}
             type="file"
-            accept=".bin,.task"
+            accept=".bin,.task,.litertlm"
             onChange={handleWebFileChange}
-            aria-label="Select local .bin or .task model file"
+            aria-label="Select local .bin, .task, or .litertlm model file"
             data-testid="on-device-file-input"
             className="sr-only"
           />
@@ -237,7 +264,7 @@ export function OnDeviceModelLoaderCard({ compact = false }: OnDeviceModelLoader
             disabled={config.loadState === 'loading'}
             className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors cursor-pointer"
           >
-            📂 Select Model File (.bin / .task)
+            📂 Select Model File (.bin / .task / .litertlm)
           </button>
 
           {canRetry && (
@@ -282,8 +309,8 @@ export function OnDeviceModelLoaderCard({ compact = false }: OnDeviceModelLoader
           <p className="text-[11px] text-slate-400 leading-relaxed">
             Runs 4-bit INT4 CPU models (<code className="text-cyan-300">{REQUIRED_CPU_MODEL_FILENAME}</code>) directly
             on Android via MediaPipe LiteRT (<code className="text-cyan-300">LlmInference.Backend.CPU</code>) without
-            GPU/OpenCL initialization. Files stream directly via Android SAF file descriptors with zero storage
-            duplication; when online, Cloud Gemini remains ready as automatic fallback.
+            GPU/OpenCL initialization. Files are copied safely once into app-private storage (requires &gt; 1.8 GB free)
+            and reused across restarts; when online, Direct Cloud Gemini remains ready as automatic fallback.
           </p>
         )}
       </div>

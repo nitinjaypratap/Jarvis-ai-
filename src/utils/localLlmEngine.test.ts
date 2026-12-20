@@ -12,9 +12,10 @@ import {
   validateLocalModelFileName,
 } from './localLlmEngine';
 
-test('validateLocalModelFileName enforces CPU .bin/.task models and rejects GPU variants', () => {
+test('validateLocalModelFileName enforces CPU .bin/.task/.litertlm models and rejects GPU variants', () => {
   assert.equal(validateLocalModelFileName('gemma-2b-it-cpu-int4.bin').valid, true);
   assert.equal(validateLocalModelFileName('gemma2-2b-it-cpu-int4.TASK').valid, true);
+  assert.equal(validateLocalModelFileName('gemma3-1b-cpu-int4.litertlm').valid, true);
 
   const gpuRes = validateLocalModelFileName('gemma-2b-it-gpu-int4.bin');
   assert.equal(gpuRes.valid, false);
@@ -41,7 +42,19 @@ test('formatFreeRamBadge formats live Android RAM warning and healthy states', (
   assert.equal(highRam.text, 'Available RAM: 2.0 GB (Recommend ≥ 1.5 GB)');
 });
 
-test('formatOnDeviceStatusChip returns exact CPU active, OOM, and Invalid Model messages', () => {
+test('formatOnDeviceStatusChip returns exact copy progress, CPU active, OOM, and Invalid Model messages', () => {
+  assert.match(
+    formatOnDeviceStatusChip({
+      ...DEFAULT_ON_DEVICE_CONFIG,
+      loadState: 'loading',
+      phase: 'copying',
+      copyProgress: 42,
+      copiedBytes: 512 * 1024 * 1024,
+      totalBytes: 1200 * 1024 * 1024,
+    }).text,
+    /Copying model to private storage \(42%/,
+  );
+
   assert.equal(
     formatOnDeviceStatusChip({
       ...DEFAULT_ON_DEVICE_CONFIG,
