@@ -350,7 +350,6 @@ export const DEFAULT_QUICK_ACTIONS: HomeQuickAction[] = [
   { id: 'qa_bluetooth', label: 'Bluetooth', icon: 'bluetooth', actionType: 'bluetooth' },
   { id: 'qa_whatsapp', label: 'WhatsApp', icon: 'whatsapp', actionType: 'whatsapp' },
   { id: 'qa_music', label: 'Music', icon: 'music', actionType: 'music', target: 'https://music.youtube.com' },
-  { id: 'qa_camera', label: 'Camera', icon: 'camera', actionType: 'camera' },
 ];
 
 export const DEFAULT_WIDGETS: HomeWidgetConfig[] = [

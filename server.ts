@@ -984,6 +984,124 @@ Each task must have: title (short clean task name), time (extracted time like "5
     }
   });
 
+  app.post('/api/jarvis/math-ocr', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(401).json({
+        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to enable AI Math OCR.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      imageDataUrl?: string;
+      angleMode?: string;
+    };
+    const rawUrl = typeof body?.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
+    const match = rawUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) {
+      res.status(400).json({ error: 'Please provide a valid base64 PNG, JPEG, or WebP image.' });
+      return;
+    }
+
+    const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+    const base64Data = match[2];
+    if (base64Data.length > 8_000_000) {
+      res.status(413).json({ error: 'Captured image is too large. Please scan closer or lower resolution.' });
+      return;
+    }
+
+    const angleMode = body?.angleMode === 'RAD' ? 'RAD' : 'DEG';
+    const mathOcrSchema = {
+      type: 'object',
+      properties: {
+        expression: {
+          type: 'string',
+          description: 'Clean ASCII/calculator expression extracted from the image using standard operators +, -, *, /, ^, sqrt(), sin(), cos(), tan(), log(), ln(), π, ()',
+        },
+        result: {
+          type: 'string',
+          description: 'Concise final numerical or symbolic result',
+        },
+        steps: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Ordered step-by-step mathematical derivation',
+        },
+        latex: {
+          type: 'string',
+          description: 'Clean LaTeX representation of the extracted equation',
+        },
+        summary: {
+          type: 'string',
+          description: 'One short spoken-friendly summary sentence',
+        },
+        confidence: {
+          type: 'string',
+          enum: ['high', 'medium', 'low'],
+        },
+      },
+      required: ['expression', 'result', 'steps', 'summary', 'confidence'],
+    };
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: `You are JARVIS Quantum Math OCR. Inspect the image carefully, extract the handwritten or printed mathematical equation or formula, and solve it accurately using ${angleMode} angle mode for trigonometry. If multiple equations exist, solve the primary highlighted/centered one. If no readable math expression is visible, set expression to "", result to "", summary explaining why, and confidence to "low".`,
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: base64Data,
+          },
+          {
+            type: 'text',
+            text: `Extract and solve the mathematical expression in this image (${angleMode} mode). Return clean structured JSON.`,
+          },
+        ],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: mathOcrSchema,
+        },
+      });
+
+      const text = interaction.output_text?.trim();
+      if (!text) {
+        res.status(502).json({ error: 'Gemini Vision returned an empty OCR response.' });
+        return;
+      }
+
+      const parsed = JSON.parse(text) as {
+        expression?: string;
+        result?: string;
+        steps?: string[];
+        latex?: string;
+        summary?: string;
+        confidence?: string;
+      };
+
+      res.json({
+        expression: String(parsed.expression ?? '').trim(),
+        result: String(parsed.result ?? '').trim(),
+        steps: Array.isArray(parsed.steps)
+          ? parsed.steps.filter((s) => typeof s === 'string' && s.trim()).slice(0, 12)
+          : [],
+        latex: typeof parsed.latex === 'string' ? parsed.latex.trim() : '',
+        summary: String(parsed.summary ?? '').trim() || 'Scan complete.',
+        confidence:
+          parsed.confidence === 'high' || parsed.confidence === 'medium' || parsed.confidence === 'low'
+            ? parsed.confidence
+            : 'medium',
+      });
+    } catch (error: unknown) {
+      const parsed = extractReadableGeminiError(error);
+      console.error('JARVIS math-ocr error:', parsed.message);
+      res.status(parsed.status).json({ error: parsed.message });
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({

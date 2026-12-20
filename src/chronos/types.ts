@@ -3,9 +3,21 @@ export type SuiteModuleId = 'chronos' | 'quantum';
 export type ChronosTabId = 'clock' | 'world' | 'stopwatch' | 'timer' | 'alarms';
 export type ClockFaceStyle = 'orbital' | 'flip';
 export type AlarmToneId = 'pulse' | 'chime' | 'radar';
-export type CalcModeId = 'standard' | 'scientific' | 'converter';
+export type CalcModeId = 'standard' | 'scientific' | 'converter' | 'ar';
+export type ArToolId = 'distance' | 'speed' | 'ocr';
+export type DistanceUnitId = 'cm' | 'm' | 'in' | 'ft';
+export type SpeedUnitId = 'kmh' | 'ms' | 'mph';
 export type AngleMode = 'DEG' | 'RAD';
 export type UnitCategoryId = 'length' | 'weight' | 'temperature' | 'speed' | 'storage';
+
+export interface MathOcrResult {
+  expression: string;
+  result: string;
+  steps: string[];
+  latex?: string;
+  summary: string;
+  confidence: 'high' | 'medium' | 'low';
+}
 
 export interface SuiteThemeDef {
   id: SuiteThemeId;

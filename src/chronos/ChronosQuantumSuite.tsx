@@ -711,6 +711,7 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
             angleMode={prefs.angleMode}
             memory={calcMemory}
             history={calcHistory}
+            soundMuted={prefs.soundMuted}
             onChangeMode={(calcMode) => setPrefs((p) => ({ ...p, calcMode }))}
             onToggleAngleMode={() =>
               setPrefs((p) => ({ ...p, angleMode: p.angleMode === 'DEG' ? 'RAD' : 'DEG' }))
@@ -727,7 +728,7 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
       <footer className="relative z-10 max-w-[1280px] w-full mx-auto px-4 sm:px-6 pb-5 pt-1 text-center text-[11px] text-slate-500">
         {prefs.activeModule === 'chronos'
           ? 'Keys: 1–5 switch tabs · Space starts/pauses timer & stopwatch · F toggles Focus Mode'
-          : 'Keys: 0–9, + − × ÷, Enter evaluates · Backspace deletes · Esc clears'}
+          : 'Keys: 0–9, + − × ÷, Enter evaluates · Backspace deletes · Esc clears · Voice & AR HUD active'}
       </footer>
 
       {/* Full-Screen Pulsing Alarm Overlay */}

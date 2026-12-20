@@ -4,18 +4,25 @@ import {
   Copy,
   Delete,
   History,
+  Mic,
+  MicOff,
+  ScanLine,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
+import { QuantumArHud } from './QuantumArHud';
 import {
   UNIT_CATEGORIES,
   convertUnitValue,
   evaluateQuantumExpression,
   formatQuantumNumber,
 } from './quantumMath';
+import { parseQuantumVoiceCommand, speakQuantumResponse } from './quantumVoiceBridge';
 import { soundEngine } from './soundEngine';
 import type {
   AngleMode,
+  ArToolId,
   CalcHistoryEntry,
   CalcModeId,
   SuiteThemeDef,
@@ -28,6 +35,7 @@ interface QuantumCalcModuleProps {
   angleMode: AngleMode;
   memory: number;
   history: CalcHistoryEntry[];
+  soundMuted?: boolean;
   onChangeMode: (next: CalcModeId) => void;
   onToggleAngleMode: () => void;
   onChangeMemory: (next: number) => void;
@@ -116,6 +124,7 @@ export function QuantumCalcModule({
   angleMode,
   memory,
   history,
+  soundMuted = false,
   onChangeMode,
   onToggleAngleMode,
   onChangeMemory,
@@ -131,6 +140,14 @@ export function QuantumCalcModule({
   const [errorAnimKey, setErrorAnimKey] = useState(0);
   const [justEvaluated, setJustEvaluated] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+
+  // AR HUD tool & Voice command bridge state
+  const [arTool, setArTool] = useState<ArToolId>('distance');
+  const [voiceBarOpen, setVoiceBarOpen] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceText, setVoiceText] = useState('');
+  const [lastVoiceReply, setLastVoiceReply] = useState<string | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   // Unit converter state
   const [unitCategory, setUnitCategory] = useState<UnitCategoryId>('length');
@@ -277,12 +294,170 @@ export function QuantumCalcModule({
     }
   };
 
+  // Stop any running voice recognition on unmount
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  const pushHistoryEntry = (expr: string, res: string) => {
+    onAddHistory({
+      id: `calc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      expression: expr,
+      result: res,
+      timestamp: new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+      angleMode,
+    });
+  };
+
+  const handleArSendToCalc = (params: {
+    expression: string;
+    result: string;
+    label: string;
+    switchToCalc?: boolean;
+    addToHistory?: boolean;
+  }) => {
+    clearError();
+    setEvaluatedExpr(params.expression);
+    setResultText(params.result);
+    setExpression(params.result);
+    setJustEvaluated(true);
+    setEqualsAnimKey((k) => k + 1);
+    if (params.addToHistory !== false) {
+      pushHistoryEntry(params.expression, params.result);
+    }
+    if (params.switchToCalc) {
+      onChangeMode('scientific');
+    }
+    onToast(params.label);
+  };
+
+  const executeVoiceCommand = (rawInput: string) => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return;
+    const action = parseQuantumVoiceCommand(trimmed, angleMode);
+    setLastVoiceReply(action.spoken);
+    speakQuantumResponse(action.spoken, soundMuted);
+
+    if (action.type === 'calculate') {
+      soundEngine.playEquals();
+      setEvaluatedExpr(action.expression);
+      setResultText(action.result);
+      setExpression(action.result);
+      setErrorMsg(null);
+      setJustEvaluated(true);
+      setEqualsAnimKey((k) => k + 1);
+      pushHistoryEntry(action.expression, action.result);
+      if (mode === 'converter' || mode === 'ar') {
+        onChangeMode('standard');
+      }
+      onToast(`${action.expression} = ${action.result}`);
+    } else if (action.type === 'convert') {
+      soundEngine.playEquals();
+      setUnitCategory(action.category);
+      setFromUnit(action.fromUnit);
+      setToUnit(action.toUnit);
+      setFromValue(String(action.value));
+      setToValue(action.result);
+      onChangeMode('converter');
+      onToast(action.spoken);
+    } else if (action.type === 'ar_mode') {
+      soundEngine.playArLockBeep();
+      setArTool(action.tool);
+      onChangeMode('ar');
+      onToast(action.spoken);
+    } else if (action.type === 'calc_mode') {
+      soundEngine.playVoiceAck();
+      onChangeMode(action.mode);
+      onToast(action.spoken);
+    } else if (action.type === 'clear') {
+      handleClear();
+      onToast('Calculator cleared');
+    } else {
+      soundEngine.playError();
+      onToast('Try: "calculate 15% of 8500" or "open distance measurement"');
+    }
+  };
+
+  const handleToggleVoiceMic = () => {
+    setVoiceBarOpen(true);
+    if (voiceListening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      setVoiceListening(false);
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      soundEngine.playVoiceAck();
+      onToast('Voice mic unavailable — type your command below');
+      return;
+    }
+
+    try {
+      soundEngine.playVoiceAck();
+      const rec = new SpeechCtor();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript || '';
+        setVoiceText(transcript);
+        if (transcript) executeVoiceCommand(transcript);
+      };
+      rec.onerror = () => setVoiceListening(false);
+      rec.onend = () => setVoiceListening(false);
+      recognitionRef.current = rec;
+      setVoiceListening(true);
+      rec.start();
+    } catch {
+      setVoiceListening(false);
+      onToast('Type a command in the voice bar');
+    }
+  };
+
   // Keyboard support for Standard & Scientific calculator modes
   const handlersRef = useRef({ appendToken, handleBackspace, handleClear, handleEquals });
   handlersRef.current = { appendToken, handleBackspace, handleClear, handleEquals };
 
   useEffect(() => {
-    if (mode === 'converter') return;
+    if (mode === 'converter' || mode === 'ar') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toUpperCase() || '';
@@ -393,14 +568,15 @@ export function QuantumCalcModule({
   return (
     <>
     <div className="cq-panel-enter relative max-w-[920px] mx-auto space-y-4">
-      {/* Mode bar + History toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl cq-glass">
+      {/* Mode bar + Voice & History toggles */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="w-full sm:w-auto grid grid-cols-4 sm:inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-xl cq-glass">
           {(
             [
-              { id: 'standard', label: 'Standard' },
-              { id: 'scientific', label: 'Scientific' },
-              { id: 'converter', label: 'Unit Converter' },
+              { id: 'standard', label: 'Standard', short: 'STD' },
+              { id: 'scientific', label: 'Scientific', short: 'SCI' },
+              { id: 'converter', label: 'Converter', short: 'Units' },
+              { id: 'ar', label: 'AR HUD', short: 'AR' },
             ] as const
           ).map((item) => {
             const active = mode === item.id;
@@ -413,7 +589,7 @@ export function QuantumCalcModule({
                   soundEngine.playClick();
                   onChangeMode(item.id);
                 }}
-                className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-all ${
+                className={`inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-all ${
                   active ? 'text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
                 }`}
                 style={
@@ -422,14 +598,16 @@ export function QuantumCalcModule({
                     : undefined
                 }
               >
-                {item.label}
+                {item.id === 'ar' && <ScanLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                <span className="sm:hidden">{item.short}</span>
+                <span className="hidden sm:inline">{item.label}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-2">
-          {mode === 'scientific' && (
+        <div className="flex items-center gap-2 ml-auto">
+          {(mode === 'scientific' || mode === 'ar') && (
             <button
               type="button"
               data-testid="calc-angle-toggle"
@@ -445,6 +623,27 @@ export function QuantumCalcModule({
           )}
           <button
             type="button"
+            data-testid="calc-voice-btn"
+            aria-label="Toggle voice command bridge"
+            onClick={handleToggleVoiceMic}
+            className={`cq-glass inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+              voiceListening ? 'text-slate-950 font-semibold' : 'text-slate-200 hover:text-white'
+            }`}
+            style={
+              voiceListening
+                ? { background: theme.hex, boxShadow: `0 0 16px rgba(${theme.rgb}, 0.55)` }
+                : undefined
+            }
+          >
+            {voiceListening ? (
+              <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Mic className="w-3.5 h-3.5" style={{ color: theme.hex }} aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">{voiceListening ? 'Listening' : 'Voice'}</span>
+          </button>
+          <button
+            type="button"
             data-testid="calc-history-toggle"
             onClick={() => {
               soundEngine.playClick();
@@ -458,7 +657,68 @@ export function QuantumCalcModule({
         </div>
       </div>
 
-      {mode === 'converter' ? (
+      {/* Bidirectional Voice Command Bar */}
+      {voiceBarOpen && (
+        <form
+          data-testid="calc-voice-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            executeVoiceCommand(voiceText);
+          }}
+          className="cq-glass rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2"
+        >
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              data-testid="calc-voice-input"
+              value={voiceText}
+              onChange={(e) => setVoiceText(e.target.value)}
+              placeholder='Ask Jarvis: "calculate 15% of 8500", "open distance measurement", "convert 120 km/h to m/s"...'
+              aria-label="Voice or typed calculator command"
+              className="flex-1 min-w-0 bg-slate-950/75 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+            <button
+              type="submit"
+              data-testid="calc-voice-submit"
+              className="cq-accent-btn px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Run</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setVoiceBarOpen(false)}
+              aria-label="Close voice command bar"
+              className="p-2 text-slate-400 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          {lastVoiceReply && (
+            <p
+              data-testid="calc-voice-reply"
+              className="px-1 text-[11px] font-mono text-slate-300"
+            >
+              <span style={{ color: theme.hex }}>JARVIS:</span> {lastVoiceReply}
+            </p>
+          )}
+        </form>
+      )}
+
+      {mode === 'ar' ? (
+        <QuantumArHud
+          theme={theme}
+          activeTool={arTool}
+          angleMode={angleMode}
+          onChangeTool={setArTool}
+          onSendValueToCalc={handleArSendToCalc}
+          onSendValueToMemory={(val, label) => {
+            onChangeMemory(memory + val);
+            onToast(label);
+          }}
+          onToast={onToast}
+        />
+      ) : mode === 'converter' ? (
         <div data-testid="quantum-converter-panel" className="cq-glass-accent cq-panel-enter rounded-3xl p-5 sm:p-7 space-y-5">
           {/* Category tabs */}
           <div className="flex flex-wrap gap-2">

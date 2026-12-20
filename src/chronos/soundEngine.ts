@@ -99,6 +99,26 @@ class SciFiSoundEngine {
     this.tone(1318.5, 0.3, 'triangle', 0.095, 0.36);
   }
 
+  public playArLockBeep(): void {
+    this.tone(1180, 0.055, 'sine', 0.08, 0, 1520);
+    this.tone(1760, 0.11, 'triangle', 0.065, 0.06, 1760);
+  }
+
+  public playLaserSweep(): void {
+    this.tone(360, 0.24, 'sawtooth', 0.032, 0, 1420);
+    this.tone(1420, 0.22, 'sine', 0.045, 0.22, 620);
+  }
+
+  public playSpeedCapture(): void {
+    this.tone(720, 0.08, 'triangle', 0.07, 0, 1080);
+    this.tone(1440, 0.14, 'sine', 0.07, 0.06, 1180);
+  }
+
+  public playVoiceAck(): void {
+    this.tone(520, 0.06, 'sine', 0.06, 0, 740);
+    this.tone(880, 0.08, 'sine', 0.05, 0.055, 1040);
+  }
+
   public playAlarmBurst(toneId: AlarmToneId): void {
     if (toneId === 'pulse') {
       this.tone(660, 0.13, 'square', 0.045, 0, 880);

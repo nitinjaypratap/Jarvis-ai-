@@ -121,7 +121,7 @@ test('HOME_THEMES includes all 5 required themes and defaults match V3 spec', ()
   assert.deepEqual(ids, ['classic_jarvis', 'cyberpunk', 'minimal_dark', 'aurora', 'amoled']);
   assert.equal(DEFAULT_HOME_STUDIO_CONFIG.displayName, 'Nitinjay Pratap');
   assert.equal(DEFAULT_HOME_STUDIO_CONFIG.preferredTitle, 'Boss');
-  assert.equal(DEFAULT_QUICK_ACTIONS.length, 6);
+  assert.equal(DEFAULT_QUICK_ACTIONS.length, 5);
   assert.equal(DEFAULT_WIDGETS.length, 12);
 });
 

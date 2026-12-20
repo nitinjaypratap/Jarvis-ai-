@@ -697,6 +697,19 @@
   transform: scale(0.94);
 }
 
+@keyframes cqLaserScan {
+  0%, 100% { top: 8%; opacity: 0.45; }
+  50% { top: 88%; opacity: 1; }
+}
+
+@keyframes cqReticlePulse {
+  0%, 100% { transform: scale(0.985); opacity: 0.85; }
+  50% { transform: scale(1.015); opacity: 1; }
+}
+
+.cq-laser-scan { animation: cqLaserScan 2.2s ease-in-out infinite; }
+.cq-reticle-pulse { animation: cqReticlePulse 2.6s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   .cq-drift-a,
   .cq-drift-b,
@@ -708,7 +721,9 @@
   .cq-panel-enter,
   .cq-urgent-pulse,
   .cq-ripple-span,
-  .cq-toast-enter {
+  .cq-toast-enter,
+  .cq-laser-scan,
+  .cq-reticle-pulse {
     animation: none !important;
   }
 }
