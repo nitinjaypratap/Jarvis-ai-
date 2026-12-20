@@ -62,6 +62,18 @@ interface JarvisNativeInterface {
   getGeminiKeyStatus?: () => string;
   clearGeminiApiKey?: () => void;
   saveGeminiModel?: (model: string) => void;
+  saveGeminiVisionModel?: (model: string) => void;
+  getGeminiVisionModelStatus?: () => string;
+  fetchAvailableGeminiModels?: (requestId: string, apiKeyOverride: string) => boolean;
+  getScreenCoachState?: () => string;
+  startScreenCoach?: () => boolean;
+  stopScreenCoach?: () => boolean;
+  setScreenCoachPrivacyPaused?: (paused: boolean) => void;
+  setScreenCoachOverlayDuration?: (seconds: number) => void;
+  triggerScreenCoachSnap?: (prompt: string) => boolean;
+  openOverlayPermissionSettings?: () => boolean;
+  requestScreenCoachNotifications?: () => boolean;
+  requestScreenCoachMic?: () => boolean;
   testGeminiApiKey?: (requestId: string, apiKeyOverride: string, modelOverride: string) => boolean;
   generateGeminiDirectResponse?: (
     requestId: string,

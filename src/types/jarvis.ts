@@ -15,6 +15,7 @@ export type WorkspaceTab =
   | 'commands'
   | 'settings'
   | 'home_studio'
+  | 'screencast_guide'
   | 'code';
 
 export type OrbState =

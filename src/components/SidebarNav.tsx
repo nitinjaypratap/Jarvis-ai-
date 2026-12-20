@@ -2,6 +2,7 @@ import {
   Activity,
   Brain,
   CalendarCheck,
+  Cast,
   Code2,
   Cpu,
   Database,
@@ -58,6 +59,7 @@ export function SidebarNav({
         { id: 'command', label: 'Home Dashboard', icon: Terminal },
         { id: 'home_studio', label: 'Home Studio', icon: Palette },
         { id: 'brain', label: 'AI Brain Center', icon: Brain },
+        { id: 'screencast_guide', label: 'Screencasting Guide', icon: Cast },
         { id: 'voice', label: 'Voice Studio', icon: Mic },
       ],
     },
@@ -159,6 +161,12 @@ export function SidebarNav({
                         aria-hidden="true"
                       />
                       <span className="truncate">{item.label}</span>
+                      {isActive && (
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0 shadow-[0_0_8px_rgba(56,189,248,0.9)]"
+                        />
+                      )}
                     </span>
                     {typeof item.badge === 'number' && item.badge > 0 && (
                       <span className="text-xs font-mono tabular-nums text-sky-300 shrink-0">

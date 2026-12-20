@@ -21,12 +21,17 @@ public final class SettingsRepository {
 
     private static final String KEY_GEMINI_API_KEY = "gemini_api_key";
     private static final String KEY_GEMINI_MODEL = "gemini_model";
+    private static final String KEY_GEMINI_VISION_MODEL = "gemini_vision_model";
+    private static final String KEY_SCREEN_COACH_PRIVACY_PAUSED = "screen_coach_privacy_paused";
+    private static final String KEY_SCREEN_COACH_OVERLAY_SEC = "screen_coach_overlay_sec";
     private static final String KEY_LOCAL_MODEL_PATH = "local_model_abs_path";
     private static final String KEY_LOCAL_MODEL_NAME = "local_model_name";
     private static final String KEY_LOCAL_MODEL_SIZE = "local_model_size_bytes";
     private static final String KEY_LOCAL_MODEL_SOURCE_URI = "local_model_source_uri";
 
     public static final String DEFAULT_GEMINI_MODEL = "gemini-1.5-flash";
+    public static final String DEFAULT_GEMINI_VISION_MODEL = "gemini-helium";
+    public static final int DEFAULT_SCREEN_COACH_OVERLAY_SEC = 5;
 
     private static volatile SettingsRepository instance;
 
@@ -110,6 +115,41 @@ public final class SettingsRepository {
     public synchronized String getGeminiModel() {
         String val = metaPrefs.getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
         return (val == null || val.trim().isEmpty()) ? DEFAULT_GEMINI_MODEL : val.trim();
+    }
+
+    public synchronized void saveGeminiVisionModel(String model) {
+        String clean = (model == null || model.trim().isEmpty())
+            ? DEFAULT_GEMINI_VISION_MODEL
+            : model.trim();
+        metaPrefs.edit().putString(KEY_GEMINI_VISION_MODEL, clean).apply();
+    }
+
+    public synchronized String getGeminiVisionModel() {
+        String val = metaPrefs.getString(KEY_GEMINI_VISION_MODEL, DEFAULT_GEMINI_VISION_MODEL);
+        return (val == null || val.trim().isEmpty()) ? DEFAULT_GEMINI_VISION_MODEL : val.trim();
+    }
+
+    public synchronized void setScreenCoachPrivacyPaused(boolean paused) {
+        metaPrefs.edit().putBoolean(KEY_SCREEN_COACH_PRIVACY_PAUSED, paused).apply();
+    }
+
+    public synchronized boolean isScreenCoachPrivacyPaused() {
+        return metaPrefs.getBoolean(KEY_SCREEN_COACH_PRIVACY_PAUSED, false);
+    }
+
+    public synchronized void setScreenCoachOverlayDurationSec(int seconds) {
+        int normalized;
+        if (seconds == 0 || seconds == 3 || seconds == 5 || seconds == 8) {
+            normalized = seconds;
+        } else {
+            normalized = DEFAULT_SCREEN_COACH_OVERLAY_SEC;
+        }
+        metaPrefs.edit().putInt(KEY_SCREEN_COACH_OVERLAY_SEC, normalized).apply();
+    }
+
+    public synchronized int getScreenCoachOverlayDurationSec() {
+        int val = metaPrefs.getInt(KEY_SCREEN_COACH_OVERLAY_SEC, DEFAULT_SCREEN_COACH_OVERLAY_SEC);
+        return (val == 0 || val == 3 || val == 5 || val == 8) ? val : DEFAULT_SCREEN_COACH_OVERLAY_SEC;
     }
 
     public synchronized void saveLocalModelMeta(

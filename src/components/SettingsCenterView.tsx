@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Bell,
   Brain,
+  Cast,
   Code2,
   Cpu,
   Database,
@@ -30,13 +31,29 @@ import {
 import {
   clearPersonalGeminiKey,
   DEFAULT_DIRECT_GEMINI_MODEL,
+  DEFAULT_DIRECT_GEMINI_VISION_MODEL,
   DIRECT_GEMINI_MODELS,
+  fetchAvailableGeminiModels,
+  formatGeminiModelLabel,
   getSavedGeminiKeyStatus,
+  getSavedGeminiVisionModel,
   savePersonalGeminiKey,
   savePersonalGeminiModel,
+  savePersonalGeminiVisionModel,
   testDirectGeminiKey,
   type GeminiKeyStatus,
 } from '../lib/directGemini';
+import {
+  loadScreenCoachSnapshot,
+  SCREEN_COACH_DURATION_OPTIONS,
+  SCREEN_COACH_EVENT,
+  setScreenCoachOverlayDurationControl,
+  setScreenCoachPrivacyPausedControl,
+  startScreenCoachControl,
+  stopScreenCoachControl,
+  type ScreenCoachOverlayDurationSec,
+  type ScreenCoachSnapshot,
+} from '../utils/screenCoach';
 import { isDirectClientMode } from '../lib/api';
 import type { AiDiscoveryResponse, AiProviderTestResponse } from '../types/ai';
 import type {
@@ -56,6 +73,7 @@ import { OnDeviceModelLoaderCard } from './OnDeviceModelLoaderCard';
 type SettingsSectionId =
   | 'general'
   | 'brain'
+  | 'screen_coach'
   | 'voice'
   | 'memory'
   | 'privacy'
@@ -91,6 +109,7 @@ interface SettingsCenterViewProps {
 const SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: typeof Settings }> = [
   { id: 'general', label: 'General', icon: Settings },
   { id: 'brain', label: 'AI Brain', icon: Brain },
+  { id: 'screen_coach', label: 'Screen Coach', icon: Cast },
   { id: 'voice', label: 'Voice', icon: Mic },
   { id: 'memory', label: 'Memory', icon: Database },
   { id: 'privacy', label: 'Privacy', icon: Lock },
@@ -130,6 +149,10 @@ export function SettingsCenterView({
   const [clearedBanner, setClearedBanner] = useState(false);
   const [ownerAuth, setOwnerAuth] = useState<OwnerVoiceAuthConfig>(() => loadOwnerAuthConfig());
   const [keyStatus, setKeyStatus] = useState<GeminiKeyStatus>(() => getSavedGeminiKeyStatus());
+  const [visionModel, setVisionModel] = useState<string>(() => getSavedGeminiVisionModel());
+  const [liveModels, setLiveModels] = useState<string[]>([]);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [screenCoach, setScreenCoach] = useState<ScreenCoachSnapshot>(() => loadScreenCoachSnapshot());
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
@@ -140,6 +163,38 @@ export function SettingsCenterView({
   useEffect(() => {
     saveOwnerAuthConfig(ownerAuth);
   }, [ownerAuth]);
+
+  useEffect(() => {
+    const syncCoach = () => setScreenCoach(loadScreenCoachSnapshot());
+    const onNativeCoach = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<ScreenCoachSnapshot>>).detail;
+      if (detail) {
+        setScreenCoach((prev) => ({
+          ...prev,
+          ...detail,
+          permissions: { ...prev.permissions, ...(detail.permissions || {}) },
+        }));
+      } else {
+        syncCoach();
+      }
+    };
+    window.addEventListener(SCREEN_COACH_EVENT, syncCoach);
+    window.addEventListener('jarvis-screen-coach-event', onNativeCoach);
+    return () => {
+      window.removeEventListener(SCREEN_COACH_EVENT, syncCoach);
+      window.removeEventListener('jarvis-screen-coach-event', onNativeCoach);
+    };
+  }, []);
+
+  const handleRefreshLiveModels = useCallback(async () => {
+    setRefreshingModels(true);
+    try {
+      const models = await fetchAvailableGeminiModels(apiKeyDraft.trim() || undefined);
+      setLiveModels(models);
+    } finally {
+      setRefreshingModels(false);
+    }
+  }, [apiKeyDraft]);
 
   const loadDiscovery = useCallback(async () => {
     try {
@@ -294,8 +349,11 @@ export function SettingsCenterView({
 
   const geminiModels = Array.from(
     new Set([
+      'gemini-4-hydrogen',
+      'gemini-helium',
       DEFAULT_DIRECT_GEMINI_MODEL,
       ...DIRECT_GEMINI_MODELS,
+      ...liveModels,
       ...(discovery?.gemini.models.map((m) => m.id) || []),
     ]),
   );
@@ -594,11 +652,24 @@ export function SettingsCenterView({
                       </span>
                     )}
                   </p>
-                  <label htmlFor="settings-gemini-model" className="block text-[11px] text-slate-400">
-                    Default Gemini Model
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="settings-gemini-model" className="block text-[11px] text-slate-400">
+                      Default Gemini Model (Text Chat)
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="refresh-gemini-models-btn"
+                      onClick={() => void handleRefreshLiveModels()}
+                      disabled={refreshingModels}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300 hover:text-sky-200 disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${refreshingModels ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      {refreshingModels ? 'Fetching...' : 'Refresh Models'}
+                    </button>
+                  </div>
                   <select
                     id="settings-gemini-model"
+                    data-testid="settings-gemini-model-select"
                     value={
                       geminiModels.includes(keyStatus.model || settings.brain.selectedModels.gemini)
                         ? keyStatus.model || settings.brain.selectedModels.gemini
@@ -623,7 +694,33 @@ export function SettingsCenterView({
                   >
                     {geminiModels.map((m) => (
                       <option key={m} value={m}>
-                        {m}
+                        {formatGeminiModelLabel(m)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <label htmlFor="settings-gemini-vision-model" className="block text-[11px] text-slate-400 pt-1">
+                    Screen Vision Model (Visual Coach)
+                  </label>
+                  <select
+                    id="settings-gemini-vision-model"
+                    data-testid="settings-gemini-vision-model-select"
+                    value={
+                      geminiModels.includes(visionModel)
+                        ? visionModel
+                        : DEFAULT_DIRECT_GEMINI_VISION_MODEL
+                    }
+                    onChange={(e) => {
+                      const nextVision = e.target.value;
+                      savePersonalGeminiVisionModel(nextVision);
+                      setVisionModel(nextVision);
+                      setKeyStatus(getSavedGeminiKeyStatus());
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+                  >
+                    {geminiModels.map((m) => (
+                      <option key={m} value={m}>
+                        {formatGeminiModelLabel(m)}
                       </option>
                     ))}
                   </select>
@@ -705,6 +802,123 @@ export function SettingsCenterView({
               <p className="text-[11px] text-slate-400">
                 On Android APK, your personal Gemini API key is stored encrypted inside <span className="font-mono text-slate-300">EncryptedSharedPreferences</span> and sent directly to Google AI Studio (<span className="font-mono text-slate-300">generativelanguage.googleapis.com</span>) with zero intermediary backend.
               </p>
+            </div>
+          )}
+
+          {section === 'screen_coach' && (
+            <div className="space-y-4" data-testid="settings-screen-coach-panel">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/30 bg-slate-900/75 p-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-100">
+                      Screen Coach Status
+                    </span>
+                    <span
+                      data-testid="settings-screen-coach-status"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                        screenCoach.status === 'active'
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                          : screenCoach.status === 'paused'
+                            ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                            : 'bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          screenCoach.status === 'active'
+                            ? 'bg-emerald-400'
+                            : screenCoach.status === 'paused'
+                              ? 'bg-amber-400'
+                              : 'bg-slate-500'
+                        }`}
+                      />
+                      {screenCoach.status === 'active'
+                        ? 'Active'
+                        : screenCoach.status === 'paused'
+                          ? 'Paused'
+                          : 'Off'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Synced with the Screencasting Guide screen and Android notification shade.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-screen-coach-toggle-btn"
+                  onClick={() => {
+                    const running = screenCoach.status === 'active' || screenCoach.status === 'paused';
+                    setScreenCoach(running ? stopScreenCoachControl() : startScreenCoachControl());
+                  }}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
+                    screenCoach.status === 'active' || screenCoach.status === 'paused'
+                      ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/40'
+                      : 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+                  }`}
+                >
+                  {screenCoach.status === 'active' || screenCoach.status === 'paused'
+                    ? 'Stop Screen Coach'
+                    : 'Start Screen Coach'}
+                </button>
+              </div>
+
+              {renderToggleRow(
+                'Privacy Pause',
+                'Temporarily block all on-demand screen captures for banking, UPI, or password apps.',
+                screenCoach.privacyPaused,
+                () => setScreenCoach(setScreenCoachPrivacyPausedControl(!screenCoach.privacyPaused)),
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-slate-800/70">
+                <div>
+                  <p className="text-sm font-medium text-slate-100">Overlay Auto-Hide Duration</p>
+                  <p className="text-xs text-slate-400">
+                    How long pulsing rings, arrows, and hint pills stay visible after each snap.
+                  </p>
+                </div>
+                <select
+                  aria-label="Overlay auto-hide duration"
+                  value={screenCoach.overlayDurationSec}
+                  onChange={(e) =>
+                    setScreenCoach(
+                      setScreenCoachOverlayDurationControl(
+                        Number.parseInt(e.target.value, 10) as ScreenCoachOverlayDurationSec,
+                      ),
+                    )
+                  }
+                  className="px-3 py-1.5 text-xs font-mono text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+                >
+                  {SCREEN_COACH_DURATION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <div>
+                  <p className="text-xs text-slate-400">Active Screen Vision Model</p>
+                  <p className="text-xs font-mono text-cyan-300">{visionModel}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSection('brain')}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg cursor-pointer"
+                  >
+                    Change Model
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateCenter('screencast_guide')}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
+                  >
+                    Open Screencasting Guide
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 

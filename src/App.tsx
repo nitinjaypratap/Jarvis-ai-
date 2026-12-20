@@ -158,6 +158,7 @@ import { HardwareCenterView } from './components/HardwareCenterView';
 import { MemoryCenterView } from './components/MemoryCenterView';
 import { ActivityCenterView } from './components/ActivityCenterView';
 import { SettingsCenterView } from './components/SettingsCenterView';
+import { ScreencastingGuideView } from './components/ScreencastingGuideView';
 import { DesktopCodeView } from './components/DesktopCodeView';
 import { ConfirmationDialog } from './components/ConfirmationDialog';
 import { HorizontalModeDeck } from './components/HorizontalModeDeck';
@@ -4425,6 +4426,10 @@ export function AppContent() {
               }}
               onOpenVoiceStudio={() => setActiveTab('voice')}
             />
+          )}
+
+          {activeTab === 'screencast_guide' && (
+            <ScreencastingGuideView onNavigateTab={setActiveTab} />
           )}
 
           {activeTab === 'code' && <DesktopCodeView />}

@@ -30,6 +30,7 @@ interface TopBarProps {
 const PRIMARY_LINKS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'command', label: 'Console' },
   { id: 'brain', label: 'AI Brain' },
+  { id: 'screencast_guide', label: 'Screencasting Guide' },
   { id: 'productivity', label: 'Productivity' },
   { id: 'whatsapp', label: 'App Centre' },
   { id: 'commands', label: 'Automation v2' },
@@ -58,7 +59,7 @@ export function TopBar({
 
   return (
     <header className="bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/80 sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-6">
         <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
           <button
             type="button"
@@ -91,7 +92,7 @@ export function TopBar({
 
         <nav
           aria-label="Quick workspace navigation"
-          className="hidden md:flex items-center gap-6 h-full"
+          className="hidden md:flex items-center gap-4 lg:gap-5 h-full overflow-x-auto no-scrollbar"
         >
           {PRIMARY_LINKS.map((item) => {
             const isActive = activeTab === item.id;
@@ -99,14 +100,23 @@ export function TopBar({
               <button
                 key={item.id}
                 type="button"
+                data-testid={`topbar-nav-${item.id}`}
                 onClick={() => onSelectTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative h-full inline-flex items-center text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`relative h-full inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isActive
                     ? 'text-sky-300'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full transition-opacity ${
+                    isActive
+                      ? 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)] opacity-100'
+                      : 'bg-sky-400/0 opacity-0'
+                  }`}
+                />
                 {item.label}
                 {isActive && (
                   <span

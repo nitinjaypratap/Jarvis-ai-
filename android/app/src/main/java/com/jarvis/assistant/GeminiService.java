@@ -1,6 +1,7 @@
 package com.jarvis.assistant;
 
 import android.content.Context;
+import android.util.Base64;
 import android.util.Log;
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -39,6 +40,8 @@ public final class GeminiService {
     private static final long MAX_BACKOFF_MS = 8000L;
 
     private static final String[] PREFERRED_LIVE_MODELS = new String[] {
+        "gemini-4-hydrogen",
+        "gemini-helium",
         "gemini-flash-latest",
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
@@ -49,9 +52,23 @@ public final class GeminiService {
         "gemini-1.5-pro",
     };
 
+    private static final String SCREEN_VISION_SYSTEM_PROMPT =
+        "You are JARVIS Visual Coach guiding a user over their live Android screen.\n"
+        + "Return ONLY a valid JSON object matching this exact schema (no markdown fences):\n"
+        + "{\"spokenReply\":\"concise 1-2 sentence spoken guidance\",\"highlights\":[{\"type\":\"ring|box|arrow|step\",\"x\":0,\"y\":0,\"width\":120,\"height\":120,\"toX\":0,\"toY\":0,\"step\":1,\"label\":\"short label\"}]}\n"
+        + "Coordinate rules:\n"
+        + "- All x, y, width, height, toX, toY values are normalized integers from 0 to 1000 relative to the full screenshot.\n"
+        + "- Use \"ring\" for a button/icon to tap, \"box\" for a region, \"arrow\" for drag/move from (x,y) to (toX,toY), and \"step\" for ordered multi-step badges.\n"
+        + "- For board games like chess: carefully inspect board orientation (which color is at the bottom), piece positions, and legal moves FIRST; then output an \"arrow\" highlight from the moving piece square center (x,y) to the destination square center (toX,toY) and name the exact algebraic move in spokenReply and label.\n"
+        + "- Keep spokenReply crisp, accurate, and directly actionable.";
+
     public interface GeminiCallback {
         void onSuccess(String text, String modelUsed, long latencyMs);
         void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted);
+    }
+
+    public interface ModelListCallback {
+        void onModels(List<String> models);
     }
 
     private final SettingsRepository settingsRepo;
@@ -180,6 +197,130 @@ public final class GeminiService {
                         return;
                     }
                     // If the live model returned 403/429/400 (auth/quota), surface that immediately
+                    if (fallbackRes.statusCode != 404 && fallbackRes.statusCode != 0) {
+                        if (callback != null) {
+                            callback.onError(
+                                fallbackRes.statusCode,
+                                fallbackRes.errorCode,
+                                fallbackRes.humanMessage,
+                                fallbackRes.statusCode == 429
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
+
+            if (callback != null) {
+                callback.onError(
+                    firstResult.statusCode,
+                    firstResult.errorCode,
+                    firstResult.humanMessage,
+                    firstResult.statusCode == 429
+                );
+            }
+        });
+    }
+
+    public void listAvailableModels(String overrideApiKey, ModelListCallback callback) {
+        executor.execute(() -> {
+            String apiKey = (overrideApiKey != null && !overrideApiKey.trim().isEmpty())
+                ? overrideApiKey.trim()
+                : settingsRepo.getGeminiApiKey();
+            List<String> result = discoverLiveModels(apiKey);
+            if (callback != null) {
+                callback.onModels(result);
+            }
+        });
+    }
+
+    public void analyzeScreenVision(
+        String requestId,
+        byte[] jpegBytes,
+        String userQuestion,
+        String overrideModel,
+        GeminiCallback callback
+    ) {
+        executor.execute(() -> {
+            String apiKey = settingsRepo.getGeminiApiKey();
+            if (apiKey.isEmpty()) {
+                if (callback != null) {
+                    callback.onError(
+                        401,
+                        "MISSING_API_KEY",
+                        "No Gemini API key configured. Open Settings → AI Brain to add your key.",
+                        false
+                    );
+                }
+                return;
+            }
+            if (jpegBytes == null || jpegBytes.length == 0) {
+                if (callback != null) {
+                    callback.onError(400, "EMPTY_IMAGE", "Screenshot buffer was empty.", false);
+                }
+                return;
+            }
+
+            String initialModel = sanitizeModelName(
+                (overrideModel != null && !overrideModel.trim().isEmpty())
+                    ? overrideModel
+                    : settingsRepo.getGeminiVisionModel()
+            );
+            String question = (userQuestion != null && !userQuestion.trim().isEmpty())
+                ? userQuestion.trim()
+                : "Analyze this screen and guide my next best tap or move.";
+
+            JSONObject bodyJson = new JSONObject();
+            try {
+                JSONObject sysObj = new JSONObject();
+                sysObj.put("parts", new JSONArray().put(new JSONObject().put("text", SCREEN_VISION_SYSTEM_PROMPT)));
+                bodyJson.put("systemInstruction", sysObj);
+
+                String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
+                JSONObject inlineData = new JSONObject();
+                inlineData.put("mimeType", "image/jpeg");
+                inlineData.put("data", b64);
+
+                JSONArray parts = new JSONArray();
+                parts.put(new JSONObject().put("text", question));
+                parts.put(new JSONObject().put("inlineData", inlineData));
+
+                JSONObject userContent = new JSONObject();
+                userContent.put("role", "user");
+                userContent.put("parts", parts);
+                bodyJson.put("contents", new JSONArray().put(userContent));
+
+                JSONObject genCfg = new JSONObject();
+                genCfg.put("responseMimeType", "application/json");
+                genCfg.put("temperature", 0.25);
+                bodyJson.put("generationConfig", genCfg);
+            } catch (Exception e) {
+                if (callback != null) {
+                    callback.onError(400, "REQUEST_BUILD_ERROR", "Could not prepare screen vision request.", false);
+                }
+                return;
+            }
+
+            RequestResult firstResult = executeModelRequest(requestId, apiKey, initialModel, bodyJson.toString());
+            if (firstResult.success) {
+                if (callback != null) {
+                    callback.onSuccess(firstResult.text, initialModel, firstResult.latencyMs);
+                }
+                return;
+            }
+
+            if (firstResult.statusCode == 404) {
+                List<String> liveCandidates = discoverLiveModels(apiKey);
+                for (String candidate : liveCandidates) {
+                    if (candidate.equalsIgnoreCase(initialModel)) continue;
+                    RequestResult fallbackRes = executeModelRequest(requestId, apiKey, candidate, bodyJson.toString());
+                    if (fallbackRes.success) {
+                        Log.i(TAG, "Screen Vision fallback switched " + initialModel + " -> " + candidate);
+                        if (callback != null) {
+                            callback.onSuccess(fallbackRes.text, candidate, fallbackRes.latencyMs);
+                        }
+                        return;
+                    }
                     if (fallbackRes.statusCode != 404 && fallbackRes.statusCode != 0) {
                         if (callback != null) {
                             callback.onError(

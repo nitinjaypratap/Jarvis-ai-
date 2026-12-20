@@ -21,6 +21,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -75,6 +76,7 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> speechLauncher;
     private ActivityResultLauncher<Intent> contactPickerLauncher;
     private ActivityResultLauncher<Intent> modelPickerLauncher;
+    private ActivityResultLauncher<Intent> mediaProjectionLauncher;
     private ActivityResultLauncher<String> recordAudioPermissionLauncher;
     private ActivityResultLauncher<String> contactsPermissionLauncher;
     private ActivityResultLauncher<String> callPhonePermissionLauncher;
@@ -82,6 +84,7 @@ public class MainActivity extends BridgeActivity {
     private SpeechRecognizer draftSpeechRecognizer;
     private String activeSpeechMode = "message";
     private boolean pendingContactPickerAfterPermission = false;
+    private boolean pendingMicPermissionOnly = false;
     private String pendingCallNumberAfterPermission = null;
     private volatile boolean arenaActive = false;
     private OnBackPressedCallback arenaBackCallback;
@@ -92,6 +95,10 @@ public class MainActivity extends BridgeActivity {
     private SettingsRepository settingsRepository;
     private GeminiService geminiService;
     private final MicrophoneStateManager micManager = new MicrophoneStateManager();
+    private final ScreenCoachState.Listener screenCoachListener = snapshot -> {
+        JSONObject payload = buildScreenCoachPayload(snapshot);
+        dispatchLocalLlmEvent("jarvis-screen-coach-event", payload);
+    };
 
     private static final Map<String, String[]> KNOWN_APP_PACKAGES = new HashMap<>();
 
@@ -185,6 +192,14 @@ public class MainActivity extends BridgeActivity {
         recordAudioPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(),
             granted -> {
+                if (pendingMicPermissionOnly) {
+                    pendingMicPermissionOnly = false;
+                    dispatchLocalLlmEvent(
+                        "jarvis-screen-coach-event",
+                        buildScreenCoachPayload(ScreenCoachState.getInstance().getSnapshot())
+                    );
+                    return;
+                }
                 if (Boolean.TRUE.equals(granted)) {
                     startSpeechRecognizerInternal(activeSpeechMode);
                 } else {
@@ -236,7 +251,31 @@ public class MainActivity extends BridgeActivity {
         notificationsPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(),
             granted -> {
-                // Notification permission result handled silently; exact alarms continue to run
+                dispatchLocalLlmEvent(
+                    "jarvis-screen-coach-event",
+                    buildScreenCoachPayload(ScreenCoachState.getInstance().getSnapshot())
+                );
+            }
+        );
+
+        mediaProjectionLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                    try {
+                        Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                        svcIntent.setAction(ScreenCoachService.ACTION_START);
+                        svcIntent.putExtra(ScreenCoachService.EXTRA_RESULT_CODE, result.getResultCode());
+                        svcIntent.putExtra(ScreenCoachService.EXTRA_RESULT_DATA, result.getData());
+                        ContextCompat.startForegroundService(MainActivity.this, svcIntent);
+                    } catch (Throwable t) {
+                        ScreenCoachState.getInstance().setLastError(
+                            "Could not start Screen Coach service: " + (t.getMessage() != null ? t.getMessage() : "unknown")
+                        );
+                    }
+                } else {
+                    ScreenCoachState.getInstance().setLastError("Screen capture permission denied.");
+                }
             }
         );
 
@@ -265,6 +304,10 @@ public class MainActivity extends BridgeActivity {
         settingsRepository = SettingsRepository.getInstance(this);
         geminiService = new GeminiService(this);
         micManager.registerWebMicReleaser(() -> dispatchSimpleEvent("jarvis-release-web-mic"));
+        ScreenCoachService.attachMicManager(micManager);
+        ScreenCoachState.getInstance().setOverlayDurationSec(settingsRepository.getScreenCoachOverlayDurationSec());
+        ScreenCoachState.getInstance().setPrivacyPaused(settingsRepository.isScreenCoachPrivacyPaused());
+        ScreenCoachState.getInstance().addListener(screenCoachListener);
 
         textToSpeech = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
@@ -745,6 +788,7 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         JarvisNotificationListenerService.setCallback(null);
         JarvisNotificationListenerService.setCallCallback(null);
+        ScreenCoachState.getInstance().removeListener(screenCoachListener);
         micManager.releaseAll();
         stopAlarmInternal();
         if (draftSpeechRecognizer != null) {
@@ -1705,6 +1749,7 @@ public class MainActivity extends BridgeActivity {
                 out.put("hasKey", repo.hasGeminiApiKey());
                 out.put("maskedKey", repo.getMaskedGeminiApiKey());
                 out.put("model", repo.getGeminiModel());
+                out.put("visionModel", repo.getGeminiVisionModel());
                 out.put("encrypted", repo.isUsingEncryptedStorage());
             } catch (Exception ignored) {}
             return out.toString();
@@ -1813,5 +1858,198 @@ public class MainActivity extends BridgeActivity {
         public String getMicrophoneState() {
             return micManager.getState().name();
         }
+
+        @JavascriptInterface
+        public void saveGeminiVisionModel(String model) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.saveGeminiVisionModel(model);
+        }
+
+        @JavascriptInterface
+        public String getGeminiVisionModelStatus() {
+            JSONObject out = new JSONObject();
+            try {
+                SettingsRepository repo = settingsRepository != null
+                    ? settingsRepository
+                    : SettingsRepository.getInstance(MainActivity.this);
+                out.put("visionModel", repo.getGeminiVisionModel());
+                out.put("model", repo.getGeminiModel());
+            } catch (Exception ignored) {}
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public boolean fetchAvailableGeminiModels(String requestId, String apiKeyOverride) {
+            GeminiService svc = geminiService != null ? geminiService : new GeminiService(MainActivity.this);
+            svc.listAvailableModels(apiKeyOverride, models -> {
+                JSONObject payload = new JSONObject();
+                try {
+                    payload.put("requestId", requestId);
+                    JSONArray arr = new JSONArray();
+                    if (models != null) {
+                        for (String m : models) {
+                            arr.put(m);
+                        }
+                    }
+                    payload.put("models", arr);
+                } catch (Exception ignored) {}
+                dispatchLocalLlmEvent("jarvis-gemini-models-list", payload);
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public String getScreenCoachState() {
+            return buildScreenCoachPayload(ScreenCoachState.getInstance().getSnapshot()).toString();
+        }
+
+        @JavascriptInterface
+        public boolean startScreenCoach() {
+            runOnUiThread(() -> {
+                try {
+                    MediaProjectionManager mpm =
+                        (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    if (mpm == null) {
+                        ScreenCoachState.getInstance().setLastError("Screen capture service unavailable on this device.");
+                        return;
+                    }
+                    Intent captureIntent = mpm.createScreenCaptureIntent();
+                    mediaProjectionLauncher.launch(captureIntent);
+                } catch (Throwable t) {
+                    ScreenCoachState.getInstance().setLastError(
+                        "Unable to open screen capture prompt: " + (t.getMessage() != null ? t.getMessage() : "unknown")
+                    );
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean stopScreenCoach() {
+            try {
+                Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                svcIntent.setAction(ScreenCoachService.ACTION_STOP);
+                startService(svcIntent);
+                ScreenCoachState.getInstance().resetOff();
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void setScreenCoachPrivacyPaused(boolean paused) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.setScreenCoachPrivacyPaused(paused);
+            ScreenCoachState.getInstance().setPrivacyPaused(paused);
+            try {
+                Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                svcIntent.setAction(ScreenCoachService.ACTION_SET_PRIVACY);
+                svcIntent.putExtra(ScreenCoachService.EXTRA_PRIVACY_PAUSED, paused);
+                startService(svcIntent);
+            } catch (Throwable ignored) {
+                // Service may not be running yet; state stays synced in SettingsRepository
+            }
+        }
+
+        @JavascriptInterface
+        public void setScreenCoachOverlayDuration(int seconds) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.setScreenCoachOverlayDurationSec(seconds);
+            ScreenCoachState.getInstance().setOverlayDurationSec(seconds);
+        }
+
+        @JavascriptInterface
+        public boolean triggerScreenCoachSnap(String prompt) {
+            try {
+                Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                svcIntent.setAction(ScreenCoachService.ACTION_SNAP_ASK);
+                if (prompt != null && !prompt.trim().isEmpty()) {
+                    svcIntent.putExtra(ScreenCoachService.EXTRA_PROMPT, prompt.trim());
+                }
+                startService(svcIntent);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openOverlayPermissionSettings() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())
+                    );
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (ActivityNotFoundException ignored) {
+                    try {
+                        Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        fallback.setData(Uri.parse("package:" + getPackageName()));
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(fallback);
+                    } catch (Exception ignored2) {}
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean requestScreenCoachNotifications() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runOnUiThread(() -> {
+                    try {
+                        notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+                    } catch (Exception ignored) {}
+                });
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean requestScreenCoachMic() {
+            runOnUiThread(() -> {
+                try {
+                    pendingMicPermissionOnly = true;
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
+                } catch (Exception ignored) {
+                    pendingMicPermissionOnly = false;
+                }
+            });
+            return true;
+        }
+    }
+
+    private JSONObject buildScreenCoachPayload(ScreenCoachState.Snapshot snapshot) {
+        JSONObject out = snapshot != null ? snapshot.toJson() : new JSONObject();
+        try {
+            boolean overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || Settings.canDrawOverlays(this);
+            boolean notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED;
+            boolean micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+            boolean projectionGranted = snapshot != null && snapshot.hasProjection;
+
+            JSONObject perms = new JSONObject();
+            perms.put("overlay", overlayGranted);
+            perms.put("notifications", notificationsGranted);
+            perms.put("mic", micGranted);
+            perms.put("projection", projectionGranted);
+            out.put("permissions", perms);
+        } catch (Exception ignored) {
+            // Return base snapshot
+        }
+        return out;
     }
 }

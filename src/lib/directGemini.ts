@@ -2,14 +2,18 @@ import { isNativeAndroid } from './nativeBridge';
 import type { AiProviderTestResponse } from '../types/ai';
 
 export const DEFAULT_DIRECT_GEMINI_MODEL = 'gemini-1.5-flash';
+export const DEFAULT_DIRECT_GEMINI_VISION_MODEL = 'gemini-helium';
 export const WEB_BYOK_GEMINI_KEY_STORAGE = 'jarvis_user_gemini_api_key_v1';
 export const WEB_BYOK_GEMINI_MODEL_STORAGE = 'jarvis_user_gemini_model_v1';
+export const WEB_BYOK_GEMINI_VISION_MODEL_STORAGE = 'jarvis_user_gemini_vision_model_v1';
 export const GEMINI_V1BETA_MODELS_BASE =
   'https://generativelanguage.googleapis.com/v1beta/models';
 export const GEMINI_TEST_PROMPT = 'Hello JARVIS, test connection.';
 
-// Requested models plus current active Google AI Studio Flash models
+// Hydrogen & Helium featured first alongside current active Google AI Studio models
 export const DIRECT_GEMINI_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-helium',
   'gemini-1.5-flash',
   'gemini-2.0-flash',
   'gemini-1.5-flash-8b',
@@ -20,7 +24,27 @@ export const DIRECT_GEMINI_MODELS = [
   'gemini-3.5-flash-lite',
 ] as const;
 
+export const GEMINI_MODEL_LABELS: Record<string, string> = {
+  'gemini-4-hydrogen': 'gemini-4-hydrogen — Fast / Everyday (Free-tier friendly)',
+  'gemini-helium': 'gemini-helium — Flagship Reasoning / Vision',
+  'gemini-flash-latest': 'gemini-flash-latest — Latest Flash Alias',
+  'gemini-2.5-flash': 'gemini-2.5-flash — Balanced Multimodal',
+  'gemini-2.5-flash-lite': 'gemini-2.5-flash-lite — Ultra-Light Free Tier',
+  'gemini-3.5-flash-lite': 'gemini-3.5-flash-lite — Fast Lite',
+  'gemini-2.0-flash': 'gemini-2.0-flash — Legacy Fast',
+  'gemini-1.5-flash': 'gemini-1.5-flash — Standard Fast',
+  'gemini-1.5-flash-8b': 'gemini-1.5-flash-8b — Compact',
+  'gemini-1.5-pro': 'gemini-1.5-pro — Legacy Pro',
+};
+
+export function formatGeminiModelLabel(modelId: string): string {
+  const clean = normalizeDirectGeminiModel(modelId);
+  return GEMINI_MODEL_LABELS[clean] || clean;
+}
+
 const PREFERRED_LIVE_FALLBACKS = [
+  'gemini-4-hydrogen',
+  'gemini-helium',
   'gemini-flash-latest',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
@@ -39,6 +63,7 @@ export interface GeminiKeyStatus {
   hasKey: boolean;
   maskedKey: string;
   model: string;
+  visionModel: string;
   encrypted: boolean;
   source: 'android_keystore' | 'web_local' | 'none';
 }
@@ -157,12 +182,14 @@ export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
         hasKey?: boolean;
         maskedKey?: string;
         model?: string;
+        visionModel?: string;
         encrypted?: boolean;
       };
       return {
         hasKey: Boolean(parsed.hasKey),
         maskedKey: parsed.maskedKey || '',
         model: normalizeDirectGeminiModel(parsed.model),
+        visionModel: normalizeDirectGeminiModel(parsed.visionModel || DEFAULT_DIRECT_GEMINI_VISION_MODEL),
         encrypted: Boolean(parsed.encrypted),
         source: parsed.hasKey ? 'android_keystore' : 'none',
       };
@@ -175,10 +202,12 @@ export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
     try {
       const storedKey = (window.localStorage.getItem(WEB_BYOK_GEMINI_KEY_STORAGE) || '').trim();
       const storedModel = window.localStorage.getItem(WEB_BYOK_GEMINI_MODEL_STORAGE) || '';
+      const storedVision = window.localStorage.getItem(WEB_BYOK_GEMINI_VISION_MODEL_STORAGE) || '';
       return {
         hasKey: storedKey.length > 0,
         maskedKey: maskApiKey(storedKey),
         model: normalizeDirectGeminiModel(storedModel),
+        visionModel: normalizeDirectGeminiModel(storedVision || DEFAULT_DIRECT_GEMINI_VISION_MODEL),
         encrypted: false,
         source: storedKey.length > 0 ? 'web_local' : 'none',
       };
@@ -191,6 +220,7 @@ export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
     hasKey: false,
     maskedKey: '',
     model: DEFAULT_DIRECT_GEMINI_MODEL,
+    visionModel: DEFAULT_DIRECT_GEMINI_VISION_MODEL,
     encrypted: false,
     source: 'none',
   };
@@ -209,12 +239,14 @@ export function savePersonalGeminiKey(rawKey: string, model?: string): GeminiKey
         hasKey?: boolean;
         maskedKey?: string;
         model?: string;
+        visionModel?: string;
         encrypted?: boolean;
       };
       return {
         hasKey: Boolean(res.hasKey),
         maskedKey: res.maskedKey || '',
         model: normalizeDirectGeminiModel(res.model || cleanModel),
+        visionModel: normalizeDirectGeminiModel(res.visionModel || DEFAULT_DIRECT_GEMINI_VISION_MODEL),
         encrypted: Boolean(res.encrypted),
         source: res.hasKey ? 'android_keystore' : 'none',
       };
@@ -256,6 +288,85 @@ export function savePersonalGeminiModel(model: string): void {
       // Ignore storage errors
     }
   }
+}
+
+export function savePersonalGeminiVisionModel(model: string): void {
+  const cleanModel = normalizeDirectGeminiModel(model || DEFAULT_DIRECT_GEMINI_VISION_MODEL);
+  if (hasNativeGeminiBridge() && window.JarvisNative?.saveGeminiVisionModel) {
+    try {
+      window.JarvisNative.saveGeminiVisionModel(cleanModel);
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(WEB_BYOK_GEMINI_VISION_MODEL_STORAGE, cleanModel);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function getSavedGeminiVisionModel(): string {
+  if (hasNativeGeminiBridge() && window.JarvisNative?.getGeminiVisionModelStatus) {
+    try {
+      const parsed = JSON.parse(window.JarvisNative.getGeminiVisionModelStatus()) as {
+        visionModel?: string;
+      };
+      if (parsed.visionModel) return normalizeDirectGeminiModel(parsed.visionModel);
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = window.localStorage.getItem(WEB_BYOK_GEMINI_VISION_MODEL_STORAGE);
+      if (stored) return normalizeDirectGeminiModel(stored);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return DEFAULT_DIRECT_GEMINI_VISION_MODEL;
+}
+
+export async function fetchAvailableGeminiModels(apiKeyOverride?: string): Promise<string[]> {
+  if (
+    hasNativeGeminiBridge() &&
+    typeof window.JarvisNative?.fetchAvailableGeminiModels === 'function'
+  ) {
+    const requestId = `gem_models_${Date.now()}`;
+    return new Promise<string[]>((resolve) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('jarvis-gemini-models-list', onList);
+        resolve([...DIRECT_GEMINI_MODELS]);
+      }, 15000);
+      const onList = (ev: Event) => {
+        const d = (ev as CustomEvent<{ requestId?: string; models?: string[] }>).detail;
+        if (!d || d.requestId !== requestId || settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        window.removeEventListener('jarvis-gemini-models-list', onList);
+        const merged = Array.from(
+          new Set(['gemini-4-hydrogen', 'gemini-helium', ...(d.models || [])]),
+        );
+        resolve(merged);
+      };
+      window.addEventListener('jarvis-gemini-models-list', onList);
+      window.JarvisNative!.fetchAvailableGeminiModels!(requestId, apiKeyOverride || '');
+    });
+  }
+
+  const key = String(apiKeyOverride || getWebStoredApiKey()).trim();
+  if (!key) {
+    return [...DIRECT_GEMINI_MODELS];
+  }
+  const fetched = await discoverLiveBrowserModels(key);
+  return Array.from(new Set(['gemini-4-hydrogen', 'gemini-helium', ...fetched]));
 }
 
 export function clearPersonalGeminiKey(): GeminiKeyStatus {
