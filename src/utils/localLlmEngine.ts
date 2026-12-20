@@ -1,0 +1,572 @@
+import { getActivePersonaPayload } from './voicePersona';
+
+export type AiExecutionMode = 'cloud' | 'offline_on_device';
+export type LocalLlmLoadState = 'unloaded' | 'loading' | 'ready' | 'error';
+
+export interface OnDeviceModelConfig {
+  mode: AiExecutionMode;
+  modelUri: string;
+  modelName: string;
+  modelSizeBytes: number;
+  loadState: LocalLlmLoadState;
+  backend: 'gpu' | 'cpu';
+  errorCode?: string;
+  errorMessage?: string;
+  updatedAt: string;
+}
+
+export interface LocalLlmRoutingInput {
+  mode: AiExecutionMode;
+  loadState: LocalLlmLoadState;
+  hasModel: boolean;
+  hasNativeRuntime: boolean;
+  isOnline: boolean;
+  offlineModeForced: boolean;
+}
+
+export interface LocalLlmRoutingDecision {
+  target: 'local_on_device' | 'cloud_gemini' | 'offline_rules';
+  fallbackToCloud: boolean;
+  toastMessage: string | null;
+  reason: string;
+}
+
+export interface OnDeviceStatusChip {
+  tone: 'neutral' | 'loading' | 'ready' | 'error';
+  text: string;
+}
+
+export interface OnDeviceStreamCallbacks {
+  onDelta?: (delta: string) => void;
+  onDone?: (result: { text: string; latencyMs: number; modelName: string }) => void;
+  onError?: (err: { errorCode: string; message: string }) => void;
+}
+
+export const ON_DEVICE_LLM_STORAGE_KEY = 'jarvis_on_device_llm_v1';
+export const HYBRID_FALLBACK_TOAST_MESSAGE = 'Local model unavailable, using Cloud Gemini';
+
+const CONFIG_CHANGED_EVENT = 'jarvis-local-llm-config-changed';
+const FALLBACK_TOAST_EVENT = 'jarvis-ai-fallback-toast';
+
+export const DEFAULT_ON_DEVICE_CONFIG: OnDeviceModelConfig = {
+  mode: 'cloud',
+  modelUri: '',
+  modelName: '',
+  modelSizeBytes: 0,
+  loadState: 'unloaded',
+  backend: 'cpu',
+  updatedAt: '2026-12-19T00:00:00.000Z',
+};
+
+export function validateLocalModelFileName(fileName: string): {
+  valid: boolean;
+  extension: string;
+  reason?: string;
+} {
+  const trimmed = String(fileName || '').trim();
+  if (!trimmed) {
+    return { valid: false, extension: '', reason: 'Select a .bin or .task model file.' };
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.endsWith('.bin')) {
+    return { valid: true, extension: '.bin' };
+  }
+  if (lower.endsWith('.task')) {
+    return { valid: true, extension: '.task' };
+  }
+  return {
+    valid: false,
+    extension: '',
+    reason: 'Unsupported file format. Choose a quantized MediaPipe .bin or .task model.',
+  };
+}
+
+export function formatModelSizeLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(2)} GB`;
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${Math.round(mb)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export function formatOnDeviceStatusChip(config: OnDeviceModelConfig): OnDeviceStatusChip {
+  if (config.loadState === 'loading') {
+    const sizeText = config.modelSizeBytes > 0 ? formatModelSizeLabel(config.modelSizeBytes) : 'approx. 1.2 GB';
+    return {
+      tone: 'loading',
+      text: `🟡 Loading model into memory (${sizeText})...`,
+    };
+  }
+  if (config.loadState === 'ready' && config.modelName) {
+    return {
+      tone: 'ready',
+      text: `🟢 Model Ready: ${config.modelName} • MediaPipe Tasks GenAI active`,
+    };
+  }
+  if (config.loadState === 'error' && config.errorMessage) {
+    return {
+      tone: 'error',
+      text: `⚪ ${config.errorMessage}`,
+    };
+  }
+  return {
+    tone: 'neutral',
+    text: '⚪ No offline model loaded (Download Gemma-2B .bin file)',
+  };
+}
+
+export function resolveAiExecutionDecision(
+  input: LocalLlmRoutingInput,
+): LocalLlmRoutingDecision {
+  if (input.mode === 'cloud') {
+    if (input.offlineModeForced || !input.isOnline) {
+      return {
+        target: 'offline_rules',
+        fallbackToCloud: false,
+        toastMessage: null,
+        reason: 'cloud_mode_offline',
+      };
+    }
+    return {
+      target: 'cloud_gemini',
+      fallbackToCloud: false,
+      toastMessage: null,
+      reason: 'cloud_mode_active',
+    };
+  }
+
+  // Offline (On-Device) mode selected
+  if (input.hasNativeRuntime && input.hasModel && input.loadState === 'ready') {
+    return {
+      target: 'local_on_device',
+      fallbackToCloud: false,
+      toastMessage: null,
+      reason: 'on_device_model_ready',
+    };
+  }
+
+  if (input.isOnline && !input.offlineModeForced) {
+    return {
+      target: 'cloud_gemini',
+      fallbackToCloud: true,
+      toastMessage: HYBRID_FALLBACK_TOAST_MESSAGE,
+      reason: input.hasNativeRuntime ? 'local_model_not_ready' : 'native_runtime_unavailable',
+    };
+  }
+
+  return {
+    target: 'offline_rules',
+    fallbackToCloud: false,
+    toastMessage: null,
+    reason: 'offline_no_local_model',
+  };
+}
+
+export function buildOnDevicePromptWithPersona(
+  prompt: string,
+  memoryDigest?: string,
+  history?: Array<{ role: string; text: string }>,
+): string {
+  const persona = getActivePersonaPayload();
+  const lines: string[] = [];
+  if (persona?.personaDirective) {
+    lines.push(`[System Persona: ${persona.personaLabel}]\n${persona.personaDirective.trim()}`);
+  } else {
+    lines.push('[System]\nYou are JARVIS, a concise, accurate on-device personal AI assistant.');
+  }
+  if (memoryDigest && memoryDigest.trim()) {
+    lines.push(`[Memory Context]\n${memoryDigest.trim()}`);
+  }
+  if (history && history.length > 0) {
+    const recent = history.slice(-4).map((m) => `${m.role === 'user' ? 'User' : 'JARVIS'}: ${m.text}`);
+    lines.push(`[Recent Conversation]\n${recent.join('\n')}`);
+  }
+  lines.push(`[User]\n${prompt.trim()}\n[JARVIS]`);
+  return lines.join('\n\n');
+}
+
+export function loadOnDeviceLlmConfig(): OnDeviceModelConfig {
+  if (typeof window === 'undefined') return { ...DEFAULT_ON_DEVICE_CONFIG };
+  try {
+    const raw = window.localStorage.getItem(ON_DEVICE_LLM_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_ON_DEVICE_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<OnDeviceModelConfig>;
+    const mode: AiExecutionMode = parsed.mode === 'offline_on_device' ? 'offline_on_device' : 'cloud';
+    const validLoadStates: LocalLlmLoadState[] = ['unloaded', 'loading', 'ready', 'error'];
+    const loadState: LocalLlmLoadState = validLoadStates.includes(parsed.loadState as LocalLlmLoadState)
+      ? (parsed.loadState as LocalLlmLoadState)
+      : 'unloaded';
+    return {
+      mode,
+      modelUri: typeof parsed.modelUri === 'string' ? parsed.modelUri : '',
+      modelName: typeof parsed.modelName === 'string' ? parsed.modelName : '',
+      modelSizeBytes: typeof parsed.modelSizeBytes === 'number' ? parsed.modelSizeBytes : 0,
+      loadState,
+      backend: parsed.backend === 'gpu' ? 'gpu' : 'cpu',
+      errorCode: typeof parsed.errorCode === 'string' ? parsed.errorCode : undefined,
+      errorMessage: typeof parsed.errorMessage === 'string' ? parsed.errorMessage : undefined,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : DEFAULT_ON_DEVICE_CONFIG.updatedAt,
+    };
+  } catch {
+    return { ...DEFAULT_ON_DEVICE_CONFIG };
+  }
+}
+
+export function saveOnDeviceLlmConfig(
+  patchOrNext: Partial<OnDeviceModelConfig>,
+): OnDeviceModelConfig {
+  const prev = loadOnDeviceLlmConfig();
+  const next: OnDeviceModelConfig = {
+    ...prev,
+    ...patchOrNext,
+    updatedAt: new Date().toISOString(),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(ON_DEVICE_LLM_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent(CONFIG_CHANGED_EVENT, { detail: next }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export function subscribeOnDeviceLlmConfig(
+  listener: (config: OnDeviceModelConfig) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+
+  const handleChanged = (event: Event) => {
+    const custom = event as CustomEvent<OnDeviceModelConfig>;
+    listener(custom.detail || loadOnDeviceLlmConfig());
+  };
+
+  const handleNativeStatus = (event: Event) => {
+    const detail = (event as CustomEvent<{
+      status?: string;
+      ready?: boolean;
+      modelUri?: string;
+      modelName?: string;
+      modelSizeBytes?: number;
+      backend?: string;
+      errorCode?: string;
+      errorMessage?: string;
+    }>).detail;
+    if (!detail) return;
+    const statusMap: Record<string, LocalLlmLoadState> = {
+      unloaded: 'unloaded',
+      loading: 'loading',
+      ready: 'ready',
+      error: 'error',
+    };
+    const nextState = statusMap[detail.status || ''] || (detail.ready ? 'ready' : 'unloaded');
+    const updated = saveOnDeviceLlmConfig({
+      loadState: nextState,
+      modelUri: detail.modelUri ?? loadOnDeviceLlmConfig().modelUri,
+      modelName: detail.modelName ?? loadOnDeviceLlmConfig().modelName,
+      modelSizeBytes:
+        typeof detail.modelSizeBytes === 'number'
+          ? detail.modelSizeBytes
+          : loadOnDeviceLlmConfig().modelSizeBytes,
+      backend: detail.backend === 'gpu' ? 'gpu' : 'cpu',
+      errorCode: detail.errorCode || undefined,
+      errorMessage: detail.errorMessage || undefined,
+    });
+    listener(updated);
+  };
+
+  const handleNativePicked = (event: Event) => {
+    const detail = (event as CustomEvent<{
+      uri?: string;
+      name?: string;
+      sizeBytes?: number;
+      error?: string;
+    }>).detail;
+    if (!detail || detail.error) return;
+    const updated = saveOnDeviceLlmConfig({
+      modelUri: detail.uri || '',
+      modelName: detail.name || 'model.bin',
+      modelSizeBytes: typeof detail.sizeBytes === 'number' ? detail.sizeBytes : 0,
+      loadState: 'loading',
+      errorCode: undefined,
+      errorMessage: undefined,
+    });
+    listener(updated);
+  };
+
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === ON_DEVICE_LLM_STORAGE_KEY) {
+      listener(loadOnDeviceLlmConfig());
+    }
+  };
+
+  window.addEventListener(CONFIG_CHANGED_EVENT, handleChanged);
+  window.addEventListener('jarvis-local-llm-status', handleNativeStatus);
+  window.addEventListener('jarvis-local-llm-picked', handleNativePicked);
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    window.removeEventListener(CONFIG_CHANGED_EVENT, handleChanged);
+    window.removeEventListener('jarvis-local-llm-status', handleNativeStatus);
+    window.removeEventListener('jarvis-local-llm-picked', handleNativePicked);
+    window.removeEventListener('storage', handleStorage);
+  };
+}
+
+export function emitHybridFallbackToast(message: string = HYBRID_FALLBACK_TOAST_MESSAGE): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(FALLBACK_TOAST_EVENT, { detail: { message } }),
+    );
+  } catch {
+    // Ignore event dispatch failure
+  }
+}
+
+export function subscribeHybridFallbackToast(
+  listener: (message: string) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<{ message?: string }>).detail;
+    listener(detail?.message || HYBRID_FALLBACK_TOAST_MESSAGE);
+  };
+  window.addEventListener(FALLBACK_TOAST_EVENT, handler);
+  return () => window.removeEventListener(FALLBACK_TOAST_EVENT, handler);
+}
+
+export function hasNativeLocalLlmRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    window.JarvisNative &&
+      typeof window.JarvisNative.generateLocalLlmResponse === 'function' &&
+      typeof window.JarvisNative.loadLocalLlmModel === 'function',
+  );
+}
+
+export function syncNativeLocalLlmStatus(): OnDeviceModelConfig {
+  const current = loadOnDeviceLlmConfig();
+  if (typeof window === 'undefined' || !window.JarvisNative?.getLocalLlmStatus) {
+    return current;
+  }
+  try {
+    const raw = window.JarvisNative.getLocalLlmStatus();
+    const parsed = JSON.parse(raw) as {
+      status?: string;
+      ready?: boolean;
+      modelUri?: string;
+      modelName?: string;
+      modelSizeBytes?: number;
+      backend?: string;
+      errorCode?: string;
+      errorMessage?: string;
+    };
+    const nextState: LocalLlmLoadState =
+      parsed.status === 'ready' || parsed.ready
+        ? 'ready'
+        : parsed.status === 'loading'
+          ? 'loading'
+          : parsed.status === 'error'
+            ? 'error'
+            : 'unloaded';
+    return saveOnDeviceLlmConfig({
+      loadState: nextState,
+      modelUri: parsed.modelUri || current.modelUri,
+      modelName: parsed.modelName || current.modelName,
+      modelSizeBytes:
+        typeof parsed.modelSizeBytes === 'number' && parsed.modelSizeBytes > 0
+          ? parsed.modelSizeBytes
+          : current.modelSizeBytes,
+      backend: parsed.backend === 'gpu' ? 'gpu' : 'cpu',
+      errorCode: parsed.errorCode || undefined,
+      errorMessage: parsed.errorMessage || undefined,
+    });
+  } catch {
+    return current;
+  }
+}
+
+export function triggerNativeModelPicker(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.pickLocalLlmModel === 'function') {
+    try {
+      return Boolean(window.JarvisNative.pickLocalLlmModel());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function unloadLocalOnDeviceModel(): OnDeviceModelConfig {
+  if (typeof window !== 'undefined' && window.JarvisNative?.unloadLocalLlmModel) {
+    try {
+      window.JarvisNative.unloadLocalLlmModel();
+    } catch {
+      // Ignore native unload errors
+    }
+  }
+  return saveOnDeviceLlmConfig({
+    modelUri: '',
+    modelName: '',
+    modelSizeBytes: 0,
+    loadState: 'unloaded',
+    backend: 'cpu',
+    errorCode: undefined,
+    errorMessage: undefined,
+  });
+}
+
+export function registerBrowserSelectedModelFile(file: File): OnDeviceModelConfig {
+  const check = validateLocalModelFileName(file.name);
+  if (!check.valid) {
+    return saveOnDeviceLlmConfig({
+      loadState: 'error',
+      errorCode: 'UNSUPPORTED_FORMAT',
+      errorMessage: check.reason,
+    });
+  }
+
+  // On Android WebView without SAF or in Desktop/Mobile Browser, we never read 1.2GB into JS memory.
+  // Persist file metadata honestly and report browser runtime limitation so Hybrid Auto-Fallback engages cleanly.
+  return saveOnDeviceLlmConfig({
+    modelUri: `browser-file://${encodeURIComponent(file.name)}`,
+    modelName: file.name,
+    modelSizeBytes: file.size || 0,
+    loadState: 'error',
+    backend: 'cpu',
+    errorCode: 'APK_RUNTIME_REQUIRED',
+    errorMessage: `Selected ${file.name} (${formatModelSizeLabel(file.size)}) — MediaPipe C++ inference runs in the Android APK; web preview uses Cloud Gemini fallback.`,
+  });
+}
+
+export function getRoutingDecisionForCurrentState(offlineModeForced: boolean): {
+  config: OnDeviceModelConfig;
+  decision: LocalLlmRoutingDecision;
+} {
+  const synced = hasNativeLocalLlmRuntime() ? syncNativeLocalLlmStatus() : loadOnDeviceLlmConfig();
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+  const decision = resolveAiExecutionDecision({
+    mode: synced.mode,
+    loadState: synced.loadState,
+    hasModel: Boolean(synced.modelName && synced.modelUri),
+    hasNativeRuntime: hasNativeLocalLlmRuntime(),
+    isOnline,
+    offlineModeForced,
+  });
+  return { config: synced, decision };
+}
+
+export function generateLocalOnDeviceResponse(
+  prompt: string,
+  callbacks: OnDeviceStreamCallbacks = {},
+  signal?: AbortSignal,
+): Promise<{ text: string; latencyMs: number; modelName: string }> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined' || !hasNativeLocalLlmRuntime()) {
+      const err = { errorCode: 'NO_RUNTIME', message: 'Native MediaPipe runtime unavailable.' };
+      callbacks.onError?.(err);
+      reject(new Error(err.message));
+      return;
+    }
+
+    const requestId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    let settled = false;
+    let accumulated = '';
+    const startedAt = performance.now();
+
+    const cleanup = () => {
+      window.removeEventListener('jarvis-local-llm-delta', handleDelta);
+      window.removeEventListener('jarvis-local-llm-done', handleDone);
+      window.removeEventListener('jarvis-local-llm-error', handleError);
+      signal?.removeEventListener('abort', handleAbort);
+    };
+
+    const handleAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        window.JarvisNative?.cancelLocalLlmGeneration?.();
+      } catch {
+        // Ignore cancel failure
+      }
+      reject(new DOMException('Local generation aborted', 'AbortError'));
+    };
+
+    const handleDelta = (event: Event) => {
+      const detail = (event as CustomEvent<{ requestId?: string; delta?: string }>).detail;
+      if (!detail || detail.requestId !== requestId || !detail.delta) return;
+      accumulated += detail.delta;
+      callbacks.onDelta?.(detail.delta);
+    };
+
+    const handleDone = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          requestId?: string;
+          text?: string;
+          latencyMs?: number;
+          modelName?: string;
+        }>
+      ).detail;
+      if (!detail || detail.requestId !== requestId || settled) return;
+      settled = true;
+      cleanup();
+      const result = {
+        text: (detail.text || accumulated).trim(),
+        latencyMs:
+          typeof detail.latencyMs === 'number'
+            ? detail.latencyMs
+            : Math.max(1, Math.round(performance.now() - startedAt)),
+        modelName: detail.modelName || loadOnDeviceLlmConfig().modelName || 'gemma-on-device',
+      };
+      callbacks.onDone?.(result);
+      resolve(result);
+    };
+
+    const handleError = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ requestId?: string; errorCode?: string; message?: string }>
+      ).detail;
+      if (!detail || detail.requestId !== requestId || settled) return;
+      settled = true;
+      cleanup();
+      const errObj = {
+        errorCode: detail.errorCode || 'INFERENCE_FAILED',
+        message: detail.message || 'Local on-device inference failed.',
+      };
+      callbacks.onError?.(errObj);
+      reject(new Error(errObj.message));
+    };
+
+    if (signal?.aborted) {
+      handleAbort();
+      return;
+    }
+
+    window.addEventListener('jarvis-local-llm-delta', handleDelta);
+    window.addEventListener('jarvis-local-llm-done', handleDone);
+    window.addEventListener('jarvis-local-llm-error', handleError);
+    signal?.addEventListener('abort', handleAbort, { once: true });
+
+    try {
+      const started = window.JarvisNative?.generateLocalLlmResponse?.(requestId, prompt);
+      if (!started) {
+        settled = true;
+        cleanup();
+        const errObj = { errorCode: 'BRIDGE_FAILED', message: 'Native inference failed to start.' };
+        callbacks.onError?.(errObj);
+        reject(new Error(errObj.message));
+      }
+    } catch (err) {
+      settled = true;
+      cleanup();
+      const msg = err instanceof Error ? err.message : 'Native inference call threw.';
+      callbacks.onError?.({ errorCode: 'BRIDGE_THREW', message: msg });
+      reject(new Error(msg));
+    }
+  });
+}

@@ -185,6 +185,13 @@ import {
   JARVIS_TASKS_STORAGE_KEY,
   getActivePersonaPayload,
 } from './utils/voicePersona';
+import {
+  buildOnDevicePromptWithPersona,
+  emitHybridFallbackToast,
+  generateLocalOnDeviceResponse,
+  getRoutingDecisionForCurrentState,
+  subscribeHybridFallbackToast,
+} from './utils/localLlmEngine';
 
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
@@ -490,6 +497,22 @@ export function AppContent() {
   useEffect(() => {
     saveScheduledMessages(scheduledMessages);
   }, [scheduledMessages]);
+
+  const [hybridFallbackToast, setHybridFallbackToast] = useState<string | null>(null);
+  useEffect(() => {
+    let timer: number | null = null;
+    const unsubscribe = subscribeHybridFallbackToast((msg) => {
+      setHybridFallbackToast(msg);
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setHybridFallbackToast(null);
+      }, 4500);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
 
   // Persist workspace locally
   useEffect(() => {
@@ -2975,6 +2998,70 @@ export function AppContent() {
         return;
       }
 
+      const { config: onDeviceCfg, decision: onDeviceDecision } =
+        getRoutingDecisionForCurrentState(settings.offlineModeForced);
+
+      if (onDeviceDecision.target === 'local_on_device') {
+        setIsProcessing(true);
+        setOrbState('reasoning');
+        setFeelPhase('Thinking');
+        try {
+          const promptText = buildOnDevicePromptWithPersona(
+            rawCommand,
+            buildAiContextMemoryDigest(workspace.memories, 6),
+            workspace.messages.slice(-4).map((m) => ({ role: m.role, text: m.text })),
+          );
+          const localRes = await generateLocalOnDeviceResponse(promptText);
+          const onDevicePlan: JarvisActionPlan = {
+            acknowledgement: 'On-device MediaPipe response ready.',
+            intendedAction: `Respond locally using ${onDeviceCfg.modelName || 'Gemma'}`,
+            resultText: localRes.text || 'Done.',
+            actionType: 'SPEAK_ONLY',
+            requiresConfirmation: false,
+          };
+          setFeelPhase('Executing');
+          executePlan(onDevicePlan, 'local', rawCommand);
+          setBrainTelemetry((prev) => {
+            const nextCount = prev.requestCount + 1;
+            const avgLatencyMs =
+              prev.avgLatencyMs === null
+                ? localRes.latencyMs
+                : Math.round((prev.avgLatencyMs * prev.requestCount + localRes.latencyMs) / nextCount);
+            return {
+              ...prev,
+              lastLatencyMs: localRes.latencyMs,
+              avgLatencyMs,
+              requestCount: nextCount,
+              activeProviderUsed: `mediapipe (${localRes.modelName})`,
+            };
+          });
+          setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: localRes.latencyMs }));
+          setOrbState('idle');
+          setFeelPhase('Monitoring');
+          setIsProcessing(false);
+          return;
+        } catch {
+          if (!settings.offlineModeForced && navigator.onLine) {
+            emitHybridFallbackToast();
+          } else {
+            const fallback = buildOfflineFallbackPlan(rawCommand, {
+              tasks: workspace.tasks,
+              notes: workspace.notes,
+              alarms: workspace.alarms,
+              notifications: workspace.notifications,
+            });
+            setFeelPhase('Executing');
+            executePlan(fallback, 'local', rawCommand);
+            setOrbState('idle');
+            setFeelPhase('Monitoring');
+            setIsProcessing(false);
+            return;
+          }
+        }
+      } else if (onDeviceDecision.fallbackToCloud && onDeviceDecision.toastMessage) {
+        emitHybridFallbackToast(onDeviceDecision.toastMessage);
+      }
+
       if (settings.offlineModeForced || !navigator.onLine) {
         const fallback = buildOfflineFallbackPlan(rawCommand, {
           tasks: workspace.tasks,
@@ -4149,60 +4236,81 @@ export function AppContent() {
   );
 
   return (
-    <HorizontalModeDeck
-      mode={appMode}
-      onChangeMode={(next) => navigateAppMode(next)}
-      hasBlockingOverlay={
-        mobileMenuOpen || Boolean(pendingConfirmation && !isInlineConsoleConfirmation)
-      }
-      homeScreen={homeScreen}
-      aiScreen={
-        <JarvisAiShell
-          onReturnHome={() => navigateAppMode('home')}
-          brain={settings.brain}
-          onUpdateBrain={(patch) =>
-            updateSettings({ brain: { ...settings.brain, ...patch } })
-          }
-          offlineModeForced={settings.offlineModeForced}
-          onToggleOfflineMode={() =>
-            updateSettings({ offlineModeForced: !settings.offlineModeForced })
-          }
-          voiceLanguage={settings.voice.language}
-          themeAccent={settings.themeAccent}
-          workspaceBridge={{
-            executeCommandPlan: (plan, rawCommand) => {
-              const spoken = executePlan(plan, 'local', rawCommand);
-              return { ok: true, message: spoken };
-            },
-            contextSnapshot: {
-              tasks: workspace.tasks,
-              notes: workspace.notes,
-              alarms: workspace.alarms,
-              timers: workspace.timers,
-              preferences: workspace.preferences,
-              notifications: workspace.notifications,
-            },
-            memoryDigest,
-            saveConversationSummary: (summaryText, sessionTitle) => {
-              handleAddMemory({
-                layer: 'ai_context',
-                category: 'conversation_summaries',
-                key: sessionTitle || 'Chat Summary',
-                value: summaryText,
-              });
-            },
-            onOpenSettings: () => {
-              setActiveTab('settings');
-              navigateAppMode('home');
-            },
-            onQuotaError: (message) => {
-              updateSettings({ lastQuotaError: message });
-            },
-            clearHistoryToken: clearAiHistoryToken,
-          }}
-        />
-      }
-    />
+    <>
+      <HorizontalModeDeck
+        mode={appMode}
+        onChangeMode={(next) => navigateAppMode(next)}
+        hasBlockingOverlay={
+          mobileMenuOpen || Boolean(pendingConfirmation && !isInlineConsoleConfirmation)
+        }
+        homeScreen={homeScreen}
+        aiScreen={
+          <JarvisAiShell
+            onReturnHome={() => navigateAppMode('home')}
+            brain={settings.brain}
+            onUpdateBrain={(patch) =>
+              updateSettings({ brain: { ...settings.brain, ...patch } })
+            }
+            offlineModeForced={settings.offlineModeForced}
+            onToggleOfflineMode={() =>
+              updateSettings({ offlineModeForced: !settings.offlineModeForced })
+            }
+            voiceLanguage={settings.voice.language}
+            themeAccent={settings.themeAccent}
+            workspaceBridge={{
+              executeCommandPlan: (plan, rawCommand) => {
+                const spoken = executePlan(plan, 'local', rawCommand);
+                return { ok: true, message: spoken };
+              },
+              contextSnapshot: {
+                tasks: workspace.tasks,
+                notes: workspace.notes,
+                alarms: workspace.alarms,
+                timers: workspace.timers,
+                preferences: workspace.preferences,
+                notifications: workspace.notifications,
+              },
+              memoryDigest,
+              saveConversationSummary: (summaryText, sessionTitle) => {
+                handleAddMemory({
+                  layer: 'ai_context',
+                  category: 'conversation_summaries',
+                  key: sessionTitle || 'Chat Summary',
+                  value: summaryText,
+                });
+              },
+              onOpenSettings: () => {
+                setActiveTab('settings');
+                navigateAppMode('home');
+              },
+              onQuotaError: (message) => {
+                updateSettings({ lastQuotaError: message });
+              },
+              clearHistoryToken: clearAiHistoryToken,
+            }}
+          />
+        }
+      />
+      {hybridFallbackToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="hybrid-fallback-toast"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] max-w-[92vw] px-4 py-2.5 rounded-xl border border-amber-400/40 bg-slate-950/95 text-amber-200 text-xs font-medium shadow-xl backdrop-blur-md flex items-center gap-2.5"
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
+          <span>{hybridFallbackToast}</span>
+          <button
+            type="button"
+            onClick={() => setHybridFallbackToast(null)}
+            aria-label="Dismiss fallback notice"
+            className="text-slate-400 hover:text-slate-100 ml-1 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 

@@ -34,6 +34,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
 import android.provider.ContactsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -74,6 +75,7 @@ public class MainActivity extends BridgeActivity {
     private boolean ttsReady = false;
     private ActivityResultLauncher<Intent> speechLauncher;
     private ActivityResultLauncher<Intent> contactPickerLauncher;
+    private ActivityResultLauncher<Intent> modelPickerLauncher;
     private ActivityResultLauncher<String> recordAudioPermissionLauncher;
     private ActivityResultLauncher<String> contactsPermissionLauncher;
     private ActivityResultLauncher<String> callPhonePermissionLauncher;
@@ -150,6 +152,29 @@ public class MainActivity extends BridgeActivity {
                     }
                 } else {
                     dispatchContactPickedEvent(null, "cancelled");
+                }
+            }
+        );
+
+        modelPickerLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null && result.getData().getData() != null) {
+                    Uri modelUri = result.getData().getData();
+                    try {
+                        final int takeFlags = result.getData().getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+                        if (takeFlags != 0) {
+                            getContentResolver().takePersistableUriPermission(modelUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        }
+                    } catch (Exception ignored) {
+                        // Non-persistable providers still work via immediate streaming copy in LocalLlmManager
+                    }
+                    String pickedName = resolveUriDisplayName(modelUri);
+                    long pickedSize = resolveUriFileSize(modelUri);
+                    dispatchLocalLlmPickedEvent(modelUri.toString(), pickedName, pickedSize, null);
+                    LocalLlmManager.getInstance(this).loadModel(modelUri.toString(), pickedName);
+                } else {
+                    dispatchLocalLlmPickedEvent(null, null, 0L, "cancelled");
                 }
             }
         );
@@ -261,6 +286,8 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
         });
 
+        LocalLlmManager.getInstance(this).setStatusListener(this::dispatchLocalLlmStatusEvent);
+
         arenaBackCallback = new OnBackPressedCallback(false) {
             @Override
             public void handleOnBackPressed() {
@@ -277,6 +304,63 @@ public class MainActivity extends BridgeActivity {
             }
         };
         getOnBackPressedDispatcher().addCallback(this, arenaBackCallback);
+    }
+
+    private String resolveUriDisplayName(Uri uri) {
+        if (uri == null) return "";
+        try (Cursor cursor = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String name = cursor.getString(idx);
+                    if (name != null) return name.trim();
+                }
+            }
+        } catch (Exception ignored) {
+            // Fallback to URI last segment
+        }
+        String segment = uri.getLastPathSegment();
+        return segment != null ? segment : "model.bin";
+    }
+
+    private long resolveUriFileSize(Uri uri) {
+        if (uri == null) return 0L;
+        try (Cursor cursor = getContentResolver().query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !cursor.isNull(idx)) {
+                    return cursor.getLong(idx);
+                }
+            }
+        } catch (Exception ignored) {
+            // Ignore size query error
+        }
+        return 0L;
+    }
+
+    private void dispatchLocalLlmPickedEvent(String uri, String name, long sizeBytes, String error) {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("uri", uri != null ? uri : "");
+            payload.put("name", name != null ? name : "");
+            payload.put("sizeBytes", sizeBytes);
+            if (error != null) payload.put("error", error);
+        } catch (Exception ignored) {}
+        final String script = "window.dispatchEvent(new CustomEvent('jarvis-local-llm-picked', { detail: " + payload.toString() + " }));";
+        runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+    }
+
+    private void dispatchLocalLlmStatusEvent(JSONObject statusJson) {
+        if (getBridge() == null || getBridge().getWebView() == null || statusJson == null) return;
+        final String script = "window.dispatchEvent(new CustomEvent('jarvis-local-llm-status', { detail: " + statusJson.toString() + " }));";
+        runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+    }
+
+    private void dispatchLocalLlmEvent(String eventName, JSONObject payload) {
+        if (getBridge() == null || getBridge().getWebView() == null || payload == null) return;
+        final String script = "window.dispatchEvent(new CustomEvent('" + eventName + "', { detail: " + payload.toString() + " }));";
+        runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
     }
 
     private void dispatchSpeechEvent(String text, String error) {
@@ -1451,6 +1535,94 @@ public class MainActivity extends BridgeActivity {
                 // Return collected fields safely
             }
             return out.toString();
+        }
+
+        @JavascriptInterface
+        public boolean pickLocalLlmModel() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    intent.putExtra(
+                        Intent.EXTRA_MIME_TYPES,
+                        new String[] { "application/octet-stream", "*/*" }
+                    );
+                    intent.addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    );
+                    modelPickerLauncher.launch(intent);
+                } catch (Exception e) {
+                    dispatchLocalLlmPickedEvent(null, null, 0L, "picker-unavailable");
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean loadLocalLlmModel(String uriOrPath, String fileName) {
+            LocalLlmManager.getInstance(MainActivity.this).loadModel(uriOrPath, fileName);
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean unloadLocalLlmModel() {
+            LocalLlmManager.getInstance(MainActivity.this).unloadModel(true);
+            return true;
+        }
+
+        @JavascriptInterface
+        public String getLocalLlmStatus() {
+            return LocalLlmManager.getInstance(MainActivity.this).getStatusJson().toString();
+        }
+
+        @JavascriptInterface
+        public boolean generateLocalLlmResponse(String requestId, String prompt) {
+            LocalLlmManager.getInstance(MainActivity.this).generateResponse(
+                requestId,
+                prompt,
+                new LocalLlmManager.GenerationListener() {
+                    @Override
+                    public void onDelta(String reqId, String deltaText) {
+                        JSONObject payload = new JSONObject();
+                        try {
+                            payload.put("requestId", reqId);
+                            payload.put("delta", deltaText);
+                        } catch (Exception ignored) {}
+                        dispatchLocalLlmEvent("jarvis-local-llm-delta", payload);
+                    }
+
+                    @Override
+                    public void onDone(String reqId, String fullText, long latencyMs, String modelName) {
+                        JSONObject payload = new JSONObject();
+                        try {
+                            payload.put("requestId", reqId);
+                            payload.put("text", fullText);
+                            payload.put("latencyMs", latencyMs);
+                            payload.put("modelName", modelName);
+                        } catch (Exception ignored) {}
+                        dispatchLocalLlmEvent("jarvis-local-llm-done", payload);
+                    }
+
+                    @Override
+                    public void onError(String reqId, String errorCode, String errorMessage) {
+                        JSONObject payload = new JSONObject();
+                        try {
+                            payload.put("requestId", reqId);
+                            payload.put("errorCode", errorCode);
+                            payload.put("message", errorMessage);
+                        } catch (Exception ignored) {}
+                        dispatchLocalLlmEvent("jarvis-local-llm-error", payload);
+                    }
+                }
+            );
+            return true;
+        }
+
+        @JavascriptInterface
+        public void cancelLocalLlmGeneration() {
+            LocalLlmManager.getInstance(MainActivity.this).cancelGeneration();
         }
     }
 }

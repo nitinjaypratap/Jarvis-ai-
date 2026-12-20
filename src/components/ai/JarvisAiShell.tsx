@@ -71,6 +71,12 @@ import {
 import { speakNativeOrWeb } from '../../lib/nativeBridge';
 import { VoiceDictationButton } from '../VoiceDictationButton';
 import {
+  buildOnDevicePromptWithPersona,
+  emitHybridFallbackToast,
+  generateLocalOnDeviceResponse,
+  getRoutingDecisionForCurrentState,
+} from '../../utils/localLlmEngine';
+import {
   buildContextWindowHistory,
   buildModelSelectorOptions,
   createAiId,
@@ -816,8 +822,16 @@ export function JarvisAiShell({
       return;
     }
 
-    // 3. Enforce Offline Guard ONLY when navigator.onLine === false OR user enabled Force Offline Mode
-    if (isOffline && activeProvider === 'gemini') {
+    const { config: onDeviceCfg, decision: onDeviceDecision } =
+      getRoutingDecisionForCurrentState(offlineModeForced);
+
+    // 3. Enforce Offline Guard ONLY when navigator.onLine === false OR Force Offline Mode,
+    // unless On-Device MediaPipe model is ready for local execution.
+    if (
+      onDeviceDecision.target !== 'local_on_device' &&
+      isOffline &&
+      activeProvider === 'gemini'
+    ) {
       const offlineMsg = offlineModeForced
         ? 'Force Offline Mode is enabled, so cloud Gemini requests are paused. Click Go Online to allow Gemini requests.'
         : 'Device is offline. Internet connection check karo.';
@@ -1018,6 +1032,71 @@ export function JarvisAiShell({
     };
 
     try {
+      if (onDeviceDecision.target === 'local_on_device') {
+        try {
+          const localPrompt = buildOnDevicePromptWithPersona(
+            promptWithDocs,
+            compactedSummary
+              ? `${workspaceBridge.memoryDigest} | ${compactedSummary}`
+              : workspaceBridge.memoryDigest,
+            history.map((m) => ({ role: m.role, text: m.content })),
+          );
+          const localResult = await generateLocalOnDeviceResponse(
+            localPrompt,
+            {
+              onDelta: (delta) => {
+                streamedText += delta;
+                setHasReceivedToken(true);
+                updateSessionMessages(targetSessionId, (s) => ({
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          content: streamedText,
+                          modelUsed: `${onDeviceCfg.modelName || 'gemma-2b'} (MediaPipe)`,
+                        }
+                      : m,
+                  ),
+                }));
+              },
+            },
+            controller.signal,
+          );
+          const finalLocalText = streamedText || localResult.text || '';
+          setErrorBanner(null);
+          setQuotaBanner(false);
+          updateSessionMessages(targetSessionId, (s) => ({
+            ...s,
+            updatedAt: new Date().toISOString(),
+            messages: s.messages.map((m) =>
+              m.id === assistantMsgId
+                ? {
+                    ...m,
+                    content: finalLocalText,
+                    providerId: 'jarvis_local',
+                    modelUsed: `${localResult.modelName || onDeviceCfg.modelName} (MediaPipe)`,
+                    status: 'completed',
+                    latencyMs: localResult.latencyMs,
+                  }
+                : m,
+            ),
+          }));
+          return;
+        } catch (localErr) {
+          if (controller.signal.aborted) {
+            throw localErr;
+          }
+          if (isOffline) {
+            throw localErr;
+          }
+          streamedText = '';
+          emitHybridFallbackToast();
+        }
+      } else if (onDeviceDecision.fallbackToCloud && onDeviceDecision.toastMessage) {
+        emitHybridFallbackToast(onDeviceDecision.toastMessage);
+      }
+
       let attemptErr = await runStreamAttempt(requestId);
 
       // 1 automatic retry for HTTP 429 (10s countdown) or transient network error (4s countdown)

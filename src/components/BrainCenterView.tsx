@@ -25,6 +25,13 @@ import type {
 } from '../types/jarvis';
 import { VoiceDictationButton } from './VoiceDictationButton';
 import { getActivePersonaPayload } from '../utils/voicePersona';
+import { OnDeviceModelLoaderCard } from './OnDeviceModelLoaderCard';
+import {
+  buildOnDevicePromptWithPersona,
+  emitHybridFallbackToast,
+  generateLocalOnDeviceResponse,
+  getRoutingDecisionForCurrentState,
+} from '../utils/localLlmEngine';
 
 interface BrainCenterViewProps {
   brain: BrainSettings;
@@ -183,6 +190,36 @@ export function BrainCenterView({
     setError(null);
     const started = performance.now();
 
+    const { config: onDeviceCfg, decision: onDeviceDecision } =
+      getRoutingDecisionForCurrentState(offlineModeForced);
+
+    if (onDeviceDecision.target === 'local_on_device') {
+      try {
+        const localRes = await generateLocalOnDeviceResponse(
+          buildOnDevicePromptWithPersona(cleanPrompt, memoryDigest),
+        );
+        setAnswer(localRes.text);
+        setRunMeta(
+          `Provider: MediaPipe Tasks GenAI · Model: ${localRes.modelName || onDeviceCfg.modelName} · ${localRes.latencyMs} ms`,
+        );
+        onRecordBrainRun({
+          providerUsed: 'mediapipe_on_device',
+          latencyMs: localRes.latencyMs,
+          promptTokens: Math.ceil(cleanPrompt.length / 4),
+          completionTokens: Math.ceil((localRes.text || '').length / 4),
+          totalTokens: Math.ceil((cleanPrompt.length + (localRes.text || '').length) / 4),
+        });
+        setRunning(false);
+        return;
+      } catch {
+        if (!offlineModeForced && (typeof navigator === 'undefined' || navigator.onLine)) {
+          emitHybridFallbackToast();
+        }
+      }
+    } else if (onDeviceDecision.fallbackToCloud && onDeviceDecision.toastMessage) {
+      emitHybridFallbackToast(onDeviceDecision.toastMessage);
+    }
+
     if (offlineModeForced) {
       const localAnswer =
         `Offline Brain (${brain.offlineBrain === 'ollama' ? 'Ollama Local' : 'Local Rule Engine'}): ` +
@@ -267,6 +304,8 @@ export function BrainCenterView({
           </span>
         </div>
       </div>
+
+      <OnDeviceModelLoaderCard compact />
 
       {/* Telemetry & Token Usage Strip */}
       <section aria-label="Brain Telemetry" className="grid grid-cols-2 lg:grid-cols-4 gap-4">

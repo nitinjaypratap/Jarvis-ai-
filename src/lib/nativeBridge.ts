@@ -52,6 +52,12 @@ interface JarvisNativeInterface {
   requestScreenWake?: () => boolean;
   requestUnlock?: () => boolean;
   setForegroundMicService?: (enabled: boolean) => boolean;
+  pickLocalLlmModel?: () => boolean;
+  loadLocalLlmModel?: (uriOrPath: string, fileName: string) => boolean;
+  unloadLocalLlmModel?: () => boolean;
+  getLocalLlmStatus?: () => string;
+  generateLocalLlmResponse?: (requestId: string, prompt: string) => boolean;
+  cancelLocalLlmGeneration?: () => void;
 }
 
 declare global {

@@ -33,6 +33,7 @@ import {
   type OwnerVoiceAuthConfig,
 } from '../utils/voicePersona';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import { OnDeviceModelLoaderCard } from './OnDeviceModelLoaderCard';
 
 type SettingsSectionId =
   | 'general'
@@ -266,6 +267,8 @@ export function SettingsCenterView({
 
           {section === 'brain' && (
             <div className="space-y-4">
+              <OnDeviceModelLoaderCard />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 space-y-2">
                   <p className="text-xs font-semibold text-cyan-300">Primary: Gemini Free Tier</p>
@@ -636,9 +639,11 @@ export function SettingsCenterView({
 
           {section === 'offline_ai' && (
             <div className="space-y-4">
+              <OnDeviceModelLoaderCard compact />
+
               {renderToggleRow(
                 'Force Offline Mode',
-                'Manually pause cloud Gemini calls and use local rule engine + PC-only Ollama / LM Studio.',
+                'Manually pause cloud Gemini calls and use local rule engine + on-device MediaPipe LLM.',
                 settings.offlineModeForced,
                 () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
               )}
