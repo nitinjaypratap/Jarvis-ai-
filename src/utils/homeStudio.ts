@@ -127,6 +127,61 @@ export interface SmartRecommendation {
 
 export const HOME_STUDIO_STORAGE_KEY = 'jarvis_home_studio_v3';
 export const QUOTE_FAVORITES_STORAGE_KEY = 'jarvis_quote_favorites_v1';
+export const OPERATOR_STORAGE_KEY = 'jarvis_operator_name';
+
+export interface OperatorIdentity {
+  title: string;
+  name: string;
+}
+
+export function loadOperatorIdentity(): OperatorIdentity | null {
+  try {
+    const raw = localStorage.getItem(OPERATOR_STORAGE_KEY);
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('{')) {
+      const parsed = JSON.parse(trimmed) as Partial<OperatorIdentity>;
+      const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+      const name = typeof parsed.name === 'string' ? parsed.name.trim() : '';
+      if (!name && !title) return null;
+      return { title, name: name || 'Nitinjay Pratap' };
+    }
+    // Support plain string formats like "Boss Nitinjay Pratap"
+    const parts = trimmed.split(/\s+/);
+    if (parts.length >= 2 && /^(boss|commander|sir|captain|chief|dr\.?|mr\.?|ms\.?)$/i.test(parts[0])) {
+      return { title: parts[0], name: parts.slice(1).join(' ') };
+    }
+    return { title: '', name: trimmed };
+  } catch {
+    return null;
+  }
+}
+
+export function saveOperatorIdentity(title: string, name: string): void {
+  const payload: OperatorIdentity = {
+    title: title.trim(),
+    name: name.trim() || 'Nitinjay Pratap',
+  };
+  try {
+    localStorage.setItem(OPERATOR_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('jarvis-operator-changed', { detail: payload }));
+    } catch {
+      // Ignore dispatch errors
+    }
+  }
+}
+
+export function formatOperatorFullLabel(title: string, name: string): string {
+  const cleanTitle = title.trim();
+  const cleanName = name.trim() || 'Nitinjay Pratap';
+  return cleanTitle ? `${cleanTitle} ${cleanName}` : cleanName;
+}
 
 export const WALLPAPER_ASSETS: Record<GreetingTimeSlot, string> = {
   morning: '/assets/wallpapers/morning.jpg',
@@ -393,16 +448,21 @@ export function loadHomeStudioConfig(): HomeStudioConfig {
       ? (parsed.themeId as HomeThemeId)
       : DEFAULT_HOME_STUDIO_CONFIG.themeId;
 
+    const operatorOverride = loadOperatorIdentity();
+
     return {
       themeId: validTheme,
       displayName:
-        typeof parsed.displayName === 'string' && parsed.displayName.trim()
+        operatorOverride?.name ||
+        (typeof parsed.displayName === 'string' && parsed.displayName.trim()
           ? parsed.displayName
-          : DEFAULT_HOME_STUDIO_CONFIG.displayName,
+          : DEFAULT_HOME_STUDIO_CONFIG.displayName),
       preferredTitle:
-        typeof parsed.preferredTitle === 'string'
-          ? parsed.preferredTitle
-          : DEFAULT_HOME_STUDIO_CONFIG.preferredTitle,
+        operatorOverride !== null
+          ? operatorOverride.title
+          : typeof parsed.preferredTitle === 'string'
+            ? parsed.preferredTitle
+            : DEFAULT_HOME_STUDIO_CONFIG.preferredTitle,
       greetingLanguage:
         parsed.greetingLanguage === 'hi' || parsed.greetingLanguage === 'hinglish'
           ? parsed.greetingLanguage
@@ -470,6 +530,7 @@ export function saveHomeStudioConfig(config: HomeStudioConfig): void {
   } catch {
     // Ignore storage quota errors
   }
+  saveOperatorIdentity(config.preferredTitle, config.displayName);
   applyHomeThemeCssVars(config.themeId);
 }
 

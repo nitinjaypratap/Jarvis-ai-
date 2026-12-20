@@ -5,10 +5,8 @@ import {
   CheckSquare,
   CloudSun,
   ExternalLink,
-  Heart,
   Mic,
   Music,
-  Palette,
   Sparkles,
   Trash2,
   X,
@@ -43,6 +41,10 @@ import {
   type HomeStudioConfig,
   type HomeWidgetConfig,
 } from '../utils/homeStudio';
+import type { SharedAnimationSettings } from '../utils/animationTagRegistry';
+import type { NameAnimationConfig } from '../utils/decryptText';
+import type { OperatorVideoSettings } from '../utils/videoBannerEngine';
+import type { CustomBannerWallpaperConfig } from '../utils/wallpaperEngine';
 import { toContactProfile } from '../utils/jarvisCommands';
 import {
   V4_OFFLINE_QUOTES,
@@ -58,6 +60,7 @@ import {
 } from '../utils/v4Experience';
 import { getVoiceMoodPreset, loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
 import { ContactProfileCard } from './ContactProfileCard';
+import { HolographicBossHeader } from './HolographicBossHeader';
 import { QUICK_ACTION_ICONS } from './HomeStudioView';
 import { JarvisNeuralCore, type NeuralCoreState } from './JarvisNeuralCore';
 import { NeonCommandBar } from './NeonCommandBar';
@@ -116,6 +119,12 @@ interface CommandCenterViewProps {
   launchAction?: { label: string; url: string } | null;
   online?: boolean;
   homeConfig?: HomeStudioConfig;
+  bannerWallpaper?: CustomBannerWallpaperConfig;
+  nameAnimationConfig?: NameAnimationConfig;
+  sharedAnimationSettings?: SharedAnimationSettings;
+  videoSettings?: OperatorVideoSettings;
+  videoObjectUrl?: string | null;
+  videoPlaybackCommand?: { state: 'playing' | 'paused'; replayKey: number };
   onUpdateHomeConfig?: (next: HomeStudioConfig) => void;
   onOpenHomeStudio?: () => void;
   onOpenVoiceStudio?: () => void;
@@ -165,6 +174,12 @@ export function CommandCenterView({
   launchAction,
   online = true,
   homeConfig = DEFAULT_HOME_STUDIO_CONFIG,
+  bannerWallpaper,
+  nameAnimationConfig,
+  sharedAnimationSettings,
+  videoSettings,
+  videoObjectUrl,
+  videoPlaybackCommand,
   onUpdateHomeConfig,
   onOpenHomeStudio,
   onOpenVoiceStudio,
@@ -197,6 +212,7 @@ export function CommandCenterView({
   const [docHidden, setDocHidden] = useState(false);
   const [justCompleted, setJustCompleted] = useState(false);
   const [responseRevealing, setResponseRevealing] = useState(false);
+  const [decryptRetriggerKey, setDecryptRetriggerKey] = useState(0);
 
   // V4 Fresh Quote + Typography variation on every open/refresh (no immediate repeat)
   const [quoteBundle] = useState<{ quote: V4Quote; style: QuoteTypographyStyle }>(() => {
@@ -235,12 +251,19 @@ export function CommandCenterView({
         setResponseRevealing(true);
         if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
         if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
-        completedTimerRef.current = window.setTimeout(() => setJustCompleted(false), 1800);
-        responseTimerRef.current = window.setTimeout(() => setResponseRevealing(false), 2600);
+        completedTimerRef.current = window.setTimeout(() => setJustCompleted(false), 1200);
+        responseTimerRef.current = window.setTimeout(() => setResponseRevealing(false), 2800);
       }
     }
     prevProcessingRef.current = isProcessing;
   }, [isProcessing, orbState]);
+
+  // Listen for manual decrypt animation re-trigger from Home Studio / Settings
+  useEffect(() => {
+    const onRetrigger = () => setDecryptRetriggerKey((k) => k + 1);
+    window.addEventListener('jarvis-retrigger-decrypt', onRetrigger);
+    return () => window.removeEventListener('jarvis-retrigger-decrypt', onRetrigger);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -594,95 +617,38 @@ export function CommandCenterView({
     switch (widget.id) {
       case 'greeting':
         return (
-          <section
+          <HolographicBossHeader
             key={widget.id}
-            data-testid="smart-greeting-card"
-            className={`${getWidgetSpanClass(widget)} greeting-card-surface rounded-3xl p-5 sm:p-7 space-y-5`}
-          >
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="space-y-1.5 min-w-0">
-                {homeConfig.showGreetingTime && (
-                  <p className="text-xs font-mono tabular-nums text-cyan-200/80">
-                    {dateFormatted} · {timeFormatted}
-                  </p>
-                )}
-                <h1
-                  className="font-display font-bold tracking-tight text-white leading-tight text-balance"
-                  style={{ fontSize: 'clamp(1.65rem, 3.6vw, 2.55rem)' }}
-                >
-                  {greetingInfo.headline}
-                </h1>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  data-testid="active-personality-chip"
-                  onClick={() => (onOpenVoiceStudio ? onOpenVoiceStudio() : onNavigateTab?.('voice'))}
-                  className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-sky-100 bg-slate-900/70 hover:bg-slate-800/80 border border-sky-400/35 hover:border-cyan-300/60 rounded-full cursor-pointer min-h-[40px] whitespace-nowrap transition-colors"
-                >
-                  <span aria-hidden="true">{activePersonaPreset.emoji}</span>
-                  <span>Voice: {activePersonaPreset.label}</span>
-                </button>
-
-                {onOpenHomeStudio && (
-                  <button
-                    type="button"
-                    data-testid="open-home-studio-btn"
-                    onClick={onOpenHomeStudio}
-                    className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-slate-100 bg-slate-900/70 hover:bg-slate-800/80 border border-sky-400/30 hover:border-cyan-300/60 rounded-full cursor-pointer min-h-[40px] whitespace-nowrap transition-colors"
-                  >
-                    <Palette className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
-                    <span>Home Studio</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {homeConfig.showQuote && (
-              <div
-                data-testid="daily-quote-area"
-                data-quote-id={quoteBundle.quote.id}
-                data-quote-liked={isQuoteLiked ? 'true' : 'false'}
-                data-quote-font={quoteBundle.style.id}
-                onClick={handleQuoteTap}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    triggerQuoteLikeToggle();
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-                aria-label="Daily Quote. Double tap to like or unlike."
-                className="relative pt-4 border-t border-sky-400/18 select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 rounded-xl"
-              >
-                <p className="text-[11px] font-medium tracking-wide text-cyan-300/80 mb-1.5">
-                  Daily Quote
-                </p>
-                <p
-                  className={`text-sm sm:text-base md:text-lg text-slate-100/95 max-w-3xl ${quoteBundle.style.className}`}
-                  style={{ fontFamily: quoteBundle.style.fontFamily }}
-                >
-                  &ldquo;{quoteText}&rdquo;
-                </p>
-
-                {heartFlash && (
-                  <span
-                    key={heartFlash.key}
-                    data-testid="quote-heart-flash"
-                    aria-hidden="true"
-                    className="pointer-events-none absolute right-2 top-3 flex items-center justify-center animate-heart-pop"
-                  >
-                    <Heart
-                      className={`w-7 h-7 ${heartFlash.liked ? 'text-rose-400' : 'text-slate-400'}`}
-                      fill={heartFlash.liked ? 'currentColor' : 'none'}
-                    />
-                  </span>
-                )}
-              </div>
-            )}
-          </section>
+            dateFormatted={dateFormatted}
+            timeFormatted={timeFormatted}
+            periodLabel={greetingInfo.periodLabel}
+            operatorTitle={homeConfig.preferredTitle}
+            operatorName={homeConfig.displayName}
+            showGreetingTime={homeConfig.showGreetingTime}
+            showQuote={homeConfig.showQuote}
+            quoteId={quoteBundle.quote.id}
+            quoteText={quoteText}
+            quoteStyle={quoteBundle.style}
+            isQuoteLiked={isQuoteLiked}
+            heartFlash={heartFlash}
+            animationsEnabled={homeConfig.animationsEnabled}
+            docHidden={docHidden}
+            retriggerKey={decryptRetriggerKey}
+            wallpaperConfig={bannerWallpaper}
+            nameAnimationConfig={nameAnimationConfig}
+            sharedAnimationSettings={sharedAnimationSettings}
+            videoSettings={videoSettings}
+            videoObjectUrl={videoObjectUrl}
+            videoPlaybackCommand={videoPlaybackCommand}
+            onQuoteTap={handleQuoteTap}
+            onQuoteKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                triggerQuoteLikeToggle();
+              }
+            }}
+            onOpenHomeStudio={onOpenHomeStudio}
+          />
         );
 
       case 'quote':
@@ -724,6 +690,7 @@ export function CommandCenterView({
               onStopProcessing={handleOrbDoubleTap}
               isProcessing={isProcessing}
               isResponseRevealing={responseRevealing}
+              latestReplyPreview={latestJarvisReply}
               voiceOutputEnabled={voiceOutputEnabled}
               onToggleVoiceOutput={onToggleVoiceOutput}
               isListening={isListening}
@@ -1055,6 +1022,12 @@ export function CommandCenterView({
   };
 
   const orderedWidgets = [...homeConfig.widgets].sort((a, b) => a.order - b.order);
+  const hasFullscreenCustomWallpaper = Boolean(
+    bannerWallpaper &&
+      bannerWallpaper.sourceType !== 'default' &&
+      bannerWallpaper.imageUrl &&
+      bannerWallpaper.scope === 'fullscreen',
+  );
 
   return (
     <div
@@ -1062,13 +1035,14 @@ export function CommandCenterView({
         docHidden ? 'jarvis-paused' : ''
       }`}
     >
-      {/* Consistent Dark Futuristic Ambient Background (no full-page time-of-day image switching) */}
+      {/* Consistent Dark Futuristic Ambient Background (translucent when Full Screen Custom Wallpaper is active) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"
         style={{
-          background:
-            'radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.1), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.1), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)',
+          background: hasFullscreenCustomWallpaper
+            ? 'rgba(3, 7, 18, 0.14)'
+            : 'radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.1), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.1), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)',
         }}
       />
 

@@ -1,6 +1,12 @@
 import type { User } from 'firebase/auth';
 import { Code2, Menu, Sparkles } from 'lucide-react';
 import type { WorkspaceTab } from '../types/jarvis';
+import {
+  DEFAULT_SHARED_ANIMATION_SETTINGS,
+  HEADER_FIXED_GIF_TAG_ID,
+  type SharedAnimationSettings,
+} from '../utils/animationTagRegistry';
+import { AnimatedTextTag } from './AnimatedTextTag';
 
 interface TopBarProps {
   activeTab: WorkspaceTab;
@@ -13,6 +19,8 @@ interface TopBarProps {
   isSyncing?: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
+  animationSettings?: SharedAnimationSettings;
+  replayKey?: number;
 }
 
 const PRIMARY_LINKS: Array<{ id: WorkspaceTab; label: string }> = [
@@ -34,16 +42,18 @@ export function TopBar({
   isSyncing = false,
   onSignIn,
   onSignOut,
+  animationSettings = DEFAULT_SHARED_ANIMATION_SETTINGS,
+  replayKey = 0,
 }: TopBarProps) {
   return (
     <header className="bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/80 sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sm:gap-8">
-        <div className="flex items-center gap-3 shrink-0">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-8">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open workspace navigation"
-            className="lg:hidden p-2 -ml-2 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800/70 cursor-pointer"
+            className="lg:hidden p-1.5 sm:p-2 -ml-1 sm:-ml-2 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800/70 cursor-pointer"
           >
             <Menu className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -53,9 +63,18 @@ export function TopBar({
               e.preventDefault();
               onSelectTab('command');
             }}
-            className="font-display text-lg font-bold tracking-tight text-sky-400 whitespace-nowrap shrink-0"
+            className="font-display text-lg font-extrabold tracking-tight whitespace-nowrap shrink-0"
           >
-            JARVIS
+            <AnimatedTextTag
+              text="JARVIS"
+              target="header_wordmark"
+              settings={{
+                ...animationSettings,
+                tagId: HEADER_FIXED_GIF_TAG_ID,
+              }}
+              replayKey={replayKey}
+              testId="header-jarvis-wordmark"
+            />
           </a>
         </div>
 
@@ -89,7 +108,7 @@ export function TopBar({
           })}
         </nav>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {onOpenTerminal && (
             <button
               type="button"
@@ -108,7 +127,7 @@ export function TopBar({
               data-testid="open-ai-btn"
               onClick={onOpenAi}
               title="Open JARVIS AI (or swipe right / Alt+→)"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-cyan-200 bg-sky-500/20 hover:bg-sky-500/30 border border-cyan-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-cyan-200 bg-sky-500/20 hover:bg-sky-500/30 border border-cyan-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
               <span>AI</span>
@@ -124,7 +143,7 @@ export function TopBar({
                 type="button"
                 onClick={onSignIn}
                 disabled={isSyncing}
-                className="px-3 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-2.5 sm:px-3 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isSyncing ? 'Syncing...' : 'Sync Google'}
               </button>
@@ -141,9 +160,16 @@ export function TopBar({
               type="button"
               onClick={onSignIn}
               disabled={isSyncing}
-              className="px-4 py-2 text-xs font-medium text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-2.5 sm:px-4 py-2 text-xs font-medium text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isSyncing ? 'Connecting...' : 'Sync with Google'}
+              {isSyncing ? (
+                'Connecting...'
+              ) : (
+                <>
+                  <span className="sm:hidden">Sync</span>
+                  <span className="hidden sm:inline">Sync with Google</span>
+                </>
+              )}
             </button>
           )}
         </div>

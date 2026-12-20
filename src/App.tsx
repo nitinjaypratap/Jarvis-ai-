@@ -162,6 +162,26 @@ import {
   type HomeStudioConfig,
 } from './utils/homeStudio';
 import {
+  loadNameAnimationConfig,
+  type NameAnimationConfig,
+} from './utils/decryptText';
+import {
+  loadSharedAnimationSettings,
+  type SharedAnimationSettings,
+} from './utils/animationTagRegistry';
+import {
+  loadOperatorVideoBlob,
+  loadOperatorVideoSettings,
+  saveOperatorVideoSettings,
+  type OperatorVideoSettings,
+} from './utils/videoBannerEngine';
+import {
+  WALLPAPER_HUD_VIGNETTE,
+  hydrateCustomBannerWallpaper,
+  loadCustomBannerWallpaperSync,
+  type CustomBannerWallpaperConfig,
+} from './utils/wallpaperEngine';
+import {
   JARVIS_TASKS_STORAGE_KEY,
   getActivePersonaPayload,
 } from './utils/voicePersona';
@@ -324,6 +344,25 @@ export function AppContent() {
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
   const [settings, setSettings] = useState<JarvisSettingsState>(loadLocalSettings);
   const [homeConfig, setHomeConfig] = useState<HomeStudioConfig>(() => loadHomeStudioConfig());
+  const [bannerWallpaper, setBannerWallpaper] = useState<CustomBannerWallpaperConfig>(() =>
+    loadCustomBannerWallpaperSync(),
+  );
+  const [nameAnimationConfig, setNameAnimationConfig] = useState<NameAnimationConfig>(() =>
+    loadNameAnimationConfig(),
+  );
+  const [sharedAnimationSettings, setSharedAnimationSettings] = useState<SharedAnimationSettings>(() =>
+    loadSharedAnimationSettings(),
+  );
+  const [videoSettings, setVideoSettings] = useState<OperatorVideoSettings>(() =>
+    loadOperatorVideoSettings(),
+  );
+  const [videoObjectUrl, setVideoObjectUrl] = useState<string | null>(null);
+  const [videoPlaybackCommand, setVideoPlaybackCommand] = useState<{
+    state: 'playing' | 'paused';
+    replayKey: number;
+  }>({ state: 'playing', replayKey: 0 });
+  const [headerWordmarkReplayKey, setHeaderWordmarkReplayKey] = useState(0);
+  const videoObjectUrlRef = useRef<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [googleSyncStatus, setGoogleSyncStatus] = useState<GoogleSyncStatus>({
@@ -480,6 +519,104 @@ export function AppContent() {
     applyHomeThemeCssVars(homeConfig.themeId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Hydrate full-res custom wallpaper & operator video from IndexedDB on launch & sync custom events
+  useEffect(() => {
+    let active = true;
+    void hydrateCustomBannerWallpaper().then((hydrated) => {
+      if (active) setBannerWallpaper(hydrated);
+    });
+    void loadOperatorVideoBlob()
+      .then((record) => {
+        if (!active) return;
+        if (record?.blob) {
+          const nextUrl = URL.createObjectURL(record.blob);
+          const prevUrl = videoObjectUrlRef.current;
+          videoObjectUrlRef.current = nextUrl;
+          setVideoObjectUrl(nextUrl);
+          if (prevUrl && prevUrl !== nextUrl) {
+            URL.revokeObjectURL(prevUrl);
+          }
+        } else {
+          const current = loadOperatorVideoSettings();
+          if (current.hasStoredVideo && current.sourceType === 'upload') {
+            const recovered = saveOperatorVideoSettings({
+              ...current,
+              sourceType: 'none',
+              hasStoredVideo: false,
+            });
+            setVideoSettings(recovered);
+          }
+        }
+      })
+      .catch(() => {
+        // Gracefully ignore IndexedDB availability failures without altering saved name
+      });
+    const onWallpaperChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<CustomBannerWallpaperConfig>).detail;
+      if (detail) setBannerWallpaper(detail);
+    };
+    const onAnimChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<NameAnimationConfig>).detail;
+      if (detail) setNameAnimationConfig(detail);
+    };
+    const onSharedAnimChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<SharedAnimationSettings>).detail;
+      if (detail) setSharedAnimationSettings(detail);
+    };
+    const onVideoCfgChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<OperatorVideoSettings>).detail;
+      if (detail) setVideoSettings(detail);
+    };
+    const onRetriggerDecrypt = () => {
+      setHeaderWordmarkReplayKey((k) => k + 1);
+    };
+    window.addEventListener('jarvis-wallpaper-changed', onWallpaperChanged);
+    window.addEventListener('jarvis-name-animation-changed', onAnimChanged);
+    window.addEventListener('jarvis-animation-tag-changed', onSharedAnimChanged);
+    window.addEventListener('jarvis-operator-video-changed', onVideoCfgChanged);
+    window.addEventListener('jarvis-retrigger-decrypt', onRetriggerDecrypt);
+    return () => {
+      active = false;
+      window.removeEventListener('jarvis-wallpaper-changed', onWallpaperChanged);
+      window.removeEventListener('jarvis-name-animation-changed', onAnimChanged);
+      window.removeEventListener('jarvis-animation-tag-changed', onSharedAnimChanged);
+      window.removeEventListener('jarvis-operator-video-changed', onVideoCfgChanged);
+      window.removeEventListener('jarvis-retrigger-decrypt', onRetriggerDecrypt);
+      if (videoObjectUrlRef.current) {
+        URL.revokeObjectURL(videoObjectUrlRef.current);
+        videoObjectUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleVideoBlobUpdated = useCallback(
+    (blob: Blob | null, nextSettings: OperatorVideoSettings) => {
+      const prevUrl = videoObjectUrlRef.current;
+      let nextUrl: string | null = null;
+      if (blob) {
+        nextUrl = URL.createObjectURL(blob);
+      }
+      videoObjectUrlRef.current = nextUrl;
+      setVideoObjectUrl(nextUrl);
+      setVideoSettings(nextSettings);
+      if (blob || nextSettings.sourceType === 'web_url') {
+        setVideoPlaybackCommand((prev) => ({
+          state: 'playing',
+          replayKey: prev.replayKey + 1,
+        }));
+      }
+      if (prevUrl && prevUrl !== nextUrl) {
+        URL.revokeObjectURL(prevUrl);
+      }
+    },
+    [],
+  );
+
+  const effectiveVideoUrl =
+    videoSettings.sourceType === 'web_url' && videoSettings.webVideoUrl
+      ? videoSettings.webVideoUrl
+      : videoObjectUrl;
 
   // Sync enabled alarms to Android AlarmManager
   useEffect(() => {
@@ -3043,26 +3180,61 @@ export function AppContent() {
     };
   }, [navigateAppMode]);
 
-  const homeScreen = (
-    <div className="min-h-full text-slate-100 flex flex-col">
-      <TopBar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        onOpenMobileMenu={() => setMobileMenuOpen(true)}
-        onOpenAi={() => navigateAppMode('ai')}
-        onOpenTerminal={() => setTerminalOpen((o) => !o)}
-        user={user}
-        authReady={authReady}
-        isSyncing={googleSyncStatus.state === 'syncing'}
-        onSignIn={() => void handleSyncGoogle()}
-        onSignOut={() =>
-          void logOut().catch((e: unknown) =>
-            setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'),
-          )
-        }
-      />
+  const hasFullscreenCustomWallpaper =
+    bannerWallpaper.sourceType !== 'default' &&
+    Boolean(bannerWallpaper.imageUrl) &&
+    bannerWallpaper.scope === 'fullscreen';
 
-      <div className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 flex gap-6 items-start">
+  const homeScreen = (
+    <div className="min-h-full text-slate-100 flex flex-col relative">
+      {hasFullscreenCustomWallpaper && (
+        <div
+          aria-hidden="true"
+          data-testid="fullscreen-wallpaper-layer"
+          className="fixed inset-0 z-0 pointer-events-none overflow-hidden bg-[#030712]"
+        >
+          <img
+            src={bannerWallpaper.imageUrl}
+            alt="Full screen custom background"
+            data-testid="fullscreen-custom-wallpaper-img"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover scale-105 transition-[opacity,filter] duration-300"
+            style={{
+              opacity: bannerWallpaper.opacity / 100,
+              filter: bannerWallpaper.blurPx > 0 ? `blur(${bannerWallpaper.blurPx}px)` : undefined,
+            }}
+          />
+          <div
+            aria-hidden="true"
+            data-testid="fullscreen-wallpaper-vignette"
+            className="absolute inset-0"
+            style={{ background: WALLPAPER_HUD_VIGNETTE }}
+          />
+        </div>
+      )}
+
+      <div className="relative z-10">
+        <TopBar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenAi={() => navigateAppMode('ai')}
+          onOpenTerminal={() => setTerminalOpen((o) => !o)}
+          user={user}
+          authReady={authReady}
+          isSyncing={googleSyncStatus.state === 'syncing'}
+          onSignIn={() => void handleSyncGoogle()}
+          onSignOut={() =>
+            void logOut().catch((e: unknown) =>
+              setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'),
+            )
+          }
+          animationSettings={sharedAnimationSettings}
+          replayKey={headerWordmarkReplayKey}
+        />
+      </div>
+
+      <div className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 flex gap-6 items-start">
         <SidebarNav
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -3190,6 +3362,12 @@ export function AppContent() {
               launchAction={launchAction}
               online={brainTelemetry.online}
               homeConfig={homeConfig}
+              bannerWallpaper={bannerWallpaper}
+              nameAnimationConfig={nameAnimationConfig}
+              sharedAnimationSettings={sharedAnimationSettings}
+              videoSettings={videoSettings}
+              videoObjectUrl={effectiveVideoUrl}
+              videoPlaybackCommand={videoPlaybackCommand}
               onUpdateHomeConfig={setHomeConfig}
               onOpenHomeStudio={() => setActiveTab('home_studio')}
               onOpenVoiceStudio={() => setActiveTab('voice')}
@@ -3858,7 +4036,24 @@ export function AppContent() {
             <HomeStudioView
               config={homeConfig}
               onUpdateConfig={setHomeConfig}
-              onBackToHome={() => setActiveTab('command')}
+              bannerWallpaper={bannerWallpaper}
+              onUpdateBannerWallpaper={setBannerWallpaper}
+              nameAnimationConfig={nameAnimationConfig}
+              onUpdateNameAnimationConfig={setNameAnimationConfig}
+              sharedAnimationSettings={sharedAnimationSettings}
+              onUpdateSharedAnimationSettings={setSharedAnimationSettings}
+              videoSettings={videoSettings}
+              onUpdateVideoSettings={setVideoSettings}
+              videoObjectUrl={effectiveVideoUrl}
+              onVideoBlobUpdated={handleVideoBlobUpdated}
+              videoPlaybackCommand={videoPlaybackCommand}
+              onVideoPlaybackCommand={setVideoPlaybackCommand}
+              onBackToHome={() => {
+                setActiveTab('command');
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('jarvis-retrigger-decrypt'));
+                }
+              }}
               onOpenVoiceStudio={() => setActiveTab('voice')}
             />
           )}

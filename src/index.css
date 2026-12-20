@@ -6,12 +6,18 @@
     --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-sans: 'DM Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    /* Core Holographic Palette */
+    --void-bg: #030712;
+    --cyber-cyan: #00f0ff;
+    --electric-blue: #0070f3;
+    --neon-purple: #a855f7;
+    --gold-accent: #ffd700;
     --hud-bg: #030712;
-    --hud-surface: rgba(11, 18, 34, 0.8);
-    --hud-surface-muted: rgba(12, 20, 38, 0.62);
-    --hud-border: rgba(56, 189, 248, 0.24);
-    --hud-accent: #38bdf8;
-    --hud-accent-soft: rgba(56, 189, 248, 0.14);
+    --hud-surface: rgba(10, 20, 40, 0.78);
+    --hud-surface-muted: rgba(10, 20, 40, 0.6);
+    --hud-border: rgba(0, 240, 255, 0.24);
+    --hud-accent: #00f0ff;
+    --hud-accent-soft: rgba(0, 240, 255, 0.14);
     --hud-text: #f1f5f9;
     --hud-muted: #94a3b8;
     color-scheme: dark;
@@ -19,14 +25,14 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: var(--hud-bg);
+    background-color: var(--void-bg);
     color: var(--hud-text);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     background-image:
-      radial-gradient(950px 500px at 14% -8%, rgba(34, 211, 238, 0.12), transparent 62%),
-      radial-gradient(820px 460px at 88% 4%, rgba(139, 92, 246, 0.12), transparent 60%),
-      radial-gradient(700px 420px at 50% 108%, rgba(14, 165, 233, 0.08), transparent 64%);
+      radial-gradient(960px 500px at 14% -8%, rgba(0, 240, 255, 0.1), transparent 62%),
+      radial-gradient(840px 460px at 88% 6%, rgba(168, 85, 247, 0.11), transparent 60%),
+      radial-gradient(720px 420px at 50% 108%, rgba(0, 112, 243, 0.1), transparent 64%);
     background-attachment: fixed;
   }
 
@@ -40,7 +46,7 @@
   }
 
   select option {
-    background-color: #0f172a;
+    background-color: #0b1428;
     color: #f1f5f9;
   }
 }
@@ -63,30 +69,178 @@
   border: 1px solid var(--hud-border);
 }
 
-/* Uniform futuristic greeting card surface */
+/* Holographic Banner & Card Surfaces */
 .greeting-card-surface {
   background:
-    radial-gradient(560px 220px at 90% 0%, rgba(56, 189, 248, 0.16), transparent 68%),
-    radial-gradient(420px 220px at 10% 100%, rgba(139, 92, 246, 0.11), transparent 72%),
-    linear-gradient(145deg, rgba(9, 18, 38, 0.92) 0%, rgba(6, 12, 28, 0.94) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.28);
+    radial-gradient(620px 260px at 50% 0%, rgba(0, 112, 243, 0.2), transparent 72%),
+    radial-gradient(480px 220px at 85% 95%, rgba(168, 85, 247, 0.14), transparent 70%),
+    linear-gradient(160deg, rgba(6, 14, 34, 0.96) 0%, rgba(3, 7, 18, 0.98) 100%);
+  border: 1px solid rgba(0, 240, 255, 0.32);
   box-shadow:
-    0 18px 46px rgba(2, 6, 23, 0.55),
-    inset 0 1px 0 rgba(125, 211, 252, 0.18);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+    0 22px 60px rgba(2, 6, 23, 0.7),
+    0 0 28px rgba(0, 112, 243, 0.18),
+    inset 0 1px 0 rgba(0, 240, 255, 0.24);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
 }
 
-/* Core Orb & Waveform Animations */
-@keyframes orb-breathe {
+/* Smart Command Bar energy border sweep overlay */
+.neon-bar-sweep::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--sweep-angle, 0deg),
+    transparent 0deg,
+    rgba(0, 240, 255, 0.95) 55deg,
+    rgba(0, 112, 243, 0.9) 110deg,
+    rgba(168, 85, 247, 0.95) 165deg,
+    transparent 230deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.neon-bar-sweep:hover::before,
+.neon-bar-sweep[data-sweep-active='true']::before {
+  opacity: 1;
+  animation: lightSweep 2.4s linear infinite;
+}
+
+@property --sweep-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* Typing hazard stripes (///) */
+.hazard-stripes {
+  background-image: repeating-linear-gradient(
+    -58deg,
+    rgba(0, 240, 255, 0.85) 0px,
+    rgba(0, 240, 255, 0.85) 4px,
+    transparent 4px,
+    transparent 10px
+  );
+  background-size: 28px 100%;
+  animation: hazardFlow 0.9s linear infinite;
+}
+
+/* =========================================================
+   CORE MODULAR KEYFRAMES (60fps GPU-composited)
+   ========================================================= */
+
+@keyframes glowPulse {
   0%, 100% {
     transform: scale(1);
     opacity: 0.9;
+    filter: drop-shadow(0 0 14px rgba(0, 240, 255, 0.45));
   }
   50% {
     transform: scale(1.045);
     opacity: 1;
+    filter: drop-shadow(0 0 26px rgba(0, 240, 255, 0.78));
   }
+}
+
+@keyframes rotateRings {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes rotateRingsReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes lightSweep {
+  0% { --sweep-angle: 0deg; }
+  100% { --sweep-angle: 360deg; }
+}
+
+@keyframes waveReact {
+  0%, 100% {
+    transform: scaleY(0.24);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes crownFloat {
+  0%, 100% {
+    transform: translateY(0px);
+    filter: drop-shadow(0 0 10px rgba(255, 215, 0, 0.65)) drop-shadow(0 0 18px rgba(0, 240, 255, 0.35));
+  }
+  50% {
+    transform: translateY(-6px);
+    filter: drop-shadow(0 0 16px rgba(255, 215, 0, 0.92)) drop-shadow(0 0 26px rgba(0, 240, 255, 0.55));
+  }
+}
+
+@keyframes cursorBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes hazardFlow {
+  0% { background-position: 0 0; }
+  100% { background-position: 28px 0; }
+}
+
+@keyframes neonWipe {
+  0% {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+    filter: drop-shadow(0 0 12px rgba(0, 240, 255, 0.8));
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    filter: drop-shadow(0 0 4px rgba(0, 240, 255, 0.3));
+  }
+}
+
+@keyframes rippleExpand {
+  0% {
+    transform: scale(0.76);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.62);
+    opacity: 0;
+  }
+}
+
+@keyframes synapsePulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+
+@keyframes orbitTilt {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes checkDraw {
+  0% { stroke-dashoffset: 46; opacity: 0.2; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes orb-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.045); opacity: 1; }
 }
 
 @keyframes orb-spin {
@@ -100,19 +254,8 @@
 }
 
 @keyframes orb-ripple {
-  0% {
-    transform: scale(0.92);
-    opacity: 0.72;
-  }
-  100% {
-    transform: scale(1.32);
-    opacity: 0;
-  }
-}
-
-@keyframes jarvis-wave-bar {
-  0%, 100% { transform: scaleY(0.28); opacity: 0.65; }
-  50% { transform: scaleY(1); opacity: 1; }
+  0% { transform: scale(0.92); opacity: 0.72; }
+  100% { transform: scale(1.36); opacity: 0; }
 }
 
 @keyframes jarvis-heart-pop {
@@ -124,38 +267,76 @@
 
 @keyframes neon-light-flow {
   0% { transform: translateX(-120%); }
-  100% { transform: translateX(220%); }
+  100% { transform: translateX(240%); }
 }
 
 @keyframes response-wave-rise {
-  0% { opacity: 0; transform: translateY(6px) scaleY(0.5); }
-  45% { opacity: 1; transform: translateY(0) scaleY(1); }
-  100% { opacity: 0.85; transform: translateY(0) scaleY(0.92); }
+  0% { opacity: 0; transform: translateY(6px) scaleY(0.45); }
+  50% { opacity: 1; transform: translateY(0) scaleY(1); }
+  100% { opacity: 0.92; transform: translateY(0) scaleY(0.96); }
+}
+
+@keyframes goldCyanShimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+/* Utility classes wired to keyframes */
+.animate-glow-pulse {
+  animation: glowPulse 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .animate-orb-breathe {
-  animation: orb-breathe 3.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: glowPulse 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .animate-orb-spin {
-  animation: orb-spin 16s linear infinite;
+  animation: rotateRings 18s linear infinite;
 }
 
 .animate-orb-spin-fast {
-  animation: orb-spin 3.2s linear infinite;
+  animation: rotateRings 3s linear infinite;
 }
 
 .animate-orb-spin-reverse {
-  animation: orb-spin-reverse 10s linear infinite;
+  animation: rotateRingsReverse 12s linear infinite;
+}
+
+.animate-orb-spin-reverse-fast {
+  animation: rotateRingsReverse 4.2s linear infinite;
 }
 
 .animate-orb-ripple {
-  animation: orb-ripple 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: rippleExpand 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .animate-wave-bar {
   transform-origin: center;
-  animation: jarvis-wave-bar 1.25s ease-in-out infinite;
+  animation: waveReact 1.2s ease-in-out infinite;
+}
+
+.animate-crown-float {
+  animation: crownFloat 3.6s ease-in-out infinite;
+}
+
+.animate-cursor-blink {
+  animation: cursorBlink 0.95s steps(2, start) infinite;
+}
+
+.animate-neon-wipe {
+  animation: neonWipe 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-synapse {
+  transform-origin: center;
+  animation: synapsePulse 1.4s ease-in-out infinite;
+}
+
+.animate-check-draw {
+  stroke-dasharray: 46;
+  stroke-dashoffset: 46;
+  animation: checkDraw 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-heart-pop {
@@ -163,33 +344,178 @@
 }
 
 .animate-neon-flow {
-  animation: neon-light-flow 2.1s linear infinite;
+  animation: neon-light-flow 1.8s linear infinite;
 }
 
 .animate-response-wave {
-  animation: response-wave-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: response-wave-rise 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Pause decorative animations when document is hidden */
+@keyframes jarvisTagPlasmaFlow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes jarvisTagPulseWave {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: translateY(calc(-4px * var(--tag-intensity, 0.75))) scale(1.03);
+    opacity: 1;
+  }
+}
+
+@keyframes jarvisTagLiquidSheen {
+  0% { background-position: -120% 50%; }
+  100% { background-position: 220% 50%; }
+}
+
+.tag-gradient-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--tag-c1, #00f0ff) 0%,
+    var(--tag-c2, #38bdf8) 38%,
+    var(--tag-c3, #a855f7) 72%,
+    var(--tag-c1, #00f0ff) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.tag-anim-neon-plasma {
+  animation: jarvisTagPlasmaFlow calc(3.8s / var(--tag-speed, 1)) ease-in-out infinite;
+}
+
+.tag-anim-aurora-flow {
+  background-size: 300% 120%;
+  animation: jarvisTagPlasmaFlow calc(4.8s / var(--tag-speed, 1)) linear infinite;
+}
+
+.tag-anim-liquid-chrome {
+  background-image: linear-gradient(
+    110deg,
+    var(--tag-c1, #e0f2fe) 0%,
+    var(--tag-c2, #38bdf8) 28%,
+    #ffffff 48%,
+    var(--tag-c3, #818cf8) 68%,
+    var(--tag-c1, #e0f2fe) 100%
+  );
+  background-size: 260% 100%;
+  animation: jarvisTagLiquidSheen calc(3.2s / var(--tag-speed, 1)) cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+.tag-anim-pulse-char {
+  display: inline-block;
+  animation: jarvisTagPulseWave calc(1.7s / var(--tag-speed, 1)) ease-in-out infinite;
+}
+
+.text-gold-cyan-shimmer {
+  background: linear-gradient(
+    90deg,
+    #ffd700 0%,
+    #fff6b8 24%,
+    #00f0ff 56%,
+    #7dd3fc 76%,
+    #ffd700 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: goldCyanShimmer 5.5s ease-in-out infinite;
+}
+
+.text-royal-gold-shimmer {
+  background: linear-gradient(
+    90deg,
+    #ffd700 0%,
+    #fff7c2 35%,
+    #f59e0b 68%,
+    #ffd700 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: goldCyanShimmer 4.2s ease-in-out infinite;
+}
+
+@keyframes cyberpunkRgbGlitch {
+  0%, 100% {
+    text-shadow: -2px 0 rgba(0, 240, 255, 0.85), 2px 0 rgba(236, 72, 153, 0.85);
+    transform: translateX(0px);
+  }
+  25% {
+    text-shadow: -4px -1px rgba(0, 240, 255, 0.95), 4px 1px rgba(168, 85, 247, 0.95);
+    transform: translateX(-2px);
+  }
+  50% {
+    text-shadow: 3px 0 rgba(0, 240, 255, 0.9), -3px 0 rgba(244, 63, 94, 0.9);
+    transform: translateX(2px);
+  }
+  75% {
+    text-shadow: -2px 1px rgba(0, 240, 255, 0.8), 2px -1px rgba(168, 85, 247, 0.85);
+    transform: translateX(-1px);
+  }
+}
+
+.animate-cyberpunk-glitch {
+  animation: cyberpunkRgbGlitch calc(280ms / var(--tag-speed, 1)) steps(2, end) infinite;
+}
+
+/* Pause decorative animations when document/tab is hidden */
+.jarvis-paused .animate-glow-pulse,
 .jarvis-paused .animate-orb-breathe,
 .jarvis-paused .animate-orb-spin,
 .jarvis-paused .animate-orb-spin-fast,
 .jarvis-paused .animate-orb-spin-reverse,
+.jarvis-paused .animate-orb-spin-reverse-fast,
 .jarvis-paused .animate-orb-ripple,
 .jarvis-paused .animate-wave-bar,
-.jarvis-paused .animate-neon-flow {
+.jarvis-paused .animate-crown-float,
+.jarvis-paused .animate-cursor-blink,
+.jarvis-paused .animate-synapse,
+.jarvis-paused .animate-neon-flow,
+.jarvis-paused .hazard-stripes,
+.jarvis-paused .text-gold-cyan-shimmer,
+.jarvis-paused .text-royal-gold-shimmer,
+.jarvis-paused .animate-cyberpunk-glitch,
+.jarvis-paused .tag-anim-neon-plasma,
+.jarvis-paused .tag-anim-aurora-flow,
+.jarvis-paused .tag-anim-liquid-chrome,
+.jarvis-paused .tag-anim-pulse-char {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .animate-glow-pulse,
   .animate-orb-breathe,
   .animate-orb-spin,
   .animate-orb-spin-fast,
   .animate-orb-spin-reverse,
+  .animate-orb-spin-reverse-fast,
   .animate-orb-ripple,
   .animate-wave-bar,
+  .animate-crown-float,
+  .animate-cursor-blink,
+  .animate-neon-wipe,
+  .animate-synapse,
   .animate-neon-flow,
-  .animate-response-wave {
+  .animate-response-wave,
+  .hazard-stripes,
+  .text-gold-cyan-shimmer,
+  .text-royal-gold-shimmer,
+  .animate-cyberpunk-glitch,
+  .tag-anim-neon-plasma,
+  .tag-anim-aurora-flow,
+  .tag-anim-liquid-chrome,
+  .tag-anim-pulse-char,
+  .neon-bar-sweep::before {
     animation: none !important;
   }
 }
