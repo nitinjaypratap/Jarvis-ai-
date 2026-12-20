@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
+  AlertCircle,
   Bell,
   Brain,
   Code2,
   Cpu,
   Database,
+  ExternalLink,
   Lock,
+  LogIn,
+  LogOut,
   Mic,
   Palette,
   RefreshCw,
@@ -57,6 +62,16 @@ interface SettingsCenterViewProps {
   onResetDefaults: () => void;
   onNavigateCenter: (tab: WorkspaceTab) => void;
   onClearConversationMemory?: () => void;
+  user?: User | null;
+  authReady?: boolean;
+  isSigningIn?: boolean;
+  isSyncingGoogle?: boolean;
+  authError?: string | null;
+  isAndroidWebView?: boolean;
+  onSignIn?: () => void;
+  onSyncGoogle?: () => void;
+  onSignOut?: () => void;
+  onOpenInBrowser?: () => void;
 }
 
 const SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: typeof Settings }> = [
@@ -82,6 +97,16 @@ export function SettingsCenterView({
   onResetDefaults,
   onNavigateCenter,
   onClearConversationMemory,
+  user = null,
+  authReady = true,
+  isSigningIn = false,
+  isSyncingGoogle = false,
+  authError = null,
+  isAndroidWebView = false,
+  onSignIn,
+  onSyncGoogle,
+  onSignOut,
+  onOpenInBrowser,
 }: SettingsCenterViewProps) {
   const [section, setSection] = useState<SettingsSectionId>('general');
   const [discovery, setDiscovery] = useState<AiDiscoveryResponse | null>(null);
@@ -222,6 +247,89 @@ export function SettingsCenterView({
 
           {section === 'general' && (
             <div className="space-y-4">
+              <div
+                data-testid="settings-account-card"
+                className="rounded-xl border border-slate-800 bg-slate-900/75 p-4 space-y-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-sky-300">Google Account &amp; Cloud Sync</p>
+                    {!authReady ? (
+                      <p className="text-xs text-slate-400 mt-0.5">Checking sign-in status...</p>
+                    ) : user ? (
+                      <p className="text-xs text-slate-200 mt-0.5 truncate">
+                        Signed in as <span className="font-semibold text-white">{user.displayName || user.email}</span>
+                        {user.email ? <span className="text-slate-400"> · {user.email}</span> : null}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Local mode active. Sign in with Google to sync tasks, notes, alarms, and contacts across devices.
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {user ? (
+                      <>
+                        {onSyncGoogle && (
+                          <button
+                            type="button"
+                            onClick={onSyncGoogle}
+                            disabled={isSyncingGoogle}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingGoogle ? 'animate-spin' : ''}`} aria-hidden="true" />
+                            <span>{isSyncingGoogle ? 'Syncing...' : 'Sync Calendar & Tasks'}</span>
+                          </button>
+                        )}
+                        {onSignOut && (
+                          <button
+                            type="button"
+                            onClick={onSignOut}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Sign Out</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      onSignIn && (
+                        <button
+                          type="button"
+                          onClick={onSignIn}
+                          disabled={isSigningIn}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{isSigningIn ? 'Signing in...' : 'Sign In with Google'}</span>
+                        </button>
+                      )
+                    )}
+                    {isAndroidWebView && onOpenInBrowser && (
+                      <button
+                        type="button"
+                        onClick={onOpenInBrowser}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Open in Chrome</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {isAndroidWebView && (
+                  <p className="text-[11px] text-amber-200/90 leading-relaxed">
+                    Google blocks sign-in inside embedded Android WebView apps (Error 403: disallowed_useragent). Tap Open in Chrome to sign in on the web while keeping all offline JARVIS controls inside the APK.
+                  </p>
+                )}
+                {authError && (
+                  <p role="alert" className="text-xs text-rose-300 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{authError}</span>
+                  </p>
+                )}
+              </div>
+
               <div>
                 <label htmlFor="operator-name-input" className="block text-xs font-medium text-slate-300 mb-1.5">
                   Operator Address Name

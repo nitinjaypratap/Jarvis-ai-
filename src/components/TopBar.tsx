@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { Code2, Menu, Sparkles } from 'lucide-react';
+import { Code2, LogIn, LogOut, Menu, RefreshCw, Sparkles } from 'lucide-react';
 import type { WorkspaceTab } from '../types/jarvis';
 import {
   DEFAULT_SHARED_ANIMATION_SETTINGS,
@@ -16,8 +16,10 @@ interface TopBarProps {
   onOpenTerminal?: () => void;
   user: User | null;
   authReady: boolean;
+  isSigningIn?: boolean;
   isSyncing?: boolean;
   onSignIn: () => void;
+  onSyncGoogle?: () => void;
   onSignOut: () => void;
   animationSettings?: SharedAnimationSettings;
   replayKey?: number;
@@ -39,12 +41,17 @@ export function TopBar({
   onOpenTerminal,
   user,
   authReady,
+  isSigningIn = false,
   isSyncing = false,
   onSignIn,
+  onSyncGoogle,
   onSignOut,
   animationSettings = DEFAULT_SHARED_ANIMATION_SETTINGS,
   replayKey = 0,
 }: TopBarProps) {
+  const firstName = user?.displayName?.split(' ')[0] || user?.email?.split('@')[0] || 'Account';
+  const initial = firstName.charAt(0).toUpperCase() || 'A';
+
   return (
     <header className="bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/80 sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-8">
@@ -135,41 +142,61 @@ export function TopBar({
           )}
           {!authReady ? (
             <span className="text-xs text-slate-400 whitespace-nowrap shrink-0">
-              Checking sync...
+              Checking...
             </span>
           ) : user ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              {onSyncGoogle && (
+                <button
+                  type="button"
+                  onClick={onSyncGoogle}
+                  disabled={isSyncing}
+                  aria-label="Sync Google Calendar and Tasks"
+                  title="Sync Google Calendar & Tasks"
+                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onSignIn}
-                disabled={isSyncing}
-                className="px-2.5 sm:px-3 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {isSyncing ? 'Syncing...' : 'Sync Google'}
-              </button>
-              <button
-                type="button"
+                data-testid="topbar-signout-btn"
                 onClick={onSignOut}
-                className="hidden sm:inline-flex px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label={`Sign out (${firstName})`}
+                title={`Signed in as ${user.email || firstName}. Click to sign out.`}
+                className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Sign out ({user.displayName?.split(' ')[0] || 'Account'})
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-4 h-4 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="w-4 h-4 rounded-full bg-sky-500/30 text-sky-200 text-[10px] font-bold inline-flex items-center justify-center shrink-0"
+                  >
+                    {initial}
+                  </span>
+                )}
+                <span className="hidden sm:inline max-w-[90px] truncate">{firstName}</span>
+                <LogOut className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
               </button>
             </div>
           ) : (
             <button
               type="button"
+              data-testid="topbar-signin-btn"
               onClick={onSignIn}
-              disabled={isSyncing}
-              className="px-2.5 sm:px-4 py-2 text-xs font-medium text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={isSigningIn || isSyncing}
+              aria-label="Sign in with Google"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isSyncing ? (
-                'Connecting...'
-              ) : (
-                <>
-                  <span className="sm:hidden">Sync</span>
-                  <span className="hidden sm:inline">Sync with Google</span>
-                </>
-              )}
+              <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{isSigningIn ? 'Signing in...' : 'Sign In'}</span>
             </button>
           )}
         </div>

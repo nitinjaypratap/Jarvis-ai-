@@ -3,8 +3,13 @@ import type { User } from 'firebase/auth';
 import { AlertCircle, BellRing, ExternalLink, X } from 'lucide-react';
 import {
   clearGoogleAccessToken,
+  completeGoogleRedirectSignIn,
+  connectGoogleWorkspace,
   formatGoogleAuthError,
+  getAuthEnvironment,
+  getExternalWebLoginUrl,
   getGoogleAccessToken,
+  isWebViewBlockedAuthError,
   logOut,
   signInWithGoogle,
   subscribeGoogleAuth,
@@ -372,6 +377,9 @@ export function AppContent() {
   const videoObjectUrlRef = useRef<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authErrorIsWebView, setAuthErrorIsWebView] = useState(false);
+  const authEnv = useMemo(() => getAuthEnvironment(), []);
   const [googleSyncStatus, setGoogleSyncStatus] = useState<GoogleSyncStatus>({
     state: 'idle',
     message: null,
@@ -755,18 +763,48 @@ export function AppContent() {
     }
   }, []);
 
-  // Auth listener + Cloud Sync
+  // Auth listener + Redirect completion + Cloud Sync
   useEffect(() => {
+    let active = true;
+    const readyTimer = window.setTimeout(() => {
+      if (active) setAuthReady(true);
+    }, 4000);
+
+    void completeGoogleRedirectSignIn()
+      .then((redirectResult) => {
+        if (!active || !redirectResult) return;
+        if (redirectResult.user) {
+          setUser(redirectResult.user);
+          setAuthReady(true);
+          setBannerError(null);
+          setAuthErrorIsWebView(false);
+        }
+        if (redirectResult.accessToken) {
+          void runGoogleWorkspaceSync(redirectResult.accessToken);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
+        setBannerError(formatGoogleAuthError(err));
+        setAuthReady(true);
+      });
+
     const unsubscribe = subscribeGoogleAuth(
       async (nextUser, token) => {
+        window.clearTimeout(readyTimer);
+        if (!active) return;
         setUser(nextUser);
         setAuthReady(true);
+        setAuthErrorIsWebView(false);
+
         try {
           await upsertJarvisUserProfile(nextUser);
           const [cloud, cloudSettings] = await Promise.all([
             loadCloudWorkspace(nextUser.uid),
             loadCloudSettings(nextUser.uid),
           ]);
+          if (!active) return;
           if (
             cloud.tasks.length > 0 ||
             cloud.routines.length > 0 ||
@@ -810,14 +848,15 @@ export function AppContent() {
                     ...prev,
                     state: 'idle',
                     message:
-                      'Signed in to Firebase. Click "Sync Calendar & Tasks" to grant or refresh Google Calendar & Tasks access.',
+                      'Signed in to JARVIS. Optional Calendar & Tasks sync can be connected anytime from Productivity.',
                     needsReauth: true,
                   },
             );
           }
         } catch (err: unknown) {
+          if (!active) return;
+          // Keep user signed in even if Firestore sync hits a transient or permission error.
           const msg = formatGoogleAuthError(err);
-          setBannerError(msg);
           setGoogleSyncStatus((prev) => ({
             ...prev,
             state: 'error',
@@ -826,6 +865,8 @@ export function AppContent() {
         }
       },
       () => {
+        window.clearTimeout(readyTimer);
+        if (!active) return;
         setUser(null);
         setAuthReady(true);
         setGoogleSyncStatus({
@@ -837,11 +878,46 @@ export function AppContent() {
         });
       },
     );
-    return unsubscribe;
+    return () => {
+      active = false;
+      window.clearTimeout(readyTimer);
+      unsubscribe();
+    };
   }, [runGoogleWorkspaceSync]);
+
+  const handleOpenWebLogin = useCallback(() => {
+    openExternalUrl(getExternalWebLoginUrl());
+  }, []);
+
+  const handleSignIn = useCallback(async () => {
+    setBannerError(null);
+    setAuthErrorIsWebView(false);
+    setIsSigningIn(true);
+    try {
+      const result = await signInWithGoogle();
+      if (result.redirected) return;
+      if (result.user) {
+        setUser(result.user);
+        setAuthReady(true);
+        setGoogleSyncStatus((prev) => ({
+          ...prev,
+          state: 'idle',
+          message: 'Signed in with Google. Tap "Sync Calendar & Tasks" anytime to connect Workspace.',
+          needsReauth: !result.accessToken,
+        }));
+      }
+    } catch (err: unknown) {
+      const msg = formatGoogleAuthError(err);
+      setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
+      setBannerError(msg);
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, []);
 
   const handleSyncGoogle = useCallback(async () => {
     setBannerError(null);
+    setAuthErrorIsWebView(false);
     setGoogleSyncStatus((prev) => ({
       ...prev,
       state: 'syncing',
@@ -853,10 +929,29 @@ export function AppContent() {
         await runGoogleWorkspaceSync(existingToken);
         return;
       }
-      const { accessToken } = await signInWithGoogle();
-      await runGoogleWorkspaceSync(accessToken);
+      const result = await connectGoogleWorkspace();
+      if (result.redirected) return;
+      if (result.user) {
+        setUser(result.user);
+        setAuthReady(true);
+      }
+      if (result.accessToken) {
+        await runGoogleWorkspaceSync(result.accessToken);
+      } else {
+        setGoogleSyncStatus({
+          state: 'idle',
+          message:
+            result.workspaceNotice ||
+            'Signed in to JARVIS. Optional Calendar & Tasks access was not granted.',
+          lastSyncedAt: null,
+          calendarPermission: 'denied',
+          tasksPermission: 'denied',
+          needsReauth: true,
+        });
+      }
     } catch (err: unknown) {
       const msg = formatGoogleAuthError(err);
+      setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
       setBannerError(msg);
       setGoogleSyncStatus({
         state: 'error',
@@ -1415,10 +1510,20 @@ export function AppContent() {
     let token = getGoogleAccessToken();
     if (!token) {
       try {
-        const res = await signInWithGoogle();
+        const res = await connectGoogleWorkspace();
+        if (res.redirected) return;
         token = res.accessToken;
+        if (!token) {
+          const msg =
+            res.workspaceNotice ||
+            'Google Calendar permission was not granted. Accept Calendar access to sync alarms.';
+          setBannerError(msg);
+          setGoogleSyncStatus((prev) => ({ ...prev, state: 'idle', message: msg, needsReauth: true }));
+          return;
+        }
       } catch (err: unknown) {
         const msg = formatGoogleAuthError(err);
+        setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
         setBannerError(msg);
         setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
         return;
@@ -1525,10 +1630,20 @@ export function AppContent() {
     let token = getGoogleAccessToken();
     if (!token) {
       try {
-        const res = await signInWithGoogle();
+        const res = await connectGoogleWorkspace();
+        if (res.redirected) return;
         token = res.accessToken;
+        if (!token) {
+          const msg =
+            res.workspaceNotice ||
+            'Google Calendar permission was not granted. Accept Calendar access to sync events.';
+          setBannerError(msg);
+          setGoogleSyncStatus((prev) => ({ ...prev, state: 'idle', message: msg, needsReauth: true }));
+          return;
+        }
       } catch (err: unknown) {
         const msg = formatGoogleAuthError(err);
+        setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
         setBannerError(msg);
         setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
         return;
@@ -3309,8 +3424,10 @@ export function AppContent() {
           onOpenTerminal={() => setTerminalOpen((o) => !o)}
           user={user}
           authReady={authReady}
+          isSigningIn={isSigningIn}
           isSyncing={googleSyncStatus.state === 'syncing'}
-          onSignIn={() => void handleSyncGoogle()}
+          onSignIn={() => void handleSignIn()}
+          onSyncGoogle={() => void handleSyncGoogle()}
           onSignOut={() =>
             void logOut().catch((e: unknown) =>
               setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'),
@@ -3408,20 +3525,35 @@ export function AppContent() {
             ) && (
               <div
                 role="alert"
-                className="flex items-start justify-between gap-3 p-3.5 bg-rose-500/15 border border-rose-400/30 rounded-xl text-xs text-rose-200"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-rose-500/15 border border-rose-400/30 rounded-xl text-xs text-rose-200"
               >
-                <div className="flex items-start gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{bannerError}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setBannerError(null)}
-                  aria-label="Dismiss error banner"
-                  className="p-0.5 text-rose-300 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  {authErrorIsWebView && (
+                    <button
+                      type="button"
+                      onClick={handleOpenWebLogin}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Open in Chrome</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBannerError(null);
+                      setAuthErrorIsWebView(false);
+                    }}
+                    aria-label="Dismiss error banner"
+                    className="p-0.5 text-rose-300 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -4116,6 +4248,20 @@ export function AppContent() {
               }}
               onNavigateCenter={setActiveTab}
               onClearConversationMemory={() => setClearAiHistoryToken((t) => t + 1)}
+              user={user}
+              authReady={authReady}
+              isSigningIn={isSigningIn}
+              isSyncingGoogle={googleSyncStatus.state === 'syncing'}
+              authError={bannerError}
+              isAndroidWebView={authEnv.isAndroidWebView}
+              onSignIn={() => void handleSignIn()}
+              onSyncGoogle={() => void handleSyncGoogle()}
+              onSignOut={() =>
+                void logOut().catch((e: unknown) =>
+                  setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'),
+                )
+              }
+              onOpenInBrowser={handleOpenWebLogin}
             />
           )}
 

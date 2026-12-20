@@ -507,9 +507,11 @@ export function ProductivityView({
           />
           {googleSyncStatus.state === 'syncing'
             ? 'Syncing...'
-            : googleSyncStatus.needsReauth || !googleSignedIn
-              ? 'Connect & Sync Google'
-              : 'Sync Calendar & Tasks'}
+            : !googleSignedIn
+              ? 'Sign In & Sync'
+              : googleSyncStatus.needsReauth
+                ? 'Connect Calendar & Tasks'
+                : 'Sync Calendar & Tasks'}
         </button>
       </section>
 

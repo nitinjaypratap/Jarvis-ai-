@@ -1,9 +1,13 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -13,6 +17,16 @@ import {
   getFirestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { isNativeAndroid } from './nativeBridge';
+import {
+  detectAuthEnvironment,
+  formatGoogleAuthErrorMessage,
+  isWebViewBlockedAuthError,
+  JARVIS_WEB_APP_URL,
+  resolveSignInOutcome,
+  shouldFallbackFromWorkspaceError,
+  shouldFallbackToRedirect,
+} from '../utils/authHelpers';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
@@ -23,11 +37,23 @@ const configuredDbId =
 export const db = getFirestore(app, configuredDbId);
 export const auth = getAuth(app);
 
+// Explicitly persist sessions in localStorage when available.
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Ignore when browser blocks persistent storage; Firebase falls back automatically.
+});
+
 export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/tasks',
 ] as const;
 
+// Standard sign-in provider (profile + email only) so unverified Workspace scopes never block login.
+export const basicGoogleProvider = new GoogleAuthProvider();
+basicGoogleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+// Optional Workspace sync provider requesting Calendar & Tasks scopes.
 export const googleProvider = new GoogleAuthProvider();
 for (const scope of GOOGLE_WORKSPACE_SCOPES) {
   googleProvider.addScope(scope);
@@ -38,6 +64,29 @@ googleProvider.setCustomParameters({
 
 // In-memory only OAuth access token cache (cleared on sign-out / auth changes)
 let cachedAccessToken: string | null = null;
+
+export interface GoogleAuthResult {
+  user: User | null;
+  accessToken: string | null;
+  redirected?: boolean;
+  workspaceNotice?: string | null;
+}
+
+export function getAuthEnvironment() {
+  return detectAuthEnvironment({ isNativeAndroid: isNativeAndroid() });
+}
+
+export function getExternalWebLoginUrl(): string {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1' && window.location.protocol.startsWith('http')) {
+      return window.location.href;
+    }
+  }
+  return JARVIS_WEB_APP_URL;
+}
+
+export { isWebViewBlockedAuthError };
 
 export function getGoogleAccessToken(): string | null {
   return cachedAccessToken;
@@ -61,48 +110,114 @@ export function subscribeGoogleAuth(
   });
 }
 
-export function formatGoogleAuthError(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code)
-      : '';
-  const msg = error instanceof Error ? error.message : String(error);
+let redirectChecked = false;
 
-  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
-    return 'Google sign-in popup was blocked by the browser. Allow pop-ups for this site and click Sync with Google again.';
+export async function completeGoogleRedirectSignIn(): Promise<GoogleAuthResult | null> {
+  if (redirectChecked) return null;
+  redirectChecked = true;
+
+  const env = getAuthEnvironment();
+  if (env.isAndroidWebView) return null;
+
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result) return null;
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
+    }
+    return {
+      user: result.user,
+      accessToken: credential?.accessToken ?? null,
+      workspaceNotice: null,
+    };
+  } catch (error) {
+    throw error;
   }
-  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
-    return 'Google sign-in window was closed before completing authorization. Click Sync with Google to try again.';
-  }
-  if (code === 'auth/cancelled-popup-request') {
-    return 'Another sign-in popup was already open. Please finish or retry Sync with Google.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Domain "${host}" is not allowlisted in Firebase Auth authorized domains. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
-  }
-  if (
-    code === 'auth/operation-not-supported-in-this-environment' ||
-    msg.includes('operation-not-supported')
-  ) {
-    return 'Google popup sign-in is unsupported in this embedded WebView. Open JARVIS in Chrome or your system browser to sign in with Google.';
-  }
-  if (msg.includes('Missing or insufficient permissions')) {
-    return 'Cloud sync permission denied. Ensure you signed in with the authorized Google account and retry.';
-  }
-  return msg || 'Google Sign-In failed. Please try again.';
 }
 
-export const signInWithGoogle = async (): Promise<{ user: User; accessToken: string }> => {
-  const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error(
-      'Google Sign-In succeeded, but no Calendar/Tasks access token was granted. Click Sync with Google and accept Calendar & Tasks permissions.',
-    );
+export function formatGoogleAuthError(error: unknown): string {
+  const env = getAuthEnvironment();
+  return formatGoogleAuthErrorMessage(error, {
+    hostname: env.hostname,
+    isAndroidWebView: env.isAndroidWebView,
+    isIframe: env.isIframe,
+  });
+}
+
+function createWebViewBlockedError(): Error & { code: string } {
+  const err = new Error(
+    'Google blocks sign-in inside embedded Android WebView apps (Error 403: disallowed_useragent). Tap "Open in Chrome" to sign in using your browser.',
+  ) as Error & { code: string };
+  err.code = 'auth/disallowed-useragent';
+  return err;
+}
+
+async function runGoogleSignInFlow(
+  provider: GoogleAuthProvider,
+  requestedWorkspaceScopes: boolean,
+): Promise<GoogleAuthResult> {
+  const env = getAuthEnvironment();
+  if (env.isAndroidWebView) {
+    throw createWebViewBlockedError();
   }
-  cachedAccessToken = credential.accessToken;
-  return { user: result.user, accessToken: credential.accessToken };
+
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const outcome = resolveSignInOutcome(result.user, credential?.accessToken ?? null, {
+      requestedWorkspaceScopes,
+    });
+    if (outcome.accessToken) {
+      cachedAccessToken = outcome.accessToken;
+    }
+    return {
+      user: outcome.user,
+      accessToken: outcome.accessToken,
+      workspaceNotice: outcome.workspaceNotice,
+    };
+  } catch (error) {
+    if (requestedWorkspaceScopes && shouldFallbackFromWorkspaceError(error)) {
+      const basicResult = await signInWithPopup(auth, basicGoogleProvider);
+      const outcome = resolveSignInOutcome(basicResult.user, null, {
+        requestedWorkspaceScopes: true,
+        usedFallbackBasic: true,
+      });
+      return {
+        user: outcome.user,
+        accessToken: null,
+        workspaceNotice: outcome.workspaceNotice,
+      };
+    }
+
+    if (shouldFallbackToRedirect(error, env)) {
+      await signInWithRedirect(auth, provider);
+      return {
+        user: null,
+        accessToken: null,
+        redirected: true,
+        workspaceNotice: null,
+      };
+    }
+
+    throw error;
+  }
+}
+
+/**
+ * Standard Google Sign-In for JARVIS account & Firestore sync.
+ * Never requests sensitive Workspace scopes so login cannot be blocked by OAuth scope consent.
+ */
+export const signInWithGoogle = async (): Promise<GoogleAuthResult> => {
+  return runGoogleSignInFlow(basicGoogleProvider, false);
+};
+
+/**
+ * Optional Google Workspace authorization for Calendar & Tasks API sync.
+ * Gracefully degrades to basic sign-in if Workspace scopes are restricted or declined.
+ */
+export const connectGoogleWorkspace = async (): Promise<GoogleAuthResult> => {
+  return runGoogleSignInFlow(googleProvider, true);
 };
 
 export const logOut = async (): Promise<void> => {
