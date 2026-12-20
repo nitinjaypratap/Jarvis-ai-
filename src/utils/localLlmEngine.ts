@@ -9,7 +9,9 @@ export interface OnDeviceModelConfig {
   modelName: string;
   modelSizeBytes: number;
   loadState: LocalLlmLoadState;
-  backend: 'gpu' | 'cpu';
+  backend: 'cpu';
+  availableRamMb?: number;
+  totalRamMb?: number;
   errorCode?: string;
   errorMessage?: string;
   updatedAt: string;
@@ -36,6 +38,11 @@ export interface OnDeviceStatusChip {
   text: string;
 }
 
+export interface FreeRamBadge {
+  tone: 'healthy' | 'warning' | 'neutral';
+  text: string;
+}
+
 export interface OnDeviceStreamCallbacks {
   onDelta?: (delta: string) => void;
   onDone?: (result: { text: string; latencyMs: number; modelName: string }) => void;
@@ -44,6 +51,11 @@ export interface OnDeviceStreamCallbacks {
 
 export const ON_DEVICE_LLM_STORAGE_KEY = 'jarvis_on_device_llm_v1';
 export const HYBRID_FALLBACK_TOAST_MESSAGE = 'Local model unavailable, using Cloud Gemini';
+export const REQUIRED_CPU_MODEL_FILENAME = 'gemma-2b-it-cpu-int4.bin';
+export const ERR_LOW_RAM_MESSAGE =
+  '⚠️ Low RAM Error: Close background apps to free 1.5 GB RAM, then tap retry.';
+export const ERR_INVALID_MODEL_MESSAGE =
+  "⚠️ Invalid Model: Please select 'gemma-2b-it-cpu-int4.bin' (CPU model only).";
 
 const CONFIG_CHANGED_EVENT = 'jarvis-local-llm-config-changed';
 const FALLBACK_TOAST_EVENT = 'jarvis-ai-fallback-toast';
@@ -65,9 +77,14 @@ export function validateLocalModelFileName(fileName: string): {
 } {
   const trimmed = String(fileName || '').trim();
   if (!trimmed) {
-    return { valid: false, extension: '', reason: 'Select a .bin or .task model file.' };
+    return { valid: false, extension: '', reason: ERR_INVALID_MODEL_MESSAGE };
   }
   const lower = trimmed.toLowerCase();
+  const isGpuVariant =
+    lower.includes('-gpu-') || lower.includes('_gpu_') || lower.includes('gpu-int');
+  if (isGpuVariant) {
+    return { valid: false, extension: '', reason: ERR_INVALID_MODEL_MESSAGE };
+  }
   if (lower.endsWith('.bin')) {
     return { valid: true, extension: '.bin' };
   }
@@ -77,7 +94,7 @@ export function validateLocalModelFileName(fileName: string): {
   return {
     valid: false,
     extension: '',
-    reason: 'Unsupported file format. Choose a quantized MediaPipe .bin or .task model.',
+    reason: ERR_INVALID_MODEL_MESSAGE,
   };
 }
 
@@ -90,29 +107,87 @@ export function formatModelSizeLabel(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+export function formatFreeRamBadge(
+  availableRamMb?: number | null,
+  browserDeviceMemoryGb?: number | null,
+): FreeRamBadge {
+  if (typeof availableRamMb === 'number' && Number.isFinite(availableRamMb) && availableRamMb > 0) {
+    const gb = (availableRamMb / 1024).toFixed(1);
+    return {
+      tone: availableRamMb >= 1536 ? 'healthy' : 'warning',
+      text: `Available RAM: ${gb} GB (Recommend ≥ 1.5 GB)`,
+    };
+  }
+  if (
+    typeof browserDeviceMemoryGb === 'number' &&
+    Number.isFinite(browserDeviceMemoryGb) &&
+    browserDeviceMemoryGb > 0
+  ) {
+    return {
+      tone: browserDeviceMemoryGb >= 6 ? 'healthy' : 'warning',
+      text: `Device RAM: ~${browserDeviceMemoryGb} GB (Recommend ≥ 1.5 GB free on APK)`,
+    };
+  }
+  return {
+    tone: 'neutral',
+    text: 'Available RAM: Checked on Android APK (Recommend ≥ 1.5 GB)',
+  };
+}
+
+export function readLiveFreeRamMb(): number | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    if (window.JarvisNative?.getLocalLlmStatus) {
+      const parsed = JSON.parse(window.JarvisNative.getLocalLlmStatus()) as {
+        availableRamMb?: number;
+      };
+      if (typeof parsed.availableRamMb === 'number' && parsed.availableRamMb > 0) {
+        return parsed.availableRamMb;
+      }
+    }
+    if (window.JarvisNative?.getDeviceHardwareSnapshot) {
+      const snap = JSON.parse(window.JarvisNative.getDeviceHardwareSnapshot()) as {
+        ramFreeMb?: number;
+      };
+      if (typeof snap.ramFreeMb === 'number' && snap.ramFreeMb > 0) {
+        return snap.ramFreeMb;
+      }
+    }
+  } catch {
+    // Ignore native RAM read errors
+  }
+  return undefined;
+}
+
 export function formatOnDeviceStatusChip(config: OnDeviceModelConfig): OnDeviceStatusChip {
   if (config.loadState === 'loading') {
     const sizeText = config.modelSizeBytes > 0 ? formatModelSizeLabel(config.modelSizeBytes) : 'approx. 1.2 GB';
     return {
       tone: 'loading',
-      text: `🟡 Loading model into memory (${sizeText})...`,
+      text: `🟡 Loading CPU model into memory (${sizeText})...`,
     };
   }
   if (config.loadState === 'ready' && config.modelName) {
     return {
       tone: 'ready',
-      text: `🟢 Model Ready: ${config.modelName} • MediaPipe Tasks GenAI active`,
+      text: `🟢 Model Active: ${config.modelName} • CPU Engine Ready (Offline Safe)`,
     };
   }
-  if (config.loadState === 'error' && config.errorMessage) {
+  if (config.loadState === 'error') {
+    if (config.errorCode === 'OOM') {
+      return { tone: 'error', text: ERR_LOW_RAM_MESSAGE };
+    }
+    if (config.errorCode === 'INVALID_MODEL' || config.errorCode === 'UNSUPPORTED_FORMAT') {
+      return { tone: 'error', text: ERR_INVALID_MODEL_MESSAGE };
+    }
     return {
       tone: 'error',
-      text: `⚪ ${config.errorMessage}`,
+      text: config.errorMessage || ERR_INVALID_MODEL_MESSAGE,
     };
   }
   return {
     tone: 'neutral',
-    text: '⚪ No offline model loaded (Download Gemma-2B .bin file)',
+    text: `⚪ No offline model loaded (Select ${REQUIRED_CPU_MODEL_FILENAME})`,
   };
 }
 
@@ -203,7 +278,9 @@ export function loadOnDeviceLlmConfig(): OnDeviceModelConfig {
       modelName: typeof parsed.modelName === 'string' ? parsed.modelName : '',
       modelSizeBytes: typeof parsed.modelSizeBytes === 'number' ? parsed.modelSizeBytes : 0,
       loadState,
-      backend: parsed.backend === 'gpu' ? 'gpu' : 'cpu',
+      backend: 'cpu',
+      availableRamMb: typeof parsed.availableRamMb === 'number' ? parsed.availableRamMb : undefined,
+      totalRamMb: typeof parsed.totalRamMb === 'number' ? parsed.totalRamMb : undefined,
       errorCode: typeof parsed.errorCode === 'string' ? parsed.errorCode : undefined,
       errorMessage: typeof parsed.errorMessage === 'string' ? parsed.errorMessage : undefined,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : DEFAULT_ON_DEVICE_CONFIG.updatedAt,
@@ -220,6 +297,7 @@ export function saveOnDeviceLlmConfig(
   const next: OnDeviceModelConfig = {
     ...prev,
     ...patchOrNext,
+    backend: 'cpu',
     updatedAt: new Date().toISOString(),
   };
   if (typeof window !== 'undefined') {
@@ -250,7 +328,8 @@ export function subscribeOnDeviceLlmConfig(
       modelUri?: string;
       modelName?: string;
       modelSizeBytes?: number;
-      backend?: string;
+      availableRamMb?: number;
+      totalRamMb?: number;
       errorCode?: string;
       errorMessage?: string;
     }>).detail;
@@ -262,15 +341,18 @@ export function subscribeOnDeviceLlmConfig(
       error: 'error',
     };
     const nextState = statusMap[detail.status || ''] || (detail.ready ? 'ready' : 'unloaded');
+    const prev = loadOnDeviceLlmConfig();
     const updated = saveOnDeviceLlmConfig({
       loadState: nextState,
-      modelUri: detail.modelUri ?? loadOnDeviceLlmConfig().modelUri,
-      modelName: detail.modelName ?? loadOnDeviceLlmConfig().modelName,
+      modelUri: detail.modelUri ?? prev.modelUri,
+      modelName: detail.modelName ?? prev.modelName,
       modelSizeBytes:
-        typeof detail.modelSizeBytes === 'number'
-          ? detail.modelSizeBytes
-          : loadOnDeviceLlmConfig().modelSizeBytes,
-      backend: detail.backend === 'gpu' ? 'gpu' : 'cpu',
+        typeof detail.modelSizeBytes === 'number' ? detail.modelSizeBytes : prev.modelSizeBytes,
+      availableRamMb:
+        typeof detail.availableRamMb === 'number' ? detail.availableRamMb : prev.availableRamMb,
+      totalRamMb:
+        typeof detail.totalRamMb === 'number' ? detail.totalRamMb : prev.totalRamMb,
+      backend: 'cpu',
       errorCode: detail.errorCode || undefined,
       errorMessage: detail.errorMessage || undefined,
     });
@@ -287,7 +369,7 @@ export function subscribeOnDeviceLlmConfig(
     if (!detail || detail.error) return;
     const updated = saveOnDeviceLlmConfig({
       modelUri: detail.uri || '',
-      modelName: detail.name || 'model.bin',
+      modelName: detail.name || REQUIRED_CPU_MODEL_FILENAME,
       modelSizeBytes: typeof detail.sizeBytes === 'number' ? detail.sizeBytes : 0,
       loadState: 'loading',
       errorCode: undefined,
@@ -359,7 +441,8 @@ export function syncNativeLocalLlmStatus(): OnDeviceModelConfig {
       modelUri?: string;
       modelName?: string;
       modelSizeBytes?: number;
-      backend?: string;
+      availableRamMb?: number;
+      totalRamMb?: number;
       errorCode?: string;
       errorMessage?: string;
     };
@@ -379,7 +462,11 @@ export function syncNativeLocalLlmStatus(): OnDeviceModelConfig {
         typeof parsed.modelSizeBytes === 'number' && parsed.modelSizeBytes > 0
           ? parsed.modelSizeBytes
           : current.modelSizeBytes,
-      backend: parsed.backend === 'gpu' ? 'gpu' : 'cpu',
+      availableRamMb:
+        typeof parsed.availableRamMb === 'number' ? parsed.availableRamMb : current.availableRamMb,
+      totalRamMb:
+        typeof parsed.totalRamMb === 'number' ? parsed.totalRamMb : current.totalRamMb,
+      backend: 'cpu',
       errorCode: parsed.errorCode || undefined,
       errorMessage: parsed.errorMessage || undefined,
     });
@@ -398,6 +485,27 @@ export function triggerNativeModelPicker(): boolean {
     }
   }
   return false;
+}
+
+export function retryLoadLocalOnDeviceModel(): OnDeviceModelConfig {
+  const current = loadOnDeviceLlmConfig();
+  if (
+    typeof window !== 'undefined' &&
+    current.modelUri &&
+    window.JarvisNative?.loadLocalLlmModel
+  ) {
+    try {
+      window.JarvisNative.loadLocalLlmModel(current.modelUri, current.modelName);
+      return saveOnDeviceLlmConfig({
+        loadState: 'loading',
+        errorCode: undefined,
+        errorMessage: undefined,
+      });
+    } catch {
+      // Ignore bridge error
+    }
+  }
+  return current;
 }
 
 export function unloadLocalOnDeviceModel(): OnDeviceModelConfig {
@@ -423,14 +531,15 @@ export function registerBrowserSelectedModelFile(file: File): OnDeviceModelConfi
   const check = validateLocalModelFileName(file.name);
   if (!check.valid) {
     return saveOnDeviceLlmConfig({
+      modelUri: '',
+      modelName: file.name,
+      modelSizeBytes: file.size || 0,
       loadState: 'error',
-      errorCode: 'UNSUPPORTED_FORMAT',
-      errorMessage: check.reason,
+      errorCode: 'INVALID_MODEL',
+      errorMessage: check.reason || ERR_INVALID_MODEL_MESSAGE,
     });
   }
 
-  // On Android WebView without SAF or in Desktop/Mobile Browser, we never read 1.2GB into JS memory.
-  // Persist file metadata honestly and report browser runtime limitation so Hybrid Auto-Fallback engages cleanly.
   return saveOnDeviceLlmConfig({
     modelUri: `browser-file://${encodeURIComponent(file.name)}`,
     modelName: file.name,
@@ -438,7 +547,7 @@ export function registerBrowserSelectedModelFile(file: File): OnDeviceModelConfi
     loadState: 'error',
     backend: 'cpu',
     errorCode: 'APK_RUNTIME_REQUIRED',
-    errorMessage: `Selected ${file.name} (${formatModelSizeLabel(file.size)}) — MediaPipe C++ inference runs in the Android APK; web preview uses Cloud Gemini fallback.`,
+    errorMessage: `Selected ${file.name} (${formatModelSizeLabel(file.size)}) — MediaPipe CPU inference runs in the Android APK; web preview uses Cloud Gemini fallback.`,
   });
 }
 
@@ -521,7 +630,7 @@ export function generateLocalOnDeviceResponse(
           typeof detail.latencyMs === 'number'
             ? detail.latencyMs
             : Math.max(1, Math.round(performance.now() - startedAt)),
-        modelName: detail.modelName || loadOnDeviceLlmConfig().modelName || 'gemma-on-device',
+        modelName: detail.modelName || loadOnDeviceLlmConfig().modelName || REQUIRED_CPU_MODEL_FILENAME,
       };
       callbacks.onDone?.(result);
       resolve(result);

@@ -6,14 +6,14 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.StatFs;
+import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
+import android.system.Os;
 import android.util.Log;
+import com.google.common.util.concurrent.ListenableFuture;
 import com.google.mediapipe.tasks.genai.llminference.LlmInference;
+import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,8 +22,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
 
 /**
- * On-device MediaPipe Tasks GenAI (LiteRT LLM Inference) manager tuned for 6GB RAM Android devices.
- * Runs model loading, SAF URI streaming, inference, and unloading strictly off the main UI thread.
+ * On-device MediaPipe Tasks GenAI (LiteRT LLM Inference) manager tuned for 6GB RAM / Adreno Android devices.
+ * Strictly forces CPU execution (LlmInference.Backend.CPU) to bypass broken OpenCL vendor symbols (clSetPerfHintQCOM),
+ * streams SAF file descriptors without copying 1.3GB into internal storage, and handles OOM/format errors cleanly.
  */
 public final class LocalLlmManager {
 
@@ -31,15 +32,18 @@ public final class LocalLlmManager {
     private static final String PREFS_NAME = "jarvis_local_llm_prefs";
     private static final String KEY_MODEL_URI = "model_uri";
     private static final String KEY_MODEL_NAME = "model_name";
-    private static final String KEY_MODEL_PATH = "model_path";
     private static final String KEY_MODEL_SIZE = "model_size";
-    private static final String MODELS_DIR_NAME = "llm_models";
+    private static final String LEGACY_MODELS_DIR = "llm_models";
+    private static final String FD_LINKS_DIR = "llm_fd_links";
 
-    private static final int DEFAULT_MAX_TOKENS = 1024;
+    private static final int LOW_RAM_MAX_TOKENS = 512;
     private static final int DEFAULT_TOP_K = 40;
     private static final float DEFAULT_TEMPERATURE = 0.7f;
-    private static final int DEFAULT_RANDOM_SEED = 42;
-    private static final int COPY_BUFFER_BYTES = 64 * 1024;
+
+    public static final String ERR_LOW_RAM_MSG =
+        "⚠️ Low RAM Error: Close background apps to free 1.5 GB RAM, then tap retry.";
+    public static final String ERR_INVALID_MODEL_MSG =
+        "⚠️ Invalid Model: Please select 'gemma-2b-it-cpu-int4.bin' (CPU model only).";
 
     public interface StatusListener {
         void onStatusChanged(JSONObject statusJson);
@@ -58,6 +62,7 @@ public final class LocalLlmManager {
     private final Object modelLock = new Object();
 
     private volatile LlmInference llmInference;
+    private volatile ParcelFileDescriptor activeModelPfd;
     private volatile String status = "unloaded"; // unloaded | loading | ready | error
     private volatile String modelUri = "";
     private volatile String modelName = "";
@@ -69,10 +74,7 @@ public final class LocalLlmManager {
 
     private final AtomicBoolean isGenerating = new AtomicBoolean(false);
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
-    private final AtomicReference<String> activeRequestId = new AtomicReference<>("");
-    private final AtomicReference<GenerationListener> activeGenerationListener = new AtomicReference<>(null);
-    private final StringBuilder activeBuffer = new StringBuilder();
-    private volatile long activeStartedAtMs = 0L;
+    private final AtomicReference<LlmInferenceSession> activeSessionRef = new AtomicReference<>(null);
     private volatile StatusListener statusListener;
 
     private LocalLlmManager(Context context) {
@@ -80,8 +82,8 @@ public final class LocalLlmManager {
         SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.modelUri = prefs.getString(KEY_MODEL_URI, "");
         this.modelName = prefs.getString(KEY_MODEL_NAME, "");
-        this.resolvedModelPath = prefs.getString(KEY_MODEL_PATH, "");
         this.modelSizeBytes = prefs.getLong(KEY_MODEL_SIZE, 0L);
+        cleanupLegacyCopiedFiles();
     }
 
     public static LocalLlmManager getInstance(Context context) {
@@ -102,16 +104,19 @@ public final class LocalLlmManager {
     public JSONObject getStatusJson() {
         JSONObject json = new JSONObject();
         try {
+            long[] ramStats = readRamStatsMb();
             json.put("status", status);
             json.put("ready", "ready".equals(status) && llmInference != null);
             json.put("modelUri", modelUri != null ? modelUri : "");
             json.put("modelName", modelName != null ? modelName : "");
             json.put("modelPath", resolvedModelPath != null ? resolvedModelPath : "");
             json.put("modelSizeBytes", modelSizeBytes);
-            json.put("backend", activeBackend);
+            json.put("backend", "cpu");
             json.put("generating", isGenerating.get());
             json.put("errorCode", lastErrorCode != null ? lastErrorCode : "");
             json.put("errorMessage", lastErrorMessage != null ? lastErrorMessage : "");
+            if (ramStats[0] >= 0) json.put("availableRamMb", ramStats[0]);
+            if (ramStats[1] >= 0) json.put("totalRamMb", ramStats[1]);
         } catch (Exception ignored) {
             // Return partial JSON
         }
@@ -122,18 +127,19 @@ public final class LocalLlmManager {
         executor.execute(() -> loadModelInternal(uriOrPath, displayNameHint));
     }
 
-    public void unloadModel(boolean deleteCachedCopy) {
+    public void unloadModel(boolean clearSelection) {
         executor.execute(() -> {
             cancelRequested.set(true);
             synchronized (modelLock) {
                 closeInferenceLocked();
-                if (deleteCachedCopy) {
-                    cleanupCachedModelsDir();
+                cleanupDirectory(new File(appContext.getFilesDir(), LEGACY_MODELS_DIR));
+                cleanupDirectory(new File(appContext.getFilesDir(), FD_LINKS_DIR));
+                if (clearSelection) {
                     modelUri = "";
                     modelName = "";
                     resolvedModelPath = "";
                     modelSizeBytes = 0L;
-                    persistModelMeta("", "", "", 0L);
+                    persistModelMeta("", "", 0L);
                 }
                 status = "unloaded";
                 lastErrorCode = "";
@@ -147,6 +153,14 @@ public final class LocalLlmManager {
 
     public void cancelGeneration() {
         cancelRequested.set(true);
+        LlmInferenceSession session = activeSessionRef.get();
+        if (session != null) {
+            try {
+                session.cancelGenerateResponseAsync();
+            } catch (Throwable ignored) {
+                // Ignore cancel errors
+            }
+        }
     }
 
     public void generateResponse(String requestId, String prompt, GenerationListener listener) {
@@ -166,7 +180,7 @@ public final class LocalLlmManager {
                     listener.onError(
                         requestId,
                         "NO_MODEL",
-                        "Local on-device model is not loaded."
+                        "Local on-device CPU model is not loaded."
                     );
                 }
                 return;
@@ -174,190 +188,251 @@ public final class LocalLlmManager {
 
             isGenerating.set(true);
             cancelRequested.set(false);
-            activeRequestId.set(requestId != null ? requestId : "");
-            activeGenerationListener.set(listener);
-            synchronized (activeBuffer) {
-                activeBuffer.setLength(0);
-            }
-            activeStartedAtMs = System.currentTimeMillis();
+            final long startedAtMs = System.currentTimeMillis();
+            final StringBuilder accumulated = new StringBuilder();
+            LlmInferenceSession session = null;
 
             try {
-                engine.generateResponseAsync(prompt);
+                LlmInferenceSession.LlmInferenceSessionOptions sessionOptions =
+                    LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                        .setTopK(DEFAULT_TOP_K)
+                        .setTemperature(DEFAULT_TEMPERATURE)
+                        .build();
+
+                session = LlmInferenceSession.createFromOptions(engine, sessionOptions);
+                activeSessionRef.set(session);
+                session.addQueryChunk(prompt);
+
+                ListenableFuture<String> future = session.generateResponseAsync((partialResult, done) -> {
+                    if (cancelRequested.get()) return;
+                    if (partialResult != null && !partialResult.isEmpty()) {
+                        synchronized (accumulated) {
+                            accumulated.append(partialResult);
+                        }
+                        if (listener != null) {
+                            listener.onDelta(requestId, partialResult);
+                        }
+                    }
+                });
+
+                String fullFutureResult = future.get();
+                if (!cancelRequested.get() && listener != null) {
+                    String finalText;
+                    synchronized (accumulated) {
+                        finalText = accumulated.length() > 0
+                            ? accumulated.toString()
+                            : (fullFutureResult != null ? fullFutureResult : "");
+                    }
+                    long latencyMs = Math.max(1L, System.currentTimeMillis() - startedAtMs);
+                    listener.onDone(requestId, finalText, latencyMs, modelName);
+                }
             } catch (OutOfMemoryError oom) {
-                Log.e(TAG, "OOM during on-device generation", oom);
-                handleFatalInferenceError(
-                    requestId,
-                    "OOM",
-                    "Device ran low on RAM during local inference.",
-                    true
-                );
+                Log.e(TAG, "OOM during CPU on-device generation", oom);
+                handleFatalInferenceError(requestId, "OOM", ERR_LOW_RAM_MSG, true, listener);
             } catch (Throwable t) {
-                Log.e(TAG, "Local inference failure", t);
+                Log.e(TAG, "Local CPU inference failure", t);
+                String msg = t.getMessage() != null ? t.getMessage() : "Local inference failed.";
+                boolean isOom = msg.toLowerCase(Locale.US).contains("out of memory") ||
+                    msg.toLowerCase(Locale.US).contains("bad_alloc");
                 handleFatalInferenceError(
                     requestId,
-                    "INFERENCE_FAILED",
-                    t.getMessage() != null ? t.getMessage() : "Local inference failed.",
-                    false
+                    isOom ? "OOM" : "INFERENCE_FAILED",
+                    isOom ? ERR_LOW_RAM_MSG : msg,
+                    isOom,
+                    listener
                 );
+            } finally {
+                activeSessionRef.set(null);
+                isGenerating.set(false);
+                if (session != null) {
+                    try {
+                        session.close();
+                    } catch (Throwable ignored) {
+                        // Ignore session close errors
+                    }
+                }
             }
         });
     }
 
     private void loadModelInternal(String uriOrPath, String displayNameHint) {
         if (uriOrPath == null || uriOrPath.trim().isEmpty()) {
-            markError("NO_FILE", "No model file path or URI provided.");
+            markError("NO_FILE", ERR_INVALID_MODEL_MSG);
             return;
+        }
+
+        String trimmedUri = uriOrPath.trim();
+        String detectedName = sanitizeFileName(
+            displayNameHint != null && !displayNameHint.trim().isEmpty()
+                ? displayNameHint
+                : resolveNameFromUriOrPath(trimmedUri)
+        );
+        if (detectedName.isEmpty()) {
+            detectedName = "model.bin";
         }
 
         synchronized (modelLock) {
             closeInferenceLocked();
+            cleanupLegacyCopiedFiles();
+            cleanupDirectory(new File(appContext.getFilesDir(), FD_LINKS_DIR));
+            modelUri = trimmedUri;
+            modelName = detectedName;
             status = "loading";
             lastErrorCode = "";
             lastErrorMessage = "";
-            if (displayNameHint != null && !displayNameHint.trim().isEmpty()) {
-                modelName = displayNameHint.trim();
-            }
-            modelUri = uriOrPath.trim();
         }
         emitStatus();
 
+        // Validate CPU model format strictly (reject non-.bin/.task or GPU OpenCL variants)
+        String nameLower = detectedName.toLowerCase(Locale.US);
+        boolean validExtension = nameLower.endsWith(".bin") || nameLower.endsWith(".task");
+        boolean isGpuVariant = nameLower.contains("-gpu-") || nameLower.contains("_gpu_") || nameLower.contains("gpu-int");
+        if (!validExtension || isGpuVariant) {
+            markError("INVALID_MODEL", ERR_INVALID_MODEL_MSG);
+            return;
+        }
+
+        ParcelFileDescriptor openedPfd = null;
         try {
-            File localModelFile = resolveModelToLocalFile(uriOrPath.trim(), displayNameHint);
-            if (localModelFile == null || !localModelFile.exists() || localModelFile.length() <= 0) {
-                markError("MODEL_NOT_FOUND", "Selected model file could not be read or is empty.");
-                return;
-            }
+            long resolvedSize = 0L;
+            String modelPathForEngine;
 
-            String fileNameLower = localModelFile.getName().toLowerCase(Locale.US);
-            if (!fileNameLower.endsWith(".bin") && !fileNameLower.endsWith(".task")) {
-                markError("UNSUPPORTED_FORMAT", "Select a MediaPipe .bin or .task quantized LLM file.");
-                return;
-            }
-
-            long availRamMb = getAvailableRamMb();
-            if (availRamMb > 0 && availRamMb < 650) {
-                Log.w(TAG, "Low available RAM before model load: " + availRamMb + " MB");
-            }
-
-            LlmInference created = null;
-            String chosenBackend = "cpu";
-            Throwable lastInitError = null;
-
-            // Attempt GPU delegate first if supported by runtime/model, then fall back cleanly to CPU.
-            boolean triedGpu = false;
-            if (supportsPreferredBackendMethod()) {
-                triedGpu = true;
-                try {
-                    created = createInferenceEngine(localModelFile.getAbsolutePath(), "GPU");
-                    chosenBackend = "gpu";
-                } catch (OutOfMemoryError oom) {
-                    throw oom;
-                } catch (Throwable gpuErr) {
-                    Log.w(TAG, "GPU delegate initialization failed, falling back to CPU", gpuErr);
-                    lastInitError = gpuErr;
-                    created = null;
+            if (!trimmedUri.startsWith("content://") && !trimmedUri.startsWith("file://")) {
+                File direct = new File(trimmedUri);
+                if (!direct.exists() || !direct.isFile() || !direct.canRead()) {
+                    markError("INVALID_MODEL", ERR_INVALID_MODEL_MSG);
+                    return;
+                }
+                resolvedSize = direct.length();
+                modelPathForEngine = direct.getAbsolutePath();
+            } else {
+                Uri uri = Uri.parse(trimmedUri);
+                if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
+                    File direct = new File(uri.getPath());
+                    if (!direct.exists() || !direct.isFile() || !direct.canRead()) {
+                        markError("INVALID_MODEL", ERR_INVALID_MODEL_MSG);
+                        return;
+                    }
+                    resolvedSize = direct.length();
+                    modelPathForEngine = direct.getAbsolutePath();
+                } else {
+                    // Stream directly via Android SAF ParcelFileDescriptor (zero 1.3GB storage duplication)
+                    ContentResolver resolver = appContext.getContentResolver();
+                    openedPfd = resolver.openFileDescriptor(uri, "r");
+                    if (openedPfd == null || openedPfd.getFd() < 0) {
+                        markError("INVALID_MODEL", ERR_INVALID_MODEL_MSG);
+                        return;
+                    }
+                    long statSize = openedPfd.getStatSize();
+                    resolvedSize = statSize > 0 ? statSize : queryFileSize(resolver, uri);
+                    modelPathForEngine = createZeroCopyFdPath(openedPfd.getFd(), detectedName);
                 }
             }
 
-            if (created == null) {
+            if (resolvedSize <= 0) {
+                closeQuietly(openedPfd);
+                markError("INVALID_MODEL", ERR_INVALID_MODEL_MSG);
+                return;
+            }
+
+            // Purge transient Java heap garbage before MediaPipe allocates native tensor buffers
+            System.gc();
+
+            // STRICT CPU INFERENCE BACKEND (NO GPU / NO OPENCL)
+            LlmInference.LlmInferenceOptions inferenceOptions =
+                LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelPathForEngine)
+                    .setMaxTokens(LOW_RAM_MAX_TOKENS)
+                    .setPreferredBackend(LlmInference.Backend.CPU)
+                    .build();
+
+            LlmInference createdEngine = LlmInference.createFromOptions(appContext, inferenceOptions);
+
+            // Validate session initialization up front so CPU engine readiness is guaranteed
+            LlmInferenceSession.LlmInferenceSessionOptions warmupOptions =
+                LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                    .setTopK(DEFAULT_TOP_K)
+                    .setTemperature(DEFAULT_TEMPERATURE)
+                    .build();
+            LlmInferenceSession warmupSession = LlmInferenceSession.createFromOptions(createdEngine, warmupOptions);
+            try {
+                // Warm check succeeded on CPU backend
+            } finally {
                 try {
-                    created = createInferenceEngine(
-                        localModelFile.getAbsolutePath(),
-                        triedGpu ? "CPU" : null
-                    );
-                    chosenBackend = "cpu";
-                } catch (Throwable cpuErr) {
-                    if (lastInitError != null && cpuErr == null) {
-                        throw lastInitError;
-                    }
-                    throw cpuErr;
+                    warmupSession.close();
+                } catch (Throwable ignored) {
+                    // Ignore close error
                 }
             }
 
             synchronized (modelLock) {
-                llmInference = created;
-                modelUri = uriOrPath.trim();
-                modelName = localModelFile.getName();
-                resolvedModelPath = localModelFile.getAbsolutePath();
-                modelSizeBytes = localModelFile.length();
-                activeBackend = chosenBackend;
+                llmInference = createdEngine;
+                activeModelPfd = openedPfd;
+                modelUri = trimmedUri;
+                modelName = detectedName;
+                resolvedModelPath = modelPathForEngine;
+                modelSizeBytes = resolvedSize;
+                activeBackend = "cpu";
                 status = "ready";
                 lastErrorCode = "";
                 lastErrorMessage = "";
-                persistModelMeta(modelUri, modelName, resolvedModelPath, modelSizeBytes);
+                persistModelMeta(modelUri, modelName, modelSizeBytes);
             }
             emitStatus();
         } catch (OutOfMemoryError oom) {
-            Log.e(TAG, "OutOfMemoryError while loading model", oom);
+            Log.e(TAG, "OutOfMemoryError while initializing CPU LLM", oom);
+            closeQuietly(openedPfd);
             synchronized (modelLock) {
                 closeInferenceLocked();
             }
             System.gc();
-            markError(
-                "OOM",
-                "Not enough free RAM to load this model. Close background apps or use a 4-bit INT4 Gemma-2B model."
-            );
-        } catch (UnsatisfiedLinkError ule) {
-            Log.e(TAG, "Native MediaPipe library unavailable for ABI", ule);
-            markError(
-                "ABI_UNSUPPORTED",
-                "MediaPipe native runtime requires an arm64-v8a Android device."
-            );
+            markError("OOM", ERR_LOW_RAM_MSG);
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to initialize MediaPipe LlmInference", t);
-            markError(
-                "LOAD_FAILED",
-                t.getMessage() != null ? t.getMessage() : "Unable to load MediaPipe model."
-            );
+            Log.e(TAG, "Failed to initialize MediaPipe CPU LlmInference", t);
+            closeQuietly(openedPfd);
+            synchronized (modelLock) {
+                closeInferenceLocked();
+            }
+            String errText = t.getMessage() != null ? t.getMessage() : "";
+            String lowerErr = errText.toLowerCase(Locale.US);
+            if (lowerErr.contains("out of memory") || lowerErr.contains("bad_alloc") || lowerErr.contains("mmap")) {
+                System.gc();
+                markError("OOM", ERR_LOW_RAM_MSG);
+            } else if (
+                lowerErr.contains("opencl") ||
+                lowerErr.contains("clsetperfhintqcom") ||
+                lowerErr.contains("invalid") ||
+                lowerErr.contains("zip") ||
+                lowerErr.contains("flatbuffer") ||
+                lowerErr.contains("model")
+            ) {
+                markError("INVALID_MODEL", ERR_INVALID_MODEL_MSG);
+            } else {
+                markError("LOAD_FAILED", errText.isEmpty() ? ERR_INVALID_MODEL_MSG : errText);
+            }
         }
     }
 
-    private LlmInference createInferenceEngine(String absolutePath, String backendName) {
-        LlmInference.LlmInferenceOptions.Builder builder = LlmInference.LlmInferenceOptions.builder()
-            .setModelPath(absolutePath)
-            .setMaxTokens(DEFAULT_MAX_TOKENS)
-            .setTopK(DEFAULT_TOP_K)
-            .setTemperature(DEFAULT_TEMPERATURE)
-            .setRandomSeed(DEFAULT_RANDOM_SEED)
-            .setResultListener((partialResult, done) -> handlePartialResult(partialResult, done));
-
-        if (backendName != null) {
-            applyPreferredBackendReflective(builder, backendName);
-        }
-
-        return LlmInference.createFromOptions(appContext, builder.build());
-    }
-
-    private void handlePartialResult(String partialResult, boolean done) {
-        GenerationListener listener = activeGenerationListener.get();
-        String requestId = activeRequestId.get();
-        if (cancelRequested.get()) {
-            if (done) {
-                isGenerating.set(false);
-                activeGenerationListener.set(null);
+    /**
+     * Maps the SAF file descriptor to a zero-byte symlink preserving the .bin/.task extension,
+     * falling back directly to /proc/self/fd/<fd> if symlinks are disallowed.
+     */
+    private String createZeroCopyFdPath(int fd, String fileName) {
+        String procFdPath = "/proc/self/fd/" + fd;
+        try {
+            File linksDir = new File(appContext.getFilesDir(), FD_LINKS_DIR);
+            if (!linksDir.exists() && !linksDir.mkdirs()) {
+                return procFdPath;
             }
-            return;
-        }
-        if (partialResult != null && !partialResult.isEmpty()) {
-            synchronized (activeBuffer) {
-                activeBuffer.append(partialResult);
+            File linkFile = new File(linksDir, fileName);
+            if (linkFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                linkFile.delete();
             }
-            if (listener != null) {
-                listener.onDelta(requestId, partialResult);
-            }
-        }
-        if (done) {
-            String fullText;
-            synchronized (activeBuffer) {
-                fullText = activeBuffer.toString();
-                activeBuffer.setLength(0);
-            }
-            long latencyMs = Math.max(1L, System.currentTimeMillis() - activeStartedAtMs);
-            isGenerating.set(false);
-            activeGenerationListener.set(null);
-            if (listener != null) {
-                listener.onDone(requestId, fullText, latencyMs, modelName);
-            }
+            Os.symlink(procFdPath, linkFile.getAbsolutePath());
+            return linkFile.getAbsolutePath();
+        } catch (Throwable ignored) {
+            return procFdPath;
         }
     }
 
@@ -365,10 +440,9 @@ public final class LocalLlmManager {
         String requestId,
         String code,
         String message,
-        boolean unloadModelOnError
+        boolean unloadModelOnError,
+        GenerationListener listener
     ) {
-        isGenerating.set(false);
-        GenerationListener listener = activeGenerationListener.getAndSet(null);
         if (unloadModelOnError) {
             synchronized (modelLock) {
                 closeInferenceLocked();
@@ -384,94 +458,11 @@ public final class LocalLlmManager {
         }
     }
 
-    private File resolveModelToLocalFile(String uriOrPath, String displayNameHint) throws Exception {
-        if (!uriOrPath.startsWith("content://") && !uriOrPath.startsWith("file://")) {
-            File direct = new File(uriOrPath);
-            if (direct.exists() && direct.isFile() && direct.canRead()) {
-                return direct;
-            }
+    private String resolveNameFromUriOrPath(String uriOrPath) {
+        if (uriOrPath.startsWith("content://")) {
+            return queryDisplayName(appContext.getContentResolver(), Uri.parse(uriOrPath));
         }
-
-        Uri uri = Uri.parse(uriOrPath);
-        if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
-            File fileDirect = new File(uri.getPath());
-            if (fileDirect.exists() && fileDirect.isFile() && fileDirect.canRead()) {
-                return fileDirect;
-            }
-        }
-
-        ContentResolver resolver = appContext.getContentResolver();
-        String fileName = sanitizeFileName(
-            displayNameHint != null && !displayNameHint.trim().isEmpty()
-                ? displayNameHint
-                : queryDisplayName(resolver, uri)
-        );
-        if (fileName.isEmpty()) {
-            fileName = "jarvis-local-model.bin";
-        }
-
-        File modelsDir = new File(appContext.getFilesDir(), MODELS_DIR_NAME);
-        if (!modelsDir.exists() && !modelsDir.mkdirs()) {
-            throw new IllegalStateException("Unable to create local models directory.");
-        }
-
-        //Reuse existing cached file if same name & matching non-zero size
-        long expectedSize = queryFileSize(resolver, uri);
-        File targetFile = new File(modelsDir, fileName);
-        if (
-            targetFile.exists() &&
-            targetFile.length() > 0 &&
-            (expectedSize <= 0 || targetFile.length() == expectedSize)
-        ) {
-            return targetFile;
-        }
-
-        // Clear older cached models so 6GB RAM / tight storage devices don't bloat
-        for (File existing : safeListFiles(modelsDir)) {
-            if (!existing.equals(targetFile)) {
-                //noinspection ResultOfMethodCallIgnored
-                existing.delete();
-            }
-        }
-
-        if (expectedSize > 0) {
-            StatFs stat = new StatFs(modelsDir.getAbsolutePath());
-            long availableBytes = stat.getAvailableBlocksLong() * stat.getBlockSizeLong();
-            if (availableBytes < expectedSize + (64L * 1024L * 1024L)) {
-                throw new IllegalStateException("Insufficient internal storage to stage model file.");
-            }
-        }
-
-        File tempFile = new File(modelsDir, fileName + ".tmp");
-        try (
-            InputStream in = resolver.openInputStream(uri);
-            FileOutputStream out = new FileOutputStream(tempFile, false)
-        ) {
-            if (in == null) {
-                throw new IllegalStateException("Could not open selected model stream.");
-            }
-            byte[] buffer = new byte[COPY_BUFFER_BYTES];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-            out.getFD().sync();
-        } catch (Exception copyEx) {
-            if (tempFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                tempFile.delete();
-            }
-            throw copyEx;
-        }
-
-        if (targetFile.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            targetFile.delete();
-        }
-        if (!tempFile.renameTo(targetFile)) {
-            throw new IllegalStateException("Failed to finalize staged model file.");
-        }
-        return targetFile;
+        return uriOrPath;
     }
 
     private static String queryDisplayName(ContentResolver resolver, Uri uri) {
@@ -501,7 +492,7 @@ public final class LocalLlmManager {
         } catch (Exception ignored) {
             // Ignore size lookup failure
         }
-        return -1L;
+        return 0L;
     }
 
     private static String sanitizeFileName(String raw) {
@@ -512,17 +503,17 @@ public final class LocalLlmManager {
         return base.replaceAll("[^a-zA-Z0-9._-]", "_");
     }
 
-    private static File[] safeListFiles(File dir) {
-        File[] files = dir.listFiles();
-        return files != null ? files : new File[0];
+    private void cleanupLegacyCopiedFiles() {
+        cleanupDirectory(new File(appContext.getFilesDir(), LEGACY_MODELS_DIR));
     }
 
-    private void cleanupCachedModelsDir() {
-        File modelsDir = new File(appContext.getFilesDir(), MODELS_DIR_NAME);
-        if (!modelsDir.exists()) return;
-        for (File file : safeListFiles(modelsDir)) {
+    private static void cleanupDirectory(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
             //noinspection ResultOfMethodCallIgnored
-            file.delete();
+            f.delete();
         }
     }
 
@@ -530,10 +521,22 @@ public final class LocalLlmManager {
         if (llmInference != null) {
             try {
                 llmInference.close();
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 Log.w(TAG, "Error closing LlmInference", e);
             } finally {
                 llmInference = null;
+            }
+        }
+        closeQuietly(activeModelPfd);
+        activeModelPfd = null;
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor pfd) {
+        if (pfd != null) {
+            try {
+                pfd.close();
+            } catch (Throwable ignored) {
+                // Ignore FD close errors
             }
         }
     }
@@ -554,58 +557,27 @@ public final class LocalLlmManager {
         }
     }
 
-    private void persistModelMeta(String uri, String name, String path, long size) {
+    private void persistModelMeta(String uri, String name, long size) {
         appContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_MODEL_URI, uri)
             .putString(KEY_MODEL_NAME, name)
-            .putString(KEY_MODEL_PATH, path)
             .putLong(KEY_MODEL_SIZE, size)
             .apply();
     }
 
-    private long getAvailableRamMb() {
+    private long[] readRamStatsMb() {
         try {
             ActivityManager am = (ActivityManager) appContext.getSystemService(Context.ACTIVITY_SERVICE);
-            if (am == null) return -1L;
+            if (am == null) return new long[] { -1L, -1L };
             ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
             am.getMemoryInfo(mi);
-            return Math.round(mi.availMem / (1024.0 * 1024.0));
+            long availMb = Math.round(mi.availMem / (1024.0 * 1024.0));
+            long totalMb = Math.round(mi.totalMem / (1024.0 * 1024.0));
+            return new long[] { availMb, totalMb };
         } catch (Exception ignored) {
-            return -1L;
-        }
-    }
-
-    private static boolean supportsPreferredBackendMethod() {
-        try {
-            Class<?> backendEnum = Class.forName(
-                "com.google.mediapipe.tasks.genai.llminference.LlmInference$Backend"
-            );
-            LlmInference.LlmInferenceOptions.Builder.class.getMethod("setPreferredBackend", backendEnum);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    @SuppressWarnings({ "unchecked", "rawtypes" })
-    private static void applyPreferredBackendReflective(
-        LlmInference.LlmInferenceOptions.Builder builder,
-        String backendName
-    ) {
-        try {
-            Class<?> backendEnum = Class.forName(
-                "com.google.mediapipe.tasks.genai.llminference.LlmInference$Backend"
-            );
-            Object enumValue = Enum.valueOf((Class<Enum>) backendEnum, backendName);
-            Method setter = LlmInference.LlmInferenceOptions.Builder.class.getMethod(
-                "setPreferredBackend",
-                backendEnum
-            );
-            setter.invoke(builder, enumValue);
-        } catch (Throwable ignored) {
-            // Method absent on tasks-genai 0.10.14; proceed with default backend
+            return new long[] { -1L, -1L };
         }
     }
 }

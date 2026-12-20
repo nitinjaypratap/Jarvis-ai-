@@ -170,8 +170,6 @@ export function SettingsCenterView({
     'gemini-2.5-flash-lite',
     'gemini-flash-latest',
   ];
-  const localModels =
-    discovery?.local.models.map((m) => `${m.providerId}:${m.id}`) || [];
 
   return (
     <div className="space-y-6">
@@ -315,17 +313,16 @@ export function SettingsCenterView({
                 </div>
 
                 <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 space-y-2">
-                  <p className="text-xs font-semibold text-violet-300">Fallback: Local AI</p>
+                  <p className="text-xs font-semibold text-violet-300">Fallback: On-Device CPU &amp; Rules</p>
                   <p className="text-xs text-slate-300">
-                    Ollama: {discovery?.local.ollamaReachable ? 'Reachable' : 'Not Detected'} ·
-                    LM Studio: {discovery?.local.lmStudioReachable ? 'Reachable' : 'Not Detected'}
+                    MediaPipe LiteRT executes offline queries strictly on <span className="font-mono text-emerald-300">CPU</span> (no OpenCL/GPU driver dependency).
                   </p>
                   <label htmlFor="settings-fallback-brain" className="block text-[11px] text-slate-400">
-                    Fallback Endpoint
+                    Offline / Fallback Strategy
                   </label>
                   <select
                     id="settings-fallback-brain"
-                    value={settings.brain.fallbackBrain}
+                    value={settings.brain.fallbackBrain === 'gemini' ? 'gemini' : 'custom'}
                     onChange={(e) =>
                       onUpdateSettings({
                         brain: {
@@ -336,10 +333,8 @@ export function SettingsCenterView({
                     }
                     className="w-full px-2.5 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
                   >
-                    <option value="gemini">Gemini Free Tier (Recommended)</option>
-                    <option value="custom">Local AI (llama3 · Requires PC server — not for phone)</option>
-                    <option value="ollama">Ollama (localhost:11434 · Requires PC server — not for phone)</option>
-                    <option value="lmstudio">LM Studio (localhost:1234/v1 · Requires PC server — not for phone)</option>
+                    <option value="gemini">Cloud Gemini Free Tier (When Online)</option>
+                    <option value="custom">On-Device CPU Model + Local Rule Engine</option>
                   </select>
                 </div>
               </div>
@@ -474,7 +469,7 @@ export function SettingsCenterView({
               )}
               {renderToggleRow(
                 'Local-Only Offline Mode',
-                'Keep all chats on localhost Ollama/LM Studio or local commands with zero cloud traffic.',
+                'Keep all chats on your on-device CPU model or local command engine with zero cloud traffic.',
                 settings.offlineModeForced,
                 () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
               )}
@@ -643,37 +638,21 @@ export function SettingsCenterView({
 
               {renderToggleRow(
                 'Force Offline Mode',
-                'Manually pause cloud Gemini calls and use local rule engine + on-device MediaPipe LLM.',
+                'Manually pause cloud Gemini calls and use the on-device MediaPipe CPU model + local rule engine.',
                 settings.offlineModeForced,
                 () => onUpdateSettings({ offlineModeForced: !settings.offlineModeForced }),
               )}
               <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-                <p className="text-xs font-semibold text-slate-200">Detected Local AI Endpoints</p>
+                <p className="text-xs font-semibold text-slate-200">6GB RAM On-Device CPU Profile</p>
                 <p className="text-xs text-slate-400">
-                  Local AI (llama3):{' '}
-                  {discovery?.local.localAiReachable
-                    ? 'Running on localhost:11434/v1'
-                    : 'Not running (Start Ollama or LM Studio)'}
+                  Backend: <span className="font-mono text-emerald-300">LlmInference.Backend.CPU</span> (OpenCL/GPU bypassed for Qualcomm Adreno compatibility)
                 </p>
                 <p className="text-xs text-slate-400">
-                  Ollama: {discovery?.local.ollamaReachable ? 'Running on localhost:11434' : 'Not detected'}
+                  Token &amp; Sampling Limits: <span className="font-mono text-cyan-300">maxTokens: 512 · topK: 40 · temp: 0.7</span>
                 </p>
                 <p className="text-xs text-slate-400">
-                  LM Studio: {discovery?.local.lmStudioReachable ? 'Running on localhost:1234/v1' : 'Not detected'}
+                  Storage Access: Android SAF (<span className="font-mono text-slate-300">ACTION_OPEN_DOCUMENT</span>) zero-copy file descriptor streaming.
                 </p>
-                {localModels.length > 0 && (
-                  <p className="text-xs font-mono text-cyan-300">
-                    Models: {localModels.join(', ')}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void loadDiscovery()}
-                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-cyan-200 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Rescan Local AI
-                </button>
               </div>
             </div>
           )}

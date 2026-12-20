@@ -2,18 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_ON_DEVICE_CONFIG,
+  ERR_INVALID_MODEL_MESSAGE,
+  ERR_LOW_RAM_MESSAGE,
   HYBRID_FALLBACK_TOAST_MESSAGE,
+  formatFreeRamBadge,
   formatModelSizeLabel,
   formatOnDeviceStatusChip,
   resolveAiExecutionDecision,
   validateLocalModelFileName,
 } from './localLlmEngine';
 
-test('validateLocalModelFileName accepts .bin and .task and rejects others', () => {
-  assert.equal(validateLocalModelFileName('gemma-2b-it-gpu-int4.bin').valid, true);
+test('validateLocalModelFileName enforces CPU .bin/.task models and rejects GPU variants', () => {
+  assert.equal(validateLocalModelFileName('gemma-2b-it-cpu-int4.bin').valid, true);
   assert.equal(validateLocalModelFileName('gemma2-2b-it-cpu-int4.TASK').valid, true);
-  assert.equal(validateLocalModelFileName('notes.txt').valid, false);
-  assert.equal(validateLocalModelFileName('').valid, false);
+
+  const gpuRes = validateLocalModelFileName('gemma-2b-it-gpu-int4.bin');
+  assert.equal(gpuRes.valid, false);
+  assert.equal(gpuRes.reason, ERR_INVALID_MODEL_MESSAGE);
+
+  const txtRes = validateLocalModelFileName('notes.txt');
+  assert.equal(txtRes.valid, false);
+  assert.equal(txtRes.reason, ERR_INVALID_MODEL_MESSAGE);
 });
 
 test('formatModelSizeLabel formats KB, MB, and GB cleanly', () => {
@@ -22,28 +31,42 @@ test('formatModelSizeLabel formats KB, MB, and GB cleanly', () => {
   assert.equal(formatModelSizeLabel(0), '');
 });
 
-test('formatOnDeviceStatusChip returns exact UI state strings', () => {
-  assert.equal(
-    formatOnDeviceStatusChip(DEFAULT_ON_DEVICE_CONFIG).text,
-    '⚪ No offline model loaded (Download Gemma-2B .bin file)',
-  );
+test('formatFreeRamBadge formats live Android RAM warning and healthy states', () => {
+  const lowRam = formatFreeRamBadge(1126, null);
+  assert.equal(lowRam.tone, 'warning');
+  assert.equal(lowRam.text, 'Available RAM: 1.1 GB (Recommend ≥ 1.5 GB)');
 
-  assert.equal(
-    formatOnDeviceStatusChip({
-      ...DEFAULT_ON_DEVICE_CONFIG,
-      loadState: 'loading',
-      modelName: 'gemma-2b-it-gpu-int4.bin',
-    }).text,
-    '🟡 Loading model into memory (approx. 1.2 GB)...',
-  );
+  const highRam = formatFreeRamBadge(2048, null);
+  assert.equal(highRam.tone, 'healthy');
+  assert.equal(highRam.text, 'Available RAM: 2.0 GB (Recommend ≥ 1.5 GB)');
+});
 
+test('formatOnDeviceStatusChip returns exact CPU active, OOM, and Invalid Model messages', () => {
   assert.equal(
     formatOnDeviceStatusChip({
       ...DEFAULT_ON_DEVICE_CONFIG,
       loadState: 'ready',
-      modelName: 'gemma-2b-it-gpu-int4.bin',
+      modelName: 'gemma-2b-it-cpu-int4.bin',
     }).text,
-    '🟢 Model Ready: gemma-2b-it-gpu-int4.bin • MediaPipe Tasks GenAI active',
+    '🟢 Model Active: gemma-2b-it-cpu-int4.bin • CPU Engine Ready (Offline Safe)',
+  );
+
+  assert.equal(
+    formatOnDeviceStatusChip({
+      ...DEFAULT_ON_DEVICE_CONFIG,
+      loadState: 'error',
+      errorCode: 'OOM',
+    }).text,
+    ERR_LOW_RAM_MESSAGE,
+  );
+
+  assert.equal(
+    formatOnDeviceStatusChip({
+      ...DEFAULT_ON_DEVICE_CONFIG,
+      loadState: 'error',
+      errorCode: 'INVALID_MODEL',
+    }).text,
+    ERR_INVALID_MODEL_MESSAGE,
   );
 });
 
@@ -61,7 +84,7 @@ test('resolveAiExecutionDecision preserves Cloud Gemini when cloud mode is selec
   assert.equal(decision.toastMessage, null);
 });
 
-test('resolveAiExecutionDecision routes to local_on_device when model ready on Android', () => {
+test('resolveAiExecutionDecision routes to local_on_device when CPU model ready on Android', () => {
   const decision = resolveAiExecutionDecision({
     mode: 'offline_on_device',
     loadState: 'ready',
