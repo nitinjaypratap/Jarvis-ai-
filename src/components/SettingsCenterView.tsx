@@ -9,7 +9,6 @@ import {
   Database,
   Eye,
   EyeOff,
-  ExternalLink,
   KeyRound,
   Lock,
   LogIn,
@@ -82,6 +81,7 @@ interface SettingsCenterViewProps {
   isSyncingGoogle?: boolean;
   authError?: string | null;
   isAndroidWebView?: boolean;
+  isGuestMode?: boolean;
   onSignIn?: () => void;
   onSyncGoogle?: () => void;
   onSignOut?: () => void;
@@ -117,11 +117,12 @@ export function SettingsCenterView({
   isSyncingGoogle = false,
   authError = null,
   isAndroidWebView = false,
+  isGuestMode = false,
   onSignIn,
   onSyncGoogle,
   onSignOut,
-  onOpenInBrowser,
 }: SettingsCenterViewProps) {
+  const guestOnly = isGuestMode || isAndroidWebView;
   const [section, setSection] = useState<SettingsSectionId>('general');
   const [discovery, setDiscovery] = useState<AiDiscoveryResponse | null>(null);
   const [probe, setProbe] = useState<AiProviderTestResponse | null>(null);
@@ -161,6 +162,21 @@ export function SettingsCenterView({
         settings.brain.selectedModels[providerId],
       );
       setProbe(res);
+      if (res.ok && res.providerId === 'gemini') {
+        const refreshed = getSavedGeminiKeyStatus();
+        setKeyStatus(refreshed);
+        if (res.modelTested && res.modelTested !== settings.brain.selectedModels.gemini) {
+          onUpdateSettings({
+            brain: {
+              ...settings.brain,
+              selectedModels: {
+                ...settings.brain.selectedModels,
+                gemini: res.modelTested,
+              },
+            },
+          });
+        }
+      }
       if (res.quotaExhausted) {
         onUpdateSettings({ lastQuotaError: 'Free AI limit reached.' });
       }
@@ -217,7 +233,25 @@ export function SettingsCenterView({
         keyStatus.model || DEFAULT_DIRECT_GEMINI_MODEL,
       );
       setProbe(res);
-      setKeyNotice(res.ok ? `Connected (${res.latencyMs} ms)` : res.message);
+      if (res.ok) {
+        const refreshed = getSavedGeminiKeyStatus();
+        setKeyStatus(refreshed);
+        if (res.modelTested && res.modelTested !== settings.brain.selectedModels.gemini) {
+          onUpdateSettings({
+            brain: {
+              ...settings.brain,
+              primaryBrain: 'gemini',
+              selectedModels: {
+                ...settings.brain.selectedModels,
+                gemini: res.modelTested,
+              },
+            },
+          });
+        }
+        setKeyNotice('Connection Successful: JARVIS Brain Online');
+      } else {
+        setKeyNotice(res.message);
+      }
     } finally {
       setTestingKey(false);
     }
@@ -323,8 +357,21 @@ export function SettingsCenterView({
               >
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-sky-300">Google Account &amp; Cloud Sync</p>
-                    {!authReady ? (
+                    <div className="flex items-center gap-2">
+                      <p className="text-xs font-semibold text-sky-300">
+                        {guestOnly ? 'Local Guest Mode' : 'Google Account & Cloud Sync'}
+                      </p>
+                      {guestOnly && (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-mono border border-emerald-500/40 bg-emerald-500/15 text-emerald-200">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    {guestOnly ? (
+                      <p className="text-xs text-slate-300 mt-0.5">
+                        All AI (Direct Gemini API &amp; Offline CPU), Voice, and Settings features work with just your Gemini API key — no Google account required.
+                      </p>
+                    ) : !authReady ? (
                       <p className="text-xs text-slate-400 mt-0.5">Checking sign-in status...</p>
                     ) : user ? (
                       <p className="text-xs text-slate-200 mt-0.5 truncate">
@@ -333,66 +380,53 @@ export function SettingsCenterView({
                       </p>
                     ) : (
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Local mode active. Sign in with Google to sync tasks, notes, alarms, and contacts across devices.
+                        Local Guest mode active. Sign in with Google optionally to sync tasks, notes, alarms, and contacts across devices.
                       </p>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {user ? (
-                      <>
-                        {onSyncGoogle && (
+                  {!guestOnly && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {user ? (
+                        <>
+                          {onSyncGoogle && (
+                            <button
+                              type="button"
+                              onClick={onSyncGoogle}
+                              disabled={isSyncingGoogle}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingGoogle ? 'animate-spin' : ''}`} aria-hidden="true" />
+                              <span>{isSyncingGoogle ? 'Syncing...' : 'Sync Calendar & Tasks'}</span>
+                            </button>
+                          )}
+                          {onSignOut && (
+                            <button
+                              type="button"
+                              onClick={onSignOut}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Sign Out</span>
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        onSignIn && (
                           <button
                             type="button"
-                            onClick={onSyncGoogle}
-                            disabled={isSyncingGoogle}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                            onClick={onSignIn}
+                            disabled={isSigningIn}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors cursor-pointer"
                           >
-                            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingGoogle ? 'animate-spin' : ''}`} aria-hidden="true" />
-                            <span>{isSyncingGoogle ? 'Syncing...' : 'Sync Calendar & Tasks'}</span>
+                            <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{isSigningIn ? 'Signing in...' : 'Sign In with Google'}</span>
                           </button>
-                        )}
-                        {onSignOut && (
-                          <button
-                            type="button"
-                            onClick={onSignOut}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Sign Out</span>
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      onSignIn && (
-                        <button
-                          type="button"
-                          onClick={onSignIn}
-                          disabled={isSigningIn}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{isSigningIn ? 'Signing in...' : 'Sign In with Google'}</span>
-                        </button>
-                      )
-                    )}
-                    {isAndroidWebView && onOpenInBrowser && (
-                      <button
-                        type="button"
-                        onClick={onOpenInBrowser}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Open in Chrome</span>
-                      </button>
-                    )}
-                  </div>
+                        )
+                      )}
+                    </div>
+                  )}
                 </div>
-                {isAndroidWebView && (
-                  <p className="text-[11px] text-amber-200/90 leading-relaxed">
-                    Google blocks sign-in inside embedded Android WebView apps (Error 403: disallowed_useragent). Tap Open in Chrome to sign in on the web while keeping all offline JARVIS controls inside the APK.
-                  </p>
-                )}
-                {authError && (
+                {!guestOnly && authError && (
                   <p role="alert" className="text-xs text-rose-300 flex items-start gap-1.5">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{authError}</span>
@@ -481,7 +515,11 @@ export function SettingsCenterView({
                       type={showApiKey ? 'text' : 'password'}
                       value={apiKeyDraft}
                       onChange={(e) => setApiKeyDraft(e.target.value)}
-                      placeholder={keyStatus.hasKey ? 'Paste new AIza... key to replace' : 'Paste Google AI Studio key (AIza...)'}
+                      placeholder={
+                        keyStatus.hasKey
+                          ? 'Paste new AQ... or AIza... key to replace'
+                          : 'Paste Google AI Studio key (AQ... or AIza...)'
+                      }
                       aria-label="Personal Gemini API key"
                       data-testid="gemini-api-key-input"
                       autoComplete="off"
@@ -527,7 +565,15 @@ export function SettingsCenterView({
                 </div>
 
                 {keyNotice && (
-                  <p className="text-[11px] text-cyan-200">{keyNotice}</p>
+                  <p
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium ${
+                      keyNotice.startsWith('Connection Successful') || keyNotice.startsWith('API key saved')
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                    }`}
+                  >
+                    {keyNotice}
+                  </p>
                 )}
               </div>
 
@@ -631,10 +677,11 @@ export function SettingsCenterView({
 
               {probe && (
                 <div
-                  className={`p-3 rounded-lg border text-xs ${
+                  data-testid="gemini-probe-result"
+                  className={`p-3 rounded-lg border text-xs break-words ${
                     probe.ok
-                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-                      : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                      : 'bg-rose-500/10 border-rose-500/35 text-rose-200'
                   }`}
                 >
                   <strong>{probe.providerId}</strong> ({probe.modelTested}): {probe.message}

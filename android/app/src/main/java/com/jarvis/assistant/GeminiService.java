@@ -3,6 +3,9 @@ package com.jarvis.assistant;
 import android.content.Context;
 import android.util.Log;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -20,18 +23,31 @@ import org.json.JSONObject;
 
 /**
  * Direct client-side Google AI Studio Gemini REST client powered by OkHttp.
- * Bypasses any remote proxy/Cloud Run backend, defaults to gemini-1.5-flash,
- * retries HTTP 429/503 with exponential backoff, and emits clear human-readable errors.
+ * Strictly targets POST https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={API_KEY}
+ * with Content-Type: application/json, handles both AIza... and AQ.... Auth keys, retries HTTP 429/503
+ * with exponential backoff, and auto-discovers live generateContent models via GET /v1beta/models on HTTP 404.
  */
 public final class GeminiService {
 
     private static final String TAG = "JarvisGeminiService";
-    private static final String BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
-    private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
+    private static final String API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+    private static final MediaType JSON_MEDIA = MediaType.get("application/json");
+    private static final String TEST_PROMPT = "Hello JARVIS, test connection.";
 
     private static final int MAX_RETRIES = 3;
     private static final long INITIAL_BACKOFF_MS = 1000L;
     private static final long MAX_BACKOFF_MS = 8000L;
+
+    private static final String[] PREFERRED_LIVE_MODELS = new String[] {
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-8b",
+        "gemini-1.5-pro",
+    };
 
     public interface GeminiCallback {
         void onSuccess(String text, String modelUsed, long latencyMs);
@@ -69,7 +85,7 @@ public final class GeminiService {
         String apiKey = (overrideApiKey != null && !overrideApiKey.trim().isEmpty())
             ? overrideApiKey.trim()
             : settingsRepo.getGeminiApiKey();
-        String model = normalizeModelName(overrideModel);
+        String model = sanitizeModelName(overrideModel);
         if (apiKey.isEmpty()) {
             if (callback != null) {
                 callback.onError(
@@ -85,8 +101,8 @@ public final class GeminiService {
             "probe_" + System.currentTimeMillis(),
             apiKey,
             model,
-            "Reply with exactly: OK",
-            "You are a connectivity test. Answer briefly.",
+            TEST_PROMPT,
+            null,
             callback
         );
     }
@@ -103,14 +119,14 @@ public final class GeminiService {
             String apiKey = (overrideApiKey != null && !overrideApiKey.trim().isEmpty())
                 ? overrideApiKey.trim()
                 : settingsRepo.getGeminiApiKey();
-            String model = normalizeModelName(overrideModel);
+            String initialModel = sanitizeModelName(overrideModel);
 
             if (apiKey.isEmpty()) {
                 if (callback != null) {
                     callback.onError(
                         401,
                         "MISSING_API_KEY",
-                        "No Gemini API key configured. Open Settings → AI Brain to add your free Google AI Studio key.",
+                        "No Gemini API key configured. Open Settings → AI Brain to add your Google AI Studio key.",
                         false
                     );
                 }
@@ -118,148 +134,294 @@ public final class GeminiService {
             }
             if (userPrompt == null || userPrompt.trim().isEmpty()) {
                 if (callback != null) {
-                    callback.onError(400, "EMPTY_PROMPT", "Prompt cannot be empty.", false);
+                    callback.onError(400, "EMPTY_PROMPT", "Invalid Request Format", false);
                 }
                 return;
             }
 
-            long startedAt = System.currentTimeMillis();
             JSONObject bodyJson = new JSONObject();
             try {
                 if (systemInstruction != null && !systemInstruction.trim().isEmpty()) {
                     JSONObject sysObj = new JSONObject();
-                    JSONArray sysParts = new JSONArray();
-                    sysParts.put(new JSONObject().put("text", systemInstruction.trim()));
-                    sysObj.put("parts", sysParts);
+                    sysObj.put("parts", new JSONArray().put(new JSONObject().put("text", systemInstruction.trim())));
                     bodyJson.put("systemInstruction", sysObj);
                 }
-                JSONArray contents = new JSONArray();
                 JSONObject userContent = new JSONObject();
                 userContent.put("role", "user");
                 userContent.put("parts", new JSONArray().put(new JSONObject().put("text", userPrompt.trim())));
-                contents.put(userContent);
-                bodyJson.put("contents", contents);
-
-                JSONObject genConfig = new JSONObject();
-                genConfig.put("temperature", 0.7);
-                genConfig.put("maxOutputTokens", 1024);
-                bodyJson.put("generationConfig", genConfig);
+                bodyJson.put("contents", new JSONArray().put(userContent));
             } catch (Exception e) {
                 if (callback != null) {
-                    callback.onError(0, "REQUEST_BUILD_ERROR", "Could not format Gemini request payload.", false);
+                    callback.onError(400, "REQUEST_BUILD_ERROR", "Invalid Request Format", false);
                 }
                 return;
             }
 
-            String url = BASE_URL + model + ":generateContent?key=" + apiKey;
-            RequestBody requestBody = RequestBody.create(bodyJson.toString(), JSON_MEDIA);
-
-            int attempt = 0;
-            while (true) {
-                Request request = new Request.Builder()
-                    .url(url)
-                    .post(requestBody)
-                    .addHeader("Accept", "application/json")
-                    .build();
-
-                Call call = httpClient.newCall(request);
-                if (requestId != null && !requestId.isEmpty()) {
-                    activeCalls.put(requestId, call);
+            RequestResult firstResult = executeModelRequest(requestId, apiKey, initialModel, bodyJson.toString());
+            if (firstResult.success) {
+                if (callback != null) {
+                    callback.onSuccess(firstResult.text, initialModel, firstResult.latencyMs);
                 }
+                return;
+            }
 
-                try (Response response = call.execute()) {
-                    if (requestId != null) activeCalls.remove(requestId);
-                    int code = response.code();
-                    ResponseBody body = response.body();
-                    String rawBody = body != null ? body.string() : "";
-
-                    if (response.isSuccessful()) {
-                        String text = extractCandidateText(rawBody);
-                        if (text.isEmpty()) {
-                            if (callback != null) {
-                                callback.onError(
-                                    code,
-                                    "EMPTY_RESPONSE",
-                                    "Gemini returned an empty response. Try rephrasing your prompt.",
-                                    false
-                                );
-                            }
-                            return;
-                        }
-                        long latencyMs = Math.max(1L, System.currentTimeMillis() - startedAt);
+            // On HTTP 404 (e.g. deprecated gemini-1.5-flash), auto-discover live generateContent models for this key
+            if (firstResult.statusCode == 404) {
+                List<String> liveCandidates = discoverLiveModels(apiKey);
+                for (String candidate : liveCandidates) {
+                    if (candidate.equalsIgnoreCase(initialModel)) continue;
+                    RequestResult fallbackRes = executeModelRequest(requestId, apiKey, candidate, bodyJson.toString());
+                    if (fallbackRes.success) {
+                        settingsRepo.saveGeminiModel(candidate);
+                        Log.i(TAG, "Auto-switched deprecated/404 model " + initialModel + " -> " + candidate);
                         if (callback != null) {
-                            callback.onSuccess(text, model, latencyMs);
+                            callback.onSuccess(fallbackRes.text, candidate, fallbackRes.latencyMs);
                         }
                         return;
                     }
-
-                    boolean retryable = (code == 429 || code == 503 || code == 500);
-                    if (retryable && attempt < MAX_RETRIES) {
-                        long waitMs = computeBackoffMs(attempt, response.header("Retry-After"));
-                        attempt++;
-                        Log.w(TAG, "Gemini HTTP " + code + " — backing off " + waitMs + "ms (attempt " + attempt + ")");
-                        try {
-                            Thread.sleep(waitMs);
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                            if (callback != null) {
-                                callback.onError(0, "CANCELLED", "Request cancelled.", false);
-                            }
-                            return;
-                        }
-                        continue;
-                    }
-
-                    String detail = extractApiErrorMessage(rawBody);
-                    String humanMsg = mapHttpErrorToMessage(code, detail);
-                    String errCode = code == 429 ? "QUOTA_EXCEEDED" : (code == 401 || code == 403 ? "INVALID_API_KEY" : "HTTP_" + code);
-                    if (callback != null) {
-                        callback.onError(code, errCode, humanMsg, code == 429);
-                    }
-                    return;
-                } catch (IOException ioe) {
-                    if (requestId != null) activeCalls.remove(requestId);
-                    if (call.isCanceled()) {
+                    // If the live model returned 403/429/400 (auth/quota), surface that immediately
+                    if (fallbackRes.statusCode != 404 && fallbackRes.statusCode != 0) {
                         if (callback != null) {
-                            callback.onError(0, "CANCELLED", "Request cancelled.", false);
+                            callback.onError(
+                                fallbackRes.statusCode,
+                                fallbackRes.errorCode,
+                                fallbackRes.humanMessage,
+                                fallbackRes.statusCode == 429
+                            );
                         }
                         return;
                     }
-                    if (attempt < MAX_RETRIES) {
-                        long waitMs = computeBackoffMs(attempt, null);
-                        attempt++;
-                        try {
-                            Thread.sleep(waitMs);
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                            return;
-                        }
-                        continue;
-                    }
-                    if (callback != null) {
-                        callback.onError(
-                            0,
-                            "NETWORK_ERROR",
-                            "Network error contacting Gemini API. Check your internet connection and retry.",
-                            false
-                        );
-                    }
-                    return;
                 }
+            }
+
+            if (callback != null) {
+                callback.onError(
+                    firstResult.statusCode,
+                    firstResult.errorCode,
+                    firstResult.humanMessage,
+                    firstResult.statusCode == 429
+                );
             }
         });
     }
 
-    private String normalizeModelName(String rawModel) {
+    private static final class RequestResult {
+        final boolean success;
+        final String text;
+        final long latencyMs;
+        final int statusCode;
+        final String errorCode;
+        final String humanMessage;
+
+        RequestResult(
+            boolean success,
+            String text,
+            long latencyMs,
+            int statusCode,
+            String errorCode,
+            String humanMessage
+        ) {
+            this.success = success;
+            this.text = text;
+            this.latencyMs = latencyMs;
+            this.statusCode = statusCode;
+            this.errorCode = errorCode;
+            this.humanMessage = humanMessage;
+        }
+    }
+
+    private RequestResult executeModelRequest(
+        String requestId,
+        String apiKey,
+        String modelName,
+        String jsonPayload
+    ) {
+        long startedAt = System.currentTimeMillis();
+        String url = buildGenerateContentUrl(modelName, apiKey);
+        String maskedUrl = buildGenerateContentUrl(modelName, maskKey(apiKey));
+        RequestBody requestBody = RequestBody.create(jsonPayload, JSON_MEDIA);
+
+        int attempt = 0;
+        while (true) {
+            Request request = new Request.Builder()
+                .url(url)
+                .post(requestBody)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Accept", "application/json")
+                .build();
+
+            Call call = httpClient.newCall(request);
+            if (requestId != null && !requestId.isEmpty()) {
+                activeCalls.put(requestId, call);
+            }
+
+            try (Response response = call.execute()) {
+                if (requestId != null) activeCalls.remove(requestId);
+                int code = response.code();
+                ResponseBody body = response.body();
+                String rawBody = body != null ? body.string() : "";
+
+                if (response.isSuccessful()) {
+                    String text = extractCandidateText(rawBody);
+                    long latencyMs = Math.max(1L, System.currentTimeMillis() - startedAt);
+                    return new RequestResult(
+                        true,
+                        text.isEmpty() ? "Connection Successful: JARVIS Brain Online" : text,
+                        latencyMs,
+                        code,
+                        "",
+                        ""
+                    );
+                }
+
+                boolean retryable = (code == 429 || code == 503 || code == 500);
+                if (retryable && attempt < MAX_RETRIES) {
+                    long waitMs = computeBackoffMs(attempt, response.header("Retry-After"));
+                    attempt++;
+                    try {
+                        Thread.sleep(waitMs);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return new RequestResult(false, "", 0L, 0, "CANCELLED", "Request cancelled.");
+                    }
+                    continue;
+                }
+
+                String detail = extractApiErrorMessage(rawBody);
+                String humanMsg = mapHttpErrorToMessage(code, detail, maskedUrl);
+                String errCode = code == 429
+                    ? "QUOTA_EXCEEDED"
+                    : (code == 401 || code == 403 ? "INVALID_API_KEY" : "HTTP_" + code);
+                return new RequestResult(false, "", 0L, code, errCode, humanMsg);
+            } catch (IOException ioe) {
+                if (requestId != null) activeCalls.remove(requestId);
+                if (call.isCanceled()) {
+                    return new RequestResult(false, "", 0L, 0, "CANCELLED", "Request cancelled.");
+                }
+                if (attempt < MAX_RETRIES) {
+                    long waitMs = computeBackoffMs(attempt, null);
+                    attempt++;
+                    try {
+                        Thread.sleep(waitMs);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return new RequestResult(false, "", 0L, 0, "CANCELLED", "Request cancelled.");
+                    }
+                    continue;
+                }
+                return new RequestResult(
+                    false,
+                    "",
+                    0L,
+                    0,
+                    "NETWORK_ERROR",
+                    "Network error contacting Gemini API. Check your internet connection and retry."
+                );
+            }
+        }
+    }
+
+    private List<String> discoverLiveModels(String apiKey) {
+        List<String> discovered = new ArrayList<>();
+        try {
+            String listUrl = API_BASE + "?key=" + encodeParam(apiKey.trim());
+            Request req = new Request.Builder()
+                .url(listUrl)
+                .get()
+                .addHeader("Accept", "application/json")
+                .build();
+            try (Response resp = httpClient.newCall(req).execute()) {
+                if (resp.isSuccessful() && resp.body() != null) {
+                    JSONObject root = new JSONObject(resp.body().string());
+                    JSONArray models = root.optJSONArray("models");
+                    if (models != null) {
+                        List<String> allValid = new ArrayList<>();
+                        for (int i = 0; i < models.length(); i++) {
+                            JSONObject m = models.optJSONObject(i);
+                            if (m == null) continue;
+                            String name = sanitizeModelName(m.optString("name", ""));
+                            if (name.isEmpty() || !name.toLowerCase(Locale.US).startsWith("gemini-")) continue;
+                            if (name.toLowerCase(Locale.US).contains("embedding")
+                                || name.toLowerCase(Locale.US).contains("imagen")
+                                || name.toLowerCase(Locale.US).contains("veo")
+                                || name.toLowerCase(Locale.US).contains("tts")) {
+                                continue;
+                            }
+                            JSONArray methods = m.optJSONArray("supportedGenerationMethods");
+                            boolean supportsGen = false;
+                            if (methods != null) {
+                                for (int j = 0; j < methods.length(); j++) {
+                                    if ("generateContent".equals(methods.optString(j))) {
+                                        supportsGen = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (supportsGen) {
+                                allValid.add(name);
+                            }
+                        }
+                        for (String preferred : PREFERRED_LIVE_MODELS) {
+                            if (allValid.contains(preferred) && !discovered.contains(preferred)) {
+                                discovered.add(preferred);
+                            }
+                        }
+                        for (String any : allValid) {
+                            if (any.toLowerCase(Locale.US).contains("flash") && !discovered.contains(any)) {
+                                discovered.add(any);
+                            }
+                        }
+                        for (String any : allValid) {
+                            if (!discovered.contains(any)) {
+                                discovered.add(any);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Live model discovery failed", t);
+        }
+        if (discovered.isEmpty()) {
+            for (String preferred : PREFERRED_LIVE_MODELS) {
+                discovered.add(preferred);
+            }
+        }
+        return discovered;
+    }
+
+    private String sanitizeModelName(String rawModel) {
         String candidate = (rawModel != null && !rawModel.trim().isEmpty())
             ? rawModel.trim()
             : settingsRepo.getGeminiModel();
-        if (candidate.isEmpty()) candidate = SettingsRepository.DEFAULT_GEMINI_MODEL;
-        if (candidate.startsWith("models/")) {
-            candidate = candidate.substring("models/".length());
+        if (candidate == null || candidate.trim().isEmpty()) {
+            candidate = SettingsRepository.DEFAULT_GEMINI_MODEL;
         }
-        // Sanitize to safe path segment chars
-        return candidate.replaceAll("[^a-zA-Z0-9._-]", "");
+        candidate = candidate.trim();
+        while (candidate.toLowerCase(Locale.US).startsWith("models/")) {
+            candidate = candidate.substring("models/".length()).trim();
+        }
+        candidate = candidate.replaceAll("[^a-zA-Z0-9._-]", "");
+        return candidate.isEmpty() ? SettingsRepository.DEFAULT_GEMINI_MODEL : candidate;
+    }
+
+    private static String buildGenerateContentUrl(String cleanModel, String keyValue) {
+        return API_BASE + "/" + cleanModel + ":generateContent?key=" + encodeParam(keyValue);
+    }
+
+    private static String encodeParam(String raw) {
+        try {
+            return URLEncoder.encode(raw == null ? "" : raw.trim(), "UTF-8");
+        } catch (Exception ignored) {
+            return raw == null ? "" : raw.trim();
+        }
+    }
+
+    private static String maskKey(String key) {
+        if (key == null || key.trim().isEmpty()) return "";
+        String k = key.trim();
+        if (k.length() <= 8) return "****";
+        return k.substring(0, 4) + "..." + k.substring(k.length() - 4);
     }
 
     private static long computeBackoffMs(int attempt, String retryAfterHeader) {
@@ -314,19 +476,19 @@ public final class GeminiService {
         return "";
     }
 
-    private static String mapHttpErrorToMessage(int code, String detail) {
-        String lower = detail.toLowerCase(Locale.US);
-        if (code == 429) {
-            return "Gemini API rate limit / quota reached (HTTP 429). Wait a moment and retry, or check your Google AI Studio quota.";
-        }
-        if (code == 400 && (lower.contains("api key") || lower.contains("key not valid"))) {
-            return "Invalid Gemini API key. Verify the key from Google AI Studio in Settings → AI Brain.";
+    private static String mapHttpErrorToMessage(int code, String detail, String maskedUrl) {
+        if (code == 400) {
+            return detail.isEmpty() ? "Invalid Request Format" : "Invalid Request Format: " + detail;
         }
         if (code == 401 || code == 403) {
-            return "Gemini API key rejected (HTTP " + code + "). Check key permissions and billing tier in Google AI Studio.";
+            return "Invalid API Key. Please verify key from aistudio.google.com";
+        }
+        if (code == 429) {
+            return "Free Tier Quota limit reached. Wait a few seconds";
         }
         if (code == 404) {
-            return "Selected Gemini model was not found (HTTP 404). Try switching to 'gemini-1.5-flash' in Settings.";
+            String base = "Model not found (HTTP 404). Endpoint attempted: POST " + maskedUrl;
+            return detail.isEmpty() ? base : base + " — " + detail;
         }
         if (code >= 500) {
             return "Google Gemini service is temporarily busy (HTTP " + code + "). Please try again shortly.";

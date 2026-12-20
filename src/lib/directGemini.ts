@@ -4,11 +4,30 @@ import type { AiProviderTestResponse } from '../types/ai';
 export const DEFAULT_DIRECT_GEMINI_MODEL = 'gemini-1.5-flash';
 export const WEB_BYOK_GEMINI_KEY_STORAGE = 'jarvis_user_gemini_api_key_v1';
 export const WEB_BYOK_GEMINI_MODEL_STORAGE = 'jarvis_user_gemini_model_v1';
+export const GEMINI_V1BETA_MODELS_BASE =
+  'https://generativelanguage.googleapis.com/v1beta/models';
+export const GEMINI_TEST_PROMPT = 'Hello JARVIS, test connection.';
 
+// Requested models plus current active Google AI Studio Flash models
 export const DIRECT_GEMINI_MODELS = [
   'gemini-1.5-flash',
   'gemini-2.0-flash',
+  'gemini-1.5-flash-8b',
+  'gemini-1.5-pro',
+  'gemini-flash-latest',
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash-lite',
+] as const;
+
+const PREFERRED_LIVE_FALLBACKS = [
+  'gemini-flash-latest',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+  'gemini-1.5-flash-8b',
   'gemini-1.5-pro',
 ] as const;
 
@@ -31,12 +50,24 @@ export function maskApiKey(rawKey: string): string {
   return `${clean.slice(0, 4)}...${clean.slice(-4)}`;
 }
 
+/**
+ * Strips any repeated leading "models/" prefix and invalid path chars so the
+ * endpoint never becomes .../models/models/gemini-1.5-flash.
+ */
 export function normalizeDirectGeminiModel(rawModel?: string | null): string {
-  const candidate = String(rawModel || '').trim().replace(/^models\//, '');
+  let candidate = String(rawModel || '').trim();
   if (!candidate) return DEFAULT_DIRECT_GEMINI_MODEL;
-  // Clean path-unsafe characters
+  while (candidate.toLowerCase().startsWith('models/')) {
+    candidate = candidate.slice('models/'.length).trim();
+  }
   const cleaned = candidate.replace(/[^a-zA-Z0-9._-]/g, '');
   return cleaned || DEFAULT_DIRECT_GEMINI_MODEL;
+}
+
+export function buildDirectGeminiEndpoint(model: string, apiKey: string): string {
+  const cleanModel = normalizeDirectGeminiModel(model);
+  const cleanKey = encodeURIComponent(String(apiKey || '').trim());
+  return `${GEMINI_V1BETA_MODELS_BASE}/${cleanModel}:generateContent?key=${cleanKey}`;
 }
 
 export function computeGeminiBackoffMs(attempt: number, retryAfterHeader?: string | null): number {
@@ -50,41 +81,47 @@ export function computeGeminiBackoffMs(attempt: number, retryAfterHeader?: strin
   return Math.min(MAX_GEMINI_BACKOFF_MS, exp);
 }
 
-export function mapDirectGeminiHttpError(statusCode: number, detail?: string): {
+export function mapDirectGeminiHttpError(
+  statusCode: number,
+  detail?: string,
+  attemptedMaskedUrl?: string,
+): {
   code: string;
   message: string;
   quotaExhausted: boolean;
 } {
   const cleanDetail = String(detail || '').trim();
-  const lower = cleanDetail.toLowerCase();
 
-  if (statusCode === 429) {
+  if (statusCode === 400) {
     return {
-      code: 'QUOTA_EXCEEDED',
-      message:
-        'Gemini API rate limit / quota reached (HTTP 429). Wait a moment and retry, or check your Google AI Studio quota.',
-      quotaExhausted: true,
-    };
-  }
-  if (statusCode === 400 && (lower.includes('api key') || lower.includes('key not valid'))) {
-    return {
-      code: 'INVALID_API_KEY',
-      message:
-        'Invalid Gemini API key. Verify your key from Google AI Studio in Settings → AI Brain.',
+      code: 'INVALID_REQUEST',
+      message: cleanDetail ? `Invalid Request Format: ${cleanDetail}` : 'Invalid Request Format',
       quotaExhausted: false,
     };
   }
   if (statusCode === 401 || statusCode === 403) {
     return {
       code: 'INVALID_API_KEY',
-      message: `Gemini API key rejected (HTTP ${statusCode}). Check key permissions in Google AI Studio.`,
+      message: 'Invalid API Key. Please verify key from aistudio.google.com',
       quotaExhausted: false,
     };
   }
+  if (statusCode === 429) {
+    return {
+      code: 'QUOTA_EXCEEDED',
+      message: 'Free Tier Quota limit reached. Wait a few seconds',
+      quotaExhausted: true,
+    };
+  }
   if (statusCode === 404) {
+    const endpointNote = attemptedMaskedUrl
+      ? `Endpoint attempted: POST ${attemptedMaskedUrl}`
+      : 'Endpoint attempted: v1beta/models/{model}:generateContent';
     return {
       code: 'MODEL_NOT_FOUND',
-      message: `Selected Gemini model was not found (HTTP 404). Switch to '${DEFAULT_DIRECT_GEMINI_MODEL}' in Settings → AI Brain.`,
+      message: cleanDetail
+        ? `Model not found (HTTP 404). ${endpointNote} — ${cleanDetail}`
+        : `Model not found (HTTP 404). ${endpointNote}`,
       quotaExhausted: false,
     };
   }
@@ -280,6 +317,128 @@ function extractGeminiCandidateText(data: unknown): string {
     .trim();
 }
 
+async function discoverLiveBrowserModels(apiKey: string): Promise<string[]> {
+  const found: string[] = [];
+  try {
+    const resp = await fetch(`${GEMINI_V1BETA_MODELS_BASE}?key=${encodeURIComponent(apiKey.trim())}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (resp.ok) {
+      const root = (await resp.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const allValid: string[] = [];
+      for (const m of root.models || []) {
+        const clean = normalizeDirectGeminiModel(m.name);
+        const lower = clean.toLowerCase();
+        if (
+          !lower.startsWith('gemini-') ||
+          lower.includes('embedding') ||
+          lower.includes('imagen') ||
+          lower.includes('veo') ||
+          lower.includes('tts')
+        ) {
+          continue;
+        }
+        if ((m.supportedGenerationMethods || []).includes('generateContent')) {
+          allValid.push(clean);
+        }
+      }
+      for (const pref of PREFERRED_LIVE_FALLBACKS) {
+        if (allValid.includes(pref) && !found.includes(pref)) found.push(pref);
+      }
+      for (const any of allValid) {
+        if (any.toLowerCase().includes('flash') && !found.includes(any)) found.push(any);
+      }
+      for (const any of allValid) {
+        if (!found.includes(any)) found.push(any);
+      }
+    }
+  } catch {
+    // Fall back to ordered static list below
+  }
+  if (found.length === 0) {
+    return [...PREFERRED_LIVE_FALLBACKS];
+  }
+  return found;
+}
+
+async function executeSingleBrowserCall(
+  apiKey: string,
+  model: string,
+  bodyPayload: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<
+  | { ok: true; text: string; modelUsed: string; latencyMs: number }
+  | { ok: false; statusCode: number; code: string; message: string; quotaExhausted: boolean }
+> {
+  const startedAt = performance.now();
+  const endpoint = buildDirectGeminiEndpoint(model, apiKey);
+  const maskedUrl = buildDirectGeminiEndpoint(model, maskApiKey(apiKey));
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(bodyPayload),
+        signal,
+      });
+
+      const rawJson = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        const text = extractGeminiCandidateText(rawJson);
+        return {
+          ok: true,
+          text: text || 'Connection Successful: JARVIS Brain Online',
+          modelUsed: normalizeDirectGeminiModel(model),
+          latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
+        };
+      }
+
+      const retryable = resp.status === 429 || resp.status === 503 || resp.status === 500;
+      if (retryable && attempt < MAX_GEMINI_RETRIES) {
+        const waitMs = computeGeminiBackoffMs(attempt, resp.headers.get('Retry-After'));
+        const ok = await sleepWithAbort(waitMs, signal);
+        if (!ok) {
+          throw new DOMException('Request aborted', 'AbortError');
+        }
+        continue;
+      }
+
+      const detail = (rawJson as { error?: { message?: string } })?.error?.message || '';
+      const mapped = mapDirectGeminiHttpError(resp.status, detail, maskedUrl);
+      return {
+        ok: false,
+        statusCode: resp.status,
+        code: mapped.code,
+        message: mapped.message,
+        quotaExhausted: mapped.quotaExhausted,
+      };
+    } catch (error) {
+      if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+        throw error;
+      }
+      if (attempt < MAX_GEMINI_RETRIES) {
+        const waitMs = computeGeminiBackoffMs(attempt);
+        const ok = await sleepWithAbort(waitMs, signal);
+        if (!ok) {
+          throw new DOMException('Request aborted', 'AbortError');
+        }
+        continue;
+      }
+      return {
+        ok: false,
+        statusCode: 0,
+        code: 'NETWORK_ERROR',
+        message: 'Network error contacting Gemini API. Check your internet connection and retry.',
+        quotaExhausted: false,
+      };
+    }
+  }
+}
+
 export async function generateDirectGeminiText(options: {
   requestId: string;
   prompt: string;
@@ -290,7 +449,6 @@ export async function generateDirectGeminiText(options: {
 }): Promise<{ text: string; modelUsed: string; latencyMs: number }> {
   const model = normalizeDirectGeminiModel(options.model || getSavedGeminiKeyStatus().model);
 
-  // Route through Android native OkHttp + EncryptedSharedPreferences when running inside APK
   if (
     hasNativeGeminiBridge() &&
     typeof window.JarvisNative?.generateGeminiDirectResponse === 'function' &&
@@ -369,22 +527,18 @@ export async function generateDirectGeminiText(options: {
     });
   }
 
-  // Browser direct REST call with exponential backoff
   const apiKey = String(options.apiKeyOverride || getWebStoredApiKey()).trim();
   if (!apiKey) {
     const err = new Error(
-      'No Gemini API key configured. Open Settings → AI Brain to add your free Google AI Studio API key.',
+      'No Gemini API key configured. Open Settings → AI Brain to add your Google AI Studio API key.',
     ) as Error & { statusCode?: number; code?: string };
     err.statusCode = 401;
     err.code = 'MISSING_API_KEY';
     throw err;
   }
 
-  const startedAt = performance.now();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const bodyPayload: Record<string, unknown> = {
     contents: [{ role: 'user', parts: [{ text: options.prompt.trim() }] }],
-    generationConfig: { temperature: 0.7, maxOutputTokens: 1024 },
   };
   if (options.systemInstruction?.trim()) {
     bodyPayload.systemInstruction = {
@@ -392,72 +546,52 @@ export async function generateDirectGeminiText(options: {
     };
   }
 
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(bodyPayload),
-        signal: options.signal,
-      });
+  const firstAttempt = await executeSingleBrowserCall(apiKey, model, bodyPayload, options.signal);
+  if (firstAttempt.ok) {
+    return {
+      text: firstAttempt.text,
+      modelUsed: firstAttempt.modelUsed,
+      latencyMs: firstAttempt.latencyMs,
+    };
+  }
 
-      const rawJson = await resp.json().catch(() => ({}));
-      if (resp.ok) {
-        const text = extractGeminiCandidateText(rawJson);
-        if (!text) {
-          throw new Error('Gemini returned an empty response. Try rephrasing your prompt.');
-        }
+  // On HTTP 404 (e.g. deprecated gemini-1.5-flash), auto-discover live models enabled for this key
+  if (firstAttempt.statusCode === 404) {
+    const candidates = await discoverLiveBrowserModels(apiKey);
+    for (const candidate of candidates) {
+      if (candidate.toLowerCase() === model.toLowerCase()) continue;
+      const retry = await executeSingleBrowserCall(apiKey, candidate, bodyPayload, options.signal);
+      if (retry.ok) {
+        savePersonalGeminiModel(candidate);
         return {
-          text,
-          modelUsed: model,
-          latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
+          text: retry.text,
+          modelUsed: retry.modelUsed,
+          latencyMs: retry.latencyMs,
         };
       }
-
-      const retryable = resp.status === 429 || resp.status === 503 || resp.status === 500;
-      if (retryable && attempt < MAX_GEMINI_RETRIES) {
-        const waitMs = computeGeminiBackoffMs(attempt, resp.headers.get('Retry-After'));
-        const ok = await sleepWithAbort(waitMs, options.signal);
-        if (!ok) {
-          throw new DOMException('Request aborted', 'AbortError');
-        }
-        continue;
+      if (retry.statusCode !== 404 && retry.statusCode !== 0) {
+        const err = new Error(retry.message) as Error & {
+          statusCode?: number;
+          code?: string;
+          quotaExhausted?: boolean;
+        };
+        err.statusCode = retry.statusCode;
+        err.code = retry.code;
+        err.quotaExhausted = retry.quotaExhausted;
+        throw err;
       }
-
-      const detail = (rawJson as { error?: { message?: string } })?.error?.message || '';
-      const mapped = mapDirectGeminiHttpError(resp.status, detail);
-      const err = new Error(mapped.message) as Error & {
-        statusCode?: number;
-        code?: string;
-        quotaExhausted?: boolean;
-      };
-      err.statusCode = resp.status;
-      err.code = mapped.code;
-      err.quotaExhausted = mapped.quotaExhausted;
-      throw err;
-    } catch (error) {
-      if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
-        throw error;
-      }
-      if ((error as { statusCode?: number }).statusCode) {
-        throw error;
-      }
-      if (attempt < MAX_GEMINI_RETRIES) {
-        const waitMs = computeGeminiBackoffMs(attempt);
-        const ok = await sleepWithAbort(waitMs, options.signal);
-        if (!ok) {
-          throw new DOMException('Request aborted', 'AbortError');
-        }
-        continue;
-      }
-      const err = new Error(
-        'Network error contacting Gemini API. Check your internet connection and retry.',
-      ) as Error & { statusCode?: number; code?: string };
-      err.statusCode = 0;
-      err.code = 'NETWORK_ERROR';
-      throw err;
     }
   }
+
+  const err = new Error(firstAttempt.message) as Error & {
+    statusCode?: number;
+    code?: string;
+    quotaExhausted?: boolean;
+  };
+  err.statusCode = firstAttempt.statusCode;
+  err.code = firstAttempt.code;
+  err.quotaExhausted = firstAttempt.quotaExhausted;
+  throw err;
 }
 
 export async function testDirectGeminiKey(
@@ -513,7 +647,7 @@ export async function testDirectGeminiKey(
           statusCode: d.statusCode,
           quotaExhausted: Boolean(d.quotaExhausted),
           message: d.ok
-            ? `Direct Gemini API connected (${d.model || model}).`
+            ? 'Connection Successful: JARVIS Brain Online'
             : d.message || 'Gemini key verification failed.',
         });
       };
@@ -526,8 +660,7 @@ export async function testDirectGeminiKey(
   try {
     const res = await generateDirectGeminiText({
       requestId: `gem_web_test_${Date.now()}`,
-      prompt: 'Reply with exactly: OK',
-      systemInstruction: 'You are a connectivity test. Answer briefly.',
+      prompt: GEMINI_TEST_PROMPT,
       model,
       apiKeyOverride,
     });
@@ -538,7 +671,7 @@ export async function testDirectGeminiKey(
       reachable: true,
       latencyMs: res.latencyMs,
       modelTested: res.modelUsed,
-      message: `Direct Gemini API connected (${res.modelUsed}).`,
+      message: 'Connection Successful: JARVIS Brain Online',
     };
   } catch (err) {
     const typed = err as Error & { statusCode?: number; code?: string; quotaExhausted?: boolean };

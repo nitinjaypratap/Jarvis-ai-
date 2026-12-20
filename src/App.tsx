@@ -375,11 +375,11 @@ export function AppContent() {
   }>({ state: 'playing', replayKey: 0 });
   const [headerWordmarkReplayKey, setHeaderWordmarkReplayKey] = useState(0);
   const videoObjectUrlRef = useRef<string | null>(null);
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [isSigningIn, setIsSigningIn] = useState(false);
-  const [authErrorIsWebView, setAuthErrorIsWebView] = useState(false);
   const authEnv = useMemo(() => getAuthEnvironment(), []);
+  const isGuestMode = authEnv.isAndroidWebView;
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(() => authEnv.isAndroidWebView);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [googleSyncStatus, setGoogleSyncStatus] = useState<GoogleSyncStatus>({
     state: 'idle',
     message: null,
@@ -765,6 +765,13 @@ export function AppContent() {
 
   // Auth listener + Redirect completion + Cloud Sync
   useEffect(() => {
+    if (isGuestMode) {
+      setUser(null);
+      setAuthReady(true);
+      setBannerError(null);
+      return;
+    }
+
     let active = true;
     const readyTimer = window.setTimeout(() => {
       if (active) setAuthReady(true);
@@ -777,7 +784,6 @@ export function AppContent() {
           setUser(redirectResult.user);
           setAuthReady(true);
           setBannerError(null);
-          setAuthErrorIsWebView(false);
         }
         if (redirectResult.accessToken) {
           void runGoogleWorkspaceSync(redirectResult.accessToken);
@@ -785,8 +791,9 @@ export function AppContent() {
       })
       .catch((err: unknown) => {
         if (!active) return;
-        setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
-        setBannerError(formatGoogleAuthError(err));
+        if (!isWebViewBlockedAuthError(err)) {
+          setBannerError(formatGoogleAuthError(err));
+        }
         setAuthReady(true);
       });
 
@@ -796,7 +803,6 @@ export function AppContent() {
         if (!active) return;
         setUser(nextUser);
         setAuthReady(true);
-        setAuthErrorIsWebView(false);
 
         try {
           await upsertJarvisUserProfile(nextUser);
@@ -883,22 +889,17 @@ export function AppContent() {
       window.clearTimeout(readyTimer);
       unsubscribe();
     };
-  }, [runGoogleWorkspaceSync]);
+  }, [isGuestMode, runGoogleWorkspaceSync]);
 
   const handleOpenWebLogin = useCallback(() => {
     const targetUrl = getExternalWebLoginUrl();
-    if (!targetUrl) {
-      setBannerError(
-        'Google Sign-In is optional and not required in offline APK mode. All AI features work directly in Guest mode — add your Gemini API key under Settings → AI Brain.',
-      );
-      return;
-    }
+    if (!targetUrl) return;
     openExternalUrl(targetUrl);
   }, []);
 
   const handleSignIn = useCallback(async () => {
+    if (isGuestMode) return;
     setBannerError(null);
-    setAuthErrorIsWebView(false);
     setIsSigningIn(true);
     try {
       const result = await signInWithGoogle();
@@ -914,17 +915,17 @@ export function AppContent() {
         }));
       }
     } catch (err: unknown) {
-      const msg = formatGoogleAuthError(err);
-      setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
-      setBannerError(msg);
+      if (!isWebViewBlockedAuthError(err)) {
+        setBannerError(formatGoogleAuthError(err));
+      }
     } finally {
       setIsSigningIn(false);
     }
-  }, []);
+  }, [isGuestMode]);
 
   const handleSyncGoogle = useCallback(async () => {
+    if (isGuestMode) return;
     setBannerError(null);
-    setAuthErrorIsWebView(false);
     setGoogleSyncStatus((prev) => ({
       ...prev,
       state: 'syncing',
@@ -958,8 +959,9 @@ export function AppContent() {
       }
     } catch (err: unknown) {
       const msg = formatGoogleAuthError(err);
-      setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
-      setBannerError(msg);
+      if (!isWebViewBlockedAuthError(err)) {
+        setBannerError(msg);
+      }
       setGoogleSyncStatus({
         state: 'error',
         message: msg,
@@ -1530,8 +1532,9 @@ export function AppContent() {
         }
       } catch (err: unknown) {
         const msg = formatGoogleAuthError(err);
-        setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
-        setBannerError(msg);
+        if (!isWebViewBlockedAuthError(err)) {
+          setBannerError(msg);
+        }
         setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
         return;
       }
@@ -1650,8 +1653,9 @@ export function AppContent() {
         }
       } catch (err: unknown) {
         const msg = formatGoogleAuthError(err);
-        setAuthErrorIsWebView(isWebViewBlockedAuthError(err));
-        setBannerError(msg);
+        if (!isWebViewBlockedAuthError(err)) {
+          setBannerError(msg);
+        }
         setGoogleSyncStatus((prev) => ({ ...prev, state: 'error', message: msg, needsReauth: true }));
         return;
       }
@@ -3440,6 +3444,7 @@ export function AppContent() {
               setBannerError(e instanceof Error ? e.message : 'Sign-out failed.'),
             )
           }
+          isGuestMode={isGuestMode}
           animationSettings={sharedAnimationSettings}
           replayKey={headerWordmarkReplayKey}
         />
@@ -3539,21 +3544,10 @@ export function AppContent() {
                   <span>{bannerError}</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  {authErrorIsWebView && (
-                    <button
-                      type="button"
-                      onClick={handleOpenWebLogin}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Open in Chrome</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setBannerError(null);
-                      setAuthErrorIsWebView(false);
                     }}
                     aria-label="Dismiss error banner"
                     className="p-0.5 text-rose-300 hover:text-white cursor-pointer"
@@ -4259,8 +4253,9 @@ export function AppContent() {
               authReady={authReady}
               isSigningIn={isSigningIn}
               isSyncingGoogle={googleSyncStatus.state === 'syncing'}
-              authError={bannerError}
+              authError={isGuestMode ? null : bannerError}
               isAndroidWebView={authEnv.isAndroidWebView}
+              isGuestMode={isGuestMode}
               onSignIn={() => void handleSignIn()}
               onSyncGoogle={() => void handleSyncGoogle()}
               onSignOut={() =>
