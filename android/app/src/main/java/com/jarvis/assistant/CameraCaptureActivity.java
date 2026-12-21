@@ -33,6 +33,7 @@ import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.video.FileOutputOptions;
+import androidx.camera.video.PendingRecording;
 import androidx.camera.video.Quality;
 import androidx.camera.video.QualitySelector;
 import androidx.camera.video.Recorder;
@@ -376,8 +377,10 @@ public class CameraCaptureActivity extends AppCompatActivity {
     }
 
     private void bindCameraUseCases() {
+        if (isDestroyed() || isFinishing()) return;
         ListenableFuture<ProcessCameraProvider> providerFuture = ProcessCameraProvider.getInstance(this);
         providerFuture.addListener(() -> {
+            if (isDestroyed() || isFinishing()) return;
             try {
                 cameraProvider = providerFuture.get();
                 cameraProvider.unbindAll();
@@ -424,7 +427,7 @@ public class CameraCaptureActivity extends AppCompatActivity {
     }
 
     private void captureInstantPhoto() {
-        if (imageCapture == null) return;
+        if (imageCapture == null || cameraExecutor == null || cameraExecutor.isShutdown()) return;
         captureBtn.setEnabled(false);
         statusText.setText("Capturing...");
         File outFile = new File(getCacheDir(), "jarvis_cam_" + System.currentTimeMillis() + ".jpg");
@@ -532,7 +535,7 @@ public class CameraCaptureActivity extends AppCompatActivity {
         boolean hasAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             == PackageManager.PERMISSION_GRANTED;
 
-        Recorder.PendingRecording pending = videoCapture.getOutput().prepareRecording(this, fileOpts);
+        PendingRecording pending = videoCapture.getOutput().prepareRecording(this, fileOpts);
         if (hasAudio) {
             try {
                 pending = pending.withAudioEnabled();
@@ -557,17 +560,22 @@ public class CameraCaptureActivity extends AppCompatActivity {
 
                 if (fin.hasError()) {
                     try { outFile.delete(); } catch (Exception ignored) {}
-                    Intent err = new Intent();
-                    err.putExtra(EXTRA_MODE, "video");
-                    err.putExtra(EXTRA_ERROR, "Video note capture failed.");
-                    setResult(Activity.RESULT_OK, err);
-                    finish();
+                    if (!isDestroyed() && !isFinishing()) {
+                        Intent err = new Intent();
+                        err.putExtra(EXTRA_MODE, "video");
+                        err.putExtra(EXTRA_ERROR, "Video note capture failed.");
+                        setResult(Activity.RESULT_OK, err);
+                        finish();
+                    }
                     return;
                 }
 
-                cameraExecutor.execute(() -> {
+                ExecutorService exec = cameraExecutor;
+                if (exec == null || exec.isShutdown()) return;
+                exec.execute(() -> {
                     String posterB64 = extractPosterJpegBase64(outFile.getAbsolutePath());
                     mainHandler.post(() -> {
+                        if (isDestroyed() || isFinishing()) return;
                         Intent ok = new Intent();
                         ok.putExtra(EXTRA_MODE, "video");
                         ok.putExtra(EXTRA_VIDEO_PATH, outFile.getAbsolutePath());
