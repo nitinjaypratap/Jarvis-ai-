@@ -13,8 +13,12 @@ import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.MediaMetadataRetriever;
+import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -28,6 +32,7 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
@@ -36,7 +41,9 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -70,16 +77,28 @@ public final class ScreenCoachService extends Service {
     public static final String ACTION_SET_PRIVACY = "com.jarvis.assistant.ACTION_SCREEN_COACH_SET_PRIVACY";
     public static final String ACTION_SNAP_ASK = "com.jarvis.assistant.ACTION_SCREEN_COACH_SNAP_ASK";
     public static final String ACTION_HIDE_OVERLAY = "com.jarvis.assistant.ACTION_SCREEN_COACH_HIDE_OVERLAY";
+    public static final String ACTION_START_CLIP = "com.jarvis.assistant.ACTION_SCREEN_COACH_START_CLIP";
+    public static final String ACTION_STOP_CLIP = "com.jarvis.assistant.ACTION_SCREEN_COACH_STOP_CLIP";
 
     public static final String EXTRA_RESULT_CODE = "result_code";
     public static final String EXTRA_RESULT_DATA = "result_data";
     public static final String EXTRA_PRIVACY_PAUSED = "privacy_paused";
     public static final String EXTRA_PROMPT = "prompt";
+    public static final String EXTRA_CLIP_MAX_SEC = "clip_max_sec";
+
+    public interface ScreenClipListener {
+        void onClipCaptured(String videoPath, String posterBase64, int durationSec, String error);
+    }
 
     private static volatile MicrophoneStateManager sharedMicManager;
+    private static volatile ScreenClipListener sharedClipListener;
 
     public static void attachMicManager(MicrophoneStateManager micManager) {
         sharedMicManager = micManager;
+    }
+
+    public static void setScreenClipListener(ScreenClipListener listener) {
+        sharedClipListener = listener;
     }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -121,6 +140,13 @@ public final class ScreenCoachService extends Service {
     private boolean isListening = false;
     private volatile boolean captureInFlight = false;
     private volatile boolean destroyed = false;
+
+    private MediaRecorder clipRecorder;
+    private VirtualDisplay clipVirtualDisplay;
+    private File clipOutputFile;
+    private long clipStartedAtMs = 0L;
+    private boolean clipRecordingActive = false;
+    private final Runnable clipAutoStopRunnable = this::stopScreenClipRecordingInternal;
 
     private final MediaProjection.Callback projectionCallback = new MediaProjection.Callback() {
         @Override
@@ -233,6 +259,43 @@ public final class ScreenCoachService extends Service {
                 stopSelfCleanly();
                 return START_NOT_STICKY;
             }
+            return START_STICKY;
+        }
+
+        if (ACTION_START_CLIP.equals(action)) {
+            int maxSec = Math.max(10, Math.min(60, intent.getIntExtra(EXTRA_CLIP_MAX_SEC, 60)));
+            int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
+            Intent resultData = getParcelableIntentExtra(intent, EXTRA_RESULT_DATA);
+            try {
+                if (mediaProjection == null) {
+                    if (resultCode == 0 || resultData == null) {
+                        notifyClipListener(null, null, 0, "Screen capture permission was not granted.");
+                        stopSelfCleanly();
+                        return START_NOT_STICKY;
+                    }
+                    boolean privacyPaused = settingsRepo.isScreenCoachPrivacyPaused();
+                    Notification notification = buildNotification(privacyPaused);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                        );
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification);
+                    }
+                    startMediaProjection(resultCode, resultData);
+                }
+                startScreenClipRecordingInternal(maxSec);
+            } catch (Throwable t) {
+                Log.e(TAG, "Failed to start Screen Clip recording", t);
+                notifyClipListener(null, null, 0, "Could not start Screen Clip: " + t.getMessage());
+            }
+            return START_STICKY;
+        }
+
+        if (ACTION_STOP_CLIP.equals(action)) {
+            stopScreenClipRecordingInternal();
             return START_STICKY;
         }
 
@@ -1292,6 +1355,7 @@ public final class ScreenCoachService extends Service {
     }
 
     private void releaseProjectionResources() {
+        releaseClipRecorderOnly();
         releaseCaptureSurfaceOnly();
         if (mediaProjection != null) {
             try { mediaProjection.unregisterCallback(projectionCallback); } catch (Exception ignored) {}
@@ -1300,7 +1364,158 @@ public final class ScreenCoachService extends Service {
         }
     }
 
+    private void startScreenClipRecordingInternal(int maxSec) {
+        if (clipRecordingActive || mediaProjection == null) return;
+        mainHandler.removeCallbacks(clipAutoStopRunnable);
+        releaseClipRecorderOnly();
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int rawW = Math.max(320, dm.widthPixels);
+        int rawH = Math.max(320, dm.heightPixels);
+        float scale = rawW > 720 ? (720f / rawW) : 1f;
+        int targetW = Math.max(320, (Math.round(rawW * scale) / 2) * 2);
+        int targetH = Math.max(320, (Math.round(rawH * scale) / 2) * 2);
+
+        File outFile = new File(getCacheDir(), "jarvis_screen_clip_" + System.currentTimeMillis() + ".mp4");
+        clipOutputFile = outFile;
+
+        MediaRecorder recorder = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            ? new MediaRecorder(this)
+            : new MediaRecorder();
+
+        boolean hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED;
+        if (hasMic) {
+            try {
+                recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            } catch (Exception ignored) {
+                hasMic = false;
+            }
+        }
+        recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
+        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+        recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+        if (hasMic) {
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioEncodingBitRate(96_000);
+            recorder.setAudioSamplingRate(44_100);
+        }
+        recorder.setVideoSize(targetW, targetH);
+        recorder.setVideoFrameRate(24);
+        recorder.setVideoEncodingBitRate(1_800_000);
+        recorder.setMaxDuration(maxSec * 1000);
+        recorder.setOutputFile(outFile.getAbsolutePath());
+        recorder.setOnInfoListener((mr, what, extra) -> {
+            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                stopScreenClipRecordingInternal();
+            }
+        });
+
+        try {
+            recorder.prepare();
+            clipVirtualDisplay = mediaProjection.createVirtualDisplay(
+                "JarvisScreenClipDisplay",
+                targetW,
+                targetH,
+                dm.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                recorder.getSurface(),
+                null,
+                mainHandler
+            );
+            recorder.start();
+            clipRecorder = recorder;
+            clipRecordingActive = true;
+            clipStartedAtMs = System.currentTimeMillis();
+            mainHandler.postDelayed(clipAutoStopRunnable, maxSec * 1000L);
+        } catch (Throwable t) {
+            releaseClipRecorderOnly();
+            try { outFile.delete(); } catch (Exception ignored) {}
+            notifyClipListener(null, null, 0, "Screen Clip recorder failed: " + t.getMessage());
+        }
+    }
+
+    private void stopScreenClipRecordingInternal() {
+        mainHandler.removeCallbacks(clipAutoStopRunnable);
+        if (!clipRecordingActive || clipRecorder == null) {
+            releaseClipRecorderOnly();
+            return;
+        }
+        clipRecordingActive = false;
+        int durationSec = Math.max(1, (int) Math.round((System.currentTimeMillis() - clipStartedAtMs) / 1000.0));
+        File recordedFile = clipOutputFile;
+        try {
+            clipRecorder.stop();
+        } catch (Exception ignored) {
+            // Stop errors can happen on very short (<1s) clips
+        }
+        releaseClipRecorderOnly();
+
+        if (recordedFile == null || !recordedFile.exists() || recordedFile.length() == 0) {
+            notifyClipListener(null, null, 0, "Screen clip was empty. Try recording for at least 1 second.");
+            return;
+        }
+
+        if (captureHandler != null) {
+            captureHandler.post(() -> {
+                String posterB64 = extractClipPosterBase64(recordedFile.getAbsolutePath());
+                mainHandler.post(() -> notifyClipListener(recordedFile.getAbsolutePath(), posterB64, durationSec, null));
+            });
+        } else {
+            notifyClipListener(recordedFile.getAbsolutePath(), null, durationSec, null);
+        }
+    }
+
+    private void releaseClipRecorderOnly() {
+        clipRecordingActive = false;
+        if (clipVirtualDisplay != null) {
+            try { clipVirtualDisplay.release(); } catch (Exception ignored) {}
+            clipVirtualDisplay = null;
+        }
+        if (clipRecorder != null) {
+            try { clipRecorder.reset(); } catch (Exception ignored) {}
+            try { clipRecorder.release(); } catch (Exception ignored) {}
+            clipRecorder = null;
+        }
+    }
+
+    private String extractClipPosterBase64(String filePath) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(filePath);
+            Bitmap frame = retriever.getFrameAtTime(200_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame == null) frame = retriever.getFrameAtTime(0L);
+            if (frame == null) return null;
+            int w = frame.getWidth();
+            int h = frame.getHeight();
+            int maxDim = Math.max(w, h);
+            Bitmap target = frame;
+            if (maxDim > 720) {
+                float s = 720f / maxDim;
+                target = Bitmap.createScaledBitmap(frame, Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)), true);
+                frame.recycle();
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            target.compress(Bitmap.CompressFormat.JPEG, 75, baos);
+            target.recycle();
+            return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try { retriever.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void notifyClipListener(String path, String posterB64, int durationSec, String error) {
+        ScreenClipListener listener = sharedClipListener;
+        if (listener != null) {
+            mainHandler.post(() -> listener.onClipCaptured(path, posterB64, durationSec, error));
+        }
+    }
+
     private void stopSelfCleanly() {
+        mainHandler.removeCallbacks(clipAutoStopRunnable);
+        releaseClipRecorderOnly();
         dismissDock();
         hideCoachingOverlayImmediate();
         removeOrb();

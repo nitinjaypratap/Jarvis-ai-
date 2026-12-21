@@ -1,3 +1,5 @@
+import type { VoiceMoodEffectId } from '../utils/voiceMoodMessages';
+
 export type AiProviderId = 'gemini' | 'ollama' | 'lmstudio' | 'custom';
 
 export type AiOutputMode =
@@ -23,7 +25,7 @@ export interface AiAttachment {
   previewUrl?: string;
   textPreview?: string;
   base64Data?: string;
-  source: 'picker' | 'drop' | 'paste' | 'camera';
+  source: 'picker' | 'drop' | 'paste' | 'camera' | 'screen';
   addedAt: string;
 }
 
@@ -90,6 +92,24 @@ export interface AiProviderTestResponse {
   message: string;
 }
 
+export interface VoiceMoodPayload {
+  moodId: VoiceMoodEffectId;
+  durationMs: number;
+  waveform: number[];
+  transcript?: string;
+  autoDetected?: boolean;
+  audioUrl?: string;
+}
+
+export interface RichMediaClipMeta {
+  kind: 'screen_clip' | 'video_note';
+  durationSec: number;
+  videoUrl?: string;
+  mimeType?: string;
+  posterBase64?: string;
+  circular?: boolean;
+}
+
 export interface PersonalAiMessage {
   id: string;
   parentId: string | null;
@@ -101,6 +121,8 @@ export interface PersonalAiMessage {
   outputMode?: AiOutputMode;
   language?: AiLanguage;
   attachments?: AiAttachment[];
+  voiceMood?: VoiceMoodPayload;
+  clipMeta?: RichMediaClipMeta;
   status?: 'streaming' | 'completed' | 'stopped' | 'error';
   errorMessage?: string;
   quotaExhausted?: boolean;

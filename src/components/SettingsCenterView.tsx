@@ -35,11 +35,14 @@ import {
   DIRECT_GEMINI_MODELS,
   fetchAvailableGeminiModels,
   formatGeminiModelLabel,
+  getAutoSmartRoutingEnabled,
   getSavedGeminiKeyStatus,
   getSavedGeminiVisionModel,
+  saveAutoSmartRoutingEnabled,
   savePersonalGeminiKey,
   savePersonalGeminiModel,
   savePersonalGeminiVisionModel,
+  SMART_GEMINI_TIERS,
   testDirectGeminiKey,
   type GeminiKeyStatus,
 } from '../lib/directGemini';
@@ -150,6 +153,9 @@ export function SettingsCenterView({
   const [ownerAuth, setOwnerAuth] = useState<OwnerVoiceAuthConfig>(() => loadOwnerAuthConfig());
   const [keyStatus, setKeyStatus] = useState<GeminiKeyStatus>(() => getSavedGeminiKeyStatus());
   const [visionModel, setVisionModel] = useState<string>(() => getSavedGeminiVisionModel());
+  const [autoSmartRouting, setAutoSmartRouting] = useState<boolean>(() =>
+    settings.brain.autoSmartRouting ?? getAutoSmartRoutingEnabled(),
+  );
   const [liveModels, setLiveModels] = useState<string[]>([]);
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [screenCoach, setScreenCoach] = useState<ScreenCoachSnapshot>(() => loadScreenCoachSnapshot());
@@ -349,6 +355,8 @@ export function SettingsCenterView({
 
   const geminiModels = Array.from(
     new Set([
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
       'gemini-4-hydrogen',
       'gemini-helium',
       DEFAULT_DIRECT_GEMINI_MODEL,
@@ -700,7 +708,7 @@ export function SettingsCenterView({
                   </select>
 
                   <label htmlFor="settings-gemini-vision-model" className="block text-[11px] text-slate-400 pt-1">
-                    Screen Vision Model (Visual Coach)
+                    Screen Vision Model (Visual Coach &amp; Camera)
                   </label>
                   <select
                     id="settings-gemini-vision-model"
@@ -724,6 +732,73 @@ export function SettingsCenterView({
                       </option>
                     ))}
                   </select>
+
+                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-sky-200">Auto-Smart Routing</p>
+                      <p className="text-[11px] text-slate-400">
+                        Use <span className="font-mono text-cyan-300">gemini-3.5-flash-lite</span> for voice/mood &amp; <span className="font-mono text-violet-300">gemini-4-hydrogen / gemini-helium</span> for vision &amp; reasoning.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoSmartRouting}
+                      data-testid="auto-smart-routing-toggle"
+                      onClick={() => {
+                        const next = saveAutoSmartRoutingEnabled(!autoSmartRouting);
+                        setAutoSmartRouting(next);
+                        setKeyStatus(getSavedGeminiKeyStatus());
+                        onUpdateSettings({
+                          brain: {
+                            ...settings.brain,
+                            autoSmartRouting: next,
+                          },
+                        });
+                      }}
+                      className={`px-3 py-1 text-xs font-semibold rounded-lg shrink-0 cursor-pointer ${
+                        autoSmartRouting
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 border border-slate-700'
+                      }`}
+                    >
+                      {autoSmartRouting ? 'On' : 'Off'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 pt-1" data-testid="smart-gemini-tiers-grid">
+                    {SMART_GEMINI_TIERS.map((tier) => {
+                      const active = (keyStatus.model || settings.brain.selectedModels.gemini) === tier.id;
+                      return (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          onClick={() => {
+                            savePersonalGeminiModel(tier.id);
+                            setKeyStatus(getSavedGeminiKeyStatus());
+                            onUpdateSettings({
+                              brain: {
+                                ...settings.brain,
+                                primaryBrain: 'gemini',
+                                selectedModels: {
+                                  ...settings.brain.selectedModels,
+                                  gemini: tier.id,
+                                },
+                              },
+                            });
+                          }}
+                          className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
+                              : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <p className="text-[11px] font-semibold truncate">{tier.tierLabel}</p>
+                          <p className="text-[10px] font-mono text-cyan-300 truncate">{tier.id}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 space-y-2">

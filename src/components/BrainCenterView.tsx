@@ -18,8 +18,11 @@ import {
 } from '../lib/aiApi';
 import {
   DEFAULT_DIRECT_GEMINI_MODEL,
+  DIRECT_GEMINI_MODELS,
   generateDirectGeminiText,
+  getAutoSmartRoutingEnabled,
   getSavedGeminiKeyStatus,
+  saveAutoSmartRoutingEnabled,
 } from '../lib/directGemini';
 import type { AiDiscoveryResponse, AiProviderTestResponse } from '../types/ai';
 import type {
@@ -67,13 +70,8 @@ const ZERO_BUDGET_PROVIDERS: Array<{
     badge: 'Primary · Free Tier',
     envVar: 'Settings → AI Brain API Key (or Server Env)',
     description:
-      'Calls Google AI Studio Gemini API directly (default: gemini-1.5-flash) with no remote proxy required.',
-    fallbackModels: [
-      'gemini-1.5-flash',
-      'gemini-2.0-flash',
-      'gemini-2.5-flash',
-      'gemini-1.5-pro',
-    ],
+      'Calls Google AI Studio Gemini API directly with smart tiered routing (gemini-3.5-flash-lite, gemini-3.8-flash, gemini-4-hydrogen, gemini-helium).',
+    fallbackModels: [...DIRECT_GEMINI_MODELS],
   },
   {
     id: 'ollama',
@@ -476,6 +474,33 @@ export function BrainCenterView({
                 }
                 className="w-full accent-sky-400 cursor-pointer"
               />
+            </div>
+
+            <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-slate-200">Auto-Smart Routing</p>
+                <p className="text-[11px] text-slate-400">
+                  Routes fast voice/mood to 3.5-flash-lite and vision/reasoning to 4-hydrogen / helium.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={brain.autoSmartRouting ?? getAutoSmartRoutingEnabled()}
+                onClick={() => {
+                  const next = saveAutoSmartRoutingEnabled(
+                    !(brain.autoSmartRouting ?? getAutoSmartRoutingEnabled()),
+                  );
+                  onUpdateBrain({ autoSmartRouting: next });
+                }}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg shrink-0 cursor-pointer ${
+                  (brain.autoSmartRouting ?? getAutoSmartRoutingEnabled())
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 border border-slate-700'
+                }`}
+              >
+                {(brain.autoSmartRouting ?? getAutoSmartRoutingEnabled()) ? 'On' : 'Off'}
+              </button>
             </div>
           </div>
         </section>

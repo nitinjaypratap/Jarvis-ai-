@@ -77,6 +77,9 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> contactPickerLauncher;
     private ActivityResultLauncher<Intent> modelPickerLauncher;
     private ActivityResultLauncher<Intent> mediaProjectionLauncher;
+    private ActivityResultLauncher<Intent> screenClipProjectionLauncher;
+    private ActivityResultLauncher<Intent> cameraCaptureLauncher;
+    private int pendingClipMaxSec = 60;
     private ActivityResultLauncher<String> recordAudioPermissionLauncher;
     private ActivityResultLauncher<String> contactsPermissionLauncher;
     private ActivityResultLauncher<String> callPhonePermissionLauncher;
@@ -279,6 +282,70 @@ public class MainActivity extends BridgeActivity {
             }
         );
 
+        screenClipProjectionLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                    try {
+                        Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                        svcIntent.setAction(ScreenCoachService.ACTION_START_CLIP);
+                        svcIntent.putExtra(ScreenCoachService.EXTRA_RESULT_CODE, result.getResultCode());
+                        svcIntent.putExtra(ScreenCoachService.EXTRA_RESULT_DATA, result.getData());
+                        svcIntent.putExtra(ScreenCoachService.EXTRA_CLIP_MAX_SEC, pendingClipMaxSec);
+                        ContextCompat.startForegroundService(MainActivity.this, svcIntent);
+                    } catch (Throwable t) {
+                        JSONObject errPayload = new JSONObject();
+                        try {
+                            errPayload.put("error", "Could not start Screen Clip: " + t.getMessage());
+                        } catch (Exception ignored) {}
+                        dispatchLocalLlmEvent("jarvis-screen-clip-captured", errPayload);
+                    }
+                } else {
+                    JSONObject errPayload = new JSONObject();
+                    try {
+                        errPayload.put("error", "Screen capture permission denied.");
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-screen-clip-captured", errPayload);
+                }
+            }
+        );
+
+        cameraCaptureLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+                    return;
+                }
+                Intent data = result.getData();
+                JSONObject payload = new JSONObject();
+                try {
+                    String mode = data.getStringExtra(CameraCaptureActivity.EXTRA_MODE);
+                    payload.put("mode", mode != null ? mode : "photo");
+                    String err = data.getStringExtra(CameraCaptureActivity.EXTRA_ERROR);
+                    if (err != null && !err.isEmpty()) {
+                        payload.put("error", err);
+                    }
+                    String b64 = data.getStringExtra(CameraCaptureActivity.EXTRA_BASE64);
+                    if (b64 != null && !b64.isEmpty()) {
+                        payload.put("base64Data", b64);
+                    }
+                    String poster = data.getStringExtra(CameraCaptureActivity.EXTRA_POSTER_BASE64);
+                    if (poster != null && !poster.isEmpty()) {
+                        payload.put("posterBase64", poster);
+                    }
+                    String videoPath = data.getStringExtra(CameraCaptureActivity.EXTRA_VIDEO_PATH);
+                    if (videoPath != null && !videoPath.isEmpty()) {
+                        payload.put("videoUri", "https://localhost/_capacitor_file_" + videoPath);
+                    }
+                    String mime = data.getStringExtra(CameraCaptureActivity.EXTRA_MIME_TYPE);
+                    if (mime != null) payload.put("mimeType", mime);
+                    int dur = data.getIntExtra(CameraCaptureActivity.EXTRA_DURATION_SEC, 0);
+                    if (dur > 0) payload.put("durationSec", dur);
+                } catch (Exception ignored) {}
+                dispatchLocalLlmEvent("jarvis-camera-captured", payload);
+            }
+        );
+
         super.onCreate(savedInstanceState);
 
         View contentView = findViewById(android.R.id.content);
@@ -305,6 +372,23 @@ public class MainActivity extends BridgeActivity {
         geminiService = new GeminiService(this);
         micManager.registerWebMicReleaser(() -> dispatchSimpleEvent("jarvis-release-web-mic"));
         ScreenCoachService.attachMicManager(micManager);
+        ScreenCoachService.setScreenClipListener((videoPath, posterBase64, durationSec, error) -> {
+            JSONObject payload = new JSONObject();
+            try {
+                if (error != null && !error.isEmpty()) {
+                    payload.put("error", error);
+                }
+                if (videoPath != null && !videoPath.isEmpty()) {
+                    payload.put("videoUri", "https://localhost/_capacitor_file_" + videoPath);
+                }
+                if (posterBase64 != null && !posterBase64.isEmpty()) {
+                    payload.put("posterBase64", posterBase64);
+                }
+                payload.put("durationSec", durationSec);
+                payload.put("mimeType", "video/mp4");
+            } catch (Exception ignored) {}
+            dispatchLocalLlmEvent("jarvis-screen-clip-captured", payload);
+        });
         ScreenCoachState.getInstance().setOverlayDurationSec(settingsRepository.getScreenCoachOverlayDurationSec());
         ScreenCoachState.getInstance().setPrivacyPaused(settingsRepository.isScreenCoachPrivacyPaused());
         ScreenCoachState.getInstance().addListener(screenCoachListener);
@@ -788,6 +872,7 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         JarvisNotificationListenerService.setCallback(null);
         JarvisNotificationListenerService.setCallCallback(null);
+        ScreenCoachService.setScreenClipListener(null);
         ScreenCoachState.getInstance().removeListener(screenCoachListener);
         micManager.releaseAll();
         stopAlarmInternal();
@@ -2026,6 +2111,184 @@ public class MainActivity extends BridgeActivity {
                 }
             });
             return true;
+        }
+
+        @JavascriptInterface
+        public void saveAutoSmartRouting(boolean enabled) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.setAutoSmartRoutingEnabled(enabled);
+        }
+
+        @JavascriptInterface
+        public boolean getAutoSmartRouting() {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            return repo.isAutoSmartRoutingEnabled();
+        }
+
+        @JavascriptInterface
+        public boolean generateGeminiMultimodalResponse(
+            String requestId,
+            String prompt,
+            String systemInstruction,
+            String modelOverride,
+            String imagesJson
+        ) {
+            GeminiService svc = geminiService != null ? geminiService : new GeminiService(MainActivity.this);
+            List<GeminiService.InlineMediaPart> parts = new ArrayList<>();
+            if (imagesJson != null && !imagesJson.trim().isEmpty()) {
+                try {
+                    JSONArray arr = new JSONArray(imagesJson);
+                    for (int i = 0; i < arr.length() && i < 4; i++) {
+                        JSONObject obj = arr.optJSONObject(i);
+                        if (obj == null) continue;
+                        String data = obj.optString("data", "");
+                        String mime = obj.optString("mimeType", "image/jpeg");
+                        if (!data.isEmpty()) {
+                            parts.add(new GeminiService.InlineMediaPart(mime, data));
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            svc.generateMultimodalContent(
+                requestId,
+                null,
+                modelOverride,
+                prompt,
+                systemInstruction,
+                parts,
+                new GeminiService.GeminiCallback() {
+                    @Override
+                    public void onSuccess(String text, String modelUsed, long latencyMs) {
+                        JSONObject payload = new JSONObject();
+                        try {
+                            payload.put("requestId", requestId);
+                            payload.put("text", text);
+                            payload.put("model", modelUsed);
+                            payload.put("latencyMs", latencyMs);
+                        } catch (Exception ignored) {}
+                        dispatchLocalLlmEvent("jarvis-gemini-direct-done", payload);
+                    }
+
+                    @Override
+                    public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
+                        JSONObject payload = new JSONObject();
+                        try {
+                            payload.put("requestId", requestId);
+                            payload.put("statusCode", statusCode);
+                            payload.put("errorCode", errorCode);
+                            payload.put("message", humanMessage);
+                            payload.put("quotaExhausted", quotaExhausted);
+                        } catch (Exception ignored) {}
+                        dispatchLocalLlmEvent("jarvis-gemini-direct-error", payload);
+                    }
+                }
+            );
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean openCameraCapture(String mode) {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(MainActivity.this, CameraCaptureActivity.class);
+                    intent.putExtra(CameraCaptureActivity.EXTRA_MODE, "video".equals(mode) ? "video" : "photo");
+                    cameraCaptureLauncher.launch(intent);
+                } catch (Exception e) {
+                    JSONObject err = new JSONObject();
+                    try {
+                        err.put("mode", "video".equals(mode) ? "video" : "photo");
+                        err.put("error", "Could not open camera: " + e.getMessage());
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-camera-captured", err);
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean startScreenClipRecording(int maxSeconds) {
+            pendingClipMaxSec = Math.max(10, Math.min(60, maxSeconds));
+            runOnUiThread(() -> {
+                try {
+                    if (ScreenCoachState.getInstance().getSnapshot().hasProjection) {
+                        Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                        svcIntent.setAction(ScreenCoachService.ACTION_START_CLIP);
+                        svcIntent.putExtra(ScreenCoachService.EXTRA_CLIP_MAX_SEC, pendingClipMaxSec);
+                        startService(svcIntent);
+                        return;
+                    }
+                    MediaProjectionManager mpm =
+                        (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    if (mpm == null) {
+                        JSONObject err = new JSONObject();
+                        try { err.put("error", "Screen capture service unavailable."); } catch (Exception ignored) {}
+                        dispatchLocalLlmEvent("jarvis-screen-clip-captured", err);
+                        return;
+                    }
+                    screenClipProjectionLauncher.launch(mpm.createScreenCaptureIntent());
+                } catch (Throwable t) {
+                    JSONObject err = new JSONObject();
+                    try { err.put("error", "Unable to start screen clip: " + t.getMessage()); } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-screen-clip-captured", err);
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean stopScreenClipRecording() {
+            try {
+                Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                svcIntent.setAction(ScreenCoachService.ACTION_STOP_CLIP);
+                startService(svcIntent);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void saveLocalAgentMemory(String memoryJson) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.saveLocalAgentMemoryJson(memoryJson);
+        }
+
+        @JavascriptInterface
+        public String getLocalAgentMemory() {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            return repo.getLocalAgentMemoryJson();
+        }
+
+        @JavascriptInterface
+        public void setLocalAgentMemoryEnabled(boolean enabled) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.setLocalAgentMemoryEnabled(enabled);
+        }
+
+        @JavascriptInterface
+        public boolean isLocalAgentMemoryEnabled() {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            return repo.isLocalAgentMemoryEnabled();
+        }
+
+        @JavascriptInterface
+        public void clearLocalAgentMemory() {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.clearLocalAgentMemory();
         }
     }
 

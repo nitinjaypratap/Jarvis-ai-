@@ -723,8 +723,61 @@
   .cq-ripple-span,
   .cq-toast-enter,
   .cq-laser-scan,
-  .cq-reticle-pulse {
+  .cq-reticle-pulse,
+  .mood-anim-float,
+  .mood-anim-bounce,
+  .mood-anim-party,
+  .mood-anim-pop,
+  .mood-anim-breathe,
+  .mood-anim-pulse,
+  .mood-anim-drop,
+  .mood-anim-shake,
+  .mood-anim-tilt {
     animation: none !important;
   }
 }
 
+/* Lightweight GPU-composited Voice Mood animations (6GB RAM safe, no heavy blur) */
+@keyframes moodFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(0, -5px, 0) scale(1.1); }
+}
+@keyframes moodBounce {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg); }
+  50% { transform: translate3d(0, -6px, 0) rotate(5deg); }
+}
+@keyframes moodParty {
+  0%, 100% { transform: scale(1) rotate(-6deg); }
+  50% { transform: scale(1.14) rotate(8deg); }
+}
+@keyframes moodPop {
+  0%, 100% { transform: scale(0.95); opacity: 0.9; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+@keyframes moodBreathe {
+  0%, 100% { transform: scale(0.96); opacity: 0.85; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+@keyframes moodDrop {
+  0%, 100% { transform: translate3d(0, -2px, 0); opacity: 0.85; }
+  50% { transform: translate3d(0, 4px, 0); opacity: 1; }
+}
+@keyframes moodShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(-3px, 0, 0); }
+  75% { transform: translate3d(3px, 0, 0); }
+}
+@keyframes moodTilt {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(8deg); }
+}
+
+.mood-anim-float { animation: moodFloat 1.8s ease-in-out infinite; }
+.mood-anim-bounce { animation: moodBounce 1.1s ease-in-out infinite; }
+.mood-anim-party { animation: moodParty 1.2s ease-in-out infinite; }
+.mood-anim-pop { animation: moodPop 1.4s ease-in-out infinite; }
+.mood-anim-breathe { animation: moodBreathe 2.6s ease-in-out infinite; }
+.mood-anim-pulse { animation: moodPop 1.6s ease-in-out infinite; }
+.mood-anim-drop { animation: moodDrop 2.1s ease-in-out infinite; }
+.mood-anim-shake { animation: moodShake 0.45s ease-in-out infinite; }
+.mood-anim-tilt { animation: moodTilt 2.2s ease-in-out infinite; }

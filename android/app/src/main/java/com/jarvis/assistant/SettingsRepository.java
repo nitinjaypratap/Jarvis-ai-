@@ -22,6 +22,9 @@ public final class SettingsRepository {
     private static final String KEY_GEMINI_API_KEY = "gemini_api_key";
     private static final String KEY_GEMINI_MODEL = "gemini_model";
     private static final String KEY_GEMINI_VISION_MODEL = "gemini_vision_model";
+    private static final String KEY_AUTO_SMART_ROUTING = "gemini_auto_smart_routing";
+    private static final String KEY_AGENT_MEMORY_JSON = "local_agent_memory_json";
+    private static final String KEY_AGENT_MEMORY_ENABLED = "local_agent_memory_enabled";
     private static final String KEY_SCREEN_COACH_PRIVACY_PAUSED = "screen_coach_privacy_paused";
     private static final String KEY_SCREEN_COACH_OVERLAY_SEC = "screen_coach_overlay_sec";
     private static final String KEY_LOCAL_MODEL_PATH = "local_model_abs_path";
@@ -29,7 +32,7 @@ public final class SettingsRepository {
     private static final String KEY_LOCAL_MODEL_SIZE = "local_model_size_bytes";
     private static final String KEY_LOCAL_MODEL_SOURCE_URI = "local_model_source_uri";
 
-    public static final String DEFAULT_GEMINI_MODEL = "gemini-1.5-flash";
+    public static final String DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
     public static final String DEFAULT_GEMINI_VISION_MODEL = "gemini-helium";
     public static final int DEFAULT_SCREEN_COACH_OVERLAY_SEC = 5;
 
@@ -127,6 +130,35 @@ public final class SettingsRepository {
     public synchronized String getGeminiVisionModel() {
         String val = metaPrefs.getString(KEY_GEMINI_VISION_MODEL, DEFAULT_GEMINI_VISION_MODEL);
         return (val == null || val.trim().isEmpty()) ? DEFAULT_GEMINI_VISION_MODEL : val.trim();
+    }
+
+    public synchronized void setAutoSmartRoutingEnabled(boolean enabled) {
+        metaPrefs.edit().putBoolean(KEY_AUTO_SMART_ROUTING, enabled).apply();
+    }
+
+    public synchronized boolean isAutoSmartRoutingEnabled() {
+        return metaPrefs.getBoolean(KEY_AUTO_SMART_ROUTING, true);
+    }
+
+    public synchronized void saveLocalAgentMemoryJson(String json) {
+        metaPrefs.edit().putString(KEY_AGENT_MEMORY_JSON, json != null ? json : "").apply();
+    }
+
+    public synchronized String getLocalAgentMemoryJson() {
+        String val = metaPrefs.getString(KEY_AGENT_MEMORY_JSON, "");
+        return val != null ? val : "";
+    }
+
+    public synchronized void setLocalAgentMemoryEnabled(boolean enabled) {
+        metaPrefs.edit().putBoolean(KEY_AGENT_MEMORY_ENABLED, enabled).apply();
+    }
+
+    public synchronized boolean isLocalAgentMemoryEnabled() {
+        return metaPrefs.getBoolean(KEY_AGENT_MEMORY_ENABLED, true);
+    }
+
+    public synchronized void clearLocalAgentMemory() {
+        metaPrefs.edit().remove(KEY_AGENT_MEMORY_JSON).apply();
     }
 
     public synchronized void setScreenCoachPrivacyPaused(boolean paused) {

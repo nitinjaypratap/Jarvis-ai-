@@ -41,12 +41,13 @@ public final class GeminiService {
     private static final long MAX_BACKOFF_MS = 8000L;
 
     private static final String[] PREFERRED_LIVE_MODELS = new String[] {
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
         "gemini-4-hydrogen",
         "gemini-helium",
         "gemini-flash-latest",
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-3.5-flash-lite",
         "gemini-2.0-flash",
         "gemini-1.5-flash",
         "gemini-1.5-flash-8b",
@@ -248,6 +249,112 @@ public final class GeminiService {
             List<String> result = discoverLiveModels(apiKey);
             if (callback != null) {
                 callback.onModels(result);
+            }
+        });
+    }
+
+    public void generateMultimodalContent(
+        String requestId,
+        String overrideModel,
+        String userPrompt,
+        String systemInstruction,
+        String imageBase64,
+        String mimeType,
+        GeminiCallback callback
+    ) {
+        executor.execute(() -> {
+            String apiKey = settingsRepo.getGeminiApiKey();
+            if (apiKey.isEmpty()) {
+                if (callback != null) {
+                    callback.onError(
+                        401,
+                        "MISSING_API_KEY",
+                        "No Gemini API key configured. Open Settings → AI Brain to add your Google AI Studio key.",
+                        false
+                    );
+                }
+                return;
+            }
+
+            String initialModel = sanitizeModelName(
+                (overrideModel != null && !overrideModel.trim().isEmpty())
+                    ? overrideModel
+                    : settingsRepo.getGeminiVisionModel()
+            );
+
+            JSONObject bodyJson = new JSONObject();
+            try {
+                if (systemInstruction != null && !systemInstruction.trim().isEmpty()) {
+                    JSONObject sysObj = new JSONObject();
+                    sysObj.put("parts", new JSONArray().put(new JSONObject().put("text", systemInstruction.trim())));
+                    bodyJson.put("systemInstruction", sysObj);
+                }
+
+                JSONArray parts = new JSONArray();
+                String cleanPrompt = (userPrompt != null && !userPrompt.trim().isEmpty())
+                    ? userPrompt.trim()
+                    : "Describe and help me with this image.";
+                parts.put(new JSONObject().put("text", cleanPrompt));
+
+                if (imageBase64 != null && !imageBase64.trim().isEmpty()) {
+                    JSONObject inlineData = new JSONObject();
+                    inlineData.put("mimeType", (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType.trim() : "image/jpeg");
+                    inlineData.put("data", imageBase64.trim());
+                    parts.put(new JSONObject().put("inlineData", inlineData));
+                }
+
+                JSONObject userContent = new JSONObject();
+                userContent.put("role", "user");
+                userContent.put("parts", parts);
+                bodyJson.put("contents", new JSONArray().put(userContent));
+            } catch (Exception e) {
+                if (callback != null) {
+                    callback.onError(400, "REQUEST_BUILD_ERROR", "Invalid Multimodal Request Format", false);
+                }
+                return;
+            }
+
+            RequestResult firstResult = executeModelRequest(requestId, apiKey, initialModel, bodyJson.toString());
+            if (firstResult.success) {
+                if (callback != null) {
+                    callback.onSuccess(firstResult.text, initialModel, firstResult.latencyMs);
+                }
+                return;
+            }
+
+            if (firstResult.statusCode == 404) {
+                List<String> liveCandidates = discoverLiveModels(apiKey);
+                for (String candidate : liveCandidates) {
+                    if (candidate.equalsIgnoreCase(initialModel)) continue;
+                    RequestResult fallbackRes = executeModelRequest(requestId, apiKey, candidate, bodyJson.toString());
+                    if (fallbackRes.success) {
+                        Log.i(TAG, "Multimodal fallback switched " + initialModel + " -> " + candidate);
+                        if (callback != null) {
+                            callback.onSuccess(fallbackRes.text, candidate, fallbackRes.latencyMs);
+                        }
+                        return;
+                    }
+                    if (fallbackRes.statusCode != 404 && fallbackRes.statusCode != 0) {
+                        if (callback != null) {
+                            callback.onError(
+                                fallbackRes.statusCode,
+                                fallbackRes.errorCode,
+                                fallbackRes.humanMessage,
+                                fallbackRes.statusCode == 429
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
+
+            if (callback != null) {
+                callback.onError(
+                    firstResult.statusCode,
+                    firstResult.errorCode,
+                    firstResult.humanMessage,
+                    firstResult.statusCode == 429
+                );
             }
         });
     }

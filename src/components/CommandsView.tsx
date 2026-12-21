@@ -3,13 +3,16 @@ import {
   ArrowDown,
   ArrowUp,
   Bookmark,
+  Brain,
   CheckCircle2,
   Loader2,
+  Mic,
   Pause,
   Play,
   Plus,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   SkipForward,
   Sparkles,
   Square,
@@ -33,6 +36,18 @@ import {
   type PipelineStage,
   type SavedCommandRoutine,
 } from '../utils/commandRoutines';
+import {
+  addAgentPreference,
+  clearAgentContextMemory,
+  evaluateSkillApproval,
+  loadLocalAgentContext,
+  matchPresetSkillByVoice,
+  PRESET_LOCAL_AGENT_SKILLS,
+  recordAgentSkillExecution,
+  setLocalAgentMemoryActive,
+  type LocalAgentContextMemory,
+  type LocalAgentSkillPreset,
+} from '../utils/localAgentMemory';
 import { VoiceDictationButton } from './VoiceDictationButton';
 
 export interface CommandStepExecutionResult {
@@ -87,6 +102,17 @@ export function CommandsView({
   const [embedPreviewUrl, setEmbedPreviewUrl] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [usingFallback, setUsingFallback] = useState(false);
+  const [agentMemory, setAgentMemory] = useState<LocalAgentContextMemory>(() =>
+    loadLocalAgentContext(),
+  );
+  const [newPreferenceInput, setNewPreferenceInput] = useState('');
+  const [pendingApproval, setPendingApproval] = useState<{
+    id: string;
+    title: string;
+    reason: string;
+    risks: string[];
+    onApprove: () => void;
+  } | null>(null);
 
   const stopRef = useRef(false);
   const pausedRef = useRef(false);
@@ -138,6 +164,15 @@ export function CommandsView({
     setUsingFallback(false);
     setEmbedPreviewUrl(null);
     onLogTerminal?.('agent', 'Coordinator', `Decomposing multi-intent goal: "${goal}"`);
+
+    const matchedPreset = matchPresetSkillByVoice(goal);
+    if (matchedPreset) {
+      setRoutineTitle(matchedPreset.title);
+      setSteps(matchedPreset.steps.map((s) => ({ ...s, status: 'pending', resultNote: undefined })));
+      setStatusNote(`Matched preset Skill "${matchedPreset.title}". Review or run below.`);
+      setIsDecomposing(false);
+      return;
+    }
 
     // Prefer deterministic multi-intent chaining for well-known composite patterns
     const localPlan = decomposeGoalLocally(goal);
@@ -282,8 +317,19 @@ export function CommandsView({
     setStatusNote(`Loaded pipeline "${routine.title}".`);
   };
 
-  const handleDeleteRoutine = (id: string) => {
-    setRoutines((prev) => prev.filter((r) => r.id !== id));
+  const handleDeleteRoutine = (routine: SavedCommandRoutine) => {
+    const evalRes = evaluateSkillApproval({ title: routine.title, kind: 'delete_skill' });
+    setPendingApproval({
+      id: `del_${routine.id}`,
+      title: `Delete Skill: ${routine.title}`,
+      reason: evalRes.reason,
+      risks: evalRes.risks,
+      onApprove: () => {
+        setRoutines((prev) => prev.filter((r) => r.id !== routine.id));
+        setPendingApproval(null);
+        setStatusNote(`Deleted saved skill "${routine.title}".`);
+      },
+    });
   };
 
   const waitWhilePaused = async () => {
@@ -367,23 +413,28 @@ export function CommandsView({
     }
   };
 
-  const handleRunRoutine = async (startFrom = 0) => {
-    if (steps.length === 0 || isRunning) return;
+  const executeStepsList = async (
+    stepList: ExecutableCommandStep[],
+    skillIdForMemory: string,
+    skillTitleForMemory: string,
+    startFrom = 0,
+  ) => {
+    if (stepList.length === 0 || isRunning) return;
     stopRef.current = false;
     pausedRef.current = false;
     skipSignalRef.current = false;
     setIsPaused(false);
     setIsRunning(true);
-    setStatusNote('Running Multi-Agent Orchestrator pipeline…');
+    setStatusNote(`Running "${skillTitleForMemory}" locally…`);
 
     if (startFrom === 0) {
       lastOutputRef.current = '';
       setLastOutputPreview('');
       setEmbedPreviewUrl(null);
-      setSteps((prev) => prev.map((s) => ({ ...s, status: 'pending', resultNote: undefined })));
+      setSteps(stepList.map((s) => ({ ...s, status: 'pending', resultNote: undefined })));
     }
 
-    const snapshot = steps.map((s) => ({ ...s }));
+    const snapshot = stepList.map((s) => ({ ...s }));
     let completed = 0;
 
     for (let i = startFrom; i < snapshot.length; i += 1) {
@@ -421,8 +472,75 @@ export function CommandsView({
     setIsPaused(false);
     setCurrentStepIndex(-1);
     if (!stopRef.current) {
-      setStatusNote(`Pipeline finished (${completed}/${snapshot.length} succeeded).`);
+      setStatusNote(`Skill finished (${completed}/${snapshot.length} succeeded).`);
+      setAgentMemory((prev) =>
+        recordAgentSkillExecution(prev, skillIdForMemory, skillTitleForMemory),
+      );
     }
+  };
+
+  const requestGuardedRun = (
+    stepList: ExecutableCommandStep[],
+    skillId: string,
+    title: string,
+    startFrom = 0,
+  ) => {
+    if (stepList.length === 0 || isRunning) return;
+    const approval = evaluateSkillApproval({ title, steps: stepList, kind: 'routine' });
+    if (approval.requiresApproval && startFrom === 0) {
+      setPendingApproval({
+        id: `run_${skillId}_${Date.now()}`,
+        title,
+        reason: approval.reason,
+        risks: approval.risks,
+        onApprove: () => {
+          setPendingApproval(null);
+          void executeStepsList(stepList, skillId, title, 0);
+        },
+      });
+      return;
+    }
+    void executeStepsList(stepList, skillId, title, startFrom);
+  };
+
+  const handleRunRoutine = (startFrom = 0) => {
+    requestGuardedRun(
+      steps,
+      `custom_${(routineTitle || 'pipeline').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+      routineTitle.trim() || goalInput.trim() || 'Active Routine',
+      startFrom,
+    );
+  };
+
+  const handleRunPresetSkill = (preset: LocalAgentSkillPreset) => {
+    const clonedSteps = preset.steps.map((s) => ({
+      ...s,
+      id: `${s.id}_${Date.now()}`,
+      status: 'pending' as const,
+      resultNote: undefined,
+    }));
+    setGoalInput(preset.voicePhrase);
+    setRoutineTitle(preset.title);
+    setSteps(clonedSteps);
+    requestGuardedRun(clonedSteps, preset.id, preset.title, 0);
+  };
+
+  const handleClearMemoryGuarded = () => {
+    const approval = evaluateSkillApproval({
+      title: 'Persistent Context Memory',
+      kind: 'clear_memory',
+    });
+    setPendingApproval({
+      id: `clear_mem_${Date.now()}`,
+      title: 'Clear Context Memory',
+      reason: approval.reason,
+      risks: approval.risks,
+      onApprove: () => {
+        setAgentMemory((prev) => clearAgentContextMemory(prev));
+        setPendingApproval(null);
+        setStatusNote('Local agent context memory cleared.');
+      },
+    });
   };
 
   const handleRetryStep = async (idx: number) => {
@@ -458,12 +576,23 @@ export function CommandsView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="local-agent-mode-view">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100">Automation Engine v2</h1>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold text-slate-100">JARVIS Local Agent Mode</h1>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
+              $0 On-Device
+            </span>
+          </div>
           <p className="text-sm text-slate-400">
-            Autonomous Multi-Agent Task Orchestrator — chains Brain reasoning, clipboard staging, YouTube auto-play, and confirmed native actions.
+            Routines &amp; Skills orchestrator with guarded Action Approval Cards and persistent local context memory.
+          </p>
+          <p
+            data-testid="local-agent-zero-budget-note"
+            className="text-xs text-cyan-200/85 bg-cyan-500/10 border border-cyan-500/25 rounded-lg px-3 py-1.5"
+          >
+            100% free ($0) on-device routines &amp; local memory; 24/7 cloud-computer automation is optional and requires an external backend server.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -475,7 +604,7 @@ export function CommandsView({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg cursor-pointer"
               >
                 <Bookmark className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                Save Pipeline
+                Save Skill
               </button>
               <button
                 type="button"
@@ -522,7 +651,7 @@ export function CommandsView({
           ) : (
             <button
               type="button"
-              onClick={() => void handleRunRoutine(0)}
+              onClick={() => handleRunRoutine(0)}
               disabled={steps.length === 0}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-800 disabled:text-slate-500 rounded-lg cursor-pointer"
             >
@@ -532,6 +661,107 @@ export function CommandsView({
           )}
         </div>
       </div>
+
+      {/* Inline Action Approval Card */}
+      {pendingApproval && (
+        <section
+          role="alertdialog"
+          aria-label={pendingApproval.title}
+          data-testid="agent-approval-card"
+          className="glass-panel rounded-2xl p-4 sm:p-5 border border-amber-400/50 bg-amber-500/10 space-y-3"
+        >
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-amber-100">
+                  Action Approval Required · {pendingApproval.title}
+                </h2>
+              </div>
+              <p className="text-xs text-slate-200">{pendingApproval.reason}</p>
+              {pendingApproval.risks.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {pendingApproval.risks.map((risk) => (
+                    <span
+                      key={risk}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-950/70 border border-amber-400/35 text-amber-200"
+                    >
+                      {risk}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              data-testid="agent-approval-cancel-btn"
+              onClick={() => setPendingApproval(null)}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              data-testid="agent-approval-approve-btn"
+              onClick={pendingApproval.onApprove}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              Approve &amp; Execute
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* 1-Tap & Voice-Triggerable Preset Skills */}
+      <section className="space-y-3" aria-label="Preset Local Agent Skills">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-100">
+            Routines / Skills (1-Tap &amp; Voice Trigger)
+          </h2>
+          <span className="text-[11px] font-mono text-cyan-300">
+            Say skill name or tap Run
+          </span>
+        </div>
+        <div
+          data-testid="local-agent-skills-grid"
+          className="grid grid-cols-1 md:grid-cols-3 gap-3"
+        >
+          {PRESET_LOCAL_AGENT_SKILLS.map((preset) => (
+            <article
+              key={preset.id}
+              data-testid={preset.id}
+              className="glass-panel rounded-xl p-4 border border-cyan-500/25 flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-100">{preset.title}</h3>
+                  <span className="text-[10px] font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-400/25 px-1.5 py-0.5 rounded">
+                    {preset.steps.length} {preset.steps.length === 1 ? 'step' : 'steps'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">{preset.description}</p>
+                <p className="inline-flex items-center gap-1 text-[11px] font-mono text-sky-300">
+                  <Mic className="w-3 h-3" aria-hidden="true" />
+                  &ldquo;{preset.voicePhrase}&rdquo;
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid={`run-${preset.id}-btn`}
+                disabled={isRunning}
+                onClick={() => handleRunPresetSkill(preset)}
+                className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-45 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                Run Skill
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
 
       {/* Pipeline Stage Chips */}
       <section aria-label="Execution Pipeline Stages" className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -892,16 +1122,16 @@ export function CommandsView({
         </section>
       )}
 
-      {/* Saved Pipelines */}
+      {/* Saved Custom Skills */}
       <section className="glass-panel rounded-xl p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-100">Saved Orchestration Pipelines</h2>
+          <h2 className="text-sm font-semibold text-slate-100">Saved Custom Skills &amp; Pipelines</h2>
           <span className="text-xs font-mono text-slate-400 tabular-nums">{routines.length}</span>
         </div>
 
         {routines.length === 0 ? (
           <p className="text-xs text-slate-400">
-            No saved pipelines yet. Build a multi-agent workflow above and click &ldquo;Save Pipeline&rdquo; to reuse it anytime.
+            No saved skills yet. Build a multi-agent workflow above and click &ldquo;Save Skill&rdquo; to reuse it anytime.
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -926,7 +1156,7 @@ export function CommandsView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteRoutine(routine.id)}
+                    onClick={() => handleDeleteRoutine(routine)}
                     aria-label={`Delete pipeline ${routine.title}`}
                     className="p-1.5 text-slate-400 hover:text-rose-300 rounded-lg hover:bg-slate-800 cursor-pointer"
                   >
@@ -937,6 +1167,118 @@ export function CommandsView({
             ))}
           </div>
         )}
+      </section>
+
+      {/* Persistent Context Memory Panel */}
+      <section
+        data-testid="local-agent-memory-panel"
+        className="glass-panel rounded-2xl p-5 border border-cyan-500/25 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Brain className="w-5 h-5 text-cyan-300 shrink-0" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Persistent Context Memory
+              </h2>
+              <p className="text-xs text-slate-400">
+                Remembers preferences &amp; recent skill habits locally on your device.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={agentMemory.enabled}
+              data-testid="local-agent-memory-toggle"
+              onClick={() =>
+                setAgentMemory((prev) => setLocalAgentMemoryActive(prev, !prev.enabled))
+              }
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                agentMemory.enabled
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-400'
+              }`}
+            >
+              {agentMemory.enabled ? 'Memory Active' : 'Memory Paused'}
+            </button>
+
+            <button
+              type="button"
+              data-testid="clear-agent-memory-btn"
+              onClick={handleClearMemoryGuarded}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 cursor-pointer"
+            >
+              Clear Memory
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3.5 space-y-2.5">
+            <p className="text-xs font-semibold text-cyan-300">Saved Preferences</p>
+            {agentMemory.preferences.length === 0 ? (
+              <p className="text-xs text-slate-500">No saved preferences yet.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {agentMemory.preferences.map((pref) => (
+                  <li key={pref} className="text-xs text-slate-200">
+                    • {pref}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex items-center gap-1.5 pt-1">
+              <label htmlFor="agent-pref-input" className="sr-only">
+                Add preference to local agent memory
+              </label>
+              <input
+                id="agent-pref-input"
+                type="text"
+                value={newPreferenceInput}
+                onChange={(e) => setNewPreferenceInput(e.target.value)}
+                placeholder="Add rule (e.g. Prefer Gemini Hydrogen for chess)"
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newPreferenceInput.trim()) return;
+                  setAgentMemory((prev) => addAgentPreference(prev, newPreferenceInput));
+                  setNewPreferenceInput('');
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 cursor-pointer shrink-0"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3.5 space-y-2.5">
+            <p className="text-xs font-semibold text-sky-300">Recent Skill Habits</p>
+            {agentMemory.recentHabits.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Run any Skill above to record local frequency &amp; timestamps here.
+              </p>
+            ) : (
+              <ul className="space-y-1.5">
+                {agentMemory.recentHabits.map((habit) => (
+                  <li
+                    key={habit.skillId}
+                    className="flex items-center justify-between gap-2 text-xs text-slate-200"
+                  >
+                    <span className="truncate">{habit.title}</span>
+                    <span className="font-mono text-[11px] text-cyan-300 shrink-0">
+                      {habit.count}×
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
       </section>
     </div>
   );

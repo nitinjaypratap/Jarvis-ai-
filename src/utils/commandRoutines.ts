@@ -13,7 +13,9 @@ export type ExecutableStepActionType =
   | 'brightness'
   | 'volume'
   | 'wifi'
-  | 'note';
+  | 'note'
+  | 'start_screen_coach'
+  | 'summarize_screen_speak';
 
 export type ExecutableStepStatus = 'pending' | 'running' | 'done' | 'skipped' | 'error';
 
@@ -66,16 +68,22 @@ export const STEP_ACTION_OPTIONS: Array<{ value: ExecutableStepActionType; label
   { value: 'volume', label: 'Volume', placeholder: '40%' },
   { value: 'wifi', label: 'WiFi Panel', placeholder: 'on / off / status' },
   { value: 'note', label: 'Create Note', placeholder: 'Meeting summary' },
+  { value: 'start_screen_coach', label: 'Start Screen Coach', placeholder: 'chess or screen' },
+  { value: 'summarize_screen_speak', label: 'Summarize Screen & Speak', placeholder: 'Explain screen' },
 ];
 
 export function inferStageForAction(action: ExecutableStepActionType): PipelineStage {
-  if (action === 'summarize_notes' || action === 'search') return 'reason_fetch';
+  if (action === 'summarize_notes' || action === 'summarize_screen_speak' || action === 'search') {
+    return 'reason_fetch';
+  }
   if (action === 'clipboard_copy' || action === 'note') return 'buffer_stage';
   return 'execute_native';
 }
 
 export function inferAgentForAction(action: ExecutableStepActionType): OrchestratorAgentName {
-  if (action === 'summarize_notes' || action === 'search') return 'Brain Agent';
+  if (action === 'summarize_notes' || action === 'summarize_screen_speak' || action === 'search') {
+    return 'Brain Agent';
+  }
   if (action === 'whatsapp' || action === 'call') return 'Communication Agent';
   if (
     action === 'clipboard_copy' ||
@@ -85,7 +93,8 @@ export function inferAgentForAction(action: ExecutableStepActionType): Orchestra
     action === 'volume' ||
     action === 'wifi' ||
     action === 'alarm' ||
-    action === 'timer'
+    action === 'timer' ||
+    action === 'start_screen_coach'
   ) {
     return 'Device Agent';
   }

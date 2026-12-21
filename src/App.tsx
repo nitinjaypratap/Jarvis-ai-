@@ -203,6 +203,8 @@ import {
   getRoutingDecisionForCurrentState,
   subscribeHybridFallbackToast,
 } from './utils/localLlmEngine';
+import { startScreenCoachControl } from './utils/screenCoach';
+import { loadLocalAgentContext } from './utils/localAgentMemory';
 
 const STORAGE_KEY = 'jarvis_workspace_state_v2';
 const LEGACY_STORAGE_KEY = 'jarvis_workspace_state_v1';
@@ -282,7 +284,7 @@ function loadLocalSettings(): JarvisSettingsState {
     const parsed = JSON.parse(raw) as Partial<JarvisSettingsState>;
     const rawGeminiModel = parsed.brain?.selectedModels?.gemini;
     const unsupportedModelPattern =
-      /(?:carbon|neon|argon|imagen|veo|nano-banana|genie|lyria|gemini-1\.5|gemini-2\.0|^gemini-pro$)/i;
+      /(?:carbon|neon|argon|imagen|veo|nano-banana|genie|lyria|^gemini-pro$)/i;
     const normalizedGeminiModel =
       rawGeminiModel && !unsupportedModelPattern.test(rawGeminiModel)
         ? rawGeminiModel
@@ -3501,12 +3503,18 @@ export function AppContent() {
       }
     };
 
+    const handleOpenAiChat = () => {
+      navigateAppMode('ai');
+    };
+
     window.addEventListener('popstate', handlePopState);
     window.addEventListener('jarvis-android-back', handleAndroidBack);
+    window.addEventListener('jarvis-open-ai-chat', handleOpenAiChat);
     document.addEventListener('backbutton', handleAndroidBack);
     return () => {
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('jarvis-android-back', handleAndroidBack);
+      window.removeEventListener('jarvis-open-ai-chat', handleOpenAiChat);
       document.removeEventListener('backbutton', handleAndroidBack);
     };
   }, [navigateAppMode]);
@@ -4077,45 +4085,121 @@ export function AppContent() {
                       n.title.toLowerCase().includes(param.toLowerCase()) ||
                       n.text.toLowerCase().includes(param.toLowerCase()),
                     );
-                    const sourceText =
+                    const pendingTasks = workspace.tasks.filter((t) => !t.completed).slice(0, 5);
+                    const noteDigest =
                       matchedNotes.length > 0
                         ? matchedNotes.map((n) => `${n.title}: ${n.text}`).join('\n\n')
-                        : param || 'Daily notes summary';
-                    try {
-                      const res = await fetch(resolveApiUrl('/api/jarvis/summarize'), {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          text: sourceText,
-                          mode: 'document',
-                          ...getActivePersonaPayload(),
-                        }),
-                      });
-                      if (res.ok) {
-                        const data = (await res.json()) as { summary?: string };
-                        const out = data.summary?.trim() || sourceText.slice(0, 400);
-                        return {
-                          ok: true,
-                          message: `Brain Agent summarized ${matchedNotes.length || 1} source item(s).`,
-                          outputText: out,
-                          httpStatus: res.status,
-                        };
+                        : workspace.notes.length > 0
+                          ? workspace.notes
+                              .slice(0, 4)
+                              .map((n) => `${n.title}: ${n.text}`)
+                              .join('\n\n')
+                          : '';
+                    const taskDigest =
+                      pendingTasks.length > 0
+                        ? `Open tasks: ${pendingTasks.map((t) => t.text).join('; ')}`
+                        : 'No pending tasks';
+                    const agentMemory = loadLocalAgentContext();
+                    const memoryLine =
+                      agentMemory.enabled && agentMemory.preferences.length > 0
+                        ? `Agent preferences: ${agentMemory.preferences.slice(0, 3).join('; ')}`
+                        : '';
+                    const sourceText =
+                      [noteDigest, taskDigest, memoryLine, param].filter(Boolean).join('\n') ||
+                      'Daily notes summary';
+
+                    const keyStatus = getSavedGeminiKeyStatus();
+                    if (keyStatus.hasKey && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+                      try {
+                        const direct = await generateDirectGeminiText({
+                          requestId: `routine_sum_${Date.now()}`,
+                          prompt: `Summarize the user's brief concisely in 2-3 spoken sentences:\n${sourceText}`,
+                          model: settings.brain.selectedModels?.gemini || keyStatus.model,
+                          taskKind: 'reasoning',
+                        });
+                        if (direct.text.trim()) {
+                          return {
+                            ok: true,
+                            message: `Direct Gemini (${direct.modelUsed}) summarized brief.`,
+                            outputText: direct.text.trim(),
+                          };
+                        }
+                      } catch {
+                        // Fall through cleanly to local deterministic summary
                       }
-                      const localSummary = `Summary (${param || 'notes'}): ${sourceText.slice(0, 320)}`;
+                    }
+
+                    const localSummary = `Morning Brief: ${
+                      matchedNotes.length > 0
+                        ? matchedNotes
+                            .slice(0, 2)
+                            .map((n) => `${n.title}: ${n.text.slice(0, 120)}`)
+                            .join(' | ')
+                        : workspace.notes.length > 0
+                          ? `${workspace.notes.length} note(s) ready`
+                          : 'Zero saved notes'
+                    }. ${taskDigest}.`;
+                    return {
+                      ok: true,
+                      message: 'Generated local on-device summary ($0).',
+                      outputText: localSummary,
+                    };
+                  }
+                  case 'start_screen_coach': {
+                    const snap = startScreenCoachControl();
+                    logActivity('Local Agent: Start Screen Coach', param || snap.status, 'automation');
+                    return {
+                      ok: true,
+                      message:
+                        snap.status === 'active'
+                          ? 'Live Screen Coach orb activated.'
+                          : 'Screen Coach ready (grant overlay/projection prompt if shown).',
+                    };
+                  }
+                  case 'summarize_screen_speak': {
+                    if (
+                      isNativeAndroid() &&
+                      typeof window.JarvisNative?.triggerScreenCoachSnap === 'function'
+                    ) {
+                      window.JarvisNative.triggerScreenCoachSnap(
+                        param || 'Explain the key content on my screen concisely.',
+                      );
+                      logActivity('Local Agent: Screen Summary', 'Native snap requested', 'automation');
                       return {
                         ok: true,
-                        message: 'Generated local summary (Gemini key unconfigured on server).',
-                        outputText: localSummary,
-                        httpStatus: res.status,
-                      };
-                    } catch {
-                      const localSummary = `Summary (${param || 'notes'}): ${sourceText.slice(0, 320)}`;
-                      return {
-                        ok: true,
-                        message: 'Offline fallback summary generated locally.',
-                        outputText: localSummary,
+                        message: 'Triggered live Screen Coach vision snap & voice summary.',
                       };
                     }
+
+                    const openTasksCount = workspace.tasks.filter((t) => !t.completed).length;
+                    const enabledAlarmsCount = workspace.alarms.filter((a) => a.enabled).length;
+                    const contextSnapshot = `Active screen module: ${activeTab}. Tasks pending: ${openTasksCount}. Alarms active: ${enabledAlarmsCount}. Notes: ${workspace.notes.length}.`;
+                    let spokenDigest = `You are in ${activeTab.replace('_', ' ')} mode with ${openTasksCount} pending task(s), ${enabledAlarmsCount} active alarm(s), and ${workspace.notes.length} saved note(s).`;
+
+                    const keyStatus = getSavedGeminiKeyStatus();
+                    if (keyStatus.hasKey && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+                      try {
+                        const direct = await generateDirectGeminiText({
+                          requestId: `screen_speak_${Date.now()}`,
+                          prompt: `${param || 'Summarize current workspace context concisely.'}\nContext: ${contextSnapshot}`,
+                          model: settings.brain.selectedModels?.gemini || keyStatus.model,
+                          taskKind: 'voice_reply',
+                        });
+                        if (direct.text.trim()) {
+                          spokenDigest = direct.text.trim();
+                        }
+                      } catch {
+                        // Use local summary below
+                      }
+                    }
+
+                    speakText(spokenDigest);
+                    logActivity('Local Agent: Summarize & Speak', spokenDigest.slice(0, 80), 'automation');
+                    return {
+                      ok: true,
+                      outputText: spokenDigest,
+                      message: 'Summarized active screen context and spoke aloud.',
+                    };
                   }
                   case 'clipboard_copy': {
                     const textToCopy = param.trim() || context.lastOutput.trim() || step.label;

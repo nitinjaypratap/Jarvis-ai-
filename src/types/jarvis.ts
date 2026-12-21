@@ -307,6 +307,7 @@ export interface BrainSettings {
   offlineBrain: 'ollama' | 'local_rules';
   reasoningMode: ReasoningMode;
   memorySizeTokens: number;
+  autoSmartRouting?: boolean;
   selectedModels: Record<AiBrainProviderId, string>;
 }
 

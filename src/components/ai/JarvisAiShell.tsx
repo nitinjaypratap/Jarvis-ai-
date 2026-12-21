@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookmarkPlus,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -28,6 +29,7 @@ import {
   MessageSquarePlus,
   Mic,
   MicOff,
+  MonitorPlay,
   Pencil,
   Plus,
   RefreshCw,
@@ -55,6 +57,8 @@ import type {
   AiProviderTestResponse,
   PersonalAiMessage,
   PersonalAiSession,
+  RichMediaClipMeta,
+  VoiceMoodPayload,
 } from '../../types/ai';
 import type {
   BrainSettings,
@@ -68,7 +72,7 @@ import {
   streamPersonalAiResponse,
   testAiProviderConnection,
 } from '../../lib/aiApi';
-import { speakNativeOrWeb } from '../../lib/nativeBridge';
+import { isNativeAndroid, speakNativeOrWeb } from '../../lib/nativeBridge';
 import { VoiceDictationButton } from '../VoiceDictationButton';
 import {
   buildOnDevicePromptWithPersona,
@@ -101,7 +105,17 @@ import {
 } from '../../utils/jarvisCommands';
 import { JarvisOrb } from '../JarvisOrb';
 import { MarkdownMessage } from './MarkdownMessage';
+import { VoiceMoodBubble } from './VoiceMoodBubble';
+import { VoiceMoodRecorderBar } from './VoiceMoodRecorderBar';
+import { CameraCaptureModal } from './CameraCaptureModal';
 import { getActivePersonaPayload } from '../../utils/voicePersona';
+import {
+  clampClipDurationSec,
+  extractVideoUrlKeyframeJpeg,
+  pickSupportedVideoMimeType,
+  SCREEN_CLIP_MAX_SEC,
+  VIDEO_TARGET_BITRATE,
+} from '../../utils/mediaCapture';
 
 export interface JarvisAiWorkspaceBridge {
   executeCommandPlan: (
@@ -220,6 +234,10 @@ export function JarvisAiShell({
   const [retryCountdownSec, setRetryCountdownSec] = useState<number | null>(null);
   const [pendingSafety, setPendingSafety] = useState<PendingSafetyAction | null>(null);
   const [summarySavedToast, setSummarySavedToast] = useState<string | null>(null);
+  const [showVoiceMoodBar, setShowVoiceMoodBar] = useState(false);
+  const [cameraModalMode, setCameraModalMode] = useState<'photo' | 'video' | null>(null);
+  const [screenClipRecording, setScreenClipRecording] = useState(false);
+  const [screenClipElapsedSec, setScreenClipElapsedSec] = useState(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
@@ -228,6 +246,11 @@ export function JarvisAiShell({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const screenRecorderRef = useRef<MediaRecorder | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenTimerRef = useRef<number | null>(null);
+  const screenChunksRef = useRef<Blob[]>([]);
+  const createdBlobUrlsRef = useRef<string[]>([]);
 
   const isOffline = offlineModeForced || !browserOnline;
 
@@ -252,11 +275,46 @@ export function JarvisAiShell({
   // Clear history signal triggered from Settings -> Memory -> Clear Conversation Memory
   useEffect(() => {
     if (workspaceBridge.clearHistoryToken <= 0) return;
+    createdBlobUrlsRef.current.forEach((u) => {
+      if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+    });
+    createdBlobUrlsRef.current = [];
     const fresh = createEmptyAiSession(false);
     setSessions([fresh]);
     setActiveSessionId(fresh.id);
     savePersistedAiSessions([]);
   }, [workspaceBridge.clearHistoryToken]);
+
+  const registerBlobUrl = useCallback((url?: string) => {
+    if (url && url.startsWith('blob:')) {
+      createdBlobUrlsRef.current.push(url);
+    }
+  }, []);
+
+  // Cleanup any blob URLs and active screen recorder streams on unmount
+  useEffect(() => {
+    return () => {
+      if (screenTimerRef.current !== null) {
+        window.clearInterval(screenTimerRef.current);
+        screenTimerRef.current = null;
+      }
+      if (screenRecorderRef.current && screenRecorderRef.current.state !== 'inactive') {
+        try {
+          screenRecorderRef.current.stop();
+        } catch {
+          // Ignore recorder teardown error
+        }
+      }
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+      }
+      createdBlobUrlsRef.current.forEach((u) => {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+      });
+      createdBlobUrlsRef.current = [];
+    };
+  }, []);
 
   // Sync active provider/model from Home AI Brain when updated
   useEffect(() => {
@@ -1348,6 +1406,351 @@ export function JarvisAiShell({
     window.setTimeout(() => setSummarySavedToast(null), 2600);
   };
 
+  const appendUserRichMessage = useCallback(
+    (msgPatch: Omit<PersonalAiMessage, 'id' | 'parentId' | 'role' | 'createdAt' | 'status'>) => {
+      const parentId =
+        activeThread.length > 0 ? activeThread[activeThread.length - 1].id : null;
+      const newMsg: PersonalAiMessage = {
+        id: createAiId('u'),
+        parentId,
+        role: 'user',
+        createdAt: new Date().toISOString(),
+        status: 'completed',
+        ...msgPatch,
+      };
+      const nextTitle =
+        activeSession.messages.length === 0
+          ? deriveAiChatTitle(msgPatch.content)
+          : activeSession.title;
+      updateSessionMessages(activeSession.id, (s) => ({
+        ...s,
+        title: nextTitle,
+        updatedAt: new Date().toISOString(),
+        messages: [...s.messages, newMsg],
+        activeLeafId: newMsg.id,
+      }));
+      return newMsg;
+    },
+    [activeSession.id, activeSession.messages.length, activeSession.title, activeThread, updateSessionMessages],
+  );
+
+  const handleSendVoiceMood = useCallback(
+    (payload: VoiceMoodPayload) => {
+      registerBlobUrl(payload.audioUrl);
+      const labelText = payload.transcript
+        ? `Voice Mood (${payload.moodId}): ${payload.transcript}`
+        : `Voice Mood (${payload.moodId})`;
+      appendUserRichMessage({
+        content: labelText,
+        voiceMood: payload,
+      });
+      setShowVoiceMoodBar(false);
+    },
+    [appendUserRichMessage, registerBlobUrl],
+  );
+
+  const handleAskAiOnVoiceMood = (voiceMood: VoiceMoodPayload) => {
+    const prompt = voiceMood.transcript
+      ? `Respond to this ${voiceMood.moodId} voice message: "${voiceMood.transcript}"`
+      : `The user sent a ${voiceMood.moodId} voice note (${Math.max(1, Math.round(voiceMood.durationMs / 1000))}s). Reply warmly matching the ${voiceMood.moodId} context and ask how you can help.`;
+    void handleSubmitPrompt(prompt);
+  };
+
+  const handleCameraPhotoCaptured = useCallback(
+    (attachment: AiAttachment) => {
+      setCameraModalMode(null);
+      appendUserRichMessage({
+        content: 'Instant Photo',
+        attachments: [attachment],
+      });
+    },
+    [appendUserRichMessage],
+  );
+
+  const handleCameraVideoNoteCaptured = useCallback(
+    (clipMeta: RichMediaClipMeta) => {
+      registerBlobUrl(clipMeta.videoUrl);
+      setCameraModalMode(null);
+      appendUserRichMessage({
+        content: `Circular Video Note (${clipMeta.durationSec}s)`,
+        clipMeta,
+      });
+    },
+    [appendUserRichMessage, registerBlobUrl],
+  );
+
+  const stopScreenClipRecording = useCallback(() => {
+    if (screenTimerRef.current !== null) {
+      window.clearInterval(screenTimerRef.current);
+      screenTimerRef.current = null;
+    }
+    if (isNativeAndroid() && typeof window.JarvisNative?.stopScreenClipRecording === 'function') {
+      window.JarvisNative.stopScreenClipRecording();
+      setScreenClipRecording(false);
+      return;
+    }
+    if (screenRecorderRef.current && screenRecorderRef.current.state !== 'inactive') {
+      try {
+        screenRecorderRef.current.stop();
+      } catch {
+        setScreenClipRecording(false);
+      }
+    } else {
+      setScreenClipRecording(false);
+    }
+  }, []);
+
+  const handleStartScreenClipRecording = useCallback(async () => {
+    if (screenClipRecording) {
+      stopScreenClipRecording();
+      return;
+    }
+    setErrorBanner(null);
+
+    if (isNativeAndroid() && typeof window.JarvisNative?.startScreenClipRecording === 'function') {
+      const started = window.JarvisNative.startScreenClipRecording(SCREEN_CLIP_MAX_SEC);
+      if (started) {
+        setScreenClipRecording(true);
+        setScreenClipElapsedSec(0);
+      } else {
+        setErrorBanner('Could not start native Screen Clip recording.');
+      }
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      setErrorBanner('Screen recording is unavailable in this browser.');
+      return;
+    }
+
+    let displayStream: MediaStream | null = null;
+    let micStream: MediaStream | null = null;
+    try {
+      displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 720 },
+          frameRate: { ideal: 24, max: 30 },
+        },
+        audio: false,
+      });
+
+      if (navigator.mediaDevices.getUserMedia) {
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        } catch {
+          micStream = null;
+        }
+      }
+
+      const combinedTracks = [
+        ...displayStream.getVideoTracks(),
+        ...(micStream ? micStream.getAudioTracks() : []),
+      ];
+      const combinedStream = new MediaStream(combinedTracks);
+      screenStreamRef.current = combinedStream;
+      screenChunksRef.current = [];
+
+      const mimeType = pickSupportedVideoMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: VIDEO_TARGET_BITRATE })
+        : new MediaRecorder(combinedStream);
+      screenRecorderRef.current = recorder;
+
+      const startedAt = Date.now();
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          screenChunksRef.current.push(ev.data);
+        }
+      };
+
+      const finishRecording = async () => {
+        if (screenTimerRef.current !== null) {
+          window.clearInterval(screenTimerRef.current);
+          screenTimerRef.current = null;
+        }
+        setScreenClipRecording(false);
+        combinedStream.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+        screenRecorderRef.current = null;
+
+        const durationSec = clampClipDurationSec((Date.now() - startedAt) / 1000);
+        const blob = new Blob(screenChunksRef.current, { type: mimeType || 'video/webm' });
+        screenChunksRef.current = [];
+        if (blob.size === 0) return;
+
+        const videoUrl = URL.createObjectURL(blob);
+        registerBlobUrl(videoUrl);
+        const posterBase64 = await extractVideoUrlKeyframeJpeg(videoUrl);
+        appendUserRichMessage({
+          content: `Screen Clip + Voice Note (${durationSec}s)`,
+          clipMeta: {
+            kind: 'screen_clip',
+            durationSec,
+            videoUrl,
+            mimeType: mimeType || 'video/webm',
+            posterBase64: posterBase64 || undefined,
+            circular: false,
+          },
+        });
+      };
+
+      recorder.onstop = () => {
+        void finishRecording();
+      };
+
+      // Stop automatically if user clicks browser "Stop sharing"
+      displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      });
+
+      recorder.start(250);
+      setScreenClipRecording(true);
+      setScreenClipElapsedSec(0);
+      screenTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+        setScreenClipElapsedSec(elapsed);
+        if (elapsed >= SCREEN_CLIP_MAX_SEC && recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      }, 250);
+    } catch {
+      displayStream?.getTracks().forEach((t) => t.stop());
+      micStream?.getTracks().forEach((t) => t.stop());
+      setScreenClipRecording(false);
+      setErrorBanner('Screen Clip recording was cancelled or permission was denied.');
+    }
+  }, [appendUserRichMessage, registerBlobUrl, screenClipRecording, stopScreenClipRecording]);
+
+  // Listen for native Android CameraX and MediaProjection Screen Clip callbacks
+  useEffect(() => {
+    const onNativeCamera = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          mode?: 'photo' | 'video';
+          error?: string;
+          base64Data?: string;
+          posterBase64?: string;
+          videoUri?: string;
+          durationSec?: number;
+          mimeType?: string;
+        }>
+      ).detail;
+      if (!detail) return;
+      if (detail.error) {
+        setErrorBanner(detail.error);
+        return;
+      }
+      if (detail.mode === 'photo' && detail.base64Data) {
+        const att: AiAttachment = {
+          id: createAiId('cam'),
+          name: `camera_${Date.now()}.jpg`,
+          mimeType: detail.mimeType || 'image/jpeg',
+          sizeBytes: Math.round((detail.base64Data.length * 3) / 4),
+          kind: 'image',
+          base64Data: detail.base64Data,
+          previewUrl: `data:image/jpeg;base64,${detail.base64Data}`,
+          source: 'camera',
+          addedAt: new Date().toISOString(),
+        };
+        handleCameraPhotoCaptured(att);
+      } else if (detail.mode === 'video') {
+        handleCameraVideoNoteCaptured({
+          kind: 'video_note',
+          durationSec: clampClipDurationSec(detail.durationSec ?? 5),
+          videoUrl: detail.videoUri,
+          mimeType: detail.mimeType || 'video/mp4',
+          posterBase64: detail.posterBase64,
+          circular: true,
+        });
+      }
+    };
+
+    const onNativeScreenClip = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          error?: string;
+          videoUri?: string;
+          posterBase64?: string;
+          durationSec?: number;
+          mimeType?: string;
+        }>
+      ).detail;
+      setScreenClipRecording(false);
+      if (!detail) return;
+      if (detail.error) {
+        setErrorBanner(detail.error);
+        return;
+      }
+      appendUserRichMessage({
+        content: `Screen Clip + Voice Note (${clampClipDurationSec(detail.durationSec ?? 5)}s)`,
+        clipMeta: {
+          kind: 'screen_clip',
+          durationSec: clampClipDurationSec(detail.durationSec ?? 5),
+          videoUrl: detail.videoUri,
+          mimeType: detail.mimeType || 'video/mp4',
+          posterBase64: detail.posterBase64,
+          circular: false,
+        },
+      });
+    };
+
+    window.addEventListener('jarvis-camera-captured', onNativeCamera);
+    window.addEventListener('jarvis-screen-clip-captured', onNativeScreenClip);
+    return () => {
+      window.removeEventListener('jarvis-camera-captured', onNativeCamera);
+      window.removeEventListener('jarvis-screen-clip-captured', onNativeScreenClip);
+    };
+  }, [appendUserRichMessage, handleCameraPhotoCaptured, handleCameraVideoNoteCaptured]);
+
+  const handleOpenCamera = (mode: 'photo' | 'video') => {
+    if (isNativeAndroid() && typeof window.JarvisNative?.openCameraCapture === 'function') {
+      const ok = window.JarvisNative.openCameraCapture(mode);
+      if (ok) return;
+    }
+    setCameraModalMode(mode);
+  };
+
+  const handleAskAiAboutClip = (clip: RichMediaClipMeta) => {
+    if (isStreaming) return;
+    const prompt =
+      clip.kind === 'screen_clip'
+        ? 'Analyze this recorded screen clip keyframe and explain what is happening or what I should do next.'
+        : 'Analyze this video note keyframe and respond naturally.';
+    const reuseAttachments: AiAttachment[] = clip.posterBase64
+      ? [
+          {
+            id: createAiId('keyframe'),
+            name: `${clip.kind}_keyframe.jpg`,
+            mimeType: 'image/jpeg',
+            sizeBytes: Math.round((clip.posterBase64.length * 3) / 4),
+            kind: 'image',
+            base64Data: clip.posterBase64,
+            previewUrl: `data:image/jpeg;base64,${clip.posterBase64}`,
+            source: 'screen',
+            addedAt: new Date().toISOString(),
+          },
+        ]
+      : [];
+    void handleSubmitPrompt(prompt, {
+      reuseAttachments,
+      skipInputReset: true,
+    });
+  };
+
+  const handleAskAiAboutImageAttachment = (att: AiAttachment) => {
+    if (isStreaming) return;
+    void handleSubmitPrompt(
+      'Analyze this image, extract any visible text, and answer what stands out.',
+      {
+        reuseAttachments: [att],
+        skipInputReset: true,
+      },
+    );
+  };
+
   const handleKeyDownComposer = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -1931,17 +2334,30 @@ export function JarvisAiShell({
                         )}
                       </div>
 
-                      {/* Attachments Preview */}
+                      {/* Attachments Preview + 1-Tap Ask AI Chip */}
                       {msg.attachments && msg.attachments.length > 0 && (
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-2.5">
                           {msg.attachments.map((att) =>
                             att.kind === 'image' && att.previewUrl ? (
-                              <img
-                                key={att.id}
-                                src={att.previewUrl}
-                                alt={att.name}
-                                className="max-h-40 rounded-lg border border-slate-700 object-contain"
-                              />
+                              <div key={att.id} className="space-y-1.5">
+                                <img
+                                  src={att.previewUrl}
+                                  alt={att.name}
+                                  className="max-h-48 rounded-lg border border-slate-700 object-contain"
+                                />
+                                {isUser && (
+                                  <button
+                                    type="button"
+                                    data-testid="img-ask-ai-btn"
+                                    disabled={isStreaming}
+                                    onClick={() => handleAskAiAboutImageAttachment(att)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-[11px] font-semibold text-cyan-200 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <Sparkles className="w-3 h-3" aria-hidden="true" />
+                                    Ask AI
+                                  </button>
+                                )}
+                              </div>
                             ) : (
                               <span
                                 key={att.id}
@@ -1951,6 +2367,96 @@ export function JarvisAiShell({
                                 {att.name}
                               </span>
                             ),
+                          )}
+                        </div>
+                      )}
+
+                      {/* Live Mood Voice Message Card */}
+                      {msg.voiceMood && (
+                        <VoiceMoodBubble
+                          voiceMood={msg.voiceMood}
+                          onAskAi={
+                            isUser
+                              ? () => handleAskAiOnVoiceMood(msg.voiceMood!)
+                              : undefined
+                          }
+                        />
+                      )}
+
+                      {/* Rich Video Note (Circular) or Screen Clip + Voice Note */}
+                      {msg.clipMeta && (
+                        <div
+                          data-testid={`clip-card-${msg.clipMeta.kind}`}
+                          className="space-y-2"
+                        >
+                          {msg.clipMeta.circular ? (
+                            <div className="flex flex-col items-center gap-2">
+                              <div className="w-44 h-44 sm:w-52 sm:h-52 rounded-full overflow-hidden border-2 border-cyan-400/70 bg-slate-950 relative">
+                                {msg.clipMeta.videoUrl ? (
+                                  <video
+                                    src={msg.clipMeta.videoUrl}
+                                    poster={
+                                      msg.clipMeta.posterBase64
+                                        ? `data:image/jpeg;base64,${msg.clipMeta.posterBase64}`
+                                        : undefined
+                                    }
+                                    controls
+                                    playsInline
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : msg.clipMeta.posterBase64 ? (
+                                  <img
+                                    src={`data:image/jpeg;base64,${msg.clipMeta.posterBase64}`}
+                                    alt="Video note preview"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : null}
+                                <span className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-slate-950/80 border border-cyan-400/40 text-[10px] font-mono text-cyan-200 pointer-events-none">
+                                  {msg.clipMeta.durationSec}s
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="rounded-xl overflow-hidden border border-sky-400/35 bg-slate-950 max-w-sm">
+                              {msg.clipMeta.videoUrl ? (
+                                <video
+                                  src={msg.clipMeta.videoUrl}
+                                  poster={
+                                    msg.clipMeta.posterBase64
+                                      ? `data:image/jpeg;base64,${msg.clipMeta.posterBase64}`
+                                      : undefined
+                                  }
+                                  controls
+                                  playsInline
+                                  className="w-full max-h-56 object-contain"
+                                />
+                              ) : msg.clipMeta.posterBase64 ? (
+                                <img
+                                  src={`data:image/jpeg;base64,${msg.clipMeta.posterBase64}`}
+                                  alt="Screen clip keyframe"
+                                  className="w-full max-h-56 object-contain"
+                                />
+                              ) : null}
+                              <div className="px-3 py-1.5 flex items-center justify-between text-[11px] font-mono text-slate-300 border-t border-slate-800">
+                                <span>Screen Clip + Voice</span>
+                                <span>{msg.clipMeta.durationSec}s</span>
+                              </div>
+                            </div>
+                          )}
+
+                          {isUser && msg.clipMeta.posterBase64 && (
+                            <button
+                              type="button"
+                              data-testid="clip-ask-ai-btn"
+                              disabled={isStreaming}
+                              onClick={() => handleAskAiAboutClip(msg.clipMeta!)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-[11px] font-semibold text-cyan-200 disabled:opacity-40 cursor-pointer"
+                            >
+                              <Sparkles className="w-3 h-3" aria-hidden="true" />
+                              {msg.clipMeta.kind === 'screen_clip'
+                                ? 'Ask AI about this clip'
+                                : 'Ask AI'}
+                            </button>
                           )}
                         </div>
                       )}
@@ -1985,7 +2491,9 @@ export function JarvisAiShell({
                           </div>
                         </div>
                       ) : isUser ? (
-                        <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                        !msg.voiceMood && (
+                          <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                        )
                       ) : msg.status === 'streaming' && !msg.content ? (
                         <p className="text-xs text-violet-300 animate-pulse">
                           Thinking on {msg.modelUsed || selectedModel}...
@@ -2136,6 +2644,37 @@ export function JarvisAiShell({
 
         {/* Bottom Composer */}
         <footer className="shrink-0 pb-3 sm:pb-4 pt-2 border-t border-slate-800/70 space-y-2">
+          {/* Active Screen Clip Recording Bar */}
+          {screenClipRecording && (
+            <div
+              data-testid="screen-clip-recording-bar"
+              className="rounded-xl border border-rose-400/45 bg-rose-500/10 px-3 py-2 flex items-center justify-between gap-2 text-xs text-rose-100"
+            >
+              <span className="inline-flex items-center gap-2 font-mono">
+                <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+                Recording Screen Clip + Voice · {screenClipElapsedSec}s / {SCREEN_CLIP_MAX_SEC}s
+              </span>
+              <button
+                type="button"
+                data-testid="stop-screen-clip-btn"
+                onClick={stopScreenClipRecording}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-semibold cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                Stop Clip
+              </button>
+            </div>
+          )}
+
+          {/* Live Mood Voice Recorder Bar */}
+          {showVoiceMoodBar && (
+            <VoiceMoodRecorderBar
+              voiceLanguage={voiceLanguage}
+              onSendVoiceMood={handleSendVoiceMood}
+              onClose={() => setShowVoiceMoodBar(false)}
+            />
+          )}
+
           {/* Staged Attachments Preview + Vision Quick Helpers */}
           {attachments.length > 0 && (
             <div className="space-y-1.5">
@@ -2193,17 +2732,59 @@ export function JarvisAiShell({
             </div>
           )}
 
-          {/* Composer Bar: + Attachment | Microphone | Message Input | Send / Stop */}
-          <div className="glass-panel rounded-2xl p-1.5 sm:p-2 flex items-end gap-1 sm:gap-2 border border-sky-500/25">
+          {/* Composer Bar: + Attachment | Camera | Screen Clip | Voice Mood | Microphone | Input | Send */}
+          <div className="glass-panel rounded-2xl p-1.5 sm:p-2 flex items-end gap-1 sm:gap-1.5 border border-sky-500/25">
             <button
               type="button"
               data-testid="ai-attach-btn"
               onClick={() => fileInputRef.current?.click()}
               aria-label="Attach image, code, or document"
               title="Attach image or document"
-              className="p-2 sm:p-2.5 text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 rounded-xl shrink-0 cursor-pointer"
+              className="p-2 text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 rounded-xl shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="ai-camera-btn"
+              onClick={() => handleOpenCamera('photo')}
+              aria-label="Open camera photo or video note"
+              title="Camera: Instant Photo & Circular Video Note"
+              className="p-2 text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 rounded-xl shrink-0 cursor-pointer"
+            >
+              <Camera className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="ai-screen-clip-btn"
+              onClick={() => void handleStartScreenClipRecording()}
+              aria-label={screenClipRecording ? 'Stop screen clip recording' : 'Record screen clip with voice note'}
+              title="Record Screen Clip + Voice Note (up to 60s)"
+              className={`p-2 rounded-xl shrink-0 cursor-pointer transition-colors ${
+                screenClipRecording
+                  ? 'bg-rose-500 text-white'
+                  : 'text-slate-300 hover:text-sky-300 hover:bg-slate-800/80'
+              }`}
+            >
+              <MonitorPlay className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="ai-voice-mood-btn"
+              onClick={() => setShowVoiceMoodBar((v) => !v)}
+              aria-pressed={showVoiceMoodBar}
+              aria-label="Record Live Mood voice message"
+              title="Live Mood Voice Message (9 animated moods)"
+              className={`p-2 rounded-xl shrink-0 cursor-pointer transition-colors ${
+                showVoiceMoodBar
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <button
@@ -2212,7 +2793,7 @@ export function JarvisAiShell({
               onClick={handleMicToggle}
               aria-label={isListeningMic ? 'Stop voice input' : 'Start voice input'}
               title="Voice input (English, Hindi, Hinglish)"
-              className={`p-2 sm:p-2.5 rounded-xl shrink-0 cursor-pointer transition-colors ${
+              className={`p-2 rounded-xl shrink-0 cursor-pointer transition-colors ${
                 isListeningMic
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-300 hover:text-emerald-300 hover:bg-slate-800/80'
@@ -2418,6 +2999,16 @@ export function JarvisAiShell({
             className="flex-1 cursor-pointer"
           />
         </div>
+      )}
+
+      {/* Instant Camera Photo & Circular Video Note Modal */}
+      {cameraModalMode && (
+        <CameraCaptureModal
+          initialMode={cameraModalMode}
+          onCapturePhoto={handleCameraPhotoCaptured}
+          onCaptureVideoNote={handleCameraVideoNoteCaptured}
+          onClose={() => setCameraModalMode(null)}
+        />
       )}
     </div>
   );

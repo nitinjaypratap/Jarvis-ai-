@@ -5,7 +5,10 @@ import {
   generateDirectGeminiText,
   getSavedGeminiKeyStatus,
   normalizeDirectGeminiModel,
+  resolveAutoSmartGeminiModel,
   testDirectGeminiKey,
+  type DirectGeminiImagePart,
+  type SmartGeminiTaskKind,
 } from './directGemini';
 import type {
   AiAttachment,
@@ -42,6 +45,7 @@ export interface PersonalAiStreamPayload {
   requestId: string;
   providerId: AiProviderId;
   model?: string;
+  taskKind?: SmartGeminiTaskKind;
   prompt: string;
   conversationHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
   memoryContext?: string;
@@ -257,9 +261,38 @@ export async function streamPersonalAiResponse(
 
   // Direct client-side Google AI Studio Gemini REST (APK or BYOK Guest Mode)
   if (shouldUseDirectGemini(payload.providerId)) {
-    const modelToUse = normalizeDirectGeminiModel(
-      payload.providerId === 'gemini' ? payload.model : getSavedGeminiKeyStatus().model,
+    const keyStatus = getSavedGeminiKeyStatus();
+    const imageParts: DirectGeminiImagePart[] = payload.attachments
+      .filter(
+        (att) =>
+          (att.kind === 'image' || att.kind === 'video') &&
+          Boolean(att.base64Data && att.base64Data.trim()),
+      )
+      .slice(0, 3)
+      .map((att) => ({
+        mimeType: att.kind === 'video' ? 'image/jpeg' : att.mimeType || 'image/jpeg',
+        base64Data: att.base64Data!,
+      }));
+
+    const inferredTask: SmartGeminiTaskKind =
+      payload.taskKind ||
+      (imageParts.length > 0
+        ? 'screen_vision'
+        : payload.outputMode === 'deep_reasoning'
+          ? 'reasoning'
+          : 'chat');
+
+    const preferredChatModel = normalizeDirectGeminiModel(
+      payload.providerId === 'gemini' && payload.model ? payload.model : keyStatus.model,
     );
+
+    const modelToUse = resolveAutoSmartGeminiModel(
+      inferredTask,
+      preferredChatModel,
+      keyStatus.visionModel,
+      keyStatus.autoSmartRouting,
+    );
+
     callbacks.onStart?.({
       requestId: payload.requestId,
       providerId: 'gemini',
@@ -271,6 +304,7 @@ export async function streamPersonalAiResponse(
         prompt: buildDirectPromptWithHistory(payload),
         systemInstruction: buildDirectSystemInstruction(payload),
         model: modelToUse,
+        imageParts,
         signal,
       });
       if (result.text) {

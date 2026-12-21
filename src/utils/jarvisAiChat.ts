@@ -321,6 +321,19 @@ export function sanitizeAiSessionsForStorage(sessions: PersonalAiSession[]): Per
         ...m,
         status: m.status === 'streaming' ? 'stopped' : m.status,
         attachments: m.attachments?.map(stripHeavyAttachmentFields),
+        voiceMood: m.voiceMood
+          ? {
+              ...m.voiceMood,
+              audioUrl: m.voiceMood.audioUrl?.startsWith('blob:') ? undefined : m.voiceMood.audioUrl,
+            }
+          : undefined,
+        clipMeta: m.clipMeta
+          ? {
+              ...m.clipMeta,
+              videoUrl: m.clipMeta.videoUrl?.startsWith('blob:') ? undefined : m.clipMeta.videoUrl,
+              posterBase64: undefined,
+            }
+          : undefined,
       })),
     }));
 }

@@ -13,6 +13,7 @@ import {
   Sparkles,
   Square,
   TriangleAlert,
+  Video,
 } from 'lucide-react';
 import { isNativeAndroid } from '../lib/nativeBridge';
 import {
@@ -261,6 +262,68 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
           </div>
         )}
       </div>
+
+      {/* 2-Mode Screencasting Overview: Live Screen Coach vs Screen Clip + Voice Note */}
+      <section
+        data-testid="screencasting-modes-grid"
+        className="grid grid-cols-1 md:grid-cols-2 gap-4"
+      >
+        <div className="glass-panel rounded-2xl p-5 border border-cyan-500/30 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-cyan-300">
+              <Cast className="w-4 h-4" aria-hidden="true" />
+              Mode 1 · Live Screen Coach
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/30">
+              Floating Orb
+            </span>
+          </div>
+          <h2 className="text-sm font-semibold text-slate-100">
+            Single-Frame Overlay + Spoken Coaching
+          </h2>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Floats a 52dp dark-glass orb over any app. Tapping grabs one 1080px JPEG frame on demand, sends it to Gemini Vision, and draws neon highlights &amp; chess arrows.
+          </p>
+        </div>
+
+        <div className="glass-panel rounded-2xl p-5 border border-sky-500/30 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-sky-300">
+              <Video className="w-4 h-4" aria-hidden="true" />
+              Mode 2 · Screen Clip + Voice Note
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-200 border border-sky-400/30">
+              Max 60s · 720p
+            </span>
+          </div>
+          <h2 className="text-sm font-semibold text-slate-100">
+            Record Compressed Screen Clip + Narration into Chat
+          </h2>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Record up to 60s of screen + mic narration (720p low-bitrate for 6 GB RAM safety), then tap <strong>&ldquo;Ask AI about this clip&rdquo;</strong> in Chat to analyze the keyframe with Gemini Vision.
+          </p>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              data-testid="guide-record-screen-clip-btn"
+              onClick={() => {
+                if (native && typeof window.JarvisNative?.startScreenClipRecording === 'function') {
+                  window.JarvisNative.startScreenClipRecording(60);
+                } else {
+                  onNavigateTab?.('command');
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('jarvis-open-ai-chat'));
+                  }
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 cursor-pointer"
+            >
+              <Video className="w-3.5 h-3.5" aria-hidden="true" />
+              {native ? 'Record Screen Clip (60s)' : 'Record Clip in AI Chat'}
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Step-by-Step Permission Checklist */}
       <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4">

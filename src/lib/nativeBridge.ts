@@ -64,6 +64,8 @@ interface JarvisNativeInterface {
   saveGeminiModel?: (model: string) => void;
   saveGeminiVisionModel?: (model: string) => void;
   getGeminiVisionModelStatus?: () => string;
+  saveAutoSmartRouting?: (enabled: boolean) => void;
+  getAutoSmartRouting?: () => boolean;
   fetchAvailableGeminiModels?: (requestId: string, apiKeyOverride: string) => boolean;
   getScreenCoachState?: () => string;
   startScreenCoach?: () => boolean;
@@ -71,6 +73,14 @@ interface JarvisNativeInterface {
   setScreenCoachPrivacyPaused?: (paused: boolean) => void;
   setScreenCoachOverlayDuration?: (seconds: number) => void;
   triggerScreenCoachSnap?: (prompt: string) => boolean;
+  startScreenClipRecording?: (maxSeconds?: number) => boolean;
+  stopScreenClipRecording?: () => boolean;
+  openCameraCapture?: (mode: 'photo' | 'video') => boolean;
+  saveLocalAgentMemory?: (json: string) => void;
+  getLocalAgentMemory?: () => string;
+  setLocalAgentMemoryEnabled?: (enabled: boolean) => void;
+  isLocalAgentMemoryEnabled?: () => boolean;
+  clearLocalAgentMemory?: () => void;
   openOverlayPermissionSettings?: () => boolean;
   requestScreenCoachNotifications?: () => boolean;
   requestScreenCoachMic?: () => boolean;
@@ -80,6 +90,14 @@ interface JarvisNativeInterface {
     prompt: string,
     systemInstruction: string,
     modelOverride: string,
+  ) => boolean;
+  generateGeminiMultimodalResponse?: (
+    requestId: string,
+    prompt: string,
+    systemInstruction: string,
+    modelOverride: string,
+    imageBase64: string,
+    mimeType: string,
   ) => boolean;
   cancelGeminiDirectRequest?: (requestId: string) => void;
   releaseWebMicrophone?: () => void;

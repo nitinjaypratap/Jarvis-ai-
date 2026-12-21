@@ -29,6 +29,7 @@ export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsState = {
     offlineBrain: 'local_rules',
     reasoningMode: 'balanced',
     memorySizeTokens: 32000,
+    autoSmartRouting: true,
     selectedModels: {
       gemini: 'gemini-4-hydrogen',
       ollama: 'llama3',

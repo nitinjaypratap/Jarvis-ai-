@@ -1,36 +1,87 @@
 import { isNativeAndroid } from './nativeBridge';
 import type { AiProviderTestResponse } from '../types/ai';
 
-export const DEFAULT_DIRECT_GEMINI_MODEL = 'gemini-1.5-flash';
+export const DEFAULT_DIRECT_GEMINI_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_DIRECT_GEMINI_VISION_MODEL = 'gemini-helium';
+export const DEFAULT_FAST_VOICE_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const WEB_BYOK_GEMINI_KEY_STORAGE = 'jarvis_user_gemini_api_key_v1';
 export const WEB_BYOK_GEMINI_MODEL_STORAGE = 'jarvis_user_gemini_model_v1';
 export const WEB_BYOK_GEMINI_VISION_MODEL_STORAGE = 'jarvis_user_gemini_vision_model_v1';
+export const WEB_BYOK_GEMINI_AUTO_ROUTING_STORAGE = 'jarvis_user_gemini_auto_routing_v1';
 export const GEMINI_V1BETA_MODELS_BASE =
   'https://generativelanguage.googleapis.com/v1beta/models';
 export const GEMINI_TEST_PROMPT = 'Hello JARVIS, test connection.';
 
-// Hydrogen & Helium featured first alongside current active Google AI Studio models
+export type SmartGeminiTaskKind =
+  | 'voice_reply'
+  | 'mood_detect'
+  | 'chat'
+  | 'screen_vision'
+  | 'reasoning'
+  | 'routine';
+
+export interface SmartGeminiTierInfo {
+  id: string;
+  tierLabel: string;
+  speedBadge: string;
+  description: string;
+  recommendedFor: string;
+}
+
+export const SMART_GEMINI_TIERS: SmartGeminiTierInfo[] = [
+  {
+    id: 'gemini-3.5-flash-lite',
+    tierLabel: 'Ultra-Fast',
+    speedBadge: 'Fastest · Voice & Mood',
+    description: 'Lowest latency for voice chat, quick replies & instant mood tagging.',
+    recommendedFor: 'voice_reply',
+  },
+  {
+    id: 'gemini-3.8-flash',
+    tierLabel: 'Balanced Fast',
+    speedBadge: 'Fast · Everyday',
+    description: 'Strong everyday chat, summarization, and multimodal capture.',
+    recommendedFor: 'chat',
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    tierLabel: 'Smart Agentic / Vision',
+    speedBadge: 'Free-Tier Friendly',
+    description: 'Smart agentic planning, routines & crisp visual understanding.',
+    recommendedFor: 'screen_vision',
+  },
+  {
+    id: 'gemini-helium',
+    tierLabel: 'Flagship Reasoning',
+    speedBadge: 'Deep · Vision Pro',
+    description: 'Newest Hydrogen successor for chess boards, code, and multi-step reasoning.',
+    recommendedFor: 'reasoning',
+  },
+];
+
+// Tiered Gemini models featured first alongside live Google AI Studio models
 export const DIRECT_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
   'gemini-helium',
-  'gemini-1.5-flash',
-  'gemini-2.0-flash',
-  'gemini-1.5-flash-8b',
-  'gemini-1.5-pro',
   'gemini-flash-latest',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-3.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+  'gemini-1.5-flash-8b',
+  'gemini-1.5-pro',
 ] as const;
 
 export const GEMINI_MODEL_LABELS: Record<string, string> = {
-  'gemini-4-hydrogen': 'gemini-4-hydrogen — Fast / Everyday (Free-tier friendly)',
-  'gemini-helium': 'gemini-helium — Flagship Reasoning / Vision',
+  'gemini-3.5-flash-lite': 'gemini-3.5-flash-lite — Ultra-Fast (Voice chat & quick replies)',
+  'gemini-3.8-flash': 'gemini-3.8-flash — Balanced Fast (Everyday chat & multimodal)',
+  'gemini-4-hydrogen': 'gemini-4-hydrogen — Smart Agentic / Vision (Free-tier friendly)',
+  'gemini-helium': 'gemini-helium — Flagship Reasoning (Newest Hydrogen successor)',
   'gemini-flash-latest': 'gemini-flash-latest — Latest Flash Alias',
   'gemini-2.5-flash': 'gemini-2.5-flash — Balanced Multimodal',
   'gemini-2.5-flash-lite': 'gemini-2.5-flash-lite — Ultra-Light Free Tier',
-  'gemini-3.5-flash-lite': 'gemini-3.5-flash-lite — Fast Lite',
   'gemini-2.0-flash': 'gemini-2.0-flash — Legacy Fast',
   'gemini-1.5-flash': 'gemini-1.5-flash — Standard Fast',
   'gemini-1.5-flash-8b': 'gemini-1.5-flash-8b — Compact',
@@ -43,12 +94,13 @@ export function formatGeminiModelLabel(modelId: string): string {
 }
 
 const PREFERRED_LIVE_FALLBACKS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
   'gemini-helium',
   'gemini-flash-latest',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-3.5-flash-lite',
   'gemini-2.0-flash',
   'gemini-1.5-flash',
   'gemini-1.5-flash-8b',
@@ -64,6 +116,7 @@ export interface GeminiKeyStatus {
   maskedKey: string;
   model: string;
   visionModel: string;
+  autoSmartRouting: boolean;
   encrypted: boolean;
   source: 'android_keystore' | 'web_local' | 'none';
 }
@@ -175,7 +228,76 @@ function hasNativeGeminiBridge(): boolean {
   );
 }
 
+export function getAutoSmartRoutingEnabled(): boolean {
+  if (hasNativeGeminiBridge() && typeof window.JarvisNative?.getAutoSmartRouting === 'function') {
+    try {
+      return Boolean(window.JarvisNative.getAutoSmartRouting());
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(WEB_BYOK_GEMINI_AUTO_ROUTING_STORAGE);
+      if (raw === 'false') return false;
+      if (raw === 'true') return true;
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return true;
+}
+
+export function saveAutoSmartRoutingEnabled(enabled: boolean): boolean {
+  const next = Boolean(enabled);
+  if (hasNativeGeminiBridge() && typeof window.JarvisNative?.saveAutoSmartRouting === 'function') {
+    try {
+      window.JarvisNative.saveAutoSmartRouting(next);
+    } catch {
+      // Ignore native bridge error
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(WEB_BYOK_GEMINI_AUTO_ROUTING_STORAGE, next ? 'true' : 'false');
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return next;
+}
+
+export function resolveAutoSmartGeminiModel(
+  task: SmartGeminiTaskKind,
+  preferredModel?: string | null,
+  visionModel?: string | null,
+  autoSmartRouting = true,
+): string {
+  const baseChat = normalizeDirectGeminiModel(preferredModel || DEFAULT_DIRECT_GEMINI_MODEL);
+  const baseVision = normalizeDirectGeminiModel(visionModel || DEFAULT_DIRECT_GEMINI_VISION_MODEL);
+  if (!autoSmartRouting) {
+    return task === 'screen_vision' ? baseVision : baseChat;
+  }
+  switch (task) {
+    case 'voice_reply':
+    case 'mood_detect':
+      return DEFAULT_FAST_VOICE_GEMINI_MODEL;
+    case 'screen_vision':
+      return baseVision === 'gemini-4-hydrogen' || baseVision === 'gemini-helium'
+        ? baseVision
+        : DEFAULT_DIRECT_GEMINI_VISION_MODEL;
+    case 'reasoning':
+      return 'gemini-helium';
+    case 'routine':
+      return 'gemini-4-hydrogen';
+    case 'chat':
+    default:
+      return baseChat;
+  }
+}
+
 export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
+  const autoSmartRouting = getAutoSmartRoutingEnabled();
   if (hasNativeGeminiBridge()) {
     try {
       const parsed = JSON.parse(window.JarvisNative!.getGeminiKeyStatus!()) as {
@@ -183,6 +305,7 @@ export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
         maskedKey?: string;
         model?: string;
         visionModel?: string;
+        autoSmartRouting?: boolean;
         encrypted?: boolean;
       };
       return {
@@ -190,6 +313,8 @@ export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
         maskedKey: parsed.maskedKey || '',
         model: normalizeDirectGeminiModel(parsed.model),
         visionModel: normalizeDirectGeminiModel(parsed.visionModel || DEFAULT_DIRECT_GEMINI_VISION_MODEL),
+        autoSmartRouting:
+          typeof parsed.autoSmartRouting === 'boolean' ? parsed.autoSmartRouting : autoSmartRouting,
         encrypted: Boolean(parsed.encrypted),
         source: parsed.hasKey ? 'android_keystore' : 'none',
       };
@@ -208,6 +333,7 @@ export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
         maskedKey: maskApiKey(storedKey),
         model: normalizeDirectGeminiModel(storedModel),
         visionModel: normalizeDirectGeminiModel(storedVision || DEFAULT_DIRECT_GEMINI_VISION_MODEL),
+        autoSmartRouting,
         encrypted: false,
         source: storedKey.length > 0 ? 'web_local' : 'none',
       };
@@ -221,6 +347,7 @@ export function getSavedGeminiKeyStatus(): GeminiKeyStatus {
     maskedKey: '',
     model: DEFAULT_DIRECT_GEMINI_MODEL,
     visionModel: DEFAULT_DIRECT_GEMINI_VISION_MODEL,
+    autoSmartRouting,
     encrypted: false,
     source: 'none',
   };
@@ -247,6 +374,7 @@ export function savePersonalGeminiKey(rawKey: string, model?: string): GeminiKey
         maskedKey: res.maskedKey || '',
         model: normalizeDirectGeminiModel(res.model || cleanModel),
         visionModel: normalizeDirectGeminiModel(res.visionModel || DEFAULT_DIRECT_GEMINI_VISION_MODEL),
+        autoSmartRouting: getAutoSmartRoutingEnabled(),
         encrypted: Boolean(res.encrypted),
         source: res.hasKey ? 'android_keystore' : 'none',
       };
@@ -352,7 +480,13 @@ export async function fetchAvailableGeminiModels(apiKeyOverride?: string): Promi
         window.clearTimeout(timer);
         window.removeEventListener('jarvis-gemini-models-list', onList);
         const merged = Array.from(
-          new Set(['gemini-4-hydrogen', 'gemini-helium', ...(d.models || [])]),
+          new Set([
+            'gemini-3.5-flash-lite',
+            'gemini-3.8-flash',
+            'gemini-4-hydrogen',
+            'gemini-helium',
+            ...(d.models || []),
+          ]),
         );
         resolve(merged);
       };
@@ -366,7 +500,15 @@ export async function fetchAvailableGeminiModels(apiKeyOverride?: string): Promi
     return [...DIRECT_GEMINI_MODELS];
   }
   const fetched = await discoverLiveBrowserModels(key);
-  return Array.from(new Set(['gemini-4-hydrogen', 'gemini-helium', ...fetched]));
+  return Array.from(
+    new Set([
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      'gemini-helium',
+      ...fetched,
+    ]),
+  );
 }
 
 export function clearPersonalGeminiKey(): GeminiKeyStatus {
@@ -550,21 +692,123 @@ async function executeSingleBrowserCall(
   }
 }
 
+export interface DirectGeminiImagePart {
+  mimeType: string;
+  base64Data: string;
+}
+
 export async function generateDirectGeminiText(options: {
   requestId: string;
   prompt: string;
   systemInstruction?: string;
   model?: string;
+  taskKind?: SmartGeminiTaskKind;
   apiKeyOverride?: string;
+  imageParts?: DirectGeminiImagePart[];
   signal?: AbortSignal;
 }): Promise<{ text: string; modelUsed: string; latencyMs: number }> {
-  const model = normalizeDirectGeminiModel(options.model || getSavedGeminiKeyStatus().model);
+  const imageParts = (options.imageParts || []).filter(
+    (part) => Boolean(part?.base64Data && part.base64Data.trim()),
+  );
+  const keyStatus = getSavedGeminiKeyStatus();
+  const baseRequestedModel =
+    options.model || (imageParts.length > 0 ? keyStatus.visionModel : keyStatus.model);
+  const model = normalizeDirectGeminiModel(
+    options.taskKind
+      ? resolveAutoSmartGeminiModel(
+          options.taskKind,
+          baseRequestedModel,
+          keyStatus.visionModel,
+          keyStatus.autoSmartRouting,
+        )
+      : baseRequestedModel,
+  );
 
   if (
     hasNativeGeminiBridge() &&
     typeof window.JarvisNative?.generateGeminiDirectResponse === 'function' &&
     !options.apiKeyOverride
   ) {
+    if (
+      imageParts.length > 0 &&
+      typeof window.JarvisNative?.generateGeminiMultimodalResponse === 'function'
+    ) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+          window.removeEventListener('jarvis-gemini-direct-done', onDone);
+          window.removeEventListener('jarvis-gemini-direct-error', onError);
+          options.signal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          try {
+            window.JarvisNative?.cancelGeminiDirectRequest?.(options.requestId);
+          } catch {
+            // Ignore cancel error
+          }
+          reject(new DOMException('Request aborted', 'AbortError'));
+        };
+        const onDone = (ev: Event) => {
+          const d = (ev as CustomEvent<{ requestId?: string; text?: string; model?: string; latencyMs?: number }>).detail;
+          if (!d || d.requestId !== options.requestId || settled) return;
+          settled = true;
+          cleanup();
+          resolve({
+            text: d.text || '',
+            modelUsed: d.model || model,
+            latencyMs: Number(d.latencyMs || 0),
+          });
+        };
+        const onError = (ev: Event) => {
+          const d = (ev as CustomEvent<{
+            requestId?: string;
+            statusCode?: number;
+            errorCode?: string;
+            message?: string;
+            quotaExhausted?: boolean;
+          }>).detail;
+          if (!d || d.requestId !== options.requestId || settled) return;
+          settled = true;
+          cleanup();
+          const err = new Error(d.message || 'Direct Gemini Vision API request failed.') as Error & {
+            statusCode?: number;
+            code?: string;
+            quotaExhausted?: boolean;
+          };
+          err.statusCode = d.statusCode;
+          err.code = d.errorCode;
+          err.quotaExhausted = d.quotaExhausted;
+          reject(err);
+        };
+
+        if (options.signal?.aborted) {
+          onAbort();
+          return;
+        }
+        window.addEventListener('jarvis-gemini-direct-done', onDone);
+        window.addEventListener('jarvis-gemini-direct-error', onError);
+        options.signal?.addEventListener('abort', onAbort, { once: true });
+
+        const primaryImage = imageParts[0];
+        const started = window.JarvisNative!.generateGeminiMultimodalResponse!(
+          options.requestId,
+          options.prompt,
+          options.systemInstruction || '',
+          model,
+          primaryImage.base64Data.replace(/^data:[^;]+;base64,/i, ''),
+          primaryImage.mimeType || 'image/jpeg',
+        );
+        if (!started) {
+          settled = true;
+          cleanup();
+          reject(new Error('Native Gemini Vision client could not start request.'));
+        }
+      });
+    }
+
     return new Promise((resolve, reject) => {
       let settled = false;
       const cleanup = () => {
@@ -648,8 +892,20 @@ export async function generateDirectGeminiText(options: {
     throw err;
   }
 
+  const userParts: Array<Record<string, unknown>> = [{ text: options.prompt.trim() }];
+  for (const img of imageParts) {
+    const cleanBase64 = img.base64Data.replace(/^data:[^;]+;base64,/i, '').trim();
+    if (!cleanBase64) continue;
+    userParts.push({
+      inlineData: {
+        mimeType: img.mimeType || 'image/jpeg',
+        data: cleanBase64,
+      },
+    });
+  }
+
   const bodyPayload: Record<string, unknown> = {
-    contents: [{ role: 'user', parts: [{ text: options.prompt.trim() }] }],
+    contents: [{ role: 'user', parts: userParts }],
   };
   if (options.systemInstruction?.trim()) {
     bodyPayload.systemInstruction = {
