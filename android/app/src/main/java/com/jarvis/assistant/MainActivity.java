@@ -391,6 +391,7 @@ public class MainActivity extends BridgeActivity {
         });
         ScreenCoachState.getInstance().setOverlayDurationSec(settingsRepository.getScreenCoachOverlayDurationSec());
         ScreenCoachState.getInstance().setPrivacyPaused(settingsRepository.isScreenCoachPrivacyPaused());
+        ScreenCoachState.getInstance().setControlMode(settingsRepository.getScreenCoachControlMode());
         ScreenCoachState.getInstance().addListener(screenCoachListener);
 
         textToSpeech = new TextToSpeech(this, status -> {
@@ -959,12 +960,36 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean isAccessibilityAutoSendEnabled() {
-            return false;
+            return JarvisAccessibilityService.isAccessibilityEnabledInSettings(MainActivity.this);
         }
 
         @JavascriptInterface
         public boolean openAccessibilitySettings() {
-            return false;
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    openAppInfoSettings();
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean openAppInfoSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    // Ignore settings launch error
+                }
+            });
+            return true;
         }
 
         @JavascriptInterface
@@ -2051,6 +2076,49 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void setScreenCoachControlMode(String mode) {
+            SettingsRepository repo = settingsRepository != null
+                ? settingsRepository
+                : SettingsRepository.getInstance(MainActivity.this);
+            repo.setScreenCoachControlMode(mode);
+            String resolved = repo.getScreenCoachControlMode();
+            ScreenCoachState.getInstance().setControlMode(resolved);
+            try {
+                Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                svcIntent.setAction(ScreenCoachService.ACTION_SET_CONTROL_MODE);
+                svcIntent.putExtra(ScreenCoachService.EXTRA_CONTROL_MODE, resolved);
+                startService(svcIntent);
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public boolean startActionAgent(String goal) {
+            if (goal == null || goal.trim().isEmpty()) return false;
+            try {
+                Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                svcIntent.setAction(ScreenCoachService.ACTION_START_AGENT);
+                svcIntent.putExtra(ScreenCoachService.EXTRA_PROMPT, goal.trim());
+                svcIntent.putExtra(ScreenCoachService.EXTRA_MAX_STEPS, ActionAgentModels.DEFAULT_MAX_STEPS);
+                startService(svcIntent);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean stopActionAgent() {
+            try {
+                Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
+                svcIntent.setAction(ScreenCoachService.ACTION_STOP_AGENT);
+                startService(svcIntent);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public boolean triggerScreenCoachSnap(String prompt) {
             try {
                 Intent svcIntent = new Intent(MainActivity.this, ScreenCoachService.class);
@@ -2303,12 +2371,14 @@ public class MainActivity extends BridgeActivity {
             boolean micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
             boolean projectionGranted = snapshot != null && snapshot.hasProjection;
+            boolean accessibilityGranted = JarvisAccessibilityService.isAccessibilityEnabledInSettings(this);
 
             JSONObject perms = new JSONObject();
             perms.put("overlay", overlayGranted);
             perms.put("notifications", notificationsGranted);
             perms.put("mic", micGranted);
             perms.put("projection", projectionGranted);
+            perms.put("accessibility", accessibilityGranted);
             out.put("permissions", perms);
         } catch (Exception ignored) {
             // Return base snapshot

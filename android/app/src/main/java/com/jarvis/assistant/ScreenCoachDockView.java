@@ -24,12 +24,14 @@ import android.widget.TextView;
 
 /**
  * Sleek rounded (24dp) translucent dark-glass Floating Command Dock (#EB0B1220 at ~92% opacity,
- * 1dp glowing #00E5FF border) for JARVIS Screen Coach:
- * - Header row: Mini orb + live status pill + tappable Model badge ("Hydrogen"/"Helium") + Close (×)
+ * 1dp glowing #00E5FF border) for JARVIS Screen Coach & Action Agent:
+ * - Header row: Mini orb + live status pill + Model badge ("Hydrogen"/"Helium") + Close (×)
+ * - Control Mode toggle: "Guide Only" (highlights only) vs "Auto-Control" (autonomous taps/typing/nav)
  * - Live Voice Input Bar: Glowing Mic button + real RMS waveform + EditText + crisp Send button
  * - Horizontal scrollable Quick Suggestion Chips
- * - Compact AI Result Card (4-line max scrollable text + Speak / Re-show Highlight / Follow-up / Dismiss)
- * - Explicit Error Card with exact reason + 1-tap Retry button (zero silent failures)
+ * - Compact AI Result Card (scrollable text + Speak / Re-show Highlight / Follow-up / Dismiss)
+ * - Inline Confirmation / Safety Approval Card (Approve & Run / Cancel)
+ * - Explicit Error Card with exact reason + Retry / Enable Accessibility button
  */
 public final class ScreenCoachDockView extends FrameLayout {
 
@@ -37,6 +39,10 @@ public final class ScreenCoachDockView extends FrameLayout {
         void onSubmitPrompt(String prompt);
         void onToggleMic();
         void onToggleModel();
+        void onSelectControlMode(String mode);
+        void onApprovePendingAction();
+        void onRejectPendingAction();
+        void onOpenAccessibilitySettings();
         void onSpeakReply();
         void onReshowHighlight();
         void onFollowUp();
@@ -44,12 +50,19 @@ public final class ScreenCoachDockView extends FrameLayout {
         void onDismiss();
     }
 
-    private static final String[][] QUICK_CHIPS = new String[][] {
+    private static final String[][] GUIDE_CHIPS = new String[][] {
         { "♟ Next move", "Suggest the best next move on this screen with exact highlight coordinates." },
         { "👆 What to tap?", "What should I tap next on this screen? Highlight the target button." },
         { "💡 Explain screen", "Explain what is visible on this screen and what I can do here." },
         { "✨ Best option", "Pick the best option visible on this screen and highlight it." },
         { "🔎 Summarize", "Summarize the important information shown on this screen." },
+    };
+
+    private static final String[][] AUTO_CHIPS = new String[][] {
+        { "▶ YouTube AI news", "Open YouTube and search latest AI news" },
+        { "🌐 Search Chrome", "Open Chrome and search top tech headlines" },
+        { "⚙ Wi-Fi Settings", "Open Settings and go to Wi-Fi" },
+        { "⬇ Scroll down", "Scroll down to see more options on this screen" },
     };
 
     private final float density;
@@ -59,6 +72,9 @@ public final class ScreenCoachDockView extends FrameLayout {
     private final ScreenCoachOrbView miniOrb;
     private final TextView statusPill;
     private final TextView modelChip;
+    private final TextView guideModeBtn;
+    private final TextView autoModeBtn;
+    private final LinearLayout chipsRow;
     private final EditText promptInput;
     private final FrameLayout micButton;
     private final TextView micIconView;
@@ -71,10 +87,20 @@ public final class ScreenCoachDockView extends FrameLayout {
     private final TextView reshowPill;
     private final TextView fallbackRetryPill;
 
+    // Inline approval / safety card
+    private final LinearLayout approvalCard;
+    private final TextView approvalTitleView;
+    private final TextView approvalReasonView;
+    private final TextView approveActionBtn;
+    private final TextView cancelActionBtn;
+
     // Error card
     private final LinearLayout errorCard;
     private final TextView errorMessageView;
     private final TextView retryButton;
+    private final TextView accessibilityFixButton;
+
+    private String currentControlMode = SettingsRepository.CONTROL_MODE_GUIDE;
 
     public ScreenCoachDockView(Context context, DockCallbacks callbacks) {
         super(context);
@@ -84,7 +110,6 @@ public final class ScreenCoachDockView extends FrameLayout {
         setFocusableInTouchMode(true);
         setPadding(dp(12), dp(8), dp(12), dp(12));
 
-        // Main 24dp glassmorphic panel (#EB0B1220 = ~92% opacity #0B1220, 1dp cyan border)
         cardContainer = new LinearLayout(context);
         cardContainer.setOrientation(LinearLayout.VERTICAL);
         cardContainer.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -112,11 +137,10 @@ public final class ScreenCoachDockView extends FrameLayout {
         statusPill.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         statusPill.setPadding(dp(9), dp(4), dp(9), dp(4));
         styleStatusPill(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
-        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+        headerRow.addView(statusPill, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        headerRow.addView(statusPill, statusLp);
+        ));
 
         View spacer = new View(context);
         headerRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
@@ -164,7 +188,124 @@ public final class ScreenCoachDockView extends FrameLayout {
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        // 2. AI RESULT CARD (hidden until response arrives)
+        // 1B. MODE SWITCHER ROW ("Guide Only" vs "Auto-Control")
+        LinearLayout modeRow = new LinearLayout(context);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+        modeRow.setPadding(dp(3), dp(3), dp(3), dp(3));
+        GradientDrawable modeShellBg = new GradientDrawable();
+        modeShellBg.setColor(Color.argb(215, 7, 13, 25));
+        modeShellBg.setCornerRadius(dp(99));
+        modeShellBg.setStroke(Math.max(1, dp(1)), Color.argb(95, 56, 189, 248));
+        modeRow.setBackground(modeShellBg);
+
+        guideModeBtn = new TextView(context);
+        guideModeBtn.setText("👁 Guide Only");
+        guideModeBtn.setTextSize(11f);
+        guideModeBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        guideModeBtn.setGravity(Gravity.CENTER);
+        guideModeBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        guideModeBtn.setOnClickListener(v -> {
+            if (this.callbacks != null) {
+                this.callbacks.onSelectControlMode(SettingsRepository.CONTROL_MODE_GUIDE);
+            }
+        });
+
+        autoModeBtn = new TextView(context);
+        autoModeBtn.setText("⚡ Auto-Control");
+        autoModeBtn.setTextSize(11f);
+        autoModeBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        autoModeBtn.setGravity(Gravity.CENTER);
+        autoModeBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        autoModeBtn.setOnClickListener(v -> {
+            if (this.callbacks != null) {
+                this.callbacks.onSelectControlMode(SettingsRepository.CONTROL_MODE_AUTO);
+            }
+        });
+
+        modeRow.addView(guideModeBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        modeRow.addView(autoModeBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        modeLp.topMargin = dp(8);
+        cardContainer.addView(modeRow, modeLp);
+
+        // 2. INLINE ACTION APPROVAL / SAFETY GUARDRAIL CARD
+        approvalCard = new LinearLayout(context);
+        approvalCard.setOrientation(LinearLayout.VERTICAL);
+        approvalCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        approvalCard.setVisibility(View.GONE);
+        GradientDrawable appBg = new GradientDrawable();
+        appBg.setColor(Color.argb(225, 38, 25, 10));
+        appBg.setCornerRadius(dp(16));
+        appBg.setStroke(Math.max(1, dp(1)), Color.argb(190, 251, 191, 36));
+        approvalCard.setBackground(appBg);
+
+        approvalTitleView = new TextView(context);
+        approvalTitleView.setText("Safety Check · Approval Required");
+        approvalTitleView.setTextSize(12f);
+        approvalTitleView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        approvalTitleView.setTextColor(Color.rgb(253, 230, 138));
+        approvalCard.addView(approvalTitleView);
+
+        approvalReasonView = new TextView(context);
+        approvalReasonView.setTextSize(12.5f);
+        approvalReasonView.setTextColor(Color.rgb(254, 243, 199));
+        approvalReasonView.setPadding(0, dp(4), 0, dp(8));
+        approvalCard.addView(approvalReasonView);
+
+        LinearLayout appBtnsRow = new LinearLayout(context);
+        appBtnsRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        approveActionBtn = new TextView(context);
+        approveActionBtn.setText("✓ Approve & Run");
+        approveActionBtn.setTextSize(11.5f);
+        approveActionBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        approveActionBtn.setTextColor(Color.rgb(6, 12, 24));
+        approveActionBtn.setPadding(dp(13), dp(6), dp(13), dp(6));
+        GradientDrawable okBg = new GradientDrawable();
+        okBg.setColor(Color.rgb(0, 229, 255));
+        okBg.setCornerRadius(dp(99));
+        approveActionBtn.setBackground(okBg);
+        approveActionBtn.setOnClickListener(v -> {
+            if (this.callbacks != null) this.callbacks.onApprovePendingAction();
+        });
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        okLp.rightMargin = dp(8);
+        appBtnsRow.addView(approveActionBtn, okLp);
+
+        cancelActionBtn = new TextView(context);
+        cancelActionBtn.setText("✕ Cancel & Stop");
+        cancelActionBtn.setTextSize(11.5f);
+        cancelActionBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        cancelActionBtn.setTextColor(Color.rgb(254, 202, 202));
+        cancelActionBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        GradientDrawable rejBg = new GradientDrawable();
+        rejBg.setColor(Color.argb(200, 69, 18, 26));
+        rejBg.setCornerRadius(dp(99));
+        rejBg.setStroke(Math.max(1, dp(1)), Color.argb(175, 248, 113, 113));
+        cancelActionBtn.setBackground(rejBg);
+        cancelActionBtn.setOnClickListener(v -> {
+            if (this.callbacks != null) this.callbacks.onRejectPendingAction();
+        });
+        appBtnsRow.addView(cancelActionBtn);
+
+        approvalCard.addView(appBtnsRow);
+
+        LinearLayout.LayoutParams approvalLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        approvalLp.topMargin = dp(10);
+        cardContainer.addView(approvalCard, approvalLp);
+
+        // 3. AI RESULT CARD (hidden until response arrives)
         resultCard = new LinearLayout(context);
         resultCard.setOrientation(LinearLayout.VERTICAL);
         resultCard.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -253,10 +394,9 @@ public final class ScreenCoachDockView extends FrameLayout {
         resLp.topMargin = dp(10);
         cardContainer.addView(resultCard, resLp);
 
-        // 3. ERROR CARD (hidden unless error occurs)
+        // 4. ERROR CARD (hidden unless error occurs)
         errorCard = new LinearLayout(context);
-        errorCard.setOrientation(LinearLayout.HORIZONTAL);
-        errorCard.setGravity(Gravity.CENTER_VERTICAL);
+        errorCard.setOrientation(LinearLayout.VERTICAL);
         errorCard.setPadding(dp(12), dp(10), dp(12), dp(10));
         errorCard.setVisibility(View.GONE);
         GradientDrawable errBg = new GradientDrawable();
@@ -270,16 +410,18 @@ public final class ScreenCoachDockView extends FrameLayout {
         errorMessageView.setTextColor(Color.rgb(254, 202, 202));
         errorMessageView.setMaxLines(4);
         errorMessageView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams errTxtLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        errTxtLp.rightMargin = dp(10);
-        errorCard.addView(errorMessageView, errTxtLp);
+        errorCard.addView(errorMessageView);
+
+        LinearLayout errBtnsRow = new LinearLayout(context);
+        errBtnsRow.setOrientation(LinearLayout.HORIZONTAL);
+        errBtnsRow.setPadding(0, dp(8), 0, 0);
 
         retryButton = new TextView(context);
         retryButton.setText("Retry");
         retryButton.setTextSize(12f);
         retryButton.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         retryButton.setTextColor(Color.rgb(6, 12, 24));
-        retryButton.setPadding(dp(14), dp(7), dp(14), dp(7));
+        retryButton.setPadding(dp(14), dp(6), dp(14), dp(6));
         GradientDrawable retryBg = new GradientDrawable();
         retryBg.setColor(Color.rgb(0, 229, 255));
         retryBg.setCornerRadius(dp(99));
@@ -287,7 +429,30 @@ public final class ScreenCoachDockView extends FrameLayout {
         retryButton.setOnClickListener(v -> {
             if (this.callbacks != null) this.callbacks.onRetry();
         });
-        errorCard.addView(retryButton);
+        LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        retryLp.rightMargin = dp(8);
+        errBtnsRow.addView(retryButton, retryLp);
+
+        accessibilityFixButton = new TextView(context);
+        accessibilityFixButton.setText("Enable Accessibility");
+        accessibilityFixButton.setTextSize(11.5f);
+        accessibilityFixButton.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        accessibilityFixButton.setTextColor(Color.rgb(224, 247, 255));
+        accessibilityFixButton.setPadding(dp(12), dp(6), dp(12), dp(6));
+        accessibilityFixButton.setVisibility(View.GONE);
+        GradientDrawable accBg = new GradientDrawable();
+        accBg.setColor(Color.argb(215, 0, 74, 110));
+        accBg.setCornerRadius(dp(99));
+        accBg.setStroke(Math.max(1, dp(1)), Color.rgb(0, 229, 255));
+        accessibilityFixButton.setBackground(accBg);
+        accessibilityFixButton.setOnClickListener(v -> {
+            if (this.callbacks != null) this.callbacks.onOpenAccessibilitySettings();
+        });
+        errBtnsRow.addView(accessibilityFixButton);
+        errorCard.addView(errBtnsRow);
 
         LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -296,38 +461,11 @@ public final class ScreenCoachDockView extends FrameLayout {
         errLp.topMargin = dp(10);
         cardContainer.addView(errorCard, errLp);
 
-        // 4. QUICK SUGGESTION CHIPS
+        // 5. QUICK SUGGESTION CHIPS
         HorizontalScrollView chipsScroll = new HorizontalScrollView(context);
         chipsScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout chipsRow = new LinearLayout(context);
+        chipsRow = new LinearLayout(context);
         chipsRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < QUICK_CHIPS.length; i++) {
-            final String label = QUICK_CHIPS[i][0];
-            final String prompt = QUICK_CHIPS[i][1];
-            TextView chip = new TextView(context);
-            chip.setText(label);
-            chip.setTextSize(11.5f);
-            chip.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-            chip.setTextColor(Color.rgb(207, 250, 254));
-            chip.setPadding(dp(11), dp(6), dp(11), dp(6));
-            GradientDrawable chipBg = new GradientDrawable();
-            chipBg.setColor(Color.argb(200, 14, 27, 48));
-            chipBg.setCornerRadius(dp(99));
-            chipBg.setStroke(Math.max(1, dp(1)), Color.argb(115, 0, 229, 255));
-            chip.setBackground(chipBg);
-            chip.setOnClickListener(v -> {
-                hideKeyboard();
-                if (this.callbacks != null) {
-                    this.callbacks.onSubmitPrompt(prompt);
-                }
-            });
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            if (i < QUICK_CHIPS.length - 1) cp.rightMargin = dp(7);
-            chipsRow.addView(chip, cp);
-        }
         chipsScroll.addView(chipsRow);
         LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -336,7 +474,7 @@ public final class ScreenCoachDockView extends FrameLayout {
         chipsLp.topMargin = dp(10);
         cardContainer.addView(chipsScroll, chipsLp);
 
-        // 5. LIVE VOICE INPUT BAR
+        // 6. LIVE VOICE INPUT BAR
         LinearLayout inputBar = new LinearLayout(context);
         inputBar.setOrientation(LinearLayout.HORIZONTAL);
         inputBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -393,8 +531,7 @@ public final class ScreenCoachDockView extends FrameLayout {
             }
             return false;
         });
-        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        inputBar.addView(promptInput, editLp);
+        inputBar.addView(promptInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView sendBtn = new TextView(context);
         sendBtn.setText("➤");
@@ -420,6 +557,8 @@ public final class ScreenCoachDockView extends FrameLayout {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
+
+        setControlMode(SettingsRepository.CONTROL_MODE_GUIDE);
     }
 
     @Override
@@ -429,6 +568,66 @@ public final class ScreenCoachDockView extends FrameLayout {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    public void setControlMode(String mode) {
+        boolean isAuto = SettingsRepository.CONTROL_MODE_AUTO.equalsIgnoreCase(mode != null ? mode.trim() : "");
+        currentControlMode = isAuto ? SettingsRepository.CONTROL_MODE_AUTO : SettingsRepository.CONTROL_MODE_GUIDE;
+
+        styleModeTab(guideModeBtn, !isAuto, false);
+        styleModeTab(autoModeBtn, isAuto, true);
+
+        promptInput.setHint(
+            isAuto
+                ? "Command JARVIS (e.g. Open YouTube & search AI news)…"
+                : "Ask about this screen…"
+        );
+        populateChips(isAuto ? AUTO_CHIPS : GUIDE_CHIPS);
+    }
+
+    private void populateChips(String[][] source) {
+        chipsRow.removeAllViews();
+        for (int i = 0; i < source.length; i++) {
+            final String label = source[i][0];
+            final String prompt = source[i][1];
+            TextView chip = new TextView(context());
+            chip.setText(label);
+            chip.setTextSize(11.5f);
+            chip.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            chip.setTextColor(Color.rgb(207, 250, 254));
+            chip.setPadding(dp(11), dp(6), dp(11), dp(6));
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setColor(Color.argb(200, 14, 27, 48));
+            chipBg.setCornerRadius(dp(99));
+            chipBg.setStroke(Math.max(1, dp(1)), Color.argb(115, 0, 229, 255));
+            chip.setBackground(chipBg);
+            chip.setOnClickListener(v -> {
+                hideKeyboard();
+                if (this.callbacks != null) {
+                    this.callbacks.onSubmitPrompt(prompt);
+                }
+            });
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            if (i < source.length - 1) cp.rightMargin = dp(7);
+            chipsRow.addView(chip, cp);
+        }
+    }
+
+    private void styleModeTab(TextView tab, boolean active, boolean autoVariant) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(99));
+        if (active) {
+            bg.setColor(autoVariant ? Color.argb(230, 0, 140, 175) : Color.argb(220, 15, 48, 82));
+            bg.setStroke(Math.max(1, dp(1)), Color.rgb(0, 229, 255));
+            tab.setTextColor(Color.WHITE);
+        } else {
+            bg.setColor(Color.TRANSPARENT);
+            tab.setTextColor(Color.rgb(148, 163, 184));
+        }
+        tab.setBackground(bg);
     }
 
     public void setStatus(ScreenCoachOrbView.OrbVisualState state, String label) {
@@ -477,6 +676,7 @@ public final class ScreenCoachDockView extends FrameLayout {
 
     public void showResult(String spokenReply, boolean hasHighlights, boolean structuredJson) {
         errorCard.setVisibility(View.GONE);
+        approvalCard.setVisibility(View.GONE);
         resultCard.setVisibility(View.VISIBLE);
         resultTextView.setText(spokenReply != null ? spokenReply : "");
         reshowPill.setVisibility(hasHighlights ? View.VISIBLE : View.GONE);
@@ -484,18 +684,34 @@ public final class ScreenCoachDockView extends FrameLayout {
         fallbackRetryPill.setVisibility(structuredJson ? View.GONE : View.VISIBLE);
     }
 
+    public void showApprovalCard(String title, String reason, boolean allowApproveButton) {
+        errorCard.setVisibility(View.GONE);
+        resultCard.setVisibility(View.GONE);
+        approvalCard.setVisibility(View.VISIBLE);
+        approvalTitleView.setText(
+            (title != null && !title.isEmpty()) ? title : "Safety Check · Approval Required"
+        );
+        approvalReasonView.setText(
+            (reason != null && !reason.isEmpty()) ? reason : "Confirm before JARVIS executes this action."
+        );
+        approveActionBtn.setVisibility(allowApproveButton ? View.VISIBLE : View.GONE);
+    }
+
     public void showError(String message) {
         resultCard.setVisibility(View.GONE);
+        approvalCard.setVisibility(View.GONE);
         errorCard.setVisibility(View.VISIBLE);
-        errorMessageView.setText(
-            (message != null && !message.trim().isEmpty())
-                ? message.trim()
-                : "Screen Coach encountered an error. Tap Retry."
-        );
+        String msg = (message != null && !message.trim().isEmpty())
+            ? message.trim()
+            : "Screen Coach encountered an error. Tap Retry.";
+        errorMessageView.setText(msg);
+        boolean mentionsAccessibility = msg.toLowerCase().contains("accessibility");
+        accessibilityFixButton.setVisibility(mentionsAccessibility ? View.VISIBLE : View.GONE);
     }
 
     public void clearCards() {
         resultCard.setVisibility(View.GONE);
+        approvalCard.setVisibility(View.GONE);
         errorCard.setVisibility(View.GONE);
     }
 
@@ -516,7 +732,9 @@ public final class ScreenCoachDockView extends FrameLayout {
     private void submitTypedInput() {
         String text = promptInput.getText() != null ? promptInput.getText().toString().trim() : "";
         if (text.isEmpty()) {
-            text = "Analyze this screen and guide my next best tap or move.";
+            text = SettingsRepository.CONTROL_MODE_AUTO.equals(currentControlMode)
+                ? "Analyze what is on screen and perform the next helpful step."
+                : "Analyze this screen and guide my next best tap or move.";
         }
         hideKeyboard();
         if (callbacks != null) {
@@ -597,9 +815,6 @@ public final class ScreenCoachDockView extends FrameLayout {
         return Math.round(val * density);
     }
 
-    /**
-     * Compact 5-bar real-time voice level meter fed from SpeechRecognizer.onRmsChanged.
-     */
     private static final class VoiceWaveformView extends View {
         private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float[] levels = new float[] { 0.2f, 0.35f, 0.5f, 0.35f, 0.2f };

@@ -16,6 +16,7 @@ interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
   isAccessibilityAutoSendEnabled?: () => boolean;
   openAccessibilitySettings?: () => boolean;
+  openAppInfoSettings?: () => boolean;
   launchInstalledApp?: (appName: string) => string;
   openExternal?: (url: string) => boolean;
   startVoiceInput?: () => void;
@@ -72,6 +73,9 @@ interface JarvisNativeInterface {
   stopScreenCoach?: () => boolean;
   setScreenCoachPrivacyPaused?: (paused: boolean) => void;
   setScreenCoachOverlayDuration?: (seconds: number) => void;
+  setScreenCoachControlMode?: (mode: string) => void;
+  startActionAgent?: (goal: string) => boolean;
+  stopActionAgent?: () => boolean;
   triggerScreenCoachSnap?: (prompt: string) => boolean;
   startScreenClipRecording?: (maxSeconds?: number) => boolean;
   stopScreenClipRecording?: () => boolean;
@@ -150,10 +154,38 @@ export function isNativeAndroid(): boolean {
 }
 
 export function isAccessibilityAutoSendEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.isAccessibilityAutoSendEnabled === 'function') {
+    try {
+      return Boolean(window.JarvisNative.isAccessibilityAutoSendEnabled());
+    } catch {
+      return false;
+    }
+  }
   return false;
 }
 
 export function openAccessibilitySettings(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.openAccessibilitySettings === 'function') {
+    try {
+      return Boolean(window.JarvisNative.openAccessibilitySettings());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function openAndroidAppInfoSettings(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.openAppInfoSettings === 'function') {
+    try {
+      return Boolean(window.JarvisNative.openAppInfoSettings());
+    } catch {
+      return false;
+    }
+  }
   return false;
 }
 

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_SCREEN_COACH_SNAPSHOT,
+  normalizeControlMode,
   normalizeOverlayDurationSec,
   parseScreenCoachResponse,
 } from './screenCoach';
@@ -51,4 +53,14 @@ test('normalizeOverlayDurationSec only allows 3, 5, 8, or 0 (manual)', () => {
   assert.equal(normalizeOverlayDurationSec(0), 0);
   assert.equal(normalizeOverlayDurationSec(12), 5);
   assert.equal(normalizeOverlayDurationSec('invalid'), 5);
+});
+
+test('normalizeControlMode and default snapshot support guide vs auto and accessibility permission', () => {
+  assert.equal(normalizeControlMode('auto'), 'auto');
+  assert.equal(normalizeControlMode('AUTO'), 'auto');
+  assert.equal(normalizeControlMode('guide'), 'guide');
+  assert.equal(normalizeControlMode('unknown'), 'guide');
+  assert.equal(DEFAULT_SCREEN_COACH_SNAPSHOT.controlMode, 'guide');
+  assert.equal(DEFAULT_SCREEN_COACH_SNAPSHOT.agentMaxSteps, 10);
+  assert.equal(DEFAULT_SCREEN_COACH_SNAPSHOT.permissions.accessibility, false);
 });

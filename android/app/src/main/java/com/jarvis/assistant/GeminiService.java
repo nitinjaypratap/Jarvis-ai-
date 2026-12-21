@@ -73,6 +73,16 @@ public final class GeminiService {
         void onModels(List<String> models);
     }
 
+    public static final class InlineMediaPart {
+        public final String mimeType;
+        public final String base64Data;
+
+        public InlineMediaPart(String mimeType, String base64Data) {
+            this.mimeType = (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType.trim() : "image/jpeg";
+            this.base64Data = base64Data != null ? base64Data.trim() : "";
+        }
+    }
+
     private final SettingsRepository settingsRepo;
     private final OkHttpClient httpClient;
     private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -441,6 +451,220 @@ public final class GeminiService {
                     RequestResult fallbackRes = executeModelRequest(requestId, apiKey, candidate, bodyJson.toString());
                     if (fallbackRes.success) {
                         Log.i(TAG, "Screen Vision fallback switched " + initialModel + " -> " + candidate);
+                        if (callback != null) {
+                            callback.onSuccess(fallbackRes.text, candidate, fallbackRes.latencyMs);
+                        }
+                        return;
+                    }
+                    if (fallbackRes.statusCode != 404 && fallbackRes.statusCode != 0) {
+                        if (callback != null) {
+                            callback.onError(
+                                fallbackRes.statusCode,
+                                fallbackRes.errorCode,
+                                fallbackRes.humanMessage,
+                                fallbackRes.statusCode == 429
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
+
+            if (callback != null) {
+                callback.onError(
+                    firstResult.statusCode,
+                    firstResult.errorCode,
+                    firstResult.humanMessage,
+                    firstResult.statusCode == 429
+                );
+            }
+        });
+    }
+
+    public void generateMultimodalContent(
+        String requestId,
+        String overrideApiKey,
+        String overrideModel,
+        String userPrompt,
+        String systemInstruction,
+        List<InlineMediaPart> mediaParts,
+        GeminiCallback callback
+    ) {
+        executor.execute(() -> {
+            String apiKey = (overrideApiKey != null && !overrideApiKey.trim().isEmpty())
+                ? overrideApiKey.trim()
+                : settingsRepo.getGeminiApiKey();
+            if (apiKey.isEmpty()) {
+                if (callback != null) {
+                    callback.onError(
+                        401,
+                        "MISSING_API_KEY",
+                        "No Gemini API key configured. Open Settings → AI Brain to add your Google AI Studio key.",
+                        false
+                    );
+                }
+                return;
+            }
+
+            String initialModel = sanitizeModelName(
+                (overrideModel != null && !overrideModel.trim().isEmpty())
+                    ? overrideModel
+                    : settingsRepo.getGeminiVisionModel()
+            );
+
+            JSONObject bodyJson = new JSONObject();
+            try {
+                if (systemInstruction != null && !systemInstruction.trim().isEmpty()) {
+                    JSONObject sysObj = new JSONObject();
+                    sysObj.put("parts", new JSONArray().put(new JSONObject().put("text", systemInstruction.trim())));
+                    bodyJson.put("systemInstruction", sysObj);
+                }
+
+                JSONArray parts = new JSONArray();
+                String cleanPrompt = (userPrompt != null && !userPrompt.trim().isEmpty())
+                    ? userPrompt.trim()
+                    : "Analyze the attached media.";
+                parts.put(new JSONObject().put("text", cleanPrompt));
+
+                if (mediaParts != null) {
+                    for (InlineMediaPart media : mediaParts) {
+                        if (media == null || media.base64Data.isEmpty()) continue;
+                        JSONObject inlineData = new JSONObject();
+                        inlineData.put("mimeType", media.mimeType);
+                        inlineData.put("data", media.base64Data);
+                        parts.put(new JSONObject().put("inlineData", inlineData));
+                    }
+                }
+
+                JSONObject userContent = new JSONObject();
+                userContent.put("role", "user");
+                userContent.put("parts", parts);
+                bodyJson.put("contents", new JSONArray().put(userContent));
+            } catch (Exception e) {
+                if (callback != null) {
+                    callback.onError(400, "REQUEST_BUILD_ERROR", "Invalid Multimodal Request Format", false);
+                }
+                return;
+            }
+
+            RequestResult firstResult = executeModelRequest(requestId, apiKey, initialModel, bodyJson.toString());
+            if (firstResult.success) {
+                if (callback != null) {
+                    callback.onSuccess(firstResult.text, initialModel, firstResult.latencyMs);
+                }
+                return;
+            }
+
+            if (firstResult.statusCode == 404) {
+                List<String> liveCandidates = discoverLiveModels(apiKey);
+                for (String candidate : liveCandidates) {
+                    if (candidate.equalsIgnoreCase(initialModel)) continue;
+                    RequestResult fallbackRes = executeModelRequest(requestId, apiKey, candidate, bodyJson.toString());
+                    if (fallbackRes.success) {
+                        if (callback != null) {
+                            callback.onSuccess(fallbackRes.text, candidate, fallbackRes.latencyMs);
+                        }
+                        return;
+                    }
+                    if (fallbackRes.statusCode != 404 && fallbackRes.statusCode != 0) {
+                        if (callback != null) {
+                            callback.onError(
+                                fallbackRes.statusCode,
+                                fallbackRes.errorCode,
+                                fallbackRes.humanMessage,
+                                fallbackRes.statusCode == 429
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
+
+            if (callback != null) {
+                callback.onError(
+                    firstResult.statusCode,
+                    firstResult.errorCode,
+                    firstResult.humanMessage,
+                    firstResult.statusCode == 429
+                );
+            }
+        });
+    }
+
+    public void analyzeActionAgentStep(
+        String requestId,
+        String agentStepPrompt,
+        byte[] optionalScreenshotJpeg,
+        String overrideModel,
+        GeminiCallback callback
+    ) {
+        executor.execute(() -> {
+            String apiKey = settingsRepo.getGeminiApiKey();
+            if (apiKey.isEmpty()) {
+                if (callback != null) {
+                    callback.onError(
+                        401,
+                        "MISSING_API_KEY",
+                        "No Gemini API key configured. Open Settings → AI Brain to add your key.",
+                        false
+                    );
+                }
+                return;
+            }
+
+            String initialModel = sanitizeModelName(
+                (overrideModel != null && !overrideModel.trim().isEmpty())
+                    ? overrideModel
+                    : settingsRepo.getGeminiVisionModel()
+            );
+
+            JSONObject bodyJson = new JSONObject();
+            try {
+                JSONObject sysObj = new JSONObject();
+                sysObj.put("parts", new JSONArray().put(
+                    new JSONObject().put("text", ActionAgentModels.ACTION_AGENT_SYSTEM_PROMPT)
+                ));
+                bodyJson.put("systemInstruction", sysObj);
+
+                JSONArray parts = new JSONArray();
+                parts.put(new JSONObject().put("text", agentStepPrompt != null ? agentStepPrompt : ""));
+                if (optionalScreenshotJpeg != null && optionalScreenshotJpeg.length > 0) {
+                    JSONObject inlineData = new JSONObject();
+                    inlineData.put("mimeType", "image/jpeg");
+                    inlineData.put("data", Base64.encodeToString(optionalScreenshotJpeg, Base64.NO_WRAP));
+                    parts.put(new JSONObject().put("inlineData", inlineData));
+                }
+
+                JSONObject userContent = new JSONObject();
+                userContent.put("role", "user");
+                userContent.put("parts", parts);
+                bodyJson.put("contents", new JSONArray().put(userContent));
+
+                JSONObject genCfg = new JSONObject();
+                genCfg.put("responseMimeType", "application/json");
+                genCfg.put("temperature", 0.15);
+                bodyJson.put("generationConfig", genCfg);
+            } catch (Exception e) {
+                if (callback != null) {
+                    callback.onError(400, "REQUEST_BUILD_ERROR", "Could not build Action Agent request.", false);
+                }
+                return;
+            }
+
+            RequestResult firstResult = executeModelRequest(requestId, apiKey, initialModel, bodyJson.toString());
+            if (firstResult.success) {
+                if (callback != null) {
+                    callback.onSuccess(firstResult.text, initialModel, firstResult.latencyMs);
+                }
+                return;
+            }
+
+            if (firstResult.statusCode == 404) {
+                List<String> liveCandidates = discoverLiveModels(apiKey);
+                for (String candidate : liveCandidates) {
+                    if (candidate.equalsIgnoreCase(initialModel)) continue;
+                    RequestResult fallbackRes = executeModelRequest(requestId, apiKey, candidate, bodyJson.toString());
+                    if (fallbackRes.success) {
                         if (callback != null) {
                             callback.onSuccess(fallbackRes.text, candidate, fallbackRes.latencyMs);
                         }

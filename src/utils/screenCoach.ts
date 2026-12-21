@@ -1,13 +1,18 @@
-import { isNativeAndroid } from '../lib/nativeBridge';
+import {
+  isNativeAndroid,
+  openAndroidAppInfoSettings,
+} from '../lib/nativeBridge';
 
 export type ScreenCoachRunStatus = 'off' | 'active' | 'paused';
 export type ScreenCoachOverlayDurationSec = 0 | 3 | 5 | 8;
+export type ScreenCoachControlMode = 'guide' | 'auto';
 
 export interface ScreenCoachPermissions {
   overlay: boolean;
   notifications: boolean;
   mic: boolean;
   projection: boolean;
+  accessibility: boolean;
 }
 
 export interface ScreenCoachSnapshot {
@@ -19,6 +24,14 @@ export interface ScreenCoachSnapshot {
   lastReply: string;
   lastError: string;
   lastModelUsed: string;
+  controlMode: ScreenCoachControlMode;
+  agentActive: boolean;
+  agentPaused: boolean;
+  agentGoal: string;
+  agentStep: number;
+  agentMaxSteps: number;
+  agentStatusText: string;
+  pendingApprovalReason: string;
   permissions: ScreenCoachPermissions;
 }
 
@@ -63,11 +76,20 @@ export const DEFAULT_SCREEN_COACH_SNAPSHOT: ScreenCoachSnapshot = {
   lastReply: '',
   lastError: '',
   lastModelUsed: '',
+  controlMode: 'guide',
+  agentActive: false,
+  agentPaused: false,
+  agentGoal: '',
+  agentStep: 0,
+  agentMaxSteps: 10,
+  agentStatusText: '',
+  pendingApprovalReason: '',
   permissions: {
     overlay: false,
     notifications: false,
     mic: false,
     projection: false,
+    accessibility: false,
   },
 };
 
@@ -75,6 +97,10 @@ export function normalizeOverlayDurationSec(raw: unknown): ScreenCoachOverlayDur
   const num = Number(raw);
   if (num === 0 || num === 3 || num === 5 || num === 8) return num;
   return 5;
+}
+
+export function normalizeControlMode(raw: unknown): ScreenCoachControlMode {
+  return String(raw || '').trim().toLowerCase() === 'auto' ? 'auto' : 'guide';
 }
 
 function clampNorm(raw: unknown, fallback = 500): number {
@@ -186,6 +212,7 @@ function writeLocalPrefs(patch: Partial<ScreenCoachSnapshot>): ScreenCoachSnapsh
     overlayDurationSec: normalizeOverlayDurationSec(
       patch.overlayDurationSec ?? current.overlayDurationSec,
     ),
+    controlMode: normalizeControlMode(patch.controlMode ?? current.controlMode),
     permissions: {
       ...current.permissions,
       ...(patch.permissions || {}),
@@ -225,6 +252,7 @@ export function loadScreenCoachSnapshot(): ScreenCoachSnapshot {
         ...parsed,
         status,
         overlayDurationSec: normalizeOverlayDurationSec(parsed.overlayDurationSec),
+        controlMode: normalizeControlMode(parsed.controlMode),
         permissions: {
           ...DEFAULT_SCREEN_COACH_SNAPSHOT.permissions,
           ...(parsed.permissions || {}),
@@ -243,6 +271,7 @@ export function loadScreenCoachSnapshot(): ScreenCoachSnapshot {
     ...local,
     status,
     overlayDurationSec: normalizeOverlayDurationSec(local.overlayDurationSec),
+    controlMode: normalizeControlMode(local.controlMode),
     permissions: {
       ...DEFAULT_SCREEN_COACH_SNAPSHOT.permissions,
       ...(local.permissions || {}),
@@ -284,6 +313,8 @@ export function stopScreenCoachControl(): ScreenCoachSnapshot {
     status: 'off',
     hasProjection: false,
     overlayVisible: false,
+    agentActive: false,
+    agentPaused: false,
   });
 }
 
@@ -319,6 +350,63 @@ export function setScreenCoachOverlayDurationControl(
   return writeLocalPrefs({ overlayDurationSec: normalized });
 }
 
+export function setScreenCoachControlModeControl(
+  mode: ScreenCoachControlMode,
+): ScreenCoachSnapshot {
+  const normalized = normalizeControlMode(mode);
+  if (
+    typeof window !== 'undefined' &&
+    isNativeAndroid() &&
+    typeof window.JarvisNative?.setScreenCoachControlMode === 'function'
+  ) {
+    window.JarvisNative.setScreenCoachControlMode(normalized);
+    return loadScreenCoachSnapshot();
+  }
+  return writeLocalPrefs({ controlMode: normalized });
+}
+
+export function startActionAgentControl(goal: string): boolean {
+  const clean = String(goal || '').trim();
+  if (!clean) return false;
+  if (
+    typeof window !== 'undefined' &&
+    isNativeAndroid() &&
+    typeof window.JarvisNative?.startActionAgent === 'function'
+  ) {
+    return Boolean(window.JarvisNative.startActionAgent(clean));
+  }
+  writeLocalPrefs({
+    controlMode: 'auto',
+    agentActive: true,
+    agentPaused: false,
+    agentGoal: clean,
+    agentStep: 1,
+    agentMaxSteps: 10,
+    agentStatusText: `Previewing agent goal: "${clean}"`,
+  });
+  return true;
+}
+
+export function stopActionAgentControl(): ScreenCoachSnapshot {
+  if (
+    typeof window !== 'undefined' &&
+    isNativeAndroid() &&
+    typeof window.JarvisNative?.stopActionAgent === 'function'
+  ) {
+    window.JarvisNative.stopActionAgent();
+    return loadScreenCoachSnapshot();
+  }
+  return writeLocalPrefs({
+    agentActive: false,
+    agentPaused: false,
+    agentStatusText: 'Action Agent stopped.',
+  });
+}
+
+export function openAndroidAppInfoControl(): boolean {
+  return openAndroidAppInfoSettings();
+}
+
 export function triggerScreenCoachPermission(
   permission: keyof ScreenCoachPermissions,
 ): ScreenCoachSnapshot {
@@ -327,6 +415,7 @@ export function triggerScreenCoachPermission(
     if (permission === 'notifications') window.JarvisNative.requestScreenCoachNotifications?.();
     if (permission === 'mic') window.JarvisNative.requestScreenCoachMic?.();
     if (permission === 'projection') window.JarvisNative.startScreenCoach?.();
+    if (permission === 'accessibility') window.JarvisNative.openAccessibilitySettings?.();
     return loadScreenCoachSnapshot();
   }
   const current = loadScreenCoachSnapshot();

@@ -27,6 +27,7 @@ public final class SettingsRepository {
     private static final String KEY_AGENT_MEMORY_ENABLED = "local_agent_memory_enabled";
     private static final String KEY_SCREEN_COACH_PRIVACY_PAUSED = "screen_coach_privacy_paused";
     private static final String KEY_SCREEN_COACH_OVERLAY_SEC = "screen_coach_overlay_sec";
+    private static final String KEY_SCREEN_COACH_CONTROL_MODE = "screen_coach_control_mode";
     private static final String KEY_LOCAL_MODEL_PATH = "local_model_abs_path";
     private static final String KEY_LOCAL_MODEL_NAME = "local_model_name";
     private static final String KEY_LOCAL_MODEL_SIZE = "local_model_size_bytes";
@@ -35,6 +36,8 @@ public final class SettingsRepository {
     public static final String DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
     public static final String DEFAULT_GEMINI_VISION_MODEL = "gemini-helium";
     public static final int DEFAULT_SCREEN_COACH_OVERLAY_SEC = 5;
+    public static final String CONTROL_MODE_GUIDE = "guide";
+    public static final String CONTROL_MODE_AUTO = "auto";
 
     private static volatile SettingsRepository instance;
 
@@ -182,6 +185,20 @@ public final class SettingsRepository {
     public synchronized int getScreenCoachOverlayDurationSec() {
         int val = metaPrefs.getInt(KEY_SCREEN_COACH_OVERLAY_SEC, DEFAULT_SCREEN_COACH_OVERLAY_SEC);
         return (val == 0 || val == 3 || val == 5 || val == 8) ? val : DEFAULT_SCREEN_COACH_OVERLAY_SEC;
+    }
+
+    public synchronized void setScreenCoachControlMode(String mode) {
+        String normalized = CONTROL_MODE_AUTO.equalsIgnoreCase(mode != null ? mode.trim() : "")
+            ? CONTROL_MODE_AUTO
+            : CONTROL_MODE_GUIDE;
+        metaPrefs.edit().putString(KEY_SCREEN_COACH_CONTROL_MODE, normalized).apply();
+    }
+
+    public synchronized String getScreenCoachControlMode() {
+        String val = metaPrefs.getString(KEY_SCREEN_COACH_CONTROL_MODE, CONTROL_MODE_GUIDE);
+        return CONTROL_MODE_AUTO.equalsIgnoreCase(val != null ? val.trim() : "")
+            ? CONTROL_MODE_AUTO
+            : CONTROL_MODE_GUIDE;
     }
 
     public synchronized void saveLocalModelMeta(

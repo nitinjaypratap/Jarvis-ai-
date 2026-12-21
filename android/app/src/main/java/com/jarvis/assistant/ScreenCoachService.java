@@ -11,6 +11,10 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.Manifest;
@@ -21,6 +25,7 @@ import android.media.MediaMetadataRetriever;
 import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -79,12 +84,18 @@ public final class ScreenCoachService extends Service {
     public static final String ACTION_HIDE_OVERLAY = "com.jarvis.assistant.ACTION_SCREEN_COACH_HIDE_OVERLAY";
     public static final String ACTION_START_CLIP = "com.jarvis.assistant.ACTION_SCREEN_COACH_START_CLIP";
     public static final String ACTION_STOP_CLIP = "com.jarvis.assistant.ACTION_SCREEN_COACH_STOP_CLIP";
+    public static final String ACTION_SET_CONTROL_MODE = "com.jarvis.assistant.ACTION_SCREEN_COACH_SET_CONTROL_MODE";
+    public static final String ACTION_START_AGENT = "com.jarvis.assistant.ACTION_SCREEN_COACH_START_AGENT";
+    public static final String ACTION_STOP_AGENT = "com.jarvis.assistant.ACTION_SCREEN_COACH_STOP_AGENT";
+    public static final String ACTION_PAUSE_AGENT = "com.jarvis.assistant.ACTION_SCREEN_COACH_PAUSE_AGENT";
 
     public static final String EXTRA_RESULT_CODE = "result_code";
     public static final String EXTRA_RESULT_DATA = "result_data";
     public static final String EXTRA_PRIVACY_PAUSED = "privacy_paused";
     public static final String EXTRA_PROMPT = "prompt";
     public static final String EXTRA_CLIP_MAX_SEC = "clip_max_sec";
+    public static final String EXTRA_CONTROL_MODE = "control_mode";
+    public static final String EXTRA_MAX_STEPS = "max_steps";
 
     public interface ScreenClipListener {
         void onClipCaptured(String videoPath, String posterBase64, int durationSec, String error);
@@ -118,6 +129,10 @@ public final class ScreenCoachService extends Service {
     private ScreenCoachOverlayView overlayView;
     private boolean overlayAdded = false;
 
+    private ScreenCoachAgentBarView agentBarView;
+    private WindowManager.LayoutParams agentBarParams;
+    private boolean agentBarAdded = false;
+
     private MediaProjection mediaProjection;
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
@@ -137,9 +152,53 @@ public final class ScreenCoachService extends Service {
     private ScreenCoachModels.CoachingResult lastCoachingResult;
     private String lastSubmittedPrompt = DEFAULT_SCREEN_PROMPT;
     private String activeGeminiRequestId;
+    private String activeAgentRequestId;
     private boolean isListening = false;
     private volatile boolean captureInFlight = false;
     private volatile boolean destroyed = false;
+
+    // Phase 6 Autonomous Action Agent state
+    private volatile boolean agentActive = false;
+    private volatile boolean agentPaused = false;
+    private String agentGoal = "";
+    private int agentStep = 0;
+    private int agentMaxSteps = ActionAgentModels.DEFAULT_MAX_STEPS;
+    private final ArrayList<String> agentHistory = new ArrayList<>();
+    private ActionAgentModels.AgentStepDecision pendingApprovalDecision = null;
+    private boolean pendingStartAgentAfterProjection = false;
+    private String pendingAgentGoal = "";
+
+    private SensorManager sensorManager;
+    private boolean shakeRegistered = false;
+    private long lastShakeSpikeMs = 0L;
+    private final SensorEventListener shakeListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (!agentActive || agentPaused || event == null || event.values == null || event.values.length < 3) {
+                return;
+            }
+            float gx = event.values[0] / SensorManager.GRAVITY_EARTH;
+            float gy = event.values[1] / SensorManager.GRAVITY_EARTH;
+            float gz = event.values[2] / SensorManager.GRAVITY_EARTH;
+            double gForce = Math.sqrt(gx * gx + gy * gy + gz * gz);
+            if (gForce > 2.55) {
+                long now = System.currentTimeMillis();
+                if (now - lastShakeSpikeMs <= 650L) {
+                    lastShakeSpikeMs = 0L;
+                    mainHandler.post(() -> {
+                        if (agentActive) {
+                            stopActionAgentInternal("Stopped via device shake.", true);
+                        }
+                    });
+                } else {
+                    lastShakeSpikeMs = now;
+                }
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
 
     private MediaRecorder clipRecorder;
     private VirtualDisplay clipVirtualDisplay;
@@ -172,9 +231,11 @@ public final class ScreenCoachService extends Service {
         coachState.setOverlayDurationSec(settingsRepo.getScreenCoachOverlayDurationSec());
         // Privacy Pause always defaults OFF unless user explicitly paused
         coachState.setPrivacyPaused(settingsRepo.isScreenCoachPrivacyPaused());
+        coachState.setControlMode(settingsRepo.getScreenCoachControlMode());
         coachState.addListener(stateListener);
 
         windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         captureThread = new HandlerThread("JarvisScreenCapture");
         captureThread.start();
         captureHandler = new Handler(captureThread.getLooper());
@@ -215,10 +276,44 @@ public final class ScreenCoachService extends Service {
         if (ACTION_SNAP_ASK.equals(action)) {
             String customPrompt = intent.getStringExtra(EXTRA_PROMPT);
             if (customPrompt != null && !customPrompt.trim().isEmpty()) {
-                captureThenSubmitPrompt(customPrompt.trim(), false);
+                if (SettingsRepository.CONTROL_MODE_AUTO.equals(settingsRepo.getScreenCoachControlMode())) {
+                    startActionAgent(customPrompt.trim(), ActionAgentModels.DEFAULT_MAX_STEPS);
+                } else {
+                    captureThenSubmitPrompt(customPrompt.trim(), false);
+                }
             } else {
                 onOrbTapped();
             }
+            return START_STICKY;
+        }
+
+        if (ACTION_SET_CONTROL_MODE.equals(action)) {
+            String nextMode = intent.getStringExtra(EXTRA_CONTROL_MODE);
+            settingsRepo.setScreenCoachControlMode(nextMode);
+            coachState.setControlMode(settingsRepo.getScreenCoachControlMode());
+            if (dockAdded && dockView != null) {
+                dockView.setControlMode(settingsRepo.getScreenCoachControlMode());
+            }
+            return START_STICKY;
+        }
+
+        if (ACTION_START_AGENT.equals(action)) {
+            String goal = intent.getStringExtra(EXTRA_PROMPT);
+            int maxSteps = intent.getIntExtra(EXTRA_MAX_STEPS, ActionAgentModels.DEFAULT_MAX_STEPS);
+            if (goal != null && !goal.trim().isEmpty()) {
+                ensureForegroundForAgent();
+                startActionAgent(goal.trim(), maxSteps);
+            }
+            return START_STICKY;
+        }
+
+        if (ACTION_STOP_AGENT.equals(action)) {
+            stopActionAgentInternal("Action Agent stopped.", true);
+            return START_STICKY;
+        }
+
+        if (ACTION_PAUSE_AGENT.equals(action)) {
+            togglePauseActionAgent();
             return START_STICKY;
         }
 
@@ -251,6 +346,12 @@ public final class ScreenCoachService extends Service {
                     overlayAdded
                 );
                 refreshOrbStateFromContext();
+                if (pendingStartAgentAfterProjection && !pendingAgentGoal.isEmpty()) {
+                    String deferredGoal = pendingAgentGoal;
+                    pendingStartAgentAfterProjection = false;
+                    pendingAgentGoal = "";
+                    startActionAgent(deferredGoal, ActionAgentModels.DEFAULT_MAX_STEPS);
+                }
             } catch (Throwable t) {
                 Log.e(TAG, "Failed to start ScreenCoachService", t);
                 coachState.setLastError(
@@ -318,6 +419,9 @@ public final class ScreenCoachService extends Service {
     private void applyPrivacyPaused(boolean paused) {
         settingsRepo.setScreenCoachPrivacyPaused(paused);
         if (paused) {
+            if (agentActive) {
+                stopActionAgentInternal("Stopped because Privacy Pause turned on.", false);
+            }
             stopSpeechRecognitionCleanly();
             hideCoachingOverlayImmediate();
             if (dockAdded && dockView != null) {
@@ -492,7 +596,7 @@ public final class ScreenCoachService extends Service {
         if (orbView == null) return;
         if (settingsRepo.isScreenCoachPrivacyPaused()) {
             orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.PAUSED);
-        } else if (captureInFlight || activeGeminiRequestId != null) {
+        } else if (captureInFlight || activeGeminiRequestId != null || activeAgentRequestId != null || (agentActive && !agentPaused)) {
             orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.THINKING);
         } else if (isListening) {
             orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.LISTENING);
@@ -626,6 +730,9 @@ public final class ScreenCoachService extends Service {
         if (dockAdded && dockView != null) {
             dockView.setVisibility(View.INVISIBLE);
         }
+        if (agentBarAdded && agentBarView != null) {
+            agentBarView.setVisibility(View.INVISIBLE);
+        }
 
         mainHandler.postDelayed(() -> captureSingleFrameJpeg(jpegBytes -> mainHandler.post(() -> {
             if (orbView != null) {
@@ -633,6 +740,9 @@ public final class ScreenCoachService extends Service {
             }
             if (dockAdded && dockView != null) {
                 dockView.setVisibility(View.VISIBLE);
+            }
+            if (agentBarAdded && agentBarView != null) {
+                agentBarView.setVisibility(View.VISIBLE);
             }
             callback.onFrame(jpegBytes);
         })), ORB_HIDE_CAPTURE_DELAY_MS);
@@ -654,7 +764,11 @@ public final class ScreenCoachService extends Service {
                 @Override
                 public void onSubmitPrompt(String prompt) {
                     stopSpeechRecognitionCleanly();
-                    submitVisionPrompt(prompt);
+                    if (SettingsRepository.CONTROL_MODE_AUTO.equals(settingsRepo.getScreenCoachControlMode())) {
+                        startActionAgent(prompt, ActionAgentModels.DEFAULT_MAX_STEPS);
+                    } else {
+                        submitVisionPrompt(prompt);
+                    }
                 }
 
                 @Override
@@ -680,6 +794,42 @@ public final class ScreenCoachService extends Service {
                     if (dockView != null) {
                         dockView.setModelName(next);
                     }
+                }
+
+                @Override
+                public void onSelectControlMode(String mode) {
+                    settingsRepo.setScreenCoachControlMode(mode);
+                    String resolved = settingsRepo.getScreenCoachControlMode();
+                    coachState.setControlMode(resolved);
+                    if (dockView != null) {
+                        dockView.setControlMode(resolved);
+                    }
+                    if (SettingsRepository.CONTROL_MODE_AUTO.equals(resolved)
+                        && !JarvisAccessibilityService.isServiceConnected()) {
+                        String msg = "Accessibility Screen Control is required for Auto-Control. Tap Enable Accessibility below.";
+                        coachState.setLastError(msg);
+                        if (dockView != null) {
+                            dockView.showError(msg);
+                        }
+                    } else if (dockView != null) {
+                        coachState.setLastError("");
+                        dockView.clearCards();
+                    }
+                }
+
+                @Override
+                public void onApprovePendingAction() {
+                    approveAndExecutePendingStep();
+                }
+
+                @Override
+                public void onRejectPendingAction() {
+                    stopActionAgentInternal("Action cancelled by user.", true);
+                }
+
+                @Override
+                public void onOpenAccessibilitySettings() {
+                    openAccessibilitySettingsIntent();
                 }
 
                 @Override
@@ -716,6 +866,7 @@ public final class ScreenCoachService extends Service {
             });
         }
 
+        dockView.setControlMode(settingsRepo.getScreenCoachControlMode());
         dockView.setModelName(settingsRepo.getGeminiVisionModel());
         dockView.setStatus(initialState, statusLabel);
         if (clearPreviousCards) {
@@ -880,7 +1031,11 @@ public final class ScreenCoachService extends Service {
                             if (dockView != null) {
                                 dockView.setPromptDraft(spoken);
                             }
-                            submitVisionPrompt(spoken);
+                            if (SettingsRepository.CONTROL_MODE_AUTO.equals(settingsRepo.getScreenCoachControlMode())) {
+                                startActionAgent(spoken, ActionAgentModels.DEFAULT_MAX_STEPS);
+                            } else {
+                                submitVisionPrompt(spoken);
+                            }
                         } else if (dockAdded && dockView != null) {
                             dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
                             refreshOrbStateFromContext();
@@ -1039,6 +1194,549 @@ public final class ScreenCoachService extends Service {
                 geminiService.cancelRequest(activeGeminiRequestId);
             }
             activeGeminiRequestId = null;
+        }
+        if (activeAgentRequestId != null) {
+            if (geminiService != null) {
+                geminiService.cancelRequest(activeAgentRequestId);
+            }
+            activeAgentRequestId = null;
+        }
+    }
+
+    // ---- Phase 6 Autonomous Action Agent Loop & Safety Guardrails ----
+
+    private void ensureForegroundForAgent() {
+        // Only elevate to mediaProjection FGS when an active MediaProjection exists;
+        // JarvisAccessibilityService already keeps the process active for Accessibility-only runs.
+        if (mediaProjection != null) {
+            updateForegroundNotification(settingsRepo.isScreenCoachPrivacyPaused());
+        }
+    }
+
+    private void openAccessibilitySettingsIntent() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception ignored) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                fallback.setData(Uri.parse("package:" + getPackageName()));
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(fallback);
+            } catch (Exception ignored2) {}
+        }
+    }
+
+    private void startActionAgent(String rawGoal, int maxStepsOverride) {
+        String goal = rawGoal == null ? "" : rawGoal.trim();
+        if (goal.isEmpty()) return;
+
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
+            String err = "Privacy Pause is ON. Turn off Privacy Pause before running Auto-Control.";
+            coachState.setLastError(err);
+            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Privacy Paused", false);
+            if (dockView != null) dockView.showError(err);
+            speakText(err);
+            return;
+        }
+
+        if (!settingsRepo.hasGeminiApiKey()) {
+            String err = "No Gemini API key saved. Open JARVIS Settings → AI Brain to add your key.";
+            coachState.setLastError(err);
+            showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "API Key Missing", false);
+            if (dockView != null) dockView.showError(err);
+            speakText(err);
+            return;
+        }
+
+        if (!JarvisAccessibilityService.isServiceConnected()) {
+            String err = "Accessibility Screen Control is missing. Enable 'JARVIS Screen Control' in Android Accessibility Settings first.";
+            coachState.setLastError(err);
+            showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "Accessibility Off", false);
+            if (dockView != null) dockView.showError(err);
+            speakText(err);
+            return;
+        }
+
+        cancelActiveGeminiRequest();
+        stopSpeechRecognitionCleanly();
+        dismissDock();
+
+        agentActive = true;
+        agentPaused = false;
+        agentGoal = goal;
+        agentStep = 0;
+        agentMaxSteps = Math.max(1, Math.min(ActionAgentModels.DEFAULT_MAX_STEPS, maxStepsOverride));
+        agentHistory.clear();
+        pendingApprovalDecision = null;
+        coachState.setLastError("");
+
+        registerShakeDetector();
+        JarvisAccessibilityService.setAgentEmergencyStopArmed(true, reason ->
+            mainHandler.post(() -> {
+                if (agentActive) stopActionAgentInternal(reason, true);
+            })
+        );
+
+        showAgentBar(1, agentMaxSteps, "Starting: " + goal, false);
+        coachState.updateAgentState(true, false, agentGoal, 0, agentMaxSteps, "Starting Action Agent…", "");
+        updateForegroundNotification(settingsRepo.isScreenCoachPrivacyPaused());
+        refreshOrbStateFromContext();
+
+        mainHandler.postDelayed(this::runNextAgentStep, 260L);
+    }
+
+    private void togglePauseActionAgent() {
+        if (!agentActive) return;
+        agentPaused = !agentPaused;
+        if (agentPaused) {
+            unregisterShakeDetector();
+            cancelActiveGeminiRequest();
+            showAgentBar(Math.max(1, agentStep), agentMaxSteps, "Paused", true);
+            coachState.updateAgentState(true, true, agentGoal, agentStep, agentMaxSteps, "Paused", "");
+            refreshOrbStateFromContext();
+        } else {
+            registerShakeDetector();
+            showAgentBar(Math.max(1, agentStep), agentMaxSteps, "Resuming…", false);
+            coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, "Resuming…", "");
+            refreshOrbStateFromContext();
+            mainHandler.postDelayed(this::runNextAgentStep, 350L);
+        }
+    }
+
+    private void approveAndExecutePendingStep() {
+        if (!agentActive || pendingApprovalDecision == null) return;
+        ActionAgentModels.AgentStepDecision approved = pendingApprovalDecision;
+        pendingApprovalDecision = null;
+        agentPaused = false;
+        dismissDock();
+        registerShakeDetector();
+        if (dockView != null) dockView.clearCards();
+
+        showAgentBar(Math.max(1, agentStep), agentMaxSteps, approved.spokenStatus, false);
+        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, approved.spokenStatus, "");
+        executeAgentDecision(approved);
+    }
+
+    private void finishActionAgentWithSummary(String summaryText) {
+        String safe = (summaryText != null && !summaryText.trim().isEmpty())
+            ? summaryText.trim()
+            : "Task completed.";
+        agentActive = false;
+        agentPaused = false;
+        pendingApprovalDecision = null;
+        unregisterShakeDetector();
+        JarvisAccessibilityService.setAgentEmergencyStopArmed(false, null);
+        removeAgentBar();
+        hideCoachingOverlayImmediate();
+        coachState.updateAgentState(false, false, agentGoal, agentStep, agentMaxSteps, safe, "");
+        coachState.setLastReply(safe, settingsRepo.getGeminiVisionModel());
+        updateForegroundNotification(settingsRepo.isScreenCoachPrivacyPaused());
+        refreshOrbStateFromContext();
+
+        showDock(ScreenCoachOrbView.OrbVisualState.READY, "Completed", false);
+        if (dockView != null) {
+            dockView.showResult(safe, false, true);
+        }
+        speakText(safe);
+    }
+
+    private void stopActionAgentInternal(String reason, boolean announceInDock) {
+        String msg = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "Action Agent stopped.";
+        agentActive = false;
+        agentPaused = false;
+        pendingApprovalDecision = null;
+        cancelActiveGeminiRequest();
+        unregisterShakeDetector();
+        JarvisAccessibilityService.setAgentEmergencyStopArmed(false, null);
+        removeAgentBar();
+        hideCoachingOverlayImmediate();
+        coachState.updateAgentState(false, false, "", agentStep, agentMaxSteps, msg, "");
+        updateForegroundNotification(settingsRepo.isScreenCoachPrivacyPaused());
+        refreshOrbStateFromContext();
+
+        if (announceInDock) {
+            showDock(ScreenCoachOrbView.OrbVisualState.READY, "Stopped", false);
+            if (dockView != null) {
+                dockView.showResult(msg, false, true);
+            }
+            speakText(msg);
+        }
+    }
+
+    private void runNextAgentStep() {
+        if (destroyed || !agentActive || agentPaused) return;
+
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
+            stopActionAgentInternal("Stopped because Privacy Pause turned on.", true);
+            return;
+        }
+
+        if (agentStep >= agentMaxSteps) {
+            finishActionAgentWithSummary("Reached the 10-step safety limit. Please review screen or run another command.");
+            return;
+        }
+
+        JarvisAccessibilityService accessSvc = JarvisAccessibilityService.getActiveInstance();
+        if (accessSvc == null) {
+            stopActionAgentInternal("Accessibility Screen Control disconnected. Re-enable JARVIS Screen Control to continue.", true);
+            return;
+        }
+
+        agentStep++;
+        showAgentBar(agentStep, agentMaxSteps, "Reading screen…", false);
+        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, "Reading screen…", "");
+
+        final JarvisAccessibilityService.UiTreeSnapshot uiSnap =
+            accessSvc.captureUiTree(JarvisAccessibilityService.DEFAULT_MAX_NODES);
+
+        ActionAgentModels.SensitiveScreenResult sensitive =
+            ActionAgentModels.checkSensitiveScreen(uiSnap.packageName, uiSnap.summaryText);
+        if (sensitive.blocked) {
+            agentPaused = true;
+            pendingApprovalDecision = null;
+            unregisterShakeDetector();
+            showAgentBar(agentStep, agentMaxSteps, "Safety Pause", true);
+            coachState.updateAgentState(true, true, agentGoal, agentStep, agentMaxSteps, "Safety Pause", sensitive.reason);
+            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Safety Blocked", false);
+            if (dockView != null) {
+                dockView.showApprovalCard("Sensitive Screen Protected", sensitive.reason, false);
+            }
+            speakText(sensitive.reason);
+            return;
+        }
+
+        boolean needScreenshot = mediaProjection != null
+            && (uiSnap.sparseUi || agentStep == 1 || isVisualHeavyPackage(uiSnap.packageName));
+
+        if (needScreenshot) {
+            captureSingleFrameAfterHidingUi(jpeg -> {
+                if (destroyed || !agentActive || agentPaused) return;
+                dispatchAgentDecisionRequest(uiSnap, jpeg);
+            });
+        } else {
+            dispatchAgentDecisionRequest(uiSnap, null);
+        }
+    }
+
+    private void dispatchAgentDecisionRequest(
+        JarvisAccessibilityService.UiTreeSnapshot uiSnap,
+        byte[] optionalScreenshotJpeg
+    ) {
+        if (destroyed || !agentActive || agentPaused) return;
+
+        showAgentBar(agentStep, agentMaxSteps, "Thinking…", false);
+        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, "Planning next step…", "");
+        refreshOrbStateFromContext();
+
+        String prompt = ActionAgentModels.buildStepPrompt(
+            agentGoal,
+            uiSnap.packageName,
+            uiSnap.nodesJson,
+            agentHistory,
+            agentStep,
+            agentMaxSteps
+        );
+        final String reqId = "agent_" + System.currentTimeMillis();
+        activeAgentRequestId = reqId;
+        String model = settingsRepo.getGeminiVisionModel();
+
+        geminiService.analyzeActionAgentStep(
+            reqId,
+            prompt,
+            optionalScreenshotJpeg,
+            model,
+            new GeminiService.GeminiCallback() {
+                @Override
+                public void onSuccess(String text, String modelUsed, long latencyMs) {
+                    mainHandler.post(() -> {
+                        if (!reqId.equals(activeAgentRequestId)) return;
+                        activeAgentRequestId = null;
+                        if (destroyed || !agentActive || agentPaused) return;
+
+                        ActionAgentModels.AgentStepDecision decision = ActionAgentModels.parseAgentDecision(text);
+                        handleParsedAgentDecision(decision);
+                    });
+                }
+
+                @Override
+                public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
+                    mainHandler.post(() -> {
+                        if (!reqId.equals(activeAgentRequestId)) return;
+                        activeAgentRequestId = null;
+                        if (destroyed || !agentActive) return;
+
+                        String msg = (humanMessage != null && !humanMessage.trim().isEmpty())
+                            ? humanMessage.trim()
+                            : "Action Agent failed contacting Gemini (HTTP " + statusCode + ").";
+                        coachState.setLastError(msg);
+                        stopActionAgentInternal(msg, true);
+                    });
+                }
+            }
+        );
+    }
+
+    private void handleParsedAgentDecision(ActionAgentModels.AgentStepDecision decision) {
+        if (ActionAgentModels.ACTION_DONE.equals(decision.action)) {
+            finishActionAgentWithSummary(decision.spokenStatus);
+            return;
+        }
+
+        JarvisAccessibilityService accessSvc = JarvisAccessibilityService.getActiveInstance();
+        String targetDesc = accessSvc != null ? accessSvc.describeTargetElement(decision.targetId) : "";
+        boolean needsApproval = ActionAgentModels.mustRequireUserApproval(decision, targetDesc);
+
+        // Highlight target bounds visually before asking approval or tapping
+        if (accessSvc != null && (
+            ActionAgentModels.ACTION_TAP.equals(decision.action)
+            || ActionAgentModels.ACTION_TYPE.equals(decision.action)
+            || needsApproval
+        )) {
+            JarvisAccessibilityService.HighlightBounds hb = accessSvc.resolveHighlightBounds(
+                decision.targetId,
+                decision.x,
+                decision.y,
+                decision.spokenStatus
+            );
+            showAgentHighlightReticle(hb, decision.spokenStatus);
+        }
+
+        if (needsApproval) {
+            agentPaused = true;
+            pendingApprovalDecision = decision;
+            unregisterShakeDetector();
+            String approvalMsg = decision.spokenStatus + " (" + decision.action
+                + (!decision.text.isEmpty() ? ": \"" + decision.text + "\"" : "") + ")";
+            showAgentBar(agentStep, agentMaxSteps, "Waiting approval", true);
+            coachState.updateAgentState(true, true, agentGoal, agentStep, agentMaxSteps, "Approval needed", approvalMsg);
+            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Confirm Action", false);
+            if (dockView != null) {
+                dockView.showApprovalCard(
+                    "Confirm Step " + agentStep + "/" + agentMaxSteps,
+                    approvalMsg,
+                    true
+                );
+            }
+            speakText(decision.spokenStatus);
+            return;
+        }
+
+        showAgentBar(agentStep, agentMaxSteps, decision.spokenStatus, false);
+        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, decision.spokenStatus, "");
+
+        long visualDelayMs = (
+            ActionAgentModels.ACTION_TAP.equals(decision.action)
+            || ActionAgentModels.ACTION_TYPE.equals(decision.action)
+        ) ? 420L : 80L;
+
+        mainHandler.postDelayed(() -> {
+            if (!destroyed && agentActive && !agentPaused) {
+                executeAgentDecision(decision);
+            }
+        }, visualDelayMs);
+    }
+
+    private void executeAgentDecision(ActionAgentModels.AgentStepDecision decision) {
+        if (destroyed || !agentActive || agentPaused) return;
+        JarvisAccessibilityService accessSvc = JarvisAccessibilityService.getActiveInstance();
+        if (accessSvc == null) {
+            stopActionAgentInternal("Accessibility Screen Control disconnected.", true);
+            return;
+        }
+
+        hideCoachingOverlayImmediate();
+        final String stepSummary = "Step " + agentStep + ": " + decision.action
+            + (!decision.text.isEmpty() ? "(" + decision.text + ")" : "")
+            + " — " + decision.spokenStatus;
+
+        if (ActionAgentModels.ACTION_OPEN_APP.equals(decision.action)) {
+            boolean opened = accessSvc.openApp(this, decision.text);
+            agentHistory.add(stepSummary + (opened ? " [ok]" : " [not found]"));
+            if (!opened) {
+                stopActionAgentInternal("Could not find app \"" + decision.text + "\" on this phone.", true);
+                return;
+            }
+            mainHandler.postDelayed(this::runNextAgentStep, 1450L);
+            return;
+        }
+
+        if (ActionAgentModels.ACTION_TAP.equals(decision.action)) {
+            accessSvc.tapNodeOrCoordinates(decision.targetId, decision.x, decision.y, (ok, detail) -> {
+                agentHistory.add(stepSummary + (ok ? " [ok]" : " [failed: " + detail + "]"));
+                mainHandler.postDelayed(this::runNextAgentStep, 980L);
+            });
+            return;
+        }
+
+        if (ActionAgentModels.ACTION_TYPE.equals(decision.action)) {
+            accessSvc.typeText(
+                decision.targetId,
+                decision.x,
+                decision.y,
+                decision.text,
+                decision.submit,
+                (ok, detail) -> {
+                    agentHistory.add(stepSummary + (ok ? " [ok]" : " [failed: " + detail + "]"));
+                    mainHandler.postDelayed(this::runNextAgentStep, 1050L);
+                }
+            );
+            return;
+        }
+
+        if (ActionAgentModels.ACTION_SCROLL.equals(decision.action)) {
+            accessSvc.scrollScreen(decision.text, (ok, detail) -> {
+                agentHistory.add(stepSummary + (ok ? " [ok]" : " [" + detail + "]"));
+                mainHandler.postDelayed(this::runNextAgentStep, 950L);
+            });
+            return;
+        }
+
+        if (
+            ActionAgentModels.ACTION_BACK.equals(decision.action)
+            || ActionAgentModels.ACTION_HOME.equals(decision.action)
+            || ActionAgentModels.ACTION_RECENTS.equals(decision.action)
+        ) {
+            boolean ok = accessSvc.performGlobalNavigation(decision.action);
+            agentHistory.add(stepSummary + (ok ? " [ok]" : " [failed]"));
+            mainHandler.postDelayed(this::runNextAgentStep, 950L);
+            return;
+        }
+
+        if (ActionAgentModels.ACTION_WAIT.equals(decision.action)) {
+            long waitMs = 1200L;
+            try {
+                if (!decision.text.isEmpty()) {
+                    waitMs = Math.max(500L, Math.min(2500L, Long.parseLong(decision.text.replaceAll("[^0-9]", ""))));
+                }
+            } catch (Exception ignored) {
+                waitMs = 1200L;
+            }
+            agentHistory.add(stepSummary + " [ok]");
+            mainHandler.postDelayed(this::runNextAgentStep, waitMs);
+            return;
+        }
+
+        // ASK_USER fallback
+        agentPaused = true;
+        pendingApprovalDecision = null;
+        showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Input Needed", false);
+        if (dockView != null) {
+            dockView.showApprovalCard("JARVIS Needs Guidance", decision.spokenStatus, false);
+        }
+        speakText(decision.spokenStatus);
+    }
+
+    private void showAgentHighlightReticle(JarvisAccessibilityService.HighlightBounds hb, String spokenHint) {
+        if (hb == null) return;
+        ArrayList<ScreenCoachModels.Highlight> items = new ArrayList<>();
+        items.add(new ScreenCoachModels.Highlight(
+            ScreenCoachModels.TYPE_RING,
+            hb.x,
+            hb.y,
+            hb.width,
+            hb.height,
+            hb.x,
+            hb.y,
+            agentStep,
+            hb.label
+        ));
+        showCoachingOverlay(new ScreenCoachModels.CoachingResult(spokenHint, items, true));
+    }
+
+    private static boolean isVisualHeavyPackage(String pkg) {
+        if (pkg == null) return true;
+        String lower = pkg.toLowerCase(Locale.US);
+        return lower.contains("chrome")
+            || lower.contains("browser")
+            || lower.contains("webview")
+            || lower.contains("chess")
+            || lower.contains("game")
+            || lower.contains("freefire")
+            || lower.contains("pubg");
+    }
+
+    private void showAgentBar(int step, int maxSteps, String statusText, boolean paused) {
+        if (windowManager == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return;
+        }
+        if (agentBarView == null) {
+            agentBarView = new ScreenCoachAgentBarView(this, new ScreenCoachAgentBarView.BarCallbacks() {
+                @Override
+                public void onTogglePause() {
+                    togglePauseActionAgent();
+                }
+
+                @Override
+                public void onEmergencyStop() {
+                    stopActionAgentInternal("Stopped by user.", true);
+                }
+            });
+        }
+        agentBarView.updateProgress(step, maxSteps, statusText, paused);
+        if (!agentBarAdded) {
+            float density = getResources().getDisplayMetrics().density;
+            int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int barWidth = Math.min(dm.widthPixels, Math.round(460f * density));
+            agentBarParams = new WindowManager.LayoutParams(
+                barWidth,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            );
+            agentBarParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            agentBarParams.y = Math.round(34f * density);
+            try {
+                windowManager.addView(agentBarView, agentBarParams);
+                agentBarAdded = true;
+            } catch (Throwable ignored) {
+                agentBarAdded = false;
+            }
+        }
+    }
+
+    private void removeAgentBar() {
+        if (agentBarView != null) {
+            agentBarView.destroy();
+            if (agentBarAdded && windowManager != null) {
+                try {
+                    windowManager.removeView(agentBarView);
+                } catch (Exception ignored) {}
+            }
+            agentBarView = null;
+            agentBarAdded = false;
+        }
+    }
+
+    private void registerShakeDetector() {
+        if (shakeRegistered || sensorManager == null) return;
+        Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (accel != null) {
+            try {
+                shakeRegistered = sensorManager.registerListener(
+                    shakeListener,
+                    accel,
+                    SensorManager.SENSOR_DELAY_UI
+                );
+            } catch (Exception ignored) {
+                shakeRegistered = false;
+            }
+        }
+    }
+
+    private void unregisterShakeDetector() {
+        if (shakeRegistered && sensorManager != null) {
+            try {
+                sensorManager.unregisterListener(shakeListener);
+            } catch (Exception ignored) {}
+            shakeRegistered = false;
         }
     }
 
@@ -1291,17 +1989,26 @@ public final class ScreenCoachService extends Service {
         PendingIntent pausePi = PendingIntent.getService(this, 11, pauseIntent, piFlags);
 
         Intent stopIntent = new Intent(this, ScreenCoachService.class);
-        stopIntent.setAction(ACTION_STOP);
+        stopIntent.setAction(agentActive ? ACTION_STOP_AGENT : ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 12, stopIntent, piFlags);
+
+        String title;
+        String text;
+        if (privacyPaused) {
+            title = "JARVIS Screen Coach: Paused";
+            text = "Privacy Pause enabled — screen capture blocked.";
+        } else if (agentActive) {
+            title = "JARVIS Action Agent: Step " + Math.max(1, agentStep) + "/" + agentMaxSteps;
+            text = agentPaused ? "Paused — awaiting approval or resume." : "Autonomous control active. Tap STOP anytime.";
+        } else {
+            title = "JARVIS Screen Coach: Active";
+            text = "Tap the floating orb to snap & ask.";
+        }
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle(privacyPaused ? "JARVIS Screen Coach: Paused" : "JARVIS Screen Coach: Active")
-            .setContentText(
-                privacyPaused
-                    ? "Privacy Pause enabled — screen capture blocked."
-                    : "Tap the floating orb to snap & ask."
-            )
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openPi)
             .addAction(
@@ -1309,7 +2016,7 @@ public final class ScreenCoachService extends Service {
                 privacyPaused ? "Resume" : "Privacy Pause",
                 pausePi
             )
-            .addAction(0, "Stop Sharing", stopPi)
+            .addAction(0, agentActive ? "STOP" : "Stop Sharing", stopPi)
             .build();
     }
 
@@ -1515,6 +2222,12 @@ public final class ScreenCoachService extends Service {
 
     private void stopSelfCleanly() {
         mainHandler.removeCallbacks(clipAutoStopRunnable);
+        agentActive = false;
+        agentPaused = false;
+        pendingApprovalDecision = null;
+        unregisterShakeDetector();
+        JarvisAccessibilityService.setAgentEmergencyStopArmed(false, null);
+        removeAgentBar();
         releaseClipRecorderOnly();
         dismissDock();
         hideCoachingOverlayImmediate();
@@ -1550,6 +2263,11 @@ public final class ScreenCoachService extends Service {
     public void onDestroy() {
         destroyed = true;
         mainHandler.removeCallbacksAndMessages(null);
+        agentActive = false;
+        agentPaused = false;
+        unregisterShakeDetector();
+        JarvisAccessibilityService.setAgentEmergencyStopArmed(false, null);
+        removeAgentBar();
         coachState.removeListener(stateListener);
         cancelActiveGeminiRequest();
         stopSpeechRecognitionCleanly();

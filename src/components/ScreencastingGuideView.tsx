@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
+  Accessibility,
   ArrowRight,
   Bell,
+  Bot,
   Cast,
   CheckCircle2,
   Eye,
+  Info,
   Layers,
   Mic,
   Pause,
@@ -18,13 +21,17 @@ import {
 import { isNativeAndroid } from '../lib/nativeBridge';
 import {
   loadScreenCoachSnapshot,
+  openAndroidAppInfoControl,
   SCREEN_COACH_DURATION_OPTIONS,
   SCREEN_COACH_EVENT,
+  setScreenCoachControlModeControl,
   setScreenCoachOverlayDurationControl,
   setScreenCoachPrivacyPausedControl,
   startScreenCoachControl,
+  stopActionAgentControl,
   stopScreenCoachControl,
   triggerScreenCoachPermission,
+  type ScreenCoachControlMode,
   type ScreenCoachOverlayDurationSec,
   type ScreenCoachPermissions,
   type ScreenCoachSnapshot,
@@ -47,7 +54,7 @@ const PERMISSION_ITEMS: Array<{
     key: 'overlay',
     title: 'Display Over Other Apps',
     permissionName: 'SYSTEM_ALERT_WINDOW',
-    description: 'Lets JARVIS show the draggable floating bubble and click-through cyan highlights over games and apps.',
+    description: 'Lets JARVIS show the draggable floating bubble, live Step bar, and click-through cyan highlights over apps.',
     actionLabel: 'Allow Overlay',
     icon: Layers,
   },
@@ -55,7 +62,7 @@ const PERMISSION_ITEMS: Array<{
     key: 'notifications',
     title: 'Notifications',
     permissionName: 'POST_NOTIFICATIONS',
-    description: 'Keeps Privacy Pause / Resume and Stop Sharing actions one tap away in your notification shade.',
+    description: 'Keeps Privacy Pause / Resume and instant emergency STOP actions one tap away in your notification shade.',
     actionLabel: 'Allow Alerts',
     icon: Bell,
   },
@@ -63,7 +70,7 @@ const PERMISSION_ITEMS: Array<{
     key: 'mic',
     title: 'Microphone Access',
     permissionName: 'RECORD_AUDIO',
-    description: 'Used when you tap the bubble to ask questions like "Next move" or "What should I tap?".',
+    description: 'Used when you tap the bubble to ask questions or give voice goals like "YouTube kholke AI news search karo".',
     actionLabel: 'Allow Mic',
     icon: Mic,
   },
@@ -75,16 +82,25 @@ const PERMISSION_ITEMS: Array<{
     actionLabel: 'Grant Capture',
     icon: Cast,
   },
+  {
+    key: 'accessibility',
+    title: 'Screen Control (Accessibility)',
+    permissionName: 'BIND_ACCESSIBILITY_SERVICE',
+    description: 'Reads visible UI buttons/fields and runs guarded taps, typing & scrolling in Auto-Control mode (banking blocked).',
+    actionLabel: 'Enable Accessibility',
+    icon: Accessibility,
+  },
 ];
 
 const VOICE_EXAMPLES = [
   { command: '"Next move"', hint: 'Chess & board games: outputs move arrow + algebraic notation.' },
-  { command: '"What should I tap?"', hint: 'Highlights the exact button with a pulsing cyan ring.' },
-  { command: '"Explain this screen"', hint: 'Reads errors, settings, or forms and speaks a short guide.' },
+  { command: '"What should I tap?"', hint: 'Guide Only mode highlights the exact button with a cyan ring.' },
+  { command: '"Open YouTube & search AI news"', hint: 'Auto-Control mode launches YouTube, types query & submits safely.' },
 ];
 
 export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideViewProps) {
   const [coach, setCoach] = useState<ScreenCoachSnapshot>(() => loadScreenCoachSnapshot());
+  const [appInfoNote, setAppInfoNote] = useState<string>('');
   const native = isNativeAndroid();
 
   useEffect(() => {
@@ -129,6 +145,10 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
 
   const grantedCount = Object.values(coach.permissions).filter(Boolean).length;
 
+  const selectControlMode = (mode: ScreenCoachControlMode) => {
+    setCoach(setScreenCoachControlModeControl(mode));
+  };
+
   return (
     <div className="space-y-6" data-testid="screencasting-guide-view">
       {/* Header + Live Status Pill + Primary Toggle */}
@@ -155,11 +175,22 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
               </span>
             </div>
             <p className="text-sm text-slate-400">
-              On-demand JARVIS Visual Coach — captures one crisp JPEG only when you tap the bubble or ask by voice.
+              On-demand JARVIS Visual Coach &amp; Action Agent — highlight buttons in Guide Only mode or automate multi-step tasks in Auto-Control mode.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {coach.agentActive && (
+              <button
+                type="button"
+                data-testid="guide-stop-agent-btn"
+                onClick={() => setCoach(stopActionAgentControl())}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold rounded-xl bg-red-600 hover:bg-red-500 text-white cursor-pointer"
+              >
+                <Square className="w-4 h-4" aria-hidden="true" />
+                STOP Agent ({coach.agentStep}/{coach.agentMaxSteps})
+              </button>
+            )}
             <button
               type="button"
               data-testid="screen-coach-toggle-btn"
@@ -188,13 +219,54 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
           </div>
         </div>
 
-        {/* Privacy Pause + Overlay Duration Row */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-4 border-t border-slate-800/80">
+        {/* Floating Dock Default Mode + Privacy Pause + Overlay Duration */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-4 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900/75 border border-slate-800 p-3.5">
+            <div className="min-w-[160px] flex-1">
+              <p className="text-sm font-medium text-slate-100">Dock Control Mode</p>
+              <p className="text-xs text-slate-400">
+                Highlights only vs. guarded taps &amp; typing.
+              </p>
+            </div>
+            <div
+              role="group"
+              aria-label="Screen control mode"
+              className="inline-flex rounded-lg bg-slate-950 border border-slate-700 p-0.5 shrink-0"
+            >
+              <button
+                type="button"
+                data-testid="guide-mode-guide-btn"
+                aria-pressed={coach.controlMode === 'guide'}
+                onClick={() => selectControlMode('guide')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                  coach.controlMode === 'guide'
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Guide Only
+              </button>
+              <button
+                type="button"
+                data-testid="guide-mode-auto-btn"
+                aria-pressed={coach.controlMode === 'auto'}
+                onClick={() => selectControlMode('auto')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                  coach.controlMode === 'auto'
+                    ? 'bg-cyan-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Auto-Control
+              </button>
+            </div>
+          </div>
+
           <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-900/75 border border-slate-800 p-3.5">
             <div className="min-w-0">
               <p className="text-sm font-medium text-slate-100">Privacy Pause</p>
               <p className="text-xs text-slate-400">
-                Instantly block capture over banking, UPI, or password screens.
+                Block screen capture &amp; agent automation.
               </p>
             </div>
             <button
@@ -251,7 +323,7 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
 
         {!native && (
           <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
-            Web preview mode: preferences stay synced with Settings → Screen Coach. Floating bubble &amp; MediaProjection overlay run inside the Android APK build.
+            Web preview mode: preferences stay synced with Settings → Screen Coach. Floating bubble, MediaProjection overlay &amp; Accessibility Action Agent run inside the Android APK build.
           </p>
         )}
 
@@ -263,7 +335,7 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
         )}
       </div>
 
-      {/* 2-Mode Screencasting Overview: Live Screen Coach vs Screen Clip + Voice Note */}
+      {/* Modes Overview: Live Screen Coach + Action Agent vs Screen Clip */}
       <section
         data-testid="screencasting-modes-grid"
         className="grid grid-cols-1 md:grid-cols-2 gap-4"
@@ -271,18 +343,18 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
         <div className="glass-panel rounded-2xl p-5 border border-cyan-500/30 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-cyan-300">
-              <Cast className="w-4 h-4" aria-hidden="true" />
-              Mode 1 · Live Screen Coach
+              <Bot className="w-4 h-4" aria-hidden="true" />
+              Mode 1 · Screen Coach &amp; Action Agent
             </span>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/30">
-              Floating Orb
+              Guide / Auto
             </span>
           </div>
           <h2 className="text-sm font-semibold text-slate-100">
-            Single-Frame Overlay + Spoken Coaching
+            Visual Guidance OR Autonomous Navigation (Max 10 Steps)
           </h2>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Floats a 52dp dark-glass orb over any app. Tapping grabs one 1080px JPEG frame on demand, sends it to Gemini Vision, and draws neon highlights &amp; chess arrows.
+            In <strong>Guide Only</strong>, JARVIS draws neon reticles and chess arrows without touching anything. In <strong>Auto-Control</strong>, JARVIS opens apps, taps buttons, types search queries, and scrolls step-by-step while pausing before sending, paying, or sensitive screens.
           </p>
         </div>
 
@@ -325,7 +397,7 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
         </div>
       </section>
 
-      {/* Step-by-Step Permission Checklist */}
+      {/* Step-by-Step Permission Checklist (now includes Screen Control Accessibility) */}
       <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -334,7 +406,7 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
               Tap any missing item to open the exact Android permission prompt or setting.
             </p>
           </div>
-          <span className="text-xs font-mono text-cyan-300">
+          <span className="text-xs font-mono text-cyan-300" data-testid="perm-granted-count">
             {grantedCount} / {PERMISSION_ITEMS.length} Granted
           </span>
         </div>
@@ -346,6 +418,7 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
             return (
               <div
                 key={item.key}
+                data-testid={`perm-card-${item.key}`}
                 className="rounded-xl border border-slate-800 bg-slate-900/75 p-4 flex flex-col justify-between gap-3"
               >
                 <div className="space-y-2">
@@ -362,6 +435,7 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
                       </div>
                     </div>
                     <span
+                      data-testid={`perm-status-${item.key}`}
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 ${
                         granted
                           ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
@@ -396,9 +470,42 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
             );
           })}
         </div>
+
+        {/* Android 13+ Restricted Settings Tip for sideloaded APKs */}
+        <div
+          data-testid="android-restricted-settings-tip"
+          className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Info className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-amber-200">
+                Android 13+ Sideloaded APK Tip (Greyed-out Accessibility Toggle)
+              </p>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                If <strong>JARVIS Screen Control</strong> looks greyed out in Accessibility Settings, open <strong>App Info → ⋮ (top-right menu) → &ldquo;Allow restricted settings&rdquo;</strong> first, then return and enable Accessibility.
+              </p>
+              {appInfoNote && <p className="text-[11px] text-cyan-300">{appInfoNote}</p>}
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="open-app-info-btn"
+            onClick={() => {
+              const launched = openAndroidAppInfoControl();
+              if (!launched) {
+                setAppInfoNote('On Android APK, this opens Android Settings → App Info directly.');
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-100 bg-slate-900 hover:bg-slate-800 border border-amber-400/40 rounded-lg shrink-0 self-start sm:self-center cursor-pointer"
+          >
+            Open App Info
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </section>
 
-      {/* Visual Guide Cards */}
+      {/* Visual Guide + Safety Guardrails Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <article className="glass-panel rounded-2xl p-5 space-y-2.5 border border-slate-800/90">
           <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 flex items-center justify-center">
@@ -406,8 +513,8 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
           </div>
           <h3 className="text-sm font-semibold text-slate-100">Floating Orb &amp; Command Dock</h3>
           <ul className="text-xs text-slate-300 space-y-1.5 leading-relaxed">
-            <li>• <strong className="text-cyan-300">Tap Orb</strong> = Hides orb 250ms, captures 1 frame &amp; opens the dark-glass dock with voice mic &amp; quick chips.</li>
-            <li>• <strong className="text-cyan-300">Drag Orb</strong> = Smoothly snaps to left/right edge at 80% idle opacity.</li>
+            <li>• <strong className="text-cyan-300">Tap Orb</strong> = Hides orb 250ms, captures 1 frame &amp; opens the dark-glass dock with Guide/Auto toggle.</li>
+            <li>• <strong className="text-cyan-300">Drag Orb</strong> = Snaps to left/right edge at 80% idle opacity.</li>
             <li>• <strong className="text-amber-300">Long Press</strong> = Privacy Pause (press again to stop).</li>
           </ul>
         </article>
@@ -416,27 +523,19 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
           <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-300 flex items-center justify-center">
             <Eye className="w-4 h-4" aria-hidden="true" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-100">Spotlight, Reticle &amp; Arrows</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Step Reticles &amp; Safety Gates</h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Click-through canvas highlights draw a 55% dark vignette cutout (zero heavy blur) with pulsing neon HUD corner brackets, numbered steps (1, 2, 3), and animated curved arrows for chess moves or taps.
+            Before executing any autonomous tap or typing, JARVIS flashes a cyan reticle around the exact UI node and pauses for inline approval before sending messages, calling, deleting, or paying.
           </p>
-          <div className="flex items-center gap-2 pt-1 text-[11px] font-mono text-cyan-300">
-            <span className="w-3.5 h-3.5 rounded-full border-2 border-cyan-400 inline-block" aria-hidden="true" />
-            <span>Reticle</span>
-            <span className="ml-2">⇢</span>
-            <span>Arrow</span>
-            <span className="ml-2 w-4 h-4 rounded-full bg-sky-400 text-slate-950 font-bold inline-flex items-center justify-center">1</span>
-            <span>Step</span>
-          </div>
         </article>
 
         <article className="glass-panel rounded-2xl p-5 space-y-2.5 border border-amber-500/25">
           <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-300 flex items-center justify-center">
             <ShieldAlert className="w-4 h-4" aria-hidden="true" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-100">Privacy Pause Tip</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Instant Emergency Stop &amp; Blocks</h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Always enable <strong className="text-amber-300">Privacy Pause</strong> from the floating bubble long-press, notification shade, or this screen before opening banking, UPI, or password apps.
+            Banking, UPI (GPay/PhonePe/Paytm), password managers &amp; security settings are auto-blocked. Stop any running task via the red <strong>STOP</strong> bar, notification shade, <strong>phone shake</strong>, or <strong>double Back press</strong>.
           </p>
         </article>
       </div>

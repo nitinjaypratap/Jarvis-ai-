@@ -5,8 +5,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.json.JSONObject;
 
 /**
- * Process-wide single source of truth for JARVIS Screen Coach status so
- * Notification actions, Screencasting Guide UI, Settings → Screen Coach,
+ * Process-wide single source of truth for JARVIS Screen Coach & Action Agent status so
+ * Notification actions, Screencasting Guide UI, Settings → Screen Coach, Floating Dock,
  * and ScreenCoachService remain synchronized without leaking Activity references.
  */
 public final class ScreenCoachState {
@@ -30,6 +30,14 @@ public final class ScreenCoachState {
         public final String lastReply;
         public final String lastError;
         public final String lastModelUsed;
+        public final String controlMode;
+        public final boolean agentActive;
+        public final boolean agentPaused;
+        public final String agentGoal;
+        public final int agentStep;
+        public final int agentMaxSteps;
+        public final String agentStatusText;
+        public final String pendingApprovalReason;
         public final long updatedAtMs;
 
         Snapshot(
@@ -41,6 +49,14 @@ public final class ScreenCoachState {
             String lastReply,
             String lastError,
             String lastModelUsed,
+            String controlMode,
+            boolean agentActive,
+            boolean agentPaused,
+            String agentGoal,
+            int agentStep,
+            int agentMaxSteps,
+            String agentStatusText,
+            String pendingApprovalReason,
             long updatedAtMs
         ) {
             this.status = status;
@@ -51,6 +67,16 @@ public final class ScreenCoachState {
             this.lastReply = lastReply != null ? lastReply : "";
             this.lastError = lastError != null ? lastError : "";
             this.lastModelUsed = lastModelUsed != null ? lastModelUsed : "";
+            this.controlMode = SettingsRepository.CONTROL_MODE_AUTO.equals(controlMode)
+                ? SettingsRepository.CONTROL_MODE_AUTO
+                : SettingsRepository.CONTROL_MODE_GUIDE;
+            this.agentActive = agentActive;
+            this.agentPaused = agentPaused;
+            this.agentGoal = agentGoal != null ? agentGoal : "";
+            this.agentStep = agentStep;
+            this.agentMaxSteps = agentMaxSteps;
+            this.agentStatusText = agentStatusText != null ? agentStatusText : "";
+            this.pendingApprovalReason = pendingApprovalReason != null ? pendingApprovalReason : "";
             this.updatedAtMs = updatedAtMs;
         }
 
@@ -65,6 +91,14 @@ public final class ScreenCoachState {
                 obj.put("lastReply", lastReply);
                 obj.put("lastError", lastError);
                 obj.put("lastModelUsed", lastModelUsed);
+                obj.put("controlMode", controlMode);
+                obj.put("agentActive", agentActive);
+                obj.put("agentPaused", agentPaused);
+                obj.put("agentGoal", agentGoal);
+                obj.put("agentStep", agentStep);
+                obj.put("agentMaxSteps", agentMaxSteps);
+                obj.put("agentStatusText", agentStatusText);
+                obj.put("pendingApprovalReason", pendingApprovalReason);
                 obj.put("updatedAtMs", updatedAtMs);
             } catch (Exception ignored) {
                 // Return partial JSON on unexpected org.json issue
@@ -85,6 +119,14 @@ public final class ScreenCoachState {
     private String lastReply = "";
     private String lastError = "";
     private String lastModelUsed = "";
+    private String controlMode = SettingsRepository.CONTROL_MODE_GUIDE;
+    private boolean agentActive = false;
+    private boolean agentPaused = false;
+    private String agentGoal = "";
+    private int agentStep = 0;
+    private int agentMaxSteps = ActionAgentModels.DEFAULT_MAX_STEPS;
+    private String agentStatusText = "";
+    private String pendingApprovalReason = "";
     private long updatedAtMs = System.currentTimeMillis();
 
     private ScreenCoachState() {}
@@ -122,6 +164,14 @@ public final class ScreenCoachState {
             lastReply,
             lastError,
             lastModelUsed,
+            controlMode,
+            agentActive,
+            agentPaused,
+            agentGoal,
+            agentStep,
+            agentMaxSteps,
+            agentStatusText,
+            pendingApprovalReason,
             updatedAtMs
         );
     }
@@ -170,6 +220,43 @@ public final class ScreenCoachState {
         notifyListeners(snap);
     }
 
+    public void setControlMode(String mode) {
+        String normalized = SettingsRepository.CONTROL_MODE_AUTO.equalsIgnoreCase(mode != null ? mode.trim() : "")
+            ? SettingsRepository.CONTROL_MODE_AUTO
+            : SettingsRepository.CONTROL_MODE_GUIDE;
+        Snapshot snap;
+        synchronized (this) {
+            this.controlMode = normalized;
+            this.updatedAtMs = System.currentTimeMillis();
+            snap = getSnapshot();
+        }
+        notifyListeners(snap);
+    }
+
+    public void updateAgentState(
+        boolean active,
+        boolean paused,
+        String goal,
+        int step,
+        int maxSteps,
+        String statusText,
+        String approvalReason
+    ) {
+        Snapshot snap;
+        synchronized (this) {
+            this.agentActive = active;
+            this.agentPaused = paused;
+            this.agentGoal = goal != null ? goal : "";
+            this.agentStep = Math.max(0, step);
+            this.agentMaxSteps = Math.max(1, maxSteps);
+            this.agentStatusText = statusText != null ? statusText : "";
+            this.pendingApprovalReason = approvalReason != null ? approvalReason : "";
+            this.updatedAtMs = System.currentTimeMillis();
+            snap = getSnapshot();
+        }
+        notifyListeners(snap);
+    }
+
     public void setLastReply(String reply, String modelUsed) {
         Snapshot snap;
         synchronized (this) {
@@ -198,6 +285,12 @@ public final class ScreenCoachState {
             this.status = Status.OFF;
             this.hasProjection = false;
             this.overlayVisible = false;
+            this.agentActive = false;
+            this.agentPaused = false;
+            this.agentGoal = "";
+            this.agentStep = 0;
+            this.agentStatusText = "";
+            this.pendingApprovalReason = "";
             this.updatedAtMs = System.currentTimeMillis();
             snap = getSnapshot();
         }

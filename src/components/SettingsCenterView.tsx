@@ -48,12 +48,15 @@ import {
 } from '../lib/directGemini';
 import {
   loadScreenCoachSnapshot,
+  openAndroidAppInfoControl,
   SCREEN_COACH_DURATION_OPTIONS,
   SCREEN_COACH_EVENT,
+  setScreenCoachControlModeControl,
   setScreenCoachOverlayDurationControl,
   setScreenCoachPrivacyPausedControl,
   startScreenCoachControl,
   stopScreenCoachControl,
+  triggerScreenCoachPermission,
   type ScreenCoachOverlayDurationSec,
   type ScreenCoachSnapshot,
 } from '../utils/screenCoach';
@@ -944,6 +947,80 @@ export function SettingsCenterView({
                 screenCoach.privacyPaused,
                 () => setScreenCoach(setScreenCoachPrivacyPausedControl(!screenCoach.privacyPaused)),
               )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-slate-800/70">
+                <div>
+                  <p className="text-sm font-medium text-slate-100">Floating Dock Control Mode</p>
+                  <p className="text-xs text-slate-400">
+                    Choose whether JARVIS highlights targets only or runs guarded taps, typing &amp; navigation.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg bg-slate-950 border border-slate-700 p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="settings-screen-coach-mode-guide"
+                    onClick={() => setScreenCoach(setScreenCoachControlModeControl('guide'))}
+                    className={`px-3 py-1 text-xs font-semibold rounded-md cursor-pointer ${
+                      screenCoach.controlMode === 'guide'
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Guide Only
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-screen-coach-mode-auto"
+                    onClick={() => setScreenCoach(setScreenCoachControlModeControl('auto'))}
+                    className={`px-3 py-1 text-xs font-semibold rounded-md cursor-pointer ${
+                      screenCoach.controlMode === 'auto'
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Auto-Control
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-slate-800/70">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-medium text-slate-100">Screen Control (Accessibility)</p>
+                    <span
+                      data-testid="settings-accessibility-status"
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        screenCoach.permissions.accessibility
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                          : 'bg-amber-500/10 border-amber-400/35 text-amber-200'
+                      }`}
+                    >
+                      {screenCoach.permissions.accessibility ? 'Granted' : 'Missing'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    For sideloaded APKs (Android 13+), allow restricted settings in App Info → ⋮ menu if Accessibility is greyed out.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="settings-open-app-info-btn"
+                    onClick={() => openAndroidAppInfoControl()}
+                    className="px-3 py-1.5 text-xs font-medium text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/35 rounded-lg cursor-pointer"
+                  >
+                    App Info
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-enable-accessibility-btn"
+                    onClick={() => setScreenCoach(triggerScreenCoachPermission('accessibility'))}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
+                  >
+                    {screenCoach.permissions.accessibility ? 'Manage Accessibility' : 'Enable Accessibility'}
+                  </button>
+                </div>
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-slate-800/70">
                 <div>
