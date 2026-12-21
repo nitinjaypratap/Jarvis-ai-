@@ -1,5 +1,6 @@
 package com.jarvis.assistant;
 
+import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -9,10 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -36,8 +34,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.FrameLayout;
-import android.widget.TextView;
+import android.view.animation.DecelerateInterpolator;
 import androidx.core.app.NotificationCompat;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -45,10 +42,13 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 /**
- * On-demand Foreground Service ("JARVIS Visual Coach") using MediaProjection + ImageReader +
- * VirtualDisplay for memory-safe, single-frame JPEG screen capture (max 1080px wide, quality 75).
- * Designed for 6GB RAM Android devices and free-tier Gemini API quotas: captures strictly on
- * floating bubble tap or explicit voice trigger, never streams continuous video frames.
+ * On-demand Foreground Service ("JARVIS Visual Coach") powered by MediaProjection + ImageReader +
+ * VirtualDisplay and direct Google Gemini Vision API:
+ * - 52dp circular animated dark-glass Orb with smooth left/right edge snapping & 80% idle alpha
+ * - Pre-dock capture (hides orb 250ms -> single <=1080px JPEG @ quality 75 -> verifies non-null)
+ * - 24dp glassmorphic Floating Command Dock with voice waveform bar, quick suggestion chips,
+ *   model switcher ("Hydrogen"/"Helium"), AI Result Card, and explicit Error Card + Retry
+ * - Click-through hardware-accelerated Canvas HUD highlights with smooth fade-out timer
  */
 public final class ScreenCoachService extends Service {
 
@@ -57,7 +57,12 @@ public final class ScreenCoachService extends Service {
     private static final int NOTIFICATION_ID = 4208;
     private static final int MAX_CAPTURE_WIDTH = 1080;
     private static final int JPEG_QUALITY = 75;
-    private static final String DEFAULT_SCREEN_PROMPT = "Analyze this screen and guide my next best tap or move.";
+    private static final long ORB_HIDE_CAPTURE_DELAY_MS = 250L;
+    private static final float ORB_IDLE_ALPHA = 0.80f;
+    private static final String DEFAULT_SCREEN_PROMPT =
+        "Analyze this screen and guide my next best tap or move.";
+    private static final String MODEL_HYDROGEN = "gemini-4-hydrogen";
+    private static final String MODEL_HELIUM = "gemini-helium";
 
     public static final String ACTION_START = "com.jarvis.assistant.ACTION_SCREEN_COACH_START";
     public static final String ACTION_STOP = "com.jarvis.assistant.ACTION_SCREEN_COACH_STOP";
@@ -80,12 +85,17 @@ public final class ScreenCoachService extends Service {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private HandlerThread captureThread;
     private Handler captureHandler;
-    private final Runnable autoHideRunnable = this::hideCoachingOverlay;
+    private final Runnable autoHideRunnable = this::fadeOutAndHideCoachingOverlay;
 
     private WindowManager windowManager;
-    private View bubbleView;
-    private TextView bubbleBadge;
-    private WindowManager.LayoutParams bubbleParams;
+    private ScreenCoachOrbView orbView;
+    private WindowManager.LayoutParams orbParams;
+    private ValueAnimator orbSnapAnimator;
+
+    private ScreenCoachDockView dockView;
+    private WindowManager.LayoutParams dockParams;
+    private boolean dockAdded = false;
+
     private ScreenCoachOverlayView overlayView;
     private boolean overlayAdded = false;
 
@@ -102,6 +112,13 @@ public final class ScreenCoachService extends Service {
     private SpeechRecognizer speechRecognizer;
     private TextToSpeech textToSpeech;
     private boolean ttsReady = false;
+
+    private byte[] capturedScreenshotJpeg;
+    private boolean forceRecaptureOnNextSubmit = false;
+    private ScreenCoachModels.CoachingResult lastCoachingResult;
+    private String lastSubmittedPrompt = DEFAULT_SCREEN_PROMPT;
+    private String activeGeminiRequestId;
+    private boolean isListening = false;
     private volatile boolean captureInFlight = false;
     private volatile boolean destroyed = false;
 
@@ -115,7 +132,7 @@ public final class ScreenCoachService extends Service {
 
     private final ScreenCoachState.Listener stateListener = snapshot -> mainHandler.post(() -> {
         if (!destroyed) {
-            updateBubbleAppearance(snapshot.privacyPaused, captureInFlight);
+            refreshOrbStateFromContext();
             updateForegroundNotification(snapshot.privacyPaused);
         }
     });
@@ -127,6 +144,7 @@ public final class ScreenCoachService extends Service {
         geminiService = new GeminiService(this);
         coachState = ScreenCoachState.getInstance();
         coachState.setOverlayDurationSec(settingsRepo.getScreenCoachOverlayDurationSec());
+        // Privacy Pause always defaults OFF unless user explicitly paused
         coachState.setPrivacyPaused(settingsRepo.isScreenCoachPrivacyPaused());
         coachState.addListener(stateListener);
 
@@ -164,16 +182,16 @@ public final class ScreenCoachService extends Service {
         }
 
         if (ACTION_HIDE_OVERLAY.equals(action)) {
-            hideCoachingOverlay();
+            hideCoachingOverlayImmediate();
             return START_STICKY;
         }
 
         if (ACTION_SNAP_ASK.equals(action)) {
             String customPrompt = intent.getStringExtra(EXTRA_PROMPT);
             if (customPrompt != null && !customPrompt.trim().isEmpty()) {
-                triggerCaptureWithPrompt(customPrompt.trim());
+                captureThenSubmitPrompt(customPrompt.trim(), false);
             } else {
-                triggerSnapAndAsk();
+                onOrbTapped();
             }
             return START_STICKY;
         }
@@ -199,16 +217,19 @@ public final class ScreenCoachService extends Service {
                     startForeground(NOTIFICATION_ID, notification);
                 }
                 startMediaProjection(resultCode, resultData);
-                showFloatingBubble();
+                showFloatingOrb();
                 coachState.updateFromService(
                     privacyPaused ? ScreenCoachState.Status.PAUSED : ScreenCoachState.Status.ACTIVE,
                     privacyPaused,
                     mediaProjection != null,
                     overlayAdded
                 );
+                refreshOrbStateFromContext();
             } catch (Throwable t) {
                 Log.e(TAG, "Failed to start ScreenCoachService", t);
-                coachState.setLastError("Could not start Screen Coach: " + (t.getMessage() != null ? t.getMessage() : "unknown error"));
+                coachState.setLastError(
+                    "Could not start Screen Coach: " + (t.getMessage() != null ? t.getMessage() : "unknown error")
+                );
                 stopSelfCleanly();
                 return START_NOT_STICKY;
             }
@@ -234,60 +255,52 @@ public final class ScreenCoachService extends Service {
     private void applyPrivacyPaused(boolean paused) {
         settingsRepo.setScreenCoachPrivacyPaused(paused);
         if (paused) {
-            hideCoachingOverlay();
+            stopSpeechRecognitionCleanly();
+            hideCoachingOverlayImmediate();
+            if (dockAdded && dockView != null) {
+                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.PAUSED, "Privacy Paused");
+                dockView.showError("Privacy Pause is ON. Tap Retry to resume screen capture.");
+            }
+        } else {
+            if (dockAdded && dockView != null) {
+                dockView.clearCards();
+                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
+            }
         }
         coachState.setPrivacyPaused(paused);
-        updateBubbleAppearance(paused, captureInFlight);
+        refreshOrbStateFromContext();
         updateForegroundNotification(paused);
     }
 
-    private void showFloatingBubble() {
-        if (bubbleView != null || windowManager == null) return;
+    private void showFloatingOrb() {
+        if (orbView != null || windowManager == null) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             coachState.setLastError("Display over other apps permission is missing.");
             return;
         }
 
         float density = getResources().getDisplayMetrics().density;
-        int sizePx = Math.round(54f * density);
+        int orbSizePx = Math.round(52f * density);
+        int edgeMarginPx = Math.round(12f * density);
 
-        FrameLayout container = new FrameLayout(this);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.argb(232, 6, 18, 36));
-        bg.setStroke(Math.round(2.5f * density), Color.rgb(34, 211, 238));
-        container.setBackground(bg);
-        container.setElevation(10f * density);
-
-        TextView label = new TextView(this);
-        label.setText("J");
-        label.setTextSize(20f);
-        label.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        label.setTextColor(Color.rgb(103, 232, 249));
-        label.setGravity(Gravity.CENTER);
-        container.addView(label, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ));
-
-        bubbleBadge = label;
-        bubbleView = container;
+        orbView = new ScreenCoachOrbView(this);
+        orbView.setAlpha(ORB_IDLE_ALPHA);
 
         int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             : WindowManager.LayoutParams.TYPE_PHONE;
 
-        bubbleParams = new WindowManager.LayoutParams(
-            sizePx,
-            sizePx,
+        orbParams = new WindowManager.LayoutParams(
+            orbSizePx,
+            orbSizePx,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         );
-        bubbleParams.gravity = Gravity.TOP | Gravity.START;
-        bubbleParams.x = Math.round(16f * density);
-        bubbleParams.y = Math.round(180f * density);
+        orbParams.gravity = Gravity.TOP | Gravity.START;
+        orbParams.x = edgeMarginPx;
+        orbParams.y = Math.round(200f * density);
 
         final int[] initialX = new int[1];
         final int[] initialY = new int[1];
@@ -304,11 +317,17 @@ public final class ScreenCoachService extends Service {
             }
         };
 
-        container.setOnTouchListener((v, event) -> {
+        orbView.setOnTouchListener((v, event) -> {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int screenW = Math.max(320, dm.widthPixels);
+            int screenH = Math.max(320, dm.heightPixels);
+
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    initialX[0] = bubbleParams.x;
-                    initialY[0] = bubbleParams.y;
+                    cancelOrbSnap();
+                    orbView.setAlpha(1.0f);
+                    initialX[0] = orbParams.x;
+                    initialY[0] = orbParams.y;
                     touchStartX[0] = event.getRawX();
                     touchStartY[0] = event.getRawY();
                     moved[0] = false;
@@ -322,23 +341,32 @@ public final class ScreenCoachService extends Service {
                         moved[0] = true;
                         mainHandler.removeCallbacks(longPressRunnable);
                     }
-                    bubbleParams.x = initialX[0] + dx;
-                    bubbleParams.y = initialY[0] + dy;
+                    orbParams.x = Math.max(0, Math.min(screenW - orbSizePx, initialX[0] + dx));
+                    orbParams.y = Math.max(
+                        Math.round(32f * density),
+                        Math.min(screenH - orbSizePx - Math.round(48f * density), initialY[0] + dy)
+                    );
                     try {
-                        windowManager.updateViewLayout(bubbleView, bubbleParams);
+                        windowManager.updateViewLayout(orbView, orbParams);
                     } catch (Exception ignored) {
-                        // Ignore layout update race during teardown
+                        // Ignore layout update race
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
                     mainHandler.removeCallbacks(longPressRunnable);
-                    if (!moved[0] && !longPressed[0]) {
+                    if (moved[0]) {
+                        int targetX = (orbParams.x + orbSizePx * 0.5f) < (screenW * 0.5f)
+                            ? edgeMarginPx
+                            : Math.max(edgeMarginPx, screenW - orbSizePx - edgeMarginPx);
+                        snapOrbToEdge(targetX);
+                    } else if (!longPressed[0]) {
                         v.performClick();
-                        triggerSnapAndAsk();
+                        onOrbTapped();
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     mainHandler.removeCallbacks(longPressRunnable);
+                    updateOrbRestOpacity();
                     return true;
                 default:
                     return false;
@@ -346,79 +374,609 @@ public final class ScreenCoachService extends Service {
         });
 
         try {
-            windowManager.addView(bubbleView, bubbleParams);
-            updateBubbleAppearance(settingsRepo.isScreenCoachPrivacyPaused(), captureInFlight);
+            windowManager.addView(orbView, orbParams);
+            refreshOrbStateFromContext();
         } catch (Throwable t) {
-            Log.w(TAG, "Unable to add floating bubble overlay", t);
-            bubbleView = null;
-            coachState.setLastError("Overlay permission required to show floating bubble.");
+            Log.w(TAG, "Unable to add floating orb overlay", t);
+            orbView = null;
+            coachState.setLastError("Overlay permission required to show floating orb.");
         }
     }
 
-    private void updateBubbleAppearance(boolean privacyPaused, boolean busy) {
-        if (bubbleView == null || bubbleBadge == null) return;
-        float density = getResources().getDisplayMetrics().density;
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        if (privacyPaused) {
-            bg.setColor(Color.argb(228, 45, 22, 10));
-            bg.setStroke(Math.round(2.5f * density), Color.rgb(245, 158, 11));
-            bubbleBadge.setText("||");
-            bubbleBadge.setTextColor(Color.rgb(252, 211, 77));
-        } else if (busy) {
-            bg.setColor(Color.argb(235, 8, 47, 73));
-            bg.setStroke(Math.round(3f * density), Color.rgb(56, 189, 248));
-            bubbleBadge.setText("...");
-            bubbleBadge.setTextColor(Color.rgb(224, 242, 254));
+    private void snapOrbToEdge(int targetX) {
+        if (orbView == null || orbParams == null || windowManager == null) return;
+        cancelOrbSnap();
+        int startX = orbParams.x;
+        orbSnapAnimator = ValueAnimator.ofInt(startX, targetX);
+        orbSnapAnimator.setDuration(220L);
+        orbSnapAnimator.setInterpolator(new DecelerateInterpolator());
+        orbSnapAnimator.addUpdateListener(anim -> {
+            if (destroyed || orbView == null || orbParams == null) return;
+            orbParams.x = (int) anim.getAnimatedValue();
+            try {
+                windowManager.updateViewLayout(orbView, orbParams);
+            } catch (Exception ignored) {
+                // Ignore teardown race
+            }
+        });
+        orbSnapAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                updateOrbRestOpacity();
+            }
+        });
+        orbSnapAnimator.start();
+    }
+
+    private void cancelOrbSnap() {
+        if (orbSnapAnimator != null) {
+            orbSnapAnimator.cancel();
+            orbSnapAnimator = null;
+        }
+    }
+
+    private void updateOrbRestOpacity() {
+        if (orbView == null) return;
+        boolean keepOpaque = dockAdded
+            || isListening
+            || captureInFlight
+            || orbView.getVisualState() == ScreenCoachOrbView.OrbVisualState.THINKING
+            || orbView.getVisualState() == ScreenCoachOrbView.OrbVisualState.ERROR;
+        orbView.animate().alpha(keepOpaque ? 1.0f : ORB_IDLE_ALPHA).setDuration(180L).start();
+    }
+
+    private void refreshOrbStateFromContext() {
+        if (orbView == null) return;
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
+            orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.PAUSED);
+        } else if (captureInFlight || activeGeminiRequestId != null) {
+            orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.THINKING);
+        } else if (isListening) {
+            orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.LISTENING);
+        } else if (!coachState.getSnapshot().lastError.isEmpty()) {
+            orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.ERROR);
         } else {
-            bg.setColor(Color.argb(232, 6, 18, 36));
-            bg.setStroke(Math.round(2.5f * density), Color.rgb(34, 211, 238));
-            bubbleBadge.setText("J");
-            bubbleBadge.setTextColor(Color.rgb(103, 232, 249));
+            orbView.setVisualState(ScreenCoachOrbView.OrbVisualState.READY);
         }
-        bubbleView.setBackground(bg);
+        updateOrbRestOpacity();
     }
 
-    private void triggerSnapAndAsk() {
-        if (settingsRepo.isScreenCoachPrivacyPaused()) {
-            speakText("Screen Coach is paused for privacy. Resume when ready.");
+    /**
+     * Triggered when user taps the floating 52dp Orb:
+     * 1. If Privacy Pause is ON, show dock immediately with explicit Error Card + Retry (no silent fail)
+     * 2. Hide orb + overlay + dock for 250ms, capture ONE crisp JPEG frame (<=1080px, q=75)
+     * 3. Verify non-null, restore orb, slide up Command Dock, and start voice listening cleanly
+     */
+    private void onOrbTapped() {
+        if (captureInFlight) return;
+        if (dockAdded) {
+            dismissDock();
             return;
         }
-        if (captureInFlight) return;
-        captureInFlight = true;
-        updateBubbleAppearance(false, true);
 
-        // Temporarily hide existing overlay so snapshot sees the clean app screen
-        hideCoachingOverlay();
-        captureSingleFrameJpeg(jpegBytes -> {
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
+            showDock(
+                ScreenCoachOrbView.OrbVisualState.PAUSED,
+                "Privacy Paused",
+                false
+            );
+            if (dockView != null) {
+                dockView.showError("Privacy Pause is ON. Tap Retry to resume capture and analyze this screen.");
+            }
+            return;
+        }
+
+        String pendingErr = coachState.getSnapshot().lastError;
+        if (!pendingErr.isEmpty() && orbView != null && orbView.getVisualState() == ScreenCoachOrbView.OrbVisualState.ERROR) {
+            showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "Error", false);
+            if (dockView != null) {
+                dockView.showError(pendingErr);
+            }
+            return;
+        }
+
+        captureThenOpenDockAndListen();
+    }
+
+    private void captureThenOpenDockAndListen() {
+        captureInFlight = true;
+        capturedScreenshotJpeg = null;
+        forceRecaptureOnNextSubmit = false;
+        refreshOrbStateFromContext();
+
+        captureSingleFrameAfterHidingUi(jpegBytes -> {
+            captureInFlight = false;
+            if (destroyed) return;
+
             if (jpegBytes == null || jpegBytes.length == 0) {
-                captureInFlight = false;
-                updateBubbleAppearance(settingsRepo.isScreenCoachPrivacyPaused(), false);
-                coachState.setLastError("Could not capture screen frame.");
+                String err = "Screen capture failed (empty frame). Check Screen Capture permission and tap Retry.";
+                coachState.setLastError(err);
+                showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "Capture Error", false);
+                if (dockView != null) dockView.showError(err);
+                refreshOrbStateFromContext();
                 return;
             }
-            listenForQuestionOrSendDefault(jpegBytes);
+
+            capturedScreenshotJpeg = jpegBytes;
+
+            if (!settingsRepo.hasGeminiApiKey()) {
+                String err = "No Gemini API key saved. Open JARVIS Settings → AI Brain to add your key, then tap Retry.";
+                coachState.setLastError(err);
+                showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "API Key Missing", false);
+                if (dockView != null) dockView.showError(err);
+                refreshOrbStateFromContext();
+                return;
+            }
+
+            coachState.setLastError("");
+            showDock(ScreenCoachOrbView.OrbVisualState.READY, "Ready", true);
+            startVoiceListeningInDock();
         });
     }
 
-    private void triggerCaptureWithPrompt(String prompt) {
+    private void captureThenSubmitPrompt(String prompt, boolean ensureDockOpen) {
         if (settingsRepo.isScreenCoachPrivacyPaused()) {
-            speakText("Screen Coach is paused for privacy.");
+            String err = "Privacy Pause is ON. Tap Retry to resume capture and analyze this screen.";
+            coachState.setLastError(err);
+            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Privacy Paused", false);
+            if (dockView != null) dockView.showError(err);
+            speakText(err);
             return;
         }
-        if (captureInFlight) return;
+
         captureInFlight = true;
-        updateBubbleAppearance(false, true);
-        hideCoachingOverlay();
-        captureSingleFrameJpeg(jpegBytes -> {
+        refreshOrbStateFromContext();
+        if (ensureDockOpen) {
+            showDock(ScreenCoachOrbView.OrbVisualState.THINKING, "Capturing…", false);
+        }
+
+        captureSingleFrameAfterHidingUi(jpegBytes -> {
+            captureInFlight = false;
+            if (destroyed) return;
+
             if (jpegBytes == null || jpegBytes.length == 0) {
-                captureInFlight = false;
-                updateBubbleAppearance(settingsRepo.isScreenCoachPrivacyPaused(), false);
-                coachState.setLastError("Could not capture screen frame.");
+                String err = "Screen capture failed (empty frame). Check Screen Capture permission and tap Retry.";
+                coachState.setLastError(err);
+                showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "Capture Error", false);
+                if (dockView != null) dockView.showError(err);
+                refreshOrbStateFromContext();
+                speakText(err);
                 return;
             }
-            sendSnapshotToGemini(jpegBytes, prompt);
+
+            capturedScreenshotJpeg = jpegBytes;
+            forceRecaptureOnNextSubmit = false;
+            submitVisionPrompt(prompt);
         });
+    }
+
+    private void captureSingleFrameAfterHidingUi(FrameCallback callback) {
+        if (mediaProjection == null || captureHandler == null) {
+            mainHandler.post(() -> callback.onFrame(null));
+            return;
+        }
+
+        hideCoachingOverlayImmediate();
+        if (orbView != null) {
+            orbView.setVisibility(View.INVISIBLE);
+        }
+        if (dockAdded && dockView != null) {
+            dockView.setVisibility(View.INVISIBLE);
+        }
+
+        mainHandler.postDelayed(() -> captureSingleFrameJpeg(jpegBytes -> mainHandler.post(() -> {
+            if (orbView != null) {
+                orbView.setVisibility(View.VISIBLE);
+            }
+            if (dockAdded && dockView != null) {
+                dockView.setVisibility(View.VISIBLE);
+            }
+            callback.onFrame(jpegBytes);
+        })), ORB_HIDE_CAPTURE_DELAY_MS);
+    }
+
+    private void showDock(
+        ScreenCoachOrbView.OrbVisualState initialState,
+        String statusLabel,
+        boolean clearPreviousCards
+    ) {
+        if (windowManager == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            coachState.setLastError("Display over other apps permission is missing.");
+            return;
+        }
+
+        if (dockView == null) {
+            dockView = new ScreenCoachDockView(this, new ScreenCoachDockView.DockCallbacks() {
+                @Override
+                public void onSubmitPrompt(String prompt) {
+                    stopSpeechRecognitionCleanly();
+                    submitVisionPrompt(prompt);
+                }
+
+                @Override
+                public void onToggleMic() {
+                    if (isListening) {
+                        stopSpeechRecognitionCleanly();
+                        if (dockView != null) {
+                            dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
+                        }
+                        refreshOrbStateFromContext();
+                    } else {
+                        startVoiceListeningInDock();
+                    }
+                }
+
+                @Override
+                public void onToggleModel() {
+                    String current = settingsRepo.getGeminiVisionModel();
+                    String next = (current != null && current.toLowerCase(Locale.US).contains("hydrogen"))
+                        ? MODEL_HELIUM
+                        : MODEL_HYDROGEN;
+                    settingsRepo.saveGeminiVisionModel(next);
+                    if (dockView != null) {
+                        dockView.setModelName(next);
+                    }
+                }
+
+                @Override
+                public void onSpeakReply() {
+                    if (lastCoachingResult != null && !lastCoachingResult.spokenReply.isEmpty()) {
+                        speakText(lastCoachingResult.spokenReply);
+                    }
+                }
+
+                @Override
+                public void onReshowHighlight() {
+                    if (lastCoachingResult != null) {
+                        showCoachingOverlay(lastCoachingResult);
+                    }
+                }
+
+                @Override
+                public void onFollowUp() {
+                    forceRecaptureOnNextSubmit = true;
+                    if (dockView != null) {
+                        dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Follow-up ready");
+                    }
+                }
+
+                @Override
+                public void onRetry() {
+                    handleRetryAction();
+                }
+
+                @Override
+                public void onDismiss() {
+                    dismissDock();
+                }
+            });
+        }
+
+        dockView.setModelName(settingsRepo.getGeminiVisionModel());
+        dockView.setStatus(initialState, statusLabel);
+        if (clearPreviousCards) {
+            dockView.clearCards();
+        }
+
+        if (!dockAdded) {
+            float density = getResources().getDisplayMetrics().density;
+            int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int dockMaxWidth = Math.min(dm.widthPixels, Math.round(520f * density));
+
+            dockParams = new WindowManager.LayoutParams(
+                dockMaxWidth,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            );
+            dockParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            dockParams.y = Math.round(28f * density);
+            dockParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+
+            try {
+                windowManager.addView(dockView, dockParams);
+                dockAdded = true;
+                dockView.setTranslationY(90f * density);
+                dockView.setAlpha(0f);
+                dockView.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .setDuration(230L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+            } catch (Throwable t) {
+                Log.w(TAG, "Unable to add Floating Command Dock", t);
+                dockAdded = false;
+                coachState.setLastError("Overlay permission required to show Command Dock.");
+            }
+        }
+        updateOrbRestOpacity();
+    }
+
+    private void dismissDock() {
+        stopSpeechRecognitionCleanly();
+        cancelActiveGeminiRequest();
+        if (dockView != null) {
+            if (dockAdded && windowManager != null) {
+                try {
+                    windowManager.removeView(dockView);
+                } catch (Exception ignored) {
+                    // Ignore already removed dock
+                }
+            }
+            dockView.destroy();
+            dockView = null;
+            dockAdded = false;
+        }
+        if (!coachState.getSnapshot().lastError.isEmpty()) {
+            coachState.setLastError("");
+        }
+        refreshOrbStateFromContext();
+    }
+
+    private void handleRetryAction() {
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
+            settingsRepo.setScreenCoachPrivacyPaused(false);
+            coachState.setPrivacyPaused(false);
+            updateForegroundNotification(false);
+            captureThenSubmitPrompt(lastSubmittedPrompt, true);
+            return;
+        }
+        if (capturedScreenshotJpeg == null || capturedScreenshotJpeg.length == 0 || forceRecaptureOnNextSubmit) {
+            captureThenSubmitPrompt(lastSubmittedPrompt, true);
+            return;
+        }
+        submitVisionPrompt(lastSubmittedPrompt);
+    }
+
+    private void startVoiceListeningInDock() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            if (dockView != null) {
+                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Type or tap chip");
+            }
+            return;
+        }
+
+        Runnable startRecognition = () -> {
+            if (destroyed || !dockAdded) {
+                if (sharedMicManager != null) sharedMicManager.onSpeechRecognitionFinished();
+                return;
+            }
+            try {
+                destroySpeechRecognizer();
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                if (sharedMicManager != null) {
+                    sharedMicManager.attachSpeechRecognizer(speechRecognizer);
+                }
+                isListening = true;
+                if (dockView != null) {
+                    dockView.setStatus(ScreenCoachOrbView.OrbVisualState.LISTENING, "Listening…");
+                }
+                refreshOrbStateFromContext();
+
+                speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                    private boolean handled = false;
+
+                    @Override public void onReadyForSpeech(android.os.Bundle params) {}
+                    @Override public void onBeginningOfSpeech() {}
+
+                    @Override
+                    public void onRmsChanged(float rmsdB) {
+                        if (dockView != null && isListening) {
+                            dockView.updateMicRms(rmsdB);
+                        }
+                        if (orbView != null && isListening) {
+                            float norm = Math.max(0.08f, Math.min(1f, (rmsdB + 2f) / 12f));
+                            orbView.setVoiceRmsNormalized(norm);
+                        }
+                    }
+
+                    @Override public void onBufferReceived(byte[] buffer) {}
+                    @Override public void onEndOfSpeech() {}
+
+                    @Override
+                    public void onError(int error) {
+                        if (handled) return;
+                        handled = true;
+                        isListening = false;
+                        if (sharedMicManager != null) sharedMicManager.onSpeechRecognitionFinished();
+                        destroySpeechRecognizer();
+                        if (dockAdded && dockView != null) {
+                            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                                || error == SpeechRecognizer.ERROR_AUDIO) {
+                                String msg = "Microphone unavailable — grant Mic access or tap a chip below.";
+                                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.ERROR, "Mic Unavailable");
+                                dockView.showError(msg);
+                            } else {
+                                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
+                            }
+                        }
+                        refreshOrbStateFromContext();
+                    }
+
+                    @Override
+                    public void onResults(android.os.Bundle results) {
+                        if (handled) return;
+                        handled = true;
+                        isListening = false;
+                        if (sharedMicManager != null) sharedMicManager.onSpeechRecognitionFinished();
+                        destroySpeechRecognizer();
+                        ArrayList<String> matches = results != null
+                            ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            : null;
+                        String spoken = (matches != null && !matches.isEmpty() && matches.get(0) != null)
+                            ? matches.get(0).trim()
+                            : "";
+                        if (!spoken.isEmpty()) {
+                            if (dockView != null) {
+                                dockView.setPromptDraft(spoken);
+                            }
+                            submitVisionPrompt(spoken);
+                        } else if (dockAdded && dockView != null) {
+                            dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
+                            refreshOrbStateFromContext();
+                        }
+                    }
+
+                    @Override
+                    public void onPartialResults(android.os.Bundle partialResults) {
+                        ArrayList<String> partial = partialResults != null
+                            ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            : null;
+                        if (partial != null && !partial.isEmpty() && dockView != null) {
+                            dockView.setPromptDraft(partial.get(0));
+                        }
+                    }
+
+                    @Override public void onEvent(int eventType, android.os.Bundle params) {}
+                });
+
+                Intent recIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                recIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                recIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+                recIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                recIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                speechRecognizer.startListening(recIntent);
+            } catch (Throwable t) {
+                isListening = false;
+                if (sharedMicManager != null) sharedMicManager.onSpeechRecognitionFinished();
+                destroySpeechRecognizer();
+                if (dockAdded && dockView != null) {
+                    dockView.setStatus(ScreenCoachOrbView.OrbVisualState.ERROR, "Mic Error");
+                    dockView.showError("Could not start voice input: " + (t.getMessage() != null ? t.getMessage() : "unknown"));
+                }
+                refreshOrbStateFromContext();
+            }
+        };
+
+        if (sharedMicManager != null) {
+            sharedMicManager.prepareForSpeechRecognition(startRecognition);
+        } else {
+            mainHandler.post(startRecognition);
+        }
+    }
+
+    private void stopSpeechRecognitionCleanly() {
+        isListening = false;
+        destroySpeechRecognizer();
+        if (sharedMicManager != null) {
+            sharedMicManager.onSpeechRecognitionFinished();
+        }
+    }
+
+    private void submitVisionPrompt(String rawPrompt) {
+        String prompt = (rawPrompt != null && !rawPrompt.trim().isEmpty())
+            ? rawPrompt.trim()
+            : DEFAULT_SCREEN_PROMPT;
+        lastSubmittedPrompt = prompt;
+
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
+            String err = "Privacy Pause is ON. Tap Retry to resume screen capture.";
+            coachState.setLastError(err);
+            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Privacy Paused", false);
+            if (dockView != null) dockView.showError(err);
+            refreshOrbStateFromContext();
+            return;
+        }
+
+        if (!settingsRepo.hasGeminiApiKey()) {
+            String err = "No Gemini API key saved. Open Settings → AI Brain to add your key, then tap Retry.";
+            coachState.setLastError(err);
+            showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "API Key Missing", false);
+            if (dockView != null) dockView.showError(err);
+            refreshOrbStateFromContext();
+            speakText(err);
+            return;
+        }
+
+        if (capturedScreenshotJpeg == null || capturedScreenshotJpeg.length == 0 || forceRecaptureOnNextSubmit) {
+            captureThenSubmitPrompt(prompt, true);
+            return;
+        }
+
+        cancelActiveGeminiRequest();
+        final String reqId = "coach_" + System.currentTimeMillis();
+        activeGeminiRequestId = reqId;
+
+        String visionModel = settingsRepo.getGeminiVisionModel();
+        showDock(ScreenCoachOrbView.OrbVisualState.THINKING, "Analyzing screen…", false);
+        if (dockView != null) dockView.setModelName(visionModel);
+        refreshOrbStateFromContext();
+
+        geminiService.analyzeScreenVision(
+            reqId,
+            capturedScreenshotJpeg,
+            prompt,
+            visionModel,
+            new GeminiService.GeminiCallback() {
+                @Override
+                public void onSuccess(String text, String modelUsed, long latencyMs) {
+                    mainHandler.post(() -> {
+                        if (!reqId.equals(activeGeminiRequestId)) return;
+                        activeGeminiRequestId = null;
+                        if (settingsRepo.isScreenCoachPrivacyPaused() || destroyed) return;
+
+                        ScreenCoachModels.CoachingResult parsed = ScreenCoachModels.parseResponse(text);
+                        lastCoachingResult = parsed;
+                        coachState.setLastReply(parsed.spokenReply, modelUsed);
+
+                        if (dockAdded && dockView != null) {
+                            dockView.setModelName(modelUsed);
+                            dockView.setStatus(
+                                ScreenCoachOrbView.OrbVisualState.READY,
+                                parsed.structuredJson ? "Ready" : "Text Fallback"
+                            );
+                            dockView.showResult(
+                                parsed.spokenReply,
+                                !parsed.highlights.isEmpty(),
+                                parsed.structuredJson
+                            );
+                        }
+                        refreshOrbStateFromContext();
+                        showCoachingOverlay(parsed);
+                        speakText(parsed.spokenReply);
+                    });
+                }
+
+                @Override
+                public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
+                    mainHandler.post(() -> {
+                        if (!reqId.equals(activeGeminiRequestId)) return;
+                        activeGeminiRequestId = null;
+                        if (destroyed) return;
+
+                        String msg = (humanMessage != null && !humanMessage.trim().isEmpty())
+                            ? humanMessage.trim()
+                            : "Gemini Vision failed (HTTP " + statusCode + "). Tap Retry.";
+                        coachState.setLastError(msg);
+                        if (dockAdded && dockView != null) {
+                            dockView.setStatus(ScreenCoachOrbView.OrbVisualState.ERROR, "Error");
+                            dockView.showError(msg);
+                        } else {
+                            showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "Error", false);
+                            if (dockView != null) dockView.showError(msg);
+                        }
+                        refreshOrbStateFromContext();
+                        speakText(msg);
+                    });
+                }
+            }
+        );
+    }
+
+    private void cancelActiveGeminiRequest() {
+        if (activeGeminiRequestId != null) {
+            if (geminiService != null) {
+                geminiService.cancelRequest(activeGeminiRequestId);
+            }
+            activeGeminiRequestId = null;
+        }
     }
 
     private interface FrameCallback {
@@ -463,11 +1021,11 @@ public final class ScreenCoachService extends Service {
                     );
                 }
 
-                // Wait briefly for compositor to publish a crisp frame
+                // Allow surface compositor to publish a clean frame after orb/dock hide
                 captureHandler.postDelayed(() -> {
                     byte[] jpeg = readLatestJpegFromReader();
                     mainHandler.post(() -> callback.onFrame(jpeg));
-                }, 140L);
+                }, 120L);
             } catch (Throwable t) {
                 Log.e(TAG, "Single-frame capture error", t);
                 mainHandler.post(() -> callback.onFrame(null));
@@ -523,113 +1081,8 @@ public final class ScreenCoachService extends Service {
         }
     }
 
-    private void listenForQuestionOrSendDefault(byte[] jpegBytes) {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            sendSnapshotToGemini(jpegBytes, DEFAULT_SCREEN_PROMPT);
-            return;
-        }
-
-        Runnable startRecognition = () -> {
-            try {
-                destroySpeechRecognizer();
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-                if (sharedMicManager != null) {
-                    sharedMicManager.attachSpeechRecognizer(speechRecognizer);
-                }
-                speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                    private boolean handled = false;
-
-                    private void dispatchOnce(String spoken) {
-                        if (handled) return;
-                        handled = true;
-                        if (sharedMicManager != null) sharedMicManager.onSpeechRecognitionFinished();
-                        destroySpeechRecognizer();
-                        String finalPrompt = (spoken != null && !spoken.trim().isEmpty())
-                            ? spoken.trim()
-                            : DEFAULT_SCREEN_PROMPT;
-                        sendSnapshotToGemini(jpegBytes, finalPrompt);
-                    }
-
-                    @Override public void onReadyForSpeech(android.os.Bundle params) {}
-                    @Override public void onBeginningOfSpeech() {}
-                    @Override public void onRmsChanged(float rmsdB) {}
-                    @Override public void onBufferReceived(byte[] buffer) {}
-                    @Override public void onEndOfSpeech() {}
-
-                    @Override
-                    public void onError(int error) {
-                        dispatchOnce(DEFAULT_SCREEN_PROMPT);
-                    }
-
-                    @Override
-                    public void onResults(android.os.Bundle results) {
-                        ArrayList<String> matches = results != null
-                            ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            : null;
-                        dispatchOnce(matches != null && !matches.isEmpty() ? matches.get(0) : DEFAULT_SCREEN_PROMPT);
-                    }
-
-                    @Override public void onPartialResults(android.os.Bundle partialResults) {}
-                    @Override public void onEvent(int eventType, android.os.Bundle params) {}
-                });
-
-                Intent recIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                recIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                recIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-                recIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-                speechRecognizer.startListening(recIntent);
-            } catch (Throwable t) {
-                if (sharedMicManager != null) sharedMicManager.onSpeechRecognitionFinished();
-                destroySpeechRecognizer();
-                sendSnapshotToGemini(jpegBytes, DEFAULT_SCREEN_PROMPT);
-            }
-        };
-
-        if (sharedMicManager != null) {
-            sharedMicManager.prepareForSpeechRecognition(startRecognition);
-        } else {
-            mainHandler.post(startRecognition);
-        }
-    }
-
-    private void sendSnapshotToGemini(byte[] jpegBytes, String prompt) {
-        String visionModel = settingsRepo.getGeminiVisionModel();
-        geminiService.analyzeScreenVision(
-            "coach_" + System.currentTimeMillis(),
-            jpegBytes,
-            prompt,
-            visionModel,
-            new GeminiService.GeminiCallback() {
-                @Override
-                public void onSuccess(String text, String modelUsed, long latencyMs) {
-                    mainHandler.post(() -> {
-                        captureInFlight = false;
-                        updateBubbleAppearance(settingsRepo.isScreenCoachPrivacyPaused(), false);
-                        if (settingsRepo.isScreenCoachPrivacyPaused() || destroyed) return;
-
-                        ScreenCoachModels.CoachingResult parsed = ScreenCoachModels.parseResponse(text);
-                        coachState.setLastReply(parsed.spokenReply, modelUsed);
-                        showCoachingOverlay(parsed);
-                        speakText(parsed.spokenReply);
-                    });
-                }
-
-                @Override
-                public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
-                    mainHandler.post(() -> {
-                        captureInFlight = false;
-                        updateBubbleAppearance(settingsRepo.isScreenCoachPrivacyPaused(), false);
-                        String msg = humanMessage != null ? humanMessage : "Vision analysis failed.";
-                        coachState.setLastError(msg);
-                        speakText(msg);
-                    });
-                }
-            }
-        );
-    }
-
     private void showCoachingOverlay(ScreenCoachModels.CoachingResult result) {
-        if (windowManager == null) return;
+        if (windowManager == null || result == null) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             return;
         }
@@ -674,16 +1127,29 @@ public final class ScreenCoachService extends Service {
         }
     }
 
-    private void hideCoachingOverlay() {
+    private void fadeOutAndHideCoachingOverlay() {
+        mainHandler.removeCallbacks(autoHideRunnable);
+        if (overlayView != null && overlayAdded) {
+            overlayView.fadeOutAndClear(this::detachOverlayView);
+        } else {
+            detachOverlayView();
+        }
+    }
+
+    private void hideCoachingOverlayImmediate() {
         mainHandler.removeCallbacks(autoHideRunnable);
         if (overlayView != null) {
             overlayView.clearOverlay();
-            if (overlayAdded && windowManager != null) {
-                try {
-                    windowManager.removeView(overlayView);
-                } catch (Exception ignored) {
-                    // Ignore already removed view
-                }
+        }
+        detachOverlayView();
+    }
+
+    private void detachOverlayView() {
+        if (overlayView != null && overlayAdded && windowManager != null) {
+            try {
+                windowManager.removeView(overlayView);
+            } catch (Exception ignored) {
+                // Ignore already removed view
             }
             overlayAdded = false;
         }
@@ -726,6 +1192,7 @@ public final class ScreenCoachService extends Service {
 
     private void speakText(String text) {
         if (!ttsReady || textToSpeech == null || text == null || text.trim().isEmpty()) return;
+        stopSpeechRecognitionCleanly();
         if (sharedMicManager != null) sharedMicManager.onTtsStarted();
         try {
             textToSpeech.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "jarvis-screen-coach");
@@ -770,7 +1237,7 @@ public final class ScreenCoachService extends Service {
             .setContentText(
                 privacyPaused
                     ? "Privacy Pause enabled — screen capture blocked."
-                    : "Tap the floating bubble to snap & ask."
+                    : "Tap the floating orb to snap & ask."
             )
             .setOngoing(true)
             .setContentIntent(openPi)
@@ -834,9 +1301,12 @@ public final class ScreenCoachService extends Service {
     }
 
     private void stopSelfCleanly() {
-        hideCoachingOverlay();
-        removeBubble();
+        dismissDock();
+        hideCoachingOverlayImmediate();
+        removeOrb();
         releaseProjectionResources();
+        capturedScreenshotJpeg = null;
+        lastCoachingResult = null;
         coachState.resetOff();
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -846,15 +1316,18 @@ public final class ScreenCoachService extends Service {
         stopSelf();
     }
 
-    private void removeBubble() {
-        if (bubbleView != null && windowManager != null) {
-            try {
-                windowManager.removeView(bubbleView);
-            } catch (Exception ignored) {
-                // Ignore already removed view
+    private void removeOrb() {
+        cancelOrbSnap();
+        if (orbView != null) {
+            orbView.stopAnimations();
+            if (windowManager != null) {
+                try {
+                    windowManager.removeView(orbView);
+                } catch (Exception ignored) {
+                    // Ignore already removed view
+                }
             }
-            bubbleView = null;
-            bubbleBadge = null;
+            orbView = null;
         }
     }
 
@@ -863,10 +1336,18 @@ public final class ScreenCoachService extends Service {
         destroyed = true;
         mainHandler.removeCallbacksAndMessages(null);
         coachState.removeListener(stateListener);
-        destroySpeechRecognizer();
-        hideCoachingOverlay();
-        removeBubble();
+        cancelActiveGeminiRequest();
+        stopSpeechRecognitionCleanly();
+        dismissDock();
+        if (dockView != null) {
+            dockView.destroy();
+            dockView = null;
+        }
+        hideCoachingOverlayImmediate();
+        removeOrb();
         releaseProjectionResources();
+        capturedScreenshotJpeg = null;
+        lastCoachingResult = null;
         if (textToSpeech != null) {
             try { textToSpeech.stop(); textToSpeech.shutdown(); } catch (Exception ignored) {}
             textToSpeech = null;

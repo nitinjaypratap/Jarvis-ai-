@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Base64;
 import android.util.Log;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
@@ -120,7 +121,24 @@ public final class GeminiService {
             model,
             TEST_PROMPT,
             null,
-            callback
+            new GeminiCallback() {
+                @Override
+                public void onSuccess(String text, String modelUsed, long latencyMs) {
+                    if (callback != null) {
+                        String safe = (text == null || text.trim().isEmpty())
+                            ? "Connection Successful: JARVIS Brain Online"
+                            : text;
+                        callback.onSuccess(safe, modelUsed, latencyMs);
+                    }
+                }
+
+                @Override
+                public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
+                    if (callback != null) {
+                        callback.onError(statusCode, errorCode, humanMessage, quotaExhausted);
+                    }
+                }
+            }
         );
     }
 
@@ -405,9 +423,19 @@ public final class GeminiService {
                 if (response.isSuccessful()) {
                     String text = extractCandidateText(rawBody);
                     long latencyMs = Math.max(1L, System.currentTimeMillis() - startedAt);
+                    if (text.isEmpty()) {
+                        return new RequestResult(
+                            false,
+                            "",
+                            latencyMs,
+                            200,
+                            "EMPTY_RESPONSE",
+                            "Gemini returned an empty response (filtered or blocked). Tap Retry."
+                        );
+                    }
                     return new RequestResult(
                         true,
-                        text.isEmpty() ? "Connection Successful: JARVIS Brain Online" : text,
+                        text,
                         latencyMs,
                         code,
                         "",
@@ -434,6 +462,30 @@ public final class GeminiService {
                     ? "QUOTA_EXCEEDED"
                     : (code == 401 || code == 403 ? "INVALID_API_KEY" : "HTTP_" + code);
                 return new RequestResult(false, "", 0L, code, errCode, humanMsg);
+            } catch (SocketTimeoutException ste) {
+                if (requestId != null) activeCalls.remove(requestId);
+                if (call.isCanceled()) {
+                    return new RequestResult(false, "", 0L, 0, "CANCELLED", "Request cancelled.");
+                }
+                if (attempt < MAX_RETRIES) {
+                    long waitMs = computeBackoffMs(attempt, null);
+                    attempt++;
+                    try {
+                        Thread.sleep(waitMs);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return new RequestResult(false, "", 0L, 0, "CANCELLED", "Request cancelled.");
+                    }
+                    continue;
+                }
+                return new RequestResult(
+                    false,
+                    "",
+                    0L,
+                    0,
+                    "TIMEOUT",
+                    "Request timed out contacting Gemini API. Check signal and tap Retry."
+                );
             } catch (IOException ioe) {
                 if (requestId != null) activeCalls.remove(requestId);
                 if (call.isCanceled()) {

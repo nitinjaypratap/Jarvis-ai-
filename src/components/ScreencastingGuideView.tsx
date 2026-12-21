@@ -341,10 +341,10 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
           <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 flex items-center justify-center">
             <Sparkles className="w-4 h-4" aria-hidden="true" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-100">Floating Bubble Gestures</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Floating Orb &amp; Command Dock</h3>
           <ul className="text-xs text-slate-300 space-y-1.5 leading-relaxed">
-            <li>• <strong className="text-cyan-300">Tap</strong> = Snap single frame &amp; ask by voice.</li>
-            <li>• <strong className="text-cyan-300">Drag</strong> = Move bubble to any edge of your screen.</li>
+            <li>• <strong className="text-cyan-300">Tap Orb</strong> = Hides orb 250ms, captures 1 frame &amp; opens the dark-glass dock with voice mic &amp; quick chips.</li>
+            <li>• <strong className="text-cyan-300">Drag Orb</strong> = Smoothly snaps to left/right edge at 80% idle opacity.</li>
             <li>• <strong className="text-amber-300">Long Press</strong> = Privacy Pause (press again to stop).</li>
           </ul>
         </article>
@@ -353,14 +353,14 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
           <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-300 flex items-center justify-center">
             <Eye className="w-4 h-4" aria-hidden="true" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-100">Spotlight, Blink &amp; Arrows</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Spotlight, Reticle &amp; Arrows</h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Click-through canvas highlights draw a lightweight translucent cutout (no heavy blur) with pulsing cyan rings, numbered steps (1, 2, 3), and directional arrows for chess moves or drag targets.
+            Click-through canvas highlights draw a 55% dark vignette cutout (zero heavy blur) with pulsing neon HUD corner brackets, numbered steps (1, 2, 3), and animated curved arrows for chess moves or taps.
           </p>
           <div className="flex items-center gap-2 pt-1 text-[11px] font-mono text-cyan-300">
             <span className="w-3.5 h-3.5 rounded-full border-2 border-cyan-400 inline-block" aria-hidden="true" />
-            <span>Ring</span>
-            <span className="ml-2">→</span>
+            <span>Reticle</span>
+            <span className="ml-2">⇢</span>
             <span>Arrow</span>
             <span className="ml-2 w-4 h-4 rounded-full bg-sky-400 text-slate-950 font-bold inline-flex items-center justify-center">1</span>
             <span>Step</span>
