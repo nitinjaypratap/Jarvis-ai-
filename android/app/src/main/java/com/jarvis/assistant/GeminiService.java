@@ -36,9 +36,9 @@ public final class GeminiService {
     private static final MediaType JSON_MEDIA = MediaType.get("application/json");
     private static final String TEST_PROMPT = "Hello JARVIS, test connection.";
 
-    private static final int MAX_RETRIES = 3;
-    private static final long INITIAL_BACKOFF_MS = 1000L;
-    private static final long MAX_BACKOFF_MS = 8000L;
+    private static final int MAX_RETRIES = 2;
+    private static final long INITIAL_BACKOFF_MS = 600L;
+    private static final long MAX_BACKOFF_MS = 2500L;
 
     private static final String[] PREFERRED_LIVE_MODELS = new String[] {
         "gemini-3.5-flash-lite",
@@ -598,6 +598,24 @@ public final class GeminiService {
         String overrideModel,
         GeminiCallback callback
     ) {
+        analyzeActionAgentStep(
+            requestId,
+            agentStepPrompt,
+            optionalScreenshotJpeg,
+            overrideModel,
+            true,
+            callback
+        );
+    }
+
+    public void analyzeActionAgentStep(
+        String requestId,
+        String agentStepPrompt,
+        byte[] optionalScreenshotJpeg,
+        String overrideModel,
+        boolean simpleReasoning,
+        GeminiCallback callback
+    ) {
         executor.execute(() -> {
             String apiKey = settingsRepo.getGeminiApiKey();
             if (apiKey.isEmpty()) {
@@ -619,6 +637,7 @@ public final class GeminiService {
             );
 
             JSONObject bodyJson = new JSONObject();
+            JSONObject genCfg = new JSONObject();
             try {
                 JSONObject sysObj = new JSONObject();
                 sysObj.put("parts", new JSONArray().put(
@@ -640,9 +659,10 @@ public final class GeminiService {
                 userContent.put("parts", parts);
                 bodyJson.put("contents", new JSONArray().put(userContent));
 
-                JSONObject genCfg = new JSONObject();
                 genCfg.put("responseMimeType", "application/json");
-                genCfg.put("temperature", 0.15);
+                genCfg.put("temperature", 0.1);
+                genCfg.put("maxOutputTokens", 320);
+                attachTaskAwareThinkingConfig(genCfg, initialModel, simpleReasoning);
                 bodyJson.put("generationConfig", genCfg);
             } catch (Exception e) {
                 if (callback != null) {
@@ -652,6 +672,19 @@ public final class GeminiService {
             }
 
             RequestResult firstResult = executeModelRequest(requestId, apiKey, initialModel, bodyJson.toString());
+
+            // Safe fallback if a model rejects thinkingConfig/thinkingLevel with HTTP 400
+            if (!firstResult.success
+                && firstResult.statusCode == 400
+                && genCfg.has("thinkingConfig")
+                && firstResult.humanMessage.toLowerCase(Locale.US).contains("thinking")) {
+                genCfg.remove("thinkingConfig");
+                try {
+                    bodyJson.put("generationConfig", genCfg);
+                } catch (Exception ignored) {}
+                firstResult = executeModelRequest(requestId, apiKey, initialModel, bodyJson.toString());
+            }
+
             if (firstResult.success) {
                 if (callback != null) {
                     callback.onSuccess(firstResult.text, initialModel, firstResult.latencyMs);
@@ -661,6 +694,11 @@ public final class GeminiService {
 
             if (firstResult.statusCode == 404) {
                 List<String> liveCandidates = discoverLiveModels(apiKey);
+                // Strip model-specific thinkingConfig before retrying discovered fallback models
+                genCfg.remove("thinkingConfig");
+                try {
+                    bodyJson.put("generationConfig", genCfg);
+                } catch (Exception ignored) {}
                 for (String candidate : liveCandidates) {
                     if (candidate.equalsIgnoreCase(initialModel)) continue;
                     RequestResult fallbackRes = executeModelRequest(requestId, apiKey, candidate, bodyJson.toString());
@@ -693,6 +731,25 @@ public final class GeminiService {
                 );
             }
         });
+    }
+
+    private static void attachTaskAwareThinkingConfig(
+        JSONObject genCfg,
+        String modelName,
+        boolean simpleReasoning
+    ) {
+        if (genCfg == null || modelName == null) return;
+        String lower = modelName.toLowerCase(Locale.US);
+        // Gemini 4.x models use thinkingLevel (LOW / MEDIUM / HIGH / XHIGH). Never send thinkingBudget or MINIMAL.
+        if (lower.contains("gemini-4") || lower.contains("helium")) {
+            try {
+                JSONObject thinkingCfg = new JSONObject();
+                thinkingCfg.put("thinkingLevel", simpleReasoning ? "LOW" : "MEDIUM");
+                genCfg.put("thinkingConfig", thinkingCfg);
+            } catch (Exception ignored) {
+                // Skip optional config on unexpected JSON error
+            }
+        }
     }
 
     private static final class RequestResult {
@@ -774,9 +831,19 @@ public final class GeminiService {
                     );
                 }
 
-                boolean retryable = (code == 429 || code == 503 || code == 500);
+                String retryAfterHeader = response.header("Retry-After");
+                boolean retryable429 = false;
+                if (code == 429 && attempt == 0 && retryAfterHeader != null) {
+                    try {
+                        long sec = Long.parseLong(retryAfterHeader.trim());
+                        retryable429 = sec >= 1L && sec <= 2L;
+                    } catch (NumberFormatException ignored) {
+                        retryable429 = false;
+                    }
+                }
+                boolean retryable = retryable429 || code == 503 || code == 500;
                 if (retryable && attempt < MAX_RETRIES) {
-                    long waitMs = computeBackoffMs(attempt, response.header("Retry-After"));
+                    long waitMs = computeBackoffMs(attempt, retryAfterHeader);
                     attempt++;
                     try {
                         Thread.sleep(waitMs);

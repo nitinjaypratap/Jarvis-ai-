@@ -129,18 +129,19 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
   }, []);
 
   const isRunning = coach.status === 'active' || coach.status === 'paused';
-  const statusLabel =
-    coach.status === 'active'
+  const statusLabel = coach.privacyPaused
+    ? 'Screen access paused.'
+    : coach.status === 'active'
       ? 'Screen Coach: Active'
       : coach.status === 'paused'
         ? 'Screen Coach: Paused'
         : 'Screen Coach: Off';
 
   const statusClasses =
-    coach.status === 'active'
-      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
-      : coach.status === 'paused'
-        ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+    coach.privacyPaused || coach.status === 'paused'
+      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+      : coach.status === 'active'
+        ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
         : 'bg-slate-800/80 border-slate-700 text-slate-300';
 
   const grantedCount = Object.values(coach.permissions).filter(Boolean).length;
@@ -327,6 +328,46 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
           </p>
         )}
 
+        {(coach.agentActive || coach.agentOutcome) && !coach.privacyPaused && (
+          <div
+            data-testid="agent-live-phase-card"
+            className="rounded-xl bg-slate-950/75 border border-cyan-500/30 p-3.5 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-2 py-0.5 rounded-full font-mono font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/35">
+                  {coach.agentPhase || (coach.agentActive ? 'EXECUTING' : 'IDLE')}
+                </span>
+                {coach.routeLevel ? (
+                  <span className="font-mono text-[11px] text-slate-400">
+                    {coach.routeLevel === 1 ? 'L1 Direct' : coach.routeLevel === 2 ? 'L2 UI Auto' : 'L3 Hydrogen'}
+                  </span>
+                ) : null}
+                <span className="text-slate-200 truncate">{coach.agentStatusText || coach.agentGoal}</span>
+              </div>
+              {coach.agentOutcome && (
+                <span className="font-semibold text-emerald-300">{coach.agentOutcome}</span>
+              )}
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-cyan-400 transition-all duration-200"
+                style={{ width: `${Math.max(0, Math.min(100, coach.agentProgressPercent ?? 0))}%` }}
+              />
+            </div>
+            {(coach.taskDurationMs ?? 0) > 0 && (
+              <div className="flex flex-wrap gap-3 text-[11px] font-mono text-slate-400">
+                <span>Route: {coach.routingLatencyMs ?? 0}ms</span>
+                <span>UI: {coach.screenAnalysisLatencyMs ?? 0}ms</span>
+                <span>AI: {coach.aiLatencyMs ?? 0}ms</span>
+                <span>Act: {coach.actionLatencyMs ?? 0}ms</span>
+                <span>API Calls: {coach.apiCallCount ?? 0}</span>
+                <span>Total: {coach.taskDurationMs}ms</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {coach.lastError && (
           <div className="flex items-start gap-2 text-xs text-rose-200 bg-rose-500/10 border border-rose-500/35 rounded-lg px-3 py-2">
             <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" aria-hidden="true" />
@@ -445,8 +486,10 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
                       {granted ? (
                         <>
                           <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                          Granted
+                          {item.key === 'accessibility' ? 'Connected' : 'Granted'}
                         </>
+                      ) : item.key === 'accessibility' && coach.accessibilityEnabledInSettings ? (
+                        'Disconnected'
                       ) : (
                         'Missing'
                       )}

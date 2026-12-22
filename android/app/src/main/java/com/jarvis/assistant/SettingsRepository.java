@@ -34,7 +34,7 @@ public final class SettingsRepository {
     private static final String KEY_LOCAL_MODEL_SOURCE_URI = "local_model_source_uri";
 
     public static final String DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
-    public static final String DEFAULT_GEMINI_VISION_MODEL = "gemini-helium";
+    public static final String DEFAULT_GEMINI_VISION_MODEL = "gemini-4-hydrogen";
     public static final int DEFAULT_SCREEN_COACH_OVERLAY_SEC = 5;
     public static final String CONTROL_MODE_GUIDE = "guide";
     public static final String CONTROL_MODE_AUTO = "auto";

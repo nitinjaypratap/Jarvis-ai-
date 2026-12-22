@@ -2371,14 +2371,16 @@ public class MainActivity extends BridgeActivity {
             boolean micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
             boolean projectionGranted = snapshot != null && snapshot.hasProjection;
-            boolean accessibilityGranted = JarvisAccessibilityService.isAccessibilityEnabledInSettings(this);
+            boolean accessibilityConnected = JarvisAccessibilityService.isServiceConnected();
+            boolean accessibilityEnabledInSettings = JarvisAccessibilityService.isAccessibilityEnabledInSettings(this);
 
             JSONObject perms = new JSONObject();
             perms.put("overlay", overlayGranted);
             perms.put("notifications", notificationsGranted);
             perms.put("mic", micGranted);
             perms.put("projection", projectionGranted);
-            perms.put("accessibility", accessibilityGranted);
+            perms.put("accessibility", accessibilityConnected);
+            out.put("accessibilityEnabledInSettings", accessibilityEnabledInSettings);
             out.put("permissions", perms);
         } catch (Exception ignored) {
             // Return base snapshot

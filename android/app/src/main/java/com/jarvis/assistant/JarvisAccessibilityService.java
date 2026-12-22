@@ -50,6 +50,38 @@ public class JarvisAccessibilityService extends AccessibilityService {
         void onComplete(boolean success, String detail);
     }
 
+    public interface UiChangeListener {
+        void onUiChanged(String packageName, int eventType, long eventTimeMs);
+    }
+
+    public static final class NodeTarget {
+        public final String targetId;
+        public final String label;
+        public final String viewId;
+        public final int normX;
+        public final int normY;
+        public final boolean editable;
+        public final boolean password;
+
+        public NodeTarget(
+            String targetId,
+            String label,
+            String viewId,
+            int normX,
+            int normY,
+            boolean editable,
+            boolean password
+        ) {
+            this.targetId = targetId != null ? targetId : "";
+            this.label = label != null ? label : "";
+            this.viewId = viewId != null ? viewId : "";
+            this.normX = Math.max(0, Math.min(1000, normX));
+            this.normY = Math.max(0, Math.min(1000, normY));
+            this.editable = editable;
+            this.password = password;
+        }
+    }
+
     public static final class UiTreeSnapshot {
         public final String packageName;
         public final String nodesJson;
@@ -92,6 +124,9 @@ public class JarvisAccessibilityService extends AccessibilityService {
     private static volatile long pendingAutoSendUntilMs = 0L;
     private static volatile boolean agentEmergencyStopArmed = false;
     private static volatile EmergencyStopListener emergencyStopListener = null;
+    private static volatile UiChangeListener uiChangeListener = null;
+    private static volatile long lastUiEventMs = 0L;
+    private static volatile String lastObservedPackage = "";
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
     static {
@@ -161,6 +196,18 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
     }
 
+    public static void setUiChangeListener(UiChangeListener listener) {
+        uiChangeListener = listener;
+    }
+
+    public static long getLastUiEventMs() {
+        return lastUiEventMs;
+    }
+
+    public static String getLastObservedPackage() {
+        return lastObservedPackage;
+    }
+
     public static void armWhatsAppAutoSend() {
         pendingAutoSendUntilMs = System.currentTimeMillis() + 20000L;
         JarvisAccessibilityService instance = activeInstance;
@@ -215,14 +262,50 @@ public class JarvisAccessibilityService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
-        if (System.currentTimeMillis() > pendingAutoSendUntilMs) return;
-
+        int type = event.getEventType();
         CharSequence pkgChars = event.getPackageName();
-        if (pkgChars == null) return;
-        String pkg = pkgChars.toString();
+        String pkg = pkgChars != null ? pkgChars.toString() : "";
+
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            || type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            long now = System.currentTimeMillis();
+            if (!pkg.isEmpty()) {
+                lastObservedPackage = pkg;
+            }
+            if (now - lastUiEventMs >= 60L || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                lastUiEventMs = now;
+                UiChangeListener listener = uiChangeListener;
+                if (listener != null) {
+                    listener.onUiChanged(pkg, type, now);
+                }
+            }
+        }
+
+        if (System.currentTimeMillis() > pendingAutoSendUntilMs) return;
         if (!"com.whatsapp".equals(pkg) && !"com.whatsapp.w4b".equals(pkg)) return;
 
         tryClickWhatsAppSend();
+    }
+
+    private AccessibilityNodeInfo safeGetRoot() {
+        try {
+            return getRootInActiveWindow();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public String getCurrentForegroundPackage() {
+        AccessibilityNodeInfo root = safeGetRoot();
+        if (root != null && root.getPackageName() != null) {
+            String pkg = root.getPackageName().toString();
+            if (!pkg.isEmpty()) {
+                lastObservedPackage = pkg;
+                return pkg;
+            }
+        }
+        return lastObservedPackage;
     }
 
     /**
@@ -231,12 +314,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
      */
     public UiTreeSnapshot captureUiTree(int maxNodesLimit) {
         int cap = Math.max(12, Math.min(80, maxNodesLimit));
-        AccessibilityNodeInfo root = null;
-        try {
-            root = getRootInActiveWindow();
-        } catch (Exception ignored) {
-            root = null;
-        }
+        AccessibilityNodeInfo root = safeGetRoot();
         if (root == null) {
             return new UiTreeSnapshot("", "[]", "", 0, true);
         }
@@ -313,6 +391,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                     if (editable) item.put("edit", true);
                     if (scrollable) item.put("scroll", true);
                     if (node.isFocused()) item.put("focus", true);
+                    if (node.isPassword()) item.put("pwd", true);
 
                     JSONArray bArr = new JSONArray();
                     bArr.put(bounds.left);
@@ -361,7 +440,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
      * can flash a cyan reticle around the exact element before tapping/typing.
      */
     public HighlightBounds resolveHighlightBounds(String targetId, int fallbackNormX, int fallbackNormY, String label) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = safeGetRoot();
         if (root != null && targetId != null && !targetId.trim().isEmpty()) {
             AccessibilityNodeInfo matched = findNodeByTargetRef(root, targetId.trim(), DEFAULT_MAX_NODES);
             if (matched != null) {
@@ -388,7 +467,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
     }
 
     public String describeTargetElement(String targetId) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = safeGetRoot();
         if (root == null || targetId == null || targetId.trim().isEmpty()) return "";
         AccessibilityNodeInfo matched = findNodeByTargetRef(root, targetId.trim(), DEFAULT_MAX_NODES);
         if (matched == null) return "";
@@ -396,6 +475,204 @@ public class JarvisAccessibilityService extends AccessibilityService {
         String desc = truncate(matched.getContentDescription(), 64);
         String id = shortenViewId(matched.getViewIdResourceName());
         return (txt + " " + desc + " " + id).trim();
+    }
+
+    public NodeTarget findSearchTriggerOrInput(String preferredHintId) {
+        AccessibilityNodeInfo root = safeGetRoot();
+        if (root == null) return null;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = Math.max(320, dm.widthPixels);
+        int screenH = Math.max(320, dm.heightPixels);
+
+        if (preferredHintId != null && !preferredHintId.trim().isEmpty()) {
+            AccessibilityNodeInfo hinted = findNodeByTargetRef(root, preferredHintId.trim(), DEFAULT_MAX_NODES);
+            if (hinted != null && !isSensitiveInputNode(hinted)) {
+                return toNodeTarget(hinted, shortenViewId(hinted.getViewIdResourceName()), screenW, screenH);
+            }
+        }
+
+        // First look for an already visible editable search field (skipping passwords/OTP)
+        AccessibilityNodeInfo focused = null;
+        try {
+            focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        } catch (Exception ignored) {
+            focused = null;
+        }
+        if (focused != null && focused.isEditable() && !isSensitiveInputNode(focused)) {
+            return toNodeTarget(focused, shortenViewId(focused.getViewIdResourceName()), screenW, screenH);
+        }
+
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        int visited = 0;
+        AccessibilityNodeInfo bestTrigger = null;
+        int bestScore = 0;
+        String bestRef = "";
+
+        while (!queue.isEmpty() && visited < MAX_TRAVERSAL_VISITED) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            visited++;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && !node.isVisibleToUser()) {
+                continue;
+            }
+            if (isSensitiveInputNode(node)) continue;
+
+            String shortId = shortenViewId(node.getViewIdResourceName());
+            String txt = truncate(node.getText(), 48);
+            String desc = truncate(node.getContentDescription(), 48);
+            String combined = (shortId + " " + txt + " " + desc).toLowerCase(Locale.US);
+
+            int score = 0;
+            boolean isEdit = node.isEditable()
+                || (node.getClassName() != null && "android.widget.EditText".equals(node.getClassName().toString()));
+            if (isEdit && (combined.contains("search") || combined.contains("url") || combined.contains("query") || combined.contains("address") || combined.contains("omnibox"))) {
+                score = 120;
+            } else if (combined.contains("search_box_text") || combined.contains("search_bar") || combined.contains("url_bar") || combined.contains("menu_item_search") || combined.contains("search_button") || combined.contains("search_icon")) {
+                score = 105;
+            } else if (combined.contains("search") && (node.isClickable() || isEdit)) {
+                score = 90;
+            } else if (combined.contains("खोज") && (node.isClickable() || isEdit)) {
+                score = 88;
+            } else if (isEdit) {
+                score = 45;
+            }
+
+            if (score > bestScore) {
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                if (r.width() >= 10 && r.height() >= 10) {
+                    bestScore = score;
+                    bestTrigger = node;
+                    bestRef = !shortId.isEmpty() ? shortId : "";
+                }
+            }
+
+            int childCount = Math.min(node.getChildCount(), 36);
+            for (int c = 0; c < childCount; c++) {
+                AccessibilityNodeInfo child = node.getChild(c);
+                if (child != null) queue.add(child);
+            }
+        }
+
+        if (bestTrigger != null) {
+            return toNodeTarget(bestTrigger, bestRef, screenW, screenH);
+        }
+        return null;
+    }
+
+    public NodeTarget findControlByLabel(String wantedLabel) {
+        AccessibilityNodeInfo root = safeGetRoot();
+        if (root == null || wantedLabel == null || wantedLabel.trim().isEmpty()) return null;
+        String wanted = wantedLabel.trim().toLowerCase(Locale.US);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = Math.max(320, dm.widthPixels);
+        int screenH = Math.max(320, dm.heightPixels);
+
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        int visited = 0;
+        AccessibilityNodeInfo best = null;
+        int bestScore = 0;
+
+        while (!queue.isEmpty() && visited < MAX_TRAVERSAL_VISITED) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            visited++;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && !node.isVisibleToUser()) {
+                continue;
+            }
+            if (isSensitiveInputNode(node)) continue;
+
+            String txt = truncate(node.getText(), 48).toLowerCase(Locale.US);
+            String desc = truncate(node.getContentDescription(), 48).toLowerCase(Locale.US);
+            String shortId = shortenViewId(node.getViewIdResourceName()).toLowerCase(Locale.US);
+
+            int score = 0;
+            if (txt.equals(wanted) || desc.equals(wanted)) {
+                score = 100;
+            } else if (txt.startsWith(wanted) || desc.startsWith(wanted)) {
+                score = 80;
+            } else if (txt.contains(wanted) || desc.contains(wanted) || shortId.contains(wanted)) {
+                score = 60;
+            }
+            if (score > 0 && node.isClickable()) {
+                score += 15;
+            }
+            if (score > bestScore) {
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                if (r.width() >= 10 && r.height() >= 10) {
+                    bestScore = score;
+                    best = node;
+                }
+            }
+            int childCount = Math.min(node.getChildCount(), 36);
+            for (int c = 0; c < childCount; c++) {
+                AccessibilityNodeInfo child = node.getChild(c);
+                if (child != null) queue.add(child);
+            }
+        }
+        if (best != null) {
+            return toNodeTarget(best, shortenViewId(best.getViewIdResourceName()), screenW, screenH);
+        }
+        return null;
+    }
+
+    public boolean verifyPackageForeground(String expectedPrefix) {
+        if (expectedPrefix == null || expectedPrefix.trim().isEmpty()) return true;
+        String pkg = getCurrentForegroundPackage().toLowerCase(Locale.US);
+        return !pkg.isEmpty() && pkg.contains(expectedPrefix.trim().toLowerCase(Locale.US));
+    }
+
+    public boolean verifySearchResultsVisible(String query) {
+        UiTreeSnapshot snap = captureUiTree(36);
+        String summary = snap.summaryText.toLowerCase(Locale.US);
+        if (snap.nodeCount >= 5 && query != null && !query.trim().isEmpty()) {
+            String[] words = query.trim().toLowerCase(Locale.US).split("\\s+");
+            for (String w : words) {
+                if (w.length() >= 3 && summary.contains(w)) {
+                    return true;
+                }
+            }
+        }
+        return snap.nodeCount >= 8;
+    }
+
+    private NodeTarget toNodeTarget(AccessibilityNodeInfo node, String refId, int screenW, int screenH) {
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        int nx = Math.max(0, Math.min(1000, Math.round((r.centerX() * 1000f) / Math.max(1, screenW))));
+        int ny = Math.max(0, Math.min(1000, Math.round((r.centerY() * 1000f) / Math.max(1, screenH))));
+        String shortId = shortenViewId(node.getViewIdResourceName());
+        String label = !truncate(node.getText(), 32).isEmpty()
+            ? truncate(node.getText(), 32)
+            : truncate(node.getContentDescription(), 32);
+        return new NodeTarget(
+            !refId.isEmpty() ? refId : shortId,
+            label,
+            shortId,
+            nx,
+            ny,
+            node.isEditable(),
+            isSensitiveInputNode(node)
+        );
+    }
+
+    private static boolean isSensitiveInputNode(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        if (node.isPassword()) return true;
+        String meta = (
+            shortenViewId(node.getViewIdResourceName()) + " "
+            + truncate(node.getText(), 40) + " "
+            + truncate(node.getContentDescription(), 40)
+        ).toLowerCase(Locale.US);
+        return meta.contains("password")
+            || meta.contains("passwd")
+            || meta.contains("otp")
+            || meta.contains("mpin")
+            || meta.contains("upi_pin")
+            || meta.contains("cvv");
     }
 
     public boolean openApp(Context context, String rawNameOrPackage) {
@@ -484,7 +761,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
     }
 
     public void tapNodeOrCoordinates(String targetId, int normX, int normY, ActionCallback callback) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = safeGetRoot();
         if (root != null && targetId != null && !targetId.trim().isEmpty()) {
             AccessibilityNodeInfo node = findNodeByTargetRef(root, targetId.trim(), DEFAULT_MAX_NODES);
             if (node != null) {
@@ -520,12 +797,16 @@ public class JarvisAccessibilityService extends AccessibilityService {
             return;
         }
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = safeGetRoot();
         AccessibilityNodeInfo targetEdit = null;
 
         if (root != null) {
             if (targetId != null && !targetId.trim().isEmpty()) {
                 AccessibilityNodeInfo matched = findNodeByTargetRef(root, targetId.trim(), DEFAULT_MAX_NODES);
+                if (matched != null && isSensitiveInputNode(matched)) {
+                    notifyActionCallback(callback, false, "Blocked password/OTP input field for your safety.");
+                    return;
+                }
                 if (matched != null && matched.isEditable()) {
                     targetEdit = matched;
                 } else if (matched != null) {
@@ -539,6 +820,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
 
         if (targetEdit != null) {
+            if (isSensitiveInputNode(targetEdit)) {
+                notifyActionCallback(callback, false, "Blocked password/OTP input field for your safety.");
+                return;
+            }
             applyTextToNode(targetEdit, text, submit, callback);
             return;
         }
@@ -548,14 +833,18 @@ public class JarvisAccessibilityService extends AccessibilityService {
         float px = (Math.max(0, Math.min(1000, normX)) / 1000f) * Math.max(320, dm.widthPixels);
         float py = (Math.max(0, Math.min(1000, normY)) / 1000f) * Math.max(320, dm.heightPixels);
         dispatchTapPx(px, py, (ok, detail) -> handler.postDelayed(() -> {
-            AccessibilityNodeInfo freshRoot = getRootInActiveWindow();
+            AccessibilityNodeInfo freshRoot = safeGetRoot();
             AccessibilityNodeInfo freshEdit = freshRoot != null ? findFocusedOrFirstEditable(freshRoot) : null;
             if (freshEdit != null) {
+                if (isSensitiveInputNode(freshEdit)) {
+                    notifyActionCallback(callback, false, "Blocked password/OTP input field for your safety.");
+                    return;
+                }
                 applyTextToNode(freshEdit, text, submit, callback);
             } else {
                 notifyActionCallback(callback, false, "Could not find editable input field on screen.");
             }
-        }, 420L));
+        }, 260L));
     }
 
     private void applyTextToNode(
@@ -564,6 +853,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
         boolean submit,
         ActionCallback callback
     ) {
+        if (isSensitiveInputNode(node)) {
+            notifyActionCallback(callback, false, "Blocked password/OTP input field for your safety.");
+            return;
+        }
         try {
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -612,7 +905,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 }
             }
             if (!submitted) {
-                AccessibilityNodeInfo freshRoot = getRootInActiveWindow();
+                AccessibilityNodeInfo freshRoot = safeGetRoot();
                 AccessibilityNodeInfo submitBtn = freshRoot != null ? findSubmitActionButton(freshRoot) : null;
                 if (submitBtn != null) {
                     submitted = clickNodeOrParent(submitBtn);
@@ -623,7 +916,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 true,
                 submitted ? "Entered text and submitted." : "Entered text (tap search key if keyboard stays open)."
             );
-        }, 280L);
+        }, 160L);
     }
 
     public void scrollScreen(String rawDirection, ActionCallback callback) {
@@ -678,7 +971,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             if (dispatched) return;
         }
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = safeGetRoot();
         AccessibilityNodeInfo scrollable = root != null ? findFirstScrollable(root) : null;
         if (scrollable != null) {
             int actionId = ("UP".equals(dir) || "LEFT".equals(dir))

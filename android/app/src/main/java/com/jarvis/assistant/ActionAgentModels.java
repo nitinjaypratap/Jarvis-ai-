@@ -26,28 +26,27 @@ public final class ActionAgentModels {
     public static final String ACTION_ASK_USER = "ASK_USER";
     public static final String ACTION_DONE = "DONE";
 
+    public static final String PHASE_IDLE = "IDLE";
+    public static final String PHASE_LISTENING = "LISTENING";
+    public static final String PHASE_PLANNING = "PLANNING";
+    public static final String PHASE_EXECUTING = "EXECUTING";
+    public static final String PHASE_VERIFYING = "VERIFYING";
+    public static final String PHASE_COMPLETED = "COMPLETED";
+    public static final String PHASE_PARTIAL = "PARTIAL";
+    public static final String PHASE_FAILED = "FAILED";
+    public static final String PHASE_PAUSED = "PAUSED";
+    public static final String PHASE_CANCELLED = "CANCELLED";
+
     public static final String ACTION_AGENT_SYSTEM_PROMPT =
-        "You are JARVIS Action Agent controlling an Android phone step-by-step on the user's behalf.\n"
-        + "You receive: (1) user's goal, (2) foreground app package, (3) compact JSON array of visible UI elements with targetId/index, id, cls, txt, desc, clickable/editable/scrollable flags, and normalized coordinates (nx, ny in 0..1000), (4) recent step history, and optionally (5) a screenshot.\n"
-        + "Return ONLY ONE valid JSON object (no markdown fences, no commentary) using this exact schema:\n"
-        + "{\n"
-        + "  \"thought\": \"brief reasoning\",\n"
-        + "  \"action\": \"OPEN_APP\" | \"TAP\" | \"TYPE\" | \"SCROLL\" | \"BACK\" | \"HOME\" | \"WAIT\" | \"ASK_USER\" | \"DONE\",\n"
-        + "  \"targetId\": \"node id or index like n4 (optional)\",\n"
-        + "  \"x\": 0,\n"
-        + "  \"y\": 0,\n"
-        + "  \"text\": \"text to type, app name for OPEN_APP, UP/DOWN/LEFT/RIGHT for SCROLL, or ms for WAIT\",\n"
-        + "  \"submit\": true,\n"
-        + "  \"requiresApproval\": false,\n"
-        + "  \"spokenStatus\": \"concise 1-sentence update for the user\"\n"
-        + "}\n"
-        + "Execution rules:\n"
-        + "- Output ONE atomic action per turn.\n"
-        + "- Prefer targetId + normalized (x, y) from the UI tree whenever available; use visual coordinates from screenshot if UI tree is sparse (games/canvas/web).\n"
-        + "- For TYPE: set targetId/x/y of the EditText field, text = exact query/message, submit = true for search bars (false for compose drafts).\n"
-        + "- Set requiresApproval = true BEFORE any irreversible or high-risk step: sending messages/emails, making calls, payments/UPI/checkout, purchases, deleting/uninstalling, or changing security settings.\n"
-        + "- Never attempt actions on banking, UPI, password manager, or device security screens — output ASK_USER instead.\n"
-        + "- When the user's goal is already achieved on screen, output action = \"DONE\" with a clear spokenStatus.";
+        "JARVIS Android Action Agent. Output ONLY 1 raw JSON object (no markdown):\n"
+        + "{\"thought\":\"short\",\"action\":\"OPEN_APP|TAP|TYPE|SCROLL|BACK|HOME|RECENTS|WAIT|ASK_USER|DONE\","
+        + "\"targetId\":\"n0\",\"x\":0,\"y\":0,\"text\":\"\",\"submit\":true,\"requiresApproval\":false,\"spokenStatus\":\"brief\"}\n"
+        + "Rules:\n"
+        + "- One atomic step per turn. Prefer targetId+(x,y) from UI_TREE; use screenshot coords only if tree is sparse.\n"
+        + "- TYPE: set text & submit=true for search bars, false for compose drafts.\n"
+        + "- Set requiresApproval=true BEFORE sending messages, calling, deleting, payments/UPI, installs, or security changes.\n"
+        + "- Never touch passwords, OTP, banking/UPI, biometric, CAPTCHA, or protected system dialogs — output ASK_USER.\n"
+        + "- Output DONE when the goal is visibly achieved.";
 
     private static final String[] BLOCKED_PACKAGE_PREFIXES = new String[] {
         "com.google.android.apps.nbu.paisa.user", // Google Pay
@@ -96,6 +95,17 @@ public final class ActionAgentModels {
         "passkey",
         "recovery phrase",
         "seed phrase",
+        "otp verification",
+        "verify it's you",
+        "verify you are human",
+        "captcha",
+        "recaptcha",
+        "biometric",
+        "authorize payment",
+        "confirm payment",
+        "enter your pin",
+        "enter pin",
+        "verification code",
     };
 
     private static final String[] SENSITIVE_SETTINGS_KEYWORDS = new String[] {
@@ -360,21 +370,51 @@ public final class ActionAgentModels {
         int stepNumber,
         int maxSteps
     ) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("GOAL: ").append(goal != null ? goal.trim() : "").append('\n');
-        sb.append("STEP: ").append(stepNumber).append(" / ").append(maxSteps).append('\n');
-        sb.append("FOREGROUND_PACKAGE: ").append(currentPackage != null && !currentPackage.isEmpty() ? currentPackage : "unknown").append('\n');
+        String lastAction = "";
         if (stepHistory != null && !stepHistory.isEmpty()) {
-            sb.append("RECENT_HISTORY:\n");
-            int start = Math.max(0, stepHistory.size() - 6);
-            for (int i = start; i < stepHistory.size(); i++) {
-                sb.append(" - ").append(stepHistory.get(i)).append('\n');
-            }
-        } else {
-            sb.append("RECENT_HISTORY: (none yet)\n");
+            lastAction = stepHistory.get(stepHistory.size() - 1);
         }
-        sb.append("UI_TREE_JSON:\n").append(uiTreeJson != null && !uiTreeJson.isEmpty() ? uiTreeJson : "[]");
+        return buildCompactStepPrompt(goal, currentPackage, uiTreeJson, lastAction, stepNumber, maxSteps);
+    }
+
+    public static String buildCompactStepPrompt(
+        String goal,
+        String currentPackage,
+        String uiTreeJson,
+        String previousActionResult,
+        int stepNumber,
+        int maxSteps
+    ) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("G:").append(goal != null ? goal.trim() : "").append('\n');
+        sb.append("STEP:").append(stepNumber).append('/').append(maxSteps).append(' ');
+        sb.append("PKG:").append(currentPackage != null && !currentPackage.isEmpty() ? currentPackage : "unknown").append('\n');
+        if (previousActionResult != null && !previousActionResult.trim().isEmpty()) {
+            sb.append("PREV:").append(previousActionResult.trim()).append('\n');
+        }
+        sb.append("UI:").append(uiTreeJson != null && !uiTreeJson.isEmpty() ? uiTreeJson : "[]");
         return sb.toString();
+    }
+
+    public static boolean isSecuritySensitiveCommand(String command) {
+        if (command == null || command.trim().isEmpty()) return false;
+        String lower = command.trim().toLowerCase(Locale.US);
+        return lower.contains("delete ")
+            || lower.contains("uninstall")
+            || lower.contains("factory reset")
+            || lower.contains("send money")
+            || lower.contains("transfer money")
+            || lower.contains("pay ")
+            || lower.contains("upi ")
+            || lower.contains("purchase")
+            || lower.contains("buy now")
+            || lower.contains("place order")
+            || lower.contains("send message")
+            || lower.contains("send email")
+            || lower.contains("call ")
+            || lower.contains("message bhejo")
+            || lower.contains("paise bhejo")
+            || lower.contains("delete karo");
     }
 
     private static String normalizeAction(String raw) {

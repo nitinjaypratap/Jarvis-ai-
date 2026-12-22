@@ -38,6 +38,18 @@ public final class ScreenCoachState {
         public final int agentMaxSteps;
         public final String agentStatusText;
         public final String pendingApprovalReason;
+        public final String agentPhase;
+        public final String agentOutcome;
+        public final String agentPlanSummary;
+        public final int agentProgressPercent;
+        public final int routeLevel;
+        public final long routingLatencyMs;
+        public final long aiLatencyMs;
+        public final long screenAnalysisLatencyMs;
+        public final long actionLatencyMs;
+        public final int apiCallCount;
+        public final int failedActionCount;
+        public final long taskDurationMs;
         public final long updatedAtMs;
 
         Snapshot(
@@ -57,6 +69,18 @@ public final class ScreenCoachState {
             int agentMaxSteps,
             String agentStatusText,
             String pendingApprovalReason,
+            String agentPhase,
+            String agentOutcome,
+            String agentPlanSummary,
+            int agentProgressPercent,
+            int routeLevel,
+            long routingLatencyMs,
+            long aiLatencyMs,
+            long screenAnalysisLatencyMs,
+            long actionLatencyMs,
+            int apiCallCount,
+            int failedActionCount,
+            long taskDurationMs,
             long updatedAtMs
         ) {
             this.status = status;
@@ -77,6 +101,18 @@ public final class ScreenCoachState {
             this.agentMaxSteps = agentMaxSteps;
             this.agentStatusText = agentStatusText != null ? agentStatusText : "";
             this.pendingApprovalReason = pendingApprovalReason != null ? pendingApprovalReason : "";
+            this.agentPhase = agentPhase != null ? agentPhase : ActionAgentModels.PHASE_IDLE;
+            this.agentOutcome = agentOutcome != null ? agentOutcome : "";
+            this.agentPlanSummary = agentPlanSummary != null ? agentPlanSummary : "";
+            this.agentProgressPercent = Math.max(0, Math.min(100, agentProgressPercent));
+            this.routeLevel = routeLevel;
+            this.routingLatencyMs = Math.max(0L, routingLatencyMs);
+            this.aiLatencyMs = Math.max(0L, aiLatencyMs);
+            this.screenAnalysisLatencyMs = Math.max(0L, screenAnalysisLatencyMs);
+            this.actionLatencyMs = Math.max(0L, actionLatencyMs);
+            this.apiCallCount = Math.max(0, apiCallCount);
+            this.failedActionCount = Math.max(0, failedActionCount);
+            this.taskDurationMs = Math.max(0L, taskDurationMs);
             this.updatedAtMs = updatedAtMs;
         }
 
@@ -99,6 +135,18 @@ public final class ScreenCoachState {
                 obj.put("agentMaxSteps", agentMaxSteps);
                 obj.put("agentStatusText", agentStatusText);
                 obj.put("pendingApprovalReason", pendingApprovalReason);
+                obj.put("agentPhase", agentPhase);
+                obj.put("agentOutcome", agentOutcome);
+                obj.put("agentPlanSummary", agentPlanSummary);
+                obj.put("agentProgressPercent", agentProgressPercent);
+                obj.put("routeLevel", routeLevel);
+                obj.put("routingLatencyMs", routingLatencyMs);
+                obj.put("aiLatencyMs", aiLatencyMs);
+                obj.put("screenAnalysisLatencyMs", screenAnalysisLatencyMs);
+                obj.put("actionLatencyMs", actionLatencyMs);
+                obj.put("apiCallCount", apiCallCount);
+                obj.put("failedActionCount", failedActionCount);
+                obj.put("taskDurationMs", taskDurationMs);
                 obj.put("updatedAtMs", updatedAtMs);
             } catch (Exception ignored) {
                 // Return partial JSON on unexpected org.json issue
@@ -127,6 +175,18 @@ public final class ScreenCoachState {
     private int agentMaxSteps = ActionAgentModels.DEFAULT_MAX_STEPS;
     private String agentStatusText = "";
     private String pendingApprovalReason = "";
+    private String agentPhase = ActionAgentModels.PHASE_IDLE;
+    private String agentOutcome = "";
+    private String agentPlanSummary = "";
+    private int agentProgressPercent = 0;
+    private int routeLevel = 0;
+    private long routingLatencyMs = 0L;
+    private long aiLatencyMs = 0L;
+    private long screenAnalysisLatencyMs = 0L;
+    private long actionLatencyMs = 0L;
+    private int apiCallCount = 0;
+    private int failedActionCount = 0;
+    private long taskDurationMs = 0L;
     private long updatedAtMs = System.currentTimeMillis();
 
     private ScreenCoachState() {}
@@ -172,6 +232,18 @@ public final class ScreenCoachState {
             agentMaxSteps,
             agentStatusText,
             pendingApprovalReason,
+            agentPhase,
+            agentOutcome,
+            agentPlanSummary,
+            agentProgressPercent,
+            routeLevel,
+            routingLatencyMs,
+            aiLatencyMs,
+            screenAnalysisLatencyMs,
+            actionLatencyMs,
+            apiCallCount,
+            failedActionCount,
+            taskDurationMs,
             updatedAtMs
         );
     }
@@ -242,6 +314,40 @@ public final class ScreenCoachState {
         String statusText,
         String approvalReason
     ) {
+        String derivedPhase = paused
+            ? ActionAgentModels.PHASE_PAUSED
+            : (active ? ActionAgentModels.PHASE_EXECUTING : this.agentPhase);
+        int derivedPct = maxSteps > 0
+            ? Math.max(0, Math.min(100, Math.round((Math.max(0, step) * 100f) / maxSteps)))
+            : 0;
+        updateAgentProgress(
+            active,
+            paused,
+            goal,
+            step,
+            maxSteps,
+            statusText,
+            approvalReason,
+            derivedPhase,
+            this.agentOutcome,
+            this.agentPlanSummary,
+            derivedPct
+        );
+    }
+
+    public void updateAgentProgress(
+        boolean active,
+        boolean paused,
+        String goal,
+        int step,
+        int maxSteps,
+        String statusText,
+        String approvalReason,
+        String phase,
+        String outcome,
+        String planSummary,
+        int progressPercent
+    ) {
         Snapshot snap;
         synchronized (this) {
             this.agentActive = active;
@@ -251,6 +357,36 @@ public final class ScreenCoachState {
             this.agentMaxSteps = Math.max(1, maxSteps);
             this.agentStatusText = statusText != null ? statusText : "";
             this.pendingApprovalReason = approvalReason != null ? approvalReason : "";
+            this.agentPhase = phase != null ? phase : ActionAgentModels.PHASE_IDLE;
+            this.agentOutcome = outcome != null ? outcome : "";
+            this.agentPlanSummary = planSummary != null ? planSummary : "";
+            this.agentProgressPercent = Math.max(0, Math.min(100, progressPercent));
+            this.updatedAtMs = System.currentTimeMillis();
+            snap = getSnapshot();
+        }
+        notifyListeners(snap);
+    }
+
+    public void updateAgentMetrics(
+        int routeLevel,
+        long routingLatencyMs,
+        long aiLatencyMs,
+        long screenAnalysisLatencyMs,
+        long actionLatencyMs,
+        int apiCallCount,
+        int failedActionCount,
+        long taskDurationMs
+    ) {
+        Snapshot snap;
+        synchronized (this) {
+            this.routeLevel = routeLevel;
+            this.routingLatencyMs = Math.max(0L, routingLatencyMs);
+            this.aiLatencyMs = Math.max(0L, aiLatencyMs);
+            this.screenAnalysisLatencyMs = Math.max(0L, screenAnalysisLatencyMs);
+            this.actionLatencyMs = Math.max(0L, actionLatencyMs);
+            this.apiCallCount = Math.max(0, apiCallCount);
+            this.failedActionCount = Math.max(0, failedActionCount);
+            this.taskDurationMs = Math.max(0L, taskDurationMs);
             this.updatedAtMs = System.currentTimeMillis();
             snap = getSnapshot();
         }
@@ -291,6 +427,10 @@ public final class ScreenCoachState {
             this.agentStep = 0;
             this.agentStatusText = "";
             this.pendingApprovalReason = "";
+            this.agentPhase = ActionAgentModels.PHASE_IDLE;
+            this.agentOutcome = "";
+            this.agentPlanSummary = "";
+            this.agentProgressPercent = 0;
             this.updatedAtMs = System.currentTimeMillis();
             snap = getSnapshot();
         }

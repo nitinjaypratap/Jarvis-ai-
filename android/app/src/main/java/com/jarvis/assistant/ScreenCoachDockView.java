@@ -657,7 +657,7 @@ public final class ScreenCoachDockView extends FrameLayout {
         } else if (!clean.isEmpty()) {
             modelChip.setText(clean.replace("gemini-", ""));
         } else {
-            modelChip.setText("Helium");
+            modelChip.setText("Hydrogen");
         }
     }
 
@@ -697,6 +697,18 @@ public final class ScreenCoachDockView extends FrameLayout {
         approveActionBtn.setVisibility(allowApproveButton ? View.VISIBLE : View.GONE);
     }
 
+    public void showPrivacyPaused(String message) {
+        resultCard.setVisibility(View.GONE);
+        approvalCard.setVisibility(View.GONE);
+        errorCard.setVisibility(View.VISIBLE);
+        String msg = (message != null && !message.trim().isEmpty())
+            ? message.trim()
+            : "Screen access paused.";
+        errorMessageView.setText(msg);
+        retryButton.setText("Resume");
+        accessibilityFixButton.setVisibility(View.GONE);
+    }
+
     public void showError(String message) {
         resultCard.setVisibility(View.GONE);
         approvalCard.setVisibility(View.GONE);
@@ -705,6 +717,7 @@ public final class ScreenCoachDockView extends FrameLayout {
             ? message.trim()
             : "Screen Coach encountered an error. Tap Retry.";
         errorMessageView.setText(msg);
+        retryButton.setText("Retry");
         boolean mentionsAccessibility = msg.toLowerCase().contains("accessibility");
         accessibilityFixButton.setVisibility(mentionsAccessibility ? View.VISIBLE : View.GONE);
     }

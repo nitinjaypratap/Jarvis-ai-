@@ -32,6 +32,19 @@ export interface ScreenCoachSnapshot {
   agentMaxSteps: number;
   agentStatusText: string;
   pendingApprovalReason: string;
+  agentPhase?: string;
+  agentOutcome?: string;
+  agentPlanSummary?: string;
+  agentProgressPercent?: number;
+  routeLevel?: number;
+  routingLatencyMs?: number;
+  aiLatencyMs?: number;
+  screenAnalysisLatencyMs?: number;
+  actionLatencyMs?: number;
+  apiCallCount?: number;
+  failedActionCount?: number;
+  taskDurationMs?: number;
+  accessibilityEnabledInSettings?: boolean;
   permissions: ScreenCoachPermissions;
 }
 
@@ -84,6 +97,19 @@ export const DEFAULT_SCREEN_COACH_SNAPSHOT: ScreenCoachSnapshot = {
   agentMaxSteps: 10,
   agentStatusText: '',
   pendingApprovalReason: '',
+  agentPhase: 'IDLE',
+  agentOutcome: '',
+  agentPlanSummary: '',
+  agentProgressPercent: 0,
+  routeLevel: 0,
+  routingLatencyMs: 0,
+  aiLatencyMs: 0,
+  screenAnalysisLatencyMs: 0,
+  actionLatencyMs: 0,
+  apiCallCount: 0,
+  failedActionCount: 0,
+  taskDurationMs: 0,
+  accessibilityEnabledInSettings: false,
   permissions: {
     overlay: false,
     notifications: false,
@@ -330,8 +356,12 @@ export function setScreenCoachPrivacyPausedControl(paused: boolean): ScreenCoach
   const current = loadScreenCoachSnapshot();
   return writeLocalPrefs({
     privacyPaused: paused,
-    status: current.hasProjection ? (paused ? 'paused' : 'active') : 'off',
+    status: paused ? 'paused' : (current.hasProjection ? 'active' : 'off'),
     overlayVisible: paused ? false : current.overlayVisible,
+    agentActive: paused ? false : current.agentActive,
+    agentPaused: paused ? true : false,
+    agentPhase: paused ? 'PAUSED' : 'IDLE',
+    agentStatusText: paused ? 'Screen access paused.' : '',
   });
 }
 

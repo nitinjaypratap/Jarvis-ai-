@@ -68,8 +68,12 @@ public final class ScreenCoachService extends Service {
     private static final String CHANNEL_ID = "jarvis_screen_coach_channel";
     private static final int NOTIFICATION_ID = 4208;
     private static final int MAX_CAPTURE_WIDTH = 1080;
+    private static final int AGENT_CAPTURE_WIDTH = 720;
     private static final int JPEG_QUALITY = 75;
+    private static final int AGENT_JPEG_QUALITY = 68;
     private static final long ORB_HIDE_CAPTURE_DELAY_MS = 250L;
+    private static final long AGENT_HIDE_CAPTURE_DELAY_MS = 110L;
+    private static final long DUPLICATE_CMD_WINDOW_MS = 1200L;
     private static final float ORB_IDLE_ALPHA = 0.80f;
     private static final String DEFAULT_SCREEN_PROMPT =
         "Analyze this screen and guide my next best tap or move.";
@@ -160,6 +164,7 @@ public final class ScreenCoachService extends Service {
     // Phase 6 Autonomous Action Agent state
     private volatile boolean agentActive = false;
     private volatile boolean agentPaused = false;
+    private volatile long agentRunId = 0L;
     private String agentGoal = "";
     private int agentStep = 0;
     private int agentMaxSteps = ActionAgentModels.DEFAULT_MAX_STEPS;
@@ -167,6 +172,23 @@ public final class ScreenCoachService extends Service {
     private ActionAgentModels.AgentStepDecision pendingApprovalDecision = null;
     private boolean pendingStartAgentAfterProjection = false;
     private String pendingAgentGoal = "";
+    private ScreenAgentMemory agentMemory;
+    private ScreenAgentRouter.RouteDecision activeRoute = null;
+    private ScreenAgentPlanner.ExecutionPlan activePlan = null;
+    private Runnable pendingUiWaitRunnable = null;
+    private Runnable pendingUiWaitTimeout = null;
+    private String activeUiWaitExpectedPkg = "";
+    private long uiWaitArmedAtMs = 0L;
+    private String lastCommandSignature = "";
+    private long lastCommandAtMs = 0L;
+    private long taskStartedAtMs = 0L;
+    private long routingLatencyMs = 0L;
+    private long totalAiLatencyMs = 0L;
+    private long totalScreenAnalysisMs = 0L;
+    private long totalActionLatencyMs = 0L;
+    private int taskApiCallCount = 0;
+    private int taskFailedActionCount = 0;
+    private boolean agentUsingPlan = false;
 
     private SensorManager sensorManager;
     private boolean shakeRegistered = false;
@@ -227,12 +249,25 @@ public final class ScreenCoachService extends Service {
         super.onCreate();
         settingsRepo = SettingsRepository.getInstance(this);
         geminiService = new GeminiService(this);
+        agentMemory = new ScreenAgentMemory(this);
         coachState = ScreenCoachState.getInstance();
         coachState.setOverlayDurationSec(settingsRepo.getScreenCoachOverlayDurationSec());
         // Privacy Pause always defaults OFF unless user explicitly paused
         coachState.setPrivacyPaused(settingsRepo.isScreenCoachPrivacyPaused());
         coachState.setControlMode(settingsRepo.getScreenCoachControlMode());
         coachState.addListener(stateListener);
+
+        JarvisAccessibilityService.setUiChangeListener((pkg, eventType, eventTimeMs) -> {
+            Runnable wake = pendingUiWaitRunnable;
+            if (wake == null || eventTimeMs < uiWaitArmedAtMs) return;
+            String expected = activeUiWaitExpectedPkg;
+            if (expected != null && !expected.isEmpty()) {
+                if (pkg == null || !pkg.toLowerCase(Locale.US).contains(expected.toLowerCase(Locale.US))) {
+                    return;
+                }
+            }
+            mainHandler.post(() -> triggerPendingUiWait("event"));
+        });
 
         windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -419,19 +454,43 @@ public final class ScreenCoachService extends Service {
     private void applyPrivacyPaused(boolean paused) {
         settingsRepo.setScreenCoachPrivacyPaused(paused);
         if (paused) {
+            agentRunId++;
+            clearPendingUiWait();
+            cancelActiveGeminiRequest();
+            capturedScreenshotJpeg = null;
+            forceRecaptureOnNextSubmit = true;
             if (agentActive) {
-                stopActionAgentInternal("Stopped because Privacy Pause turned on.", false);
+                stopActionAgentInternal("Screen access paused.", false);
             }
             stopSpeechRecognitionCleanly();
             hideCoachingOverlayImmediate();
+            coachState.updateAgentProgress(
+                false,
+                true,
+                "",
+                0,
+                agentMaxSteps,
+                "Screen access paused.",
+                "",
+                ActionAgentModels.PHASE_PAUSED,
+                "Paused",
+                "",
+                0
+            );
             if (dockAdded && dockView != null) {
-                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.PAUSED, "Privacy Paused");
-                dockView.showError("Privacy Pause is ON. Tap Retry to resume screen capture.");
+                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.PAUSED, "Screen access paused");
+                dockView.showPrivacyPaused("Screen access paused.");
             }
         } else {
+            boolean hasAuthProjection = mediaProjection != null;
+            boolean hasAuthAccess = JarvisAccessibilityService.isServiceConnected();
             if (dockAdded && dockView != null) {
                 dockView.clearCards();
-                dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
+                if (hasAuthProjection || hasAuthAccess) {
+                    dockView.setStatus(ScreenCoachOrbView.OrbVisualState.READY, "Ready");
+                } else {
+                    dockView.setStatus(ScreenCoachOrbView.OrbVisualState.PAUSED, "Permission Needed");
+                }
             }
         }
         coachState.setPrivacyPaused(paused);
@@ -718,7 +777,20 @@ public final class ScreenCoachService extends Service {
     }
 
     private void captureSingleFrameAfterHidingUi(FrameCallback callback) {
+        captureSingleFrameAfterHidingUi(callback, MAX_CAPTURE_WIDTH, JPEG_QUALITY, ORB_HIDE_CAPTURE_DELAY_MS);
+    }
+
+    private void captureSingleFrameAfterHidingUi(
+        FrameCallback callback,
+        int maxWidth,
+        int jpegQuality,
+        long hideDelayMs
+    ) {
         if (mediaProjection == null || captureHandler == null) {
+            mainHandler.post(() -> callback.onFrame(null));
+            return;
+        }
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
             mainHandler.post(() -> callback.onFrame(null));
             return;
         }
@@ -745,7 +817,7 @@ public final class ScreenCoachService extends Service {
                 agentBarView.setVisibility(View.VISIBLE);
             }
             callback.onFrame(jpegBytes);
-        })), ORB_HIDE_CAPTURE_DELAY_MS);
+        }), maxWidth, jpegQuality), hideDelayMs);
     }
 
     private void showDock(
@@ -936,10 +1008,18 @@ public final class ScreenCoachService extends Service {
 
     private void handleRetryAction() {
         if (settingsRepo.isScreenCoachPrivacyPaused()) {
-            settingsRepo.setScreenCoachPrivacyPaused(false);
-            coachState.setPrivacyPaused(false);
-            updateForegroundNotification(false);
-            captureThenSubmitPrompt(lastSubmittedPrompt, true);
+            applyPrivacyPaused(false);
+            if (mediaProjection != null) {
+                captureThenSubmitPrompt(lastSubmittedPrompt, true);
+            } else if (dockView != null) {
+                dockView.clearCards();
+                dockView.setStatus(
+                    JarvisAccessibilityService.isServiceConnected()
+                        ? ScreenCoachOrbView.OrbVisualState.READY
+                        : ScreenCoachOrbView.OrbVisualState.PAUSED,
+                    JarvisAccessibilityService.isServiceConnected() ? "Ready" : "Permission Needed"
+                );
+            }
             return;
         }
         if (capturedScreenshotJpeg == null || capturedScreenshotJpeg.length == 0 || forceRecaptureOnNextSubmit) {
@@ -1232,33 +1312,89 @@ public final class ScreenCoachService extends Service {
         String goal = rawGoal == null ? "" : rawGoal.trim();
         if (goal.isEmpty()) return;
 
+        long routeStartMs = System.currentTimeMillis();
+        ScreenAgentRouter.RouteDecision route = ScreenAgentRouter.route(goal);
+        long routeElapsedMs = Math.max(0L, System.currentTimeMillis() - routeStartMs);
+
+        // Instant control commands (stop/pause/resume) work immediately even without API key
+        if (route.intentKind == ScreenAgentRouter.IntentKind.STOP_AUTOMATION) {
+            stopActionAgentInternal("Automation stopped.", true);
+            return;
+        }
+        if (route.intentKind == ScreenAgentRouter.IntentKind.PAUSE_AUTOMATION) {
+            if (agentActive && !agentPaused) togglePauseActionAgent();
+            return;
+        }
+        if (route.intentKind == ScreenAgentRouter.IntentKind.RESUME_AUTOMATION) {
+            if (agentActive && agentPaused) togglePauseActionAgent();
+            return;
+        }
+
         if (settingsRepo.isScreenCoachPrivacyPaused()) {
-            String err = "Privacy Pause is ON. Turn off Privacy Pause before running Auto-Control.";
+            String err = "Screen access paused.";
             coachState.setLastError(err);
-            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Privacy Paused", false);
-            if (dockView != null) dockView.showError(err);
+            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Screen access paused", false);
+            if (dockView != null) dockView.showPrivacyPaused(err);
             speakText(err);
             return;
         }
 
-        if (!settingsRepo.hasGeminiApiKey()) {
-            String err = "No Gemini API key saved. Open JARVIS Settings → AI Brain to add your key.";
-            coachState.setLastError(err);
-            showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "API Key Missing", false);
-            if (dockView != null) dockView.showError(err);
-            speakText(err);
+        // Duplicate command debounce while identical goal is actively running
+        String sig = goal.toLowerCase(Locale.US).replaceAll("\\s+", " ");
+        long now = System.currentTimeMillis();
+        if (agentActive && sig.equals(lastCommandSignature) && (now - lastCommandAtMs) < DUPLICATE_CMD_WINDOW_MS) {
             return;
         }
+        lastCommandSignature = sig;
+        lastCommandAtMs = now;
 
-        if (!JarvisAccessibilityService.isServiceConnected()) {
-            String err = "Accessibility Screen Control is missing. Enable 'JARVIS Screen Control' in Android Accessibility Settings first.";
+        // Require live Accessibility connection (not just Settings toggle) for taps/automation
+        boolean needsAccessibility = route.intentKind != ScreenAgentRouter.IntentKind.DESCRIBE_SCREEN;
+        if (needsAccessibility && !JarvisAccessibilityService.isServiceConnected()) {
+            String err = "Accessibility Screen Control is disconnected. Enable 'JARVIS Screen Control' in Android Accessibility Settings first.";
             coachState.setLastError(err);
+            coachState.updateAgentProgress(
+                false, false, goal, 0, Math.max(1, maxStepsOverride), err, "",
+                ActionAgentModels.PHASE_FAILED, "Failed", "", 0
+            );
             showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "Accessibility Off", false);
             if (dockView != null) dockView.showError(err);
             speakText(err);
             return;
         }
 
+        // Only require Gemini API key for Level 3 AI commands (Level 1 & Level 2 work on ₹0 / quota exhausted!)
+        if (route.level == ScreenAgentRouter.LEVEL_3_AI_REASONING && !settingsRepo.hasGeminiApiKey()) {
+            String err = "No Gemini API key saved. Open JARVIS Settings → AI Brain to add your key. (Direct app & search commands still work locally.)";
+            coachState.setLastError(err);
+            coachState.updateAgentProgress(
+                false, false, goal, 0, Math.max(1, maxStepsOverride), err, "",
+                ActionAgentModels.PHASE_FAILED, "Failed", "", 0
+            );
+            showDock(ScreenCoachOrbView.OrbVisualState.ERROR, "API Key Missing", false);
+            if (dockView != null) dockView.showError(err);
+            speakText("No Gemini API key saved. Direct commands still work locally.");
+            return;
+        }
+
+        // Pre-flight check for security-sensitive goals
+        if (ActionAgentModels.isSecuritySensitiveCommand(goal)) {
+            agentActive = true;
+            agentPaused = true;
+            agentGoal = goal;
+            agentStep = 0;
+            agentMaxSteps = Math.max(1, Math.min(ActionAgentModels.DEFAULT_MAX_STEPS, maxStepsOverride));
+            String warn = "This request may perform a sensitive action (send, call, delete, or payment). I'll ask your approval before the final step.";
+            coachState.updateAgentProgress(
+                true, true, goal, 0, agentMaxSteps, "Confirmation required", warn,
+                ActionAgentModels.PHASE_PAUSED, "", "", 0
+            );
+        }
+
+        // Cancel any previous run cleanly
+        agentRunId++;
+        final long thisRunId = agentRunId;
+        clearPendingUiWait();
         cancelActiveGeminiRequest();
         stopSpeechRecognitionCleanly();
         dismissDock();
@@ -1270,6 +1406,17 @@ public final class ScreenCoachService extends Service {
         agentMaxSteps = Math.max(1, Math.min(ActionAgentModels.DEFAULT_MAX_STEPS, maxStepsOverride));
         agentHistory.clear();
         pendingApprovalDecision = null;
+        activeRoute = route;
+        activePlan = ScreenAgentPlanner.buildPlan(route);
+        agentUsingPlan = activePlan != null && !activePlan.steps.isEmpty();
+
+        taskStartedAtMs = now;
+        routingLatencyMs = routeElapsedMs;
+        totalAiLatencyMs = 0L;
+        totalScreenAnalysisMs = 0L;
+        totalActionLatencyMs = 0L;
+        taskApiCallCount = 0;
+        taskFailedActionCount = 0;
         coachState.setLastError("");
 
         registerShakeDetector();
@@ -1279,29 +1426,445 @@ public final class ScreenCoachService extends Service {
             })
         );
 
-        showAgentBar(1, agentMaxSteps, "Starting: " + goal, false);
-        coachState.updateAgentState(true, false, agentGoal, 0, agentMaxSteps, "Starting Action Agent…", "");
+        String planSummary = agentUsingPlan ? activePlan.summaryText() : "Gemini Hydrogen planning";
+        int initialMax = agentUsingPlan ? activePlan.totalSteps() : agentMaxSteps;
+        showAgentBarWithPhase(
+            ActionAgentModels.PHASE_PLANNING,
+            1,
+            initialMax,
+            route.levelLabel() + " · " + goal,
+            false,
+            5
+        );
+        coachState.updateAgentProgress(
+            true, false, agentGoal, 0, initialMax,
+            "Planning (" + route.levelLabel() + ")…", "",
+            ActionAgentModels.PHASE_PLANNING, "", planSummary, 5
+        );
+        coachState.updateAgentMetrics(
+            route.level, routingLatencyMs, 0L, 0L, 0L, 0, 0, 0L
+        );
         updateForegroundNotification(settingsRepo.isScreenCoachPrivacyPaused());
         refreshOrbStateFromContext();
 
-        mainHandler.postDelayed(this::runNextAgentStep, 260L);
+        if (agentUsingPlan) {
+            mainHandler.post(() -> executeNextPlanStep(thisRunId));
+        } else {
+            mainHandler.post(() -> runNextAgentStep(thisRunId));
+        }
+    }
+
+    private void executeNextPlanStep(final long runId) {
+        if (destroyed || !agentActive || agentPaused || runId != agentRunId) return;
+        if (settingsRepo.isScreenCoachPrivacyPaused()) {
+            stopActionAgentInternal("Screen access paused.", true);
+            return;
+        }
+        if (activePlan == null) {
+            escalateToLevel3(runId, "No local plan available.");
+            return;
+        }
+
+        final ScreenAgentPlanner.PlanStep step = activePlan.currentStep();
+        if (step == null) {
+            finishActionAgentWithOutcome(
+                ActionAgentModels.PHASE_COMPLETED,
+                "Completed",
+                "Done: " + agentGoal
+            );
+            return;
+        }
+
+        JarvisAccessibilityService accessSvc = JarvisAccessibilityService.getActiveInstance();
+        if (accessSvc == null) {
+            finishActionAgentWithOutcome(
+                ActionAgentModels.PHASE_FAILED,
+                "Failed",
+                "Accessibility Screen Control disconnected. Re-enable JARVIS Screen Control to continue."
+            );
+            return;
+        }
+
+        // Sensitive screen guard before every local step too
+        long screenT0 = System.currentTimeMillis();
+        JarvisAccessibilityService.UiTreeSnapshot uiSnap =
+            accessSvc.captureUiTree(JarvisAccessibilityService.DEFAULT_MAX_NODES);
+        totalScreenAnalysisMs += Math.max(0L, System.currentTimeMillis() - screenT0);
+
+        if (step.kind != ScreenAgentPlanner.StepKind.OPEN_APP
+            && step.kind != ScreenAgentPlanner.StepKind.GLOBAL_NAV) {
+            ActionAgentModels.SensitiveScreenResult sensitive =
+                ActionAgentModels.checkSensitiveScreen(uiSnap.packageName, uiSnap.summaryText);
+            if (sensitive.blocked) {
+                pauseForSensitiveScreen(sensitive.reason);
+                return;
+            }
+        }
+
+        step.attempts++;
+        agentStep = activePlan.displayStepNumber();
+        int total = activePlan.totalSteps();
+        int pct = Math.max(10, Math.min(95, activePlan.progressPercent() + 8));
+
+        String phase = (step.kind == ScreenAgentPlanner.StepKind.VERIFY_PACKAGE
+            || step.kind == ScreenAgentPlanner.StepKind.VERIFY_SEARCH_RESULTS)
+            ? ActionAgentModels.PHASE_VERIFYING
+            : ActionAgentModels.PHASE_EXECUTING;
+
+        showAgentBarWithPhase(phase, agentStep, total, step.label, false, pct);
+        coachState.updateAgentProgress(
+            true, false, agentGoal, agentStep, total, step.label, "",
+            phase, "", activePlan.summaryText(), pct
+        );
+
+        final long actionT0 = System.currentTimeMillis();
+
+        switch (step.kind) {
+            case OPEN_APP: {
+                boolean opened = accessSvc.openApp(this, step.targetApp);
+                totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                if (!opened) {
+                    taskFailedActionCount++;
+                    finishActionAgentWithOutcome(
+                        ActionAgentModels.PHASE_FAILED,
+                        "Failed",
+                        "App \"" + step.targetApp + "\" is not installed on this device."
+                    );
+                    return;
+                }
+                agentHistory.add("OPEN_APP(" + step.targetApp + ") [ok]");
+                activePlan.currentIndex++;
+                waitForUiChange(runId, step.expectedPackagePrefix, 950L, () -> executeNextPlanStep(runId));
+                return;
+            }
+
+            case VERIFY_PACKAGE: {
+                boolean verified = accessSvc.verifyPackageForeground(step.expectedPackagePrefix);
+                totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                if (verified || step.attempts >= 2) {
+                    activePlan.currentIndex++;
+                    finishActionAgentWithOutcome(
+                        verified ? ActionAgentModels.PHASE_COMPLETED : ActionAgentModels.PHASE_PARTIAL,
+                        verified ? "Completed" : "Partially Completed",
+                        verified ? ("Opened " + step.targetApp + ".") : ("Launch intent sent for " + step.targetApp + ".")
+                    );
+                } else {
+                    waitForUiChange(runId, step.expectedPackagePrefix, 600L, () -> executeNextPlanStep(runId));
+                }
+                return;
+            }
+
+            case OPEN_SEARCH_UI: {
+                String currentPkg = accessSvc.getCurrentForegroundPackage();
+                ScreenAgentMemory.NavHint hint = agentMemory != null
+                    ? agentMemory.getHint(currentPkg, "search_trigger")
+                    : null;
+                JarvisAccessibilityService.NodeTarget searchTarget =
+                    accessSvc.findSearchTriggerOrInput(hint != null ? hint.targetId : "");
+
+                if (searchTarget == null) {
+                    if (step.attempts < 2) {
+                        waitForUiChange(runId, step.expectedPackagePrefix, 520L, () -> executeNextPlanStep(runId));
+                        return;
+                    }
+                    taskFailedActionCount++;
+                    escalateToLevel3(runId, "Could not locate search bar via Accessibility nodes; asking Gemini Hydrogen.");
+                    return;
+                }
+
+                // If search input is already visible & editable, jump directly to typing!
+                if (searchTarget.editable) {
+                    if (agentMemory != null && !searchTarget.viewId.isEmpty()) {
+                        agentMemory.recordVerifiedHint(currentPkg, "search_input", searchTarget.viewId, searchTarget.label, uiSnap.summaryText);
+                    }
+                    activePlan.currentIndex++;
+                    executeNextPlanStep(runId);
+                    return;
+                }
+
+                final String targetViewId = searchTarget.viewId;
+                final String targetLbl = searchTarget.label;
+                accessSvc.tapNodeOrCoordinates(searchTarget.targetId, searchTarget.normX, searchTarget.normY, (ok, detail) -> {
+                    if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
+                    totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                    if (ok) {
+                        if (agentMemory != null && !targetViewId.isEmpty()) {
+                            agentMemory.recordVerifiedHint(currentPkg, "search_trigger", targetViewId, targetLbl, uiSnap.summaryText);
+                        }
+                        agentHistory.add("OPEN_SEARCH_UI [ok]");
+                        activePlan.currentIndex++;
+                        waitForUiChange(runId, "", 600L, () -> executeNextPlanStep(runId));
+                    } else if (step.attempts < 2) {
+                        taskFailedActionCount++;
+                        waitForUiChange(runId, "", 400L, () -> executeNextPlanStep(runId));
+                    } else {
+                        taskFailedActionCount++;
+                        escalateToLevel3(runId, "Failed to open search UI: " + detail);
+                    }
+                });
+                return;
+            }
+
+            case TYPE_QUERY_AND_SUBMIT: {
+                String currentPkg = accessSvc.getCurrentForegroundPackage();
+                ScreenAgentMemory.NavHint hint = agentMemory != null
+                    ? agentMemory.getHint(currentPkg, "search_input")
+                    : null;
+                JarvisAccessibilityService.NodeTarget editTarget =
+                    accessSvc.findSearchTriggerOrInput(hint != null ? hint.targetId : "");
+                String targetId = editTarget != null ? editTarget.targetId : "";
+                int nx = editTarget != null ? editTarget.normX : 500;
+                int ny = editTarget != null ? editTarget.normY : 110;
+
+                accessSvc.typeText(targetId, nx, ny, step.query, true, (ok, detail) -> {
+                    if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
+                    totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                    if (ok) {
+                        agentHistory.add("TYPE(" + step.query + ") [ok]");
+                        activePlan.currentIndex++;
+                        waitForUiChange(runId, "", 800L, () -> executeNextPlanStep(runId));
+                    } else if (step.attempts < 2) {
+                        taskFailedActionCount++;
+                        waitForUiChange(runId, "", 400L, () -> executeNextPlanStep(runId));
+                    } else {
+                        taskFailedActionCount++;
+                        escalateToLevel3(runId, "Could not enter search text: " + detail);
+                    }
+                });
+                return;
+            }
+
+            case VERIFY_SEARCH_RESULTS: {
+                boolean resultsOk = accessSvc.verifySearchResultsVisible(step.query);
+                totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                if (resultsOk || step.attempts >= 2) {
+                    activePlan.currentIndex++;
+                    if (resultsOk) {
+                        finishActionAgentWithOutcome(
+                            ActionAgentModels.PHASE_COMPLETED,
+                            "Completed",
+                            "Searched \"" + step.query + "\"" + (!step.targetApp.isEmpty() ? " in " + step.targetApp : "") + " and verified results."
+                        );
+                    } else {
+                        finishActionAgentWithOutcome(
+                            ActionAgentModels.PHASE_PARTIAL,
+                            "Partially Completed",
+                            "Entered search \"" + step.query + "\", but could not confirm results loaded."
+                        );
+                    }
+                } else {
+                    waitForUiChange(runId, "", 650L, () -> executeNextPlanStep(runId));
+                }
+                return;
+            }
+
+            case CLICK_NAMED_CONTROL: {
+                JarvisAccessibilityService.NodeTarget btn = accessSvc.findControlByLabel(step.query);
+                if (btn == null) {
+                    taskFailedActionCount++;
+                    escalateToLevel3(runId, "Control \"" + step.query + "\" not found directly; asking Gemini Hydrogen.");
+                    return;
+                }
+                ActionAgentModels.AgentStepDecision synthetic = new ActionAgentModels.AgentStepDecision(
+                    "Direct click", ActionAgentModels.ACTION_TAP, btn.targetId, btn.normX, btn.normY,
+                    "", false, false, "Tap " + btn.label, true
+                );
+                if (ActionAgentModels.mustRequireUserApproval(synthetic, btn.label)) {
+                    pauseForApproval(synthetic, "Tap \"" + btn.label + "\" requires your confirmation.");
+                    return;
+                }
+                accessSvc.tapNodeOrCoordinates(btn.targetId, btn.normX, btn.normY, (ok, detail) -> {
+                    if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
+                    totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                    if (ok) {
+                        finishActionAgentWithOutcome(
+                            ActionAgentModels.PHASE_COMPLETED,
+                            "Completed",
+                            "Tapped \"" + (btn.label.isEmpty() ? step.query : btn.label) + "\"."
+                        );
+                    } else {
+                        taskFailedActionCount++;
+                        finishActionAgentWithOutcome(
+                            ActionAgentModels.PHASE_FAILED,
+                            "Failed",
+                            "Could not tap \"" + step.query + "\": " + detail
+                        );
+                    }
+                });
+                return;
+            }
+
+            case SCROLL: {
+                accessSvc.scrollScreen(step.query, (ok, detail) -> {
+                    if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
+                    totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                    if (ok) {
+                        finishActionAgentWithOutcome(
+                            ActionAgentModels.PHASE_COMPLETED,
+                            "Completed",
+                            "Scrolled " + step.query.toLowerCase(Locale.US) + "."
+                        );
+                    } else {
+                        taskFailedActionCount++;
+                        finishActionAgentWithOutcome(
+                            ActionAgentModels.PHASE_FAILED,
+                            "Failed",
+                            detail
+                        );
+                    }
+                });
+                return;
+            }
+
+            case GLOBAL_NAV: {
+                boolean ok = accessSvc.performGlobalNavigation(step.query);
+                totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                if (ok) {
+                    finishActionAgentWithOutcome(
+                        ActionAgentModels.PHASE_COMPLETED,
+                        "Completed",
+                        step.label + " done."
+                    );
+                } else {
+                    taskFailedActionCount++;
+                    finishActionAgentWithOutcome(
+                        ActionAgentModels.PHASE_FAILED,
+                        "Failed",
+                        "Could not perform " + step.label + "."
+                    );
+                }
+                return;
+            }
+        }
+    }
+
+    private void escalateToLevel3(final long runId, String reason) {
+        if (destroyed || !agentActive || agentPaused || runId != agentRunId) return;
+        if (!settingsRepo.hasGeminiApiKey()) {
+            finishActionAgentWithOutcome(
+                ActionAgentModels.PHASE_PARTIAL,
+                "Partially Completed",
+                reason + " Add a Gemini API key in Settings → AI Brain for visual fallback."
+            );
+            return;
+        }
+        agentUsingPlan = false;
+        activePlan = null;
+        agentStep = 0;
+        if (reason != null && !reason.isEmpty()) {
+            agentHistory.add("FALLBACK: " + reason);
+        }
+        showAgentBarWithPhase(ActionAgentModels.PHASE_PLANNING, 1, agentMaxSteps, "Switching to Gemini Hydrogen…", false, 20);
+        mainHandler.post(() -> runNextAgentStep(runId));
+    }
+
+    private void waitForUiChange(
+        final long runId,
+        String expectedPackagePrefix,
+        long maxWaitMs,
+        final Runnable onReady
+    ) {
+        clearPendingUiWait();
+        activeUiWaitExpectedPkg = expectedPackagePrefix != null ? expectedPackagePrefix : "";
+        uiWaitArmedAtMs = System.currentTimeMillis();
+        pendingUiWaitRunnable = () -> {
+            if (destroyed || !agentActive || agentPaused || runId != agentRunId) return;
+            onReady.run();
+        };
+        pendingUiWaitTimeout = () -> triggerPendingUiWait("timeout");
+        mainHandler.postDelayed(pendingUiWaitTimeout, Math.max(180L, Math.min(1800L, maxWaitMs)));
+    }
+
+    private void triggerPendingUiWait(String trigger) {
+        Runnable wake = pendingUiWaitRunnable;
+        if (wake == null) return;
+        clearPendingUiWait();
+        // Tiny settle frame so newly inflated Accessibility nodes report final bounds
+        long settleMs = "event".equals(trigger) ? 75L : 0L;
+        if (settleMs > 0L) {
+            mainHandler.postDelayed(wake, settleMs);
+        } else {
+            mainHandler.post(wake);
+        }
+    }
+
+    private void clearPendingUiWait() {
+        if (pendingUiWaitTimeout != null) {
+            mainHandler.removeCallbacks(pendingUiWaitTimeout);
+            pendingUiWaitTimeout = null;
+        }
+        pendingUiWaitRunnable = null;
+        activeUiWaitExpectedPkg = "";
+    }
+
+    private void pauseForSensitiveScreen(String reason) {
+        agentPaused = true;
+        pendingApprovalDecision = null;
+        clearPendingUiWait();
+        unregisterShakeDetector();
+        int total = agentUsingPlan && activePlan != null ? activePlan.totalSteps() : agentMaxSteps;
+        showAgentBarWithPhase(ActionAgentModels.PHASE_PAUSED, Math.max(1, agentStep), total, "Safety Pause", true, 50);
+        coachState.updateAgentProgress(
+            true, true, agentGoal, agentStep, total, "Safety Pause", reason,
+            ActionAgentModels.PHASE_PAUSED, "", "", 50
+        );
+        showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Safety Blocked", false);
+        if (dockView != null) {
+            dockView.showApprovalCard("Sensitive Screen Protected", reason, false);
+        }
+        speakText(reason);
+    }
+
+    private void pauseForApproval(ActionAgentModels.AgentStepDecision decision, String approvalMsg) {
+        agentPaused = true;
+        pendingApprovalDecision = decision;
+        clearPendingUiWait();
+        unregisterShakeDetector();
+        int total = agentUsingPlan && activePlan != null ? activePlan.totalSteps() : agentMaxSteps;
+        showAgentBarWithPhase(ActionAgentModels.PHASE_PAUSED, Math.max(1, agentStep), total, "Approval needed", true, 75);
+        coachState.updateAgentProgress(
+            true, true, agentGoal, agentStep, total, "Approval needed", approvalMsg,
+            ActionAgentModels.PHASE_PAUSED, "", "", 75
+        );
+        showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Confirm Action", false);
+        if (dockView != null) {
+            dockView.showApprovalCard(
+                "Confirm Step " + Math.max(1, agentStep) + "/" + total,
+                approvalMsg,
+                true
+            );
+        }
+        speakText(decision.spokenStatus);
     }
 
     private void togglePauseActionAgent() {
         if (!agentActive) return;
         agentPaused = !agentPaused;
+        int total = agentUsingPlan && activePlan != null ? activePlan.totalSteps() : agentMaxSteps;
         if (agentPaused) {
+            clearPendingUiWait();
             unregisterShakeDetector();
             cancelActiveGeminiRequest();
-            showAgentBar(Math.max(1, agentStep), agentMaxSteps, "Paused", true);
-            coachState.updateAgentState(true, true, agentGoal, agentStep, agentMaxSteps, "Paused", "");
+            showAgentBarWithPhase(ActionAgentModels.PHASE_PAUSED, Math.max(1, agentStep), total, "Paused", true, 50);
+            coachState.updateAgentProgress(
+                true, true, agentGoal, agentStep, total, "Paused", "",
+                ActionAgentModels.PHASE_PAUSED, "", "", 50
+            );
             refreshOrbStateFromContext();
         } else {
             registerShakeDetector();
-            showAgentBar(Math.max(1, agentStep), agentMaxSteps, "Resuming…", false);
-            coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, "Resuming…", "");
+            final long resumeRunId = agentRunId;
+            showAgentBarWithPhase(ActionAgentModels.PHASE_EXECUTING, Math.max(1, agentStep), total, "Resuming…", false, 50);
+            coachState.updateAgentProgress(
+                true, false, agentGoal, agentStep, total, "Resuming…", "",
+                ActionAgentModels.PHASE_EXECUTING, "", "", 50
+            );
             refreshOrbStateFromContext();
-            mainHandler.postDelayed(this::runNextAgentStep, 350L);
+            if (agentUsingPlan) {
+                mainHandler.post(() -> executeNextPlanStep(resumeRunId));
+            } else {
+                mainHandler.post(() -> runNextAgentStep(resumeRunId));
+            }
         }
     }
 
@@ -1314,45 +1877,106 @@ public final class ScreenCoachService extends Service {
         registerShakeDetector();
         if (dockView != null) dockView.clearCards();
 
-        showAgentBar(Math.max(1, agentStep), agentMaxSteps, approved.spokenStatus, false);
-        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, approved.spokenStatus, "");
-        executeAgentDecision(approved);
+        int total = agentUsingPlan && activePlan != null ? activePlan.totalSteps() : agentMaxSteps;
+        showAgentBarWithPhase(ActionAgentModels.PHASE_EXECUTING, Math.max(1, agentStep), total, approved.spokenStatus, false, 80);
+        coachState.updateAgentProgress(
+            true, false, agentGoal, agentStep, total, approved.spokenStatus, "",
+            ActionAgentModels.PHASE_EXECUTING, "", "", 80
+        );
+        executeAgentDecision(agentRunId, approved);
     }
 
     private void finishActionAgentWithSummary(String summaryText) {
+        finishActionAgentWithOutcome(ActionAgentModels.PHASE_COMPLETED, "Completed", summaryText);
+    }
+
+    private void finishActionAgentWithOutcome(String phase, String outcome, String summaryText) {
         String safe = (summaryText != null && !summaryText.trim().isEmpty())
             ? summaryText.trim()
             : "Task completed.";
+        long totalDuration = taskStartedAtMs > 0L ? Math.max(0L, System.currentTimeMillis() - taskStartedAtMs) : 0L;
+        int routeLvl = activeRoute != null ? activeRoute.level : 0;
+        int finalPct = ActionAgentModels.PHASE_COMPLETED.equals(phase) ? 100 : (ActionAgentModels.PHASE_PARTIAL.equals(phase) ? 75 : 0);
+
+        agentRunId++;
+        clearPendingUiWait();
         agentActive = false;
         agentPaused = false;
         pendingApprovalDecision = null;
+        agentUsingPlan = false;
+        activePlan = null;
         unregisterShakeDetector();
         JarvisAccessibilityService.setAgentEmergencyStopArmed(false, null);
         removeAgentBar();
         hideCoachingOverlayImmediate();
-        coachState.updateAgentState(false, false, agentGoal, agentStep, agentMaxSteps, safe, "");
-        coachState.setLastReply(safe, settingsRepo.getGeminiVisionModel());
+
+        coachState.updateAgentMetrics(
+            routeLvl,
+            routingLatencyMs,
+            totalAiLatencyMs,
+            totalScreenAnalysisMs,
+            totalActionLatencyMs,
+            taskApiCallCount,
+            taskFailedActionCount,
+            totalDuration
+        );
+        coachState.updateAgentProgress(
+            false, false, agentGoal, agentStep, agentMaxSteps, safe, "",
+            phase, outcome, "", finalPct
+        );
+        String modelLabel = taskApiCallCount > 0
+            ? settingsRepo.getGeminiVisionModel()
+            : (routeLvl == ScreenAgentRouter.LEVEL_1_DIRECT ? "Local · L1 Direct" : "Local · L2 UI Auto");
+        coachState.setLastReply(safe, modelLabel);
         updateForegroundNotification(settingsRepo.isScreenCoachPrivacyPaused());
         refreshOrbStateFromContext();
 
-        showDock(ScreenCoachOrbView.OrbVisualState.READY, "Completed", false);
+        ScreenCoachOrbView.OrbVisualState orbState = ActionAgentModels.PHASE_FAILED.equals(phase)
+            ? ScreenCoachOrbView.OrbVisualState.ERROR
+            : ScreenCoachOrbView.OrbVisualState.READY;
+        showDock(orbState, outcome, false);
         if (dockView != null) {
-            dockView.showResult(safe, false, true);
+            if (ActionAgentModels.PHASE_FAILED.equals(phase)) {
+                dockView.showError(safe);
+            } else {
+                dockView.showResult(safe, false, true);
+            }
         }
         speakText(safe);
     }
 
     private void stopActionAgentInternal(String reason, boolean announceInDock) {
         String msg = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "Action Agent stopped.";
+        long totalDuration = taskStartedAtMs > 0L ? Math.max(0L, System.currentTimeMillis() - taskStartedAtMs) : 0L;
+        int routeLvl = activeRoute != null ? activeRoute.level : 0;
+
+        agentRunId++;
+        clearPendingUiWait();
         agentActive = false;
         agentPaused = false;
         pendingApprovalDecision = null;
+        agentUsingPlan = false;
+        activePlan = null;
         cancelActiveGeminiRequest();
         unregisterShakeDetector();
         JarvisAccessibilityService.setAgentEmergencyStopArmed(false, null);
         removeAgentBar();
         hideCoachingOverlayImmediate();
-        coachState.updateAgentState(false, false, "", agentStep, agentMaxSteps, msg, "");
+
+        coachState.updateAgentMetrics(
+            routeLvl,
+            routingLatencyMs,
+            totalAiLatencyMs,
+            totalScreenAnalysisMs,
+            totalActionLatencyMs,
+            taskApiCallCount,
+            taskFailedActionCount,
+            totalDuration
+        );
+        coachState.updateAgentProgress(
+            false, false, "", agentStep, agentMaxSteps, msg, "",
+            ActionAgentModels.PHASE_CANCELLED, "Cancelled", "", 0
+        );
         updateForegroundNotification(settingsRepo.isScreenCoachPrivacyPaused());
         refreshOrbStateFromContext();
 
@@ -1365,122 +1989,151 @@ public final class ScreenCoachService extends Service {
         }
     }
 
-    private void runNextAgentStep() {
-        if (destroyed || !agentActive || agentPaused) return;
+    private void runNextAgentStep(final long runId) {
+        if (destroyed || !agentActive || agentPaused || runId != agentRunId) return;
 
         if (settingsRepo.isScreenCoachPrivacyPaused()) {
-            stopActionAgentInternal("Stopped because Privacy Pause turned on.", true);
+            stopActionAgentInternal("Screen access paused.", true);
             return;
         }
 
         if (agentStep >= agentMaxSteps) {
-            finishActionAgentWithSummary("Reached the 10-step safety limit. Please review screen or run another command.");
+            finishActionAgentWithOutcome(
+                ActionAgentModels.PHASE_PARTIAL,
+                "Partially Completed",
+                "Reached the 10-step safety limit. Please review screen or run another command."
+            );
             return;
         }
 
         JarvisAccessibilityService accessSvc = JarvisAccessibilityService.getActiveInstance();
-        if (accessSvc == null) {
-            stopActionAgentInternal("Accessibility Screen Control disconnected. Re-enable JARVIS Screen Control to continue.", true);
+        if (accessSvc == null && (activeRoute == null || activeRoute.intentKind != ScreenAgentRouter.IntentKind.DESCRIBE_SCREEN)) {
+            finishActionAgentWithOutcome(
+                ActionAgentModels.PHASE_FAILED,
+                "Failed",
+                "Accessibility Screen Control disconnected. Re-enable JARVIS Screen Control to continue."
+            );
             return;
         }
 
         agentStep++;
-        showAgentBar(agentStep, agentMaxSteps, "Reading screen…", false);
-        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, "Reading screen…", "");
+        int pct = Math.max(10, Math.min(92, Math.round((agentStep * 100f) / Math.max(1, agentMaxSteps))));
+        showAgentBarWithPhase(ActionAgentModels.PHASE_EXECUTING, agentStep, agentMaxSteps, "Reading screen…", false, pct);
+        coachState.updateAgentProgress(
+            true, false, agentGoal, agentStep, agentMaxSteps, "Reading screen…", "",
+            ActionAgentModels.PHASE_EXECUTING, "", "", pct
+        );
 
-        final JarvisAccessibilityService.UiTreeSnapshot uiSnap =
-            accessSvc.captureUiTree(JarvisAccessibilityService.DEFAULT_MAX_NODES);
+        long screenT0 = System.currentTimeMillis();
+        final JarvisAccessibilityService.UiTreeSnapshot uiSnap = accessSvc != null
+            ? accessSvc.captureUiTree(JarvisAccessibilityService.DEFAULT_MAX_NODES)
+            : new JarvisAccessibilityService.UiTreeSnapshot("", "[]", "", 0, true);
+        totalScreenAnalysisMs += Math.max(0L, System.currentTimeMillis() - screenT0);
 
         ActionAgentModels.SensitiveScreenResult sensitive =
             ActionAgentModels.checkSensitiveScreen(uiSnap.packageName, uiSnap.summaryText);
         if (sensitive.blocked) {
-            agentPaused = true;
-            pendingApprovalDecision = null;
-            unregisterShakeDetector();
-            showAgentBar(agentStep, agentMaxSteps, "Safety Pause", true);
-            coachState.updateAgentState(true, true, agentGoal, agentStep, agentMaxSteps, "Safety Pause", sensitive.reason);
-            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Safety Blocked", false);
-            if (dockView != null) {
-                dockView.showApprovalCard("Sensitive Screen Protected", sensitive.reason, false);
-            }
-            speakText(sensitive.reason);
+            pauseForSensitiveScreen(sensitive.reason);
             return;
         }
 
+        // Accessibility-first: capture screenshot ONLY when UI tree is sparse, visual-heavy, or explicitly requested
+        boolean explicitDescribe = activeRoute != null
+            && activeRoute.intentKind == ScreenAgentRouter.IntentKind.DESCRIBE_SCREEN;
         boolean needScreenshot = mediaProjection != null
-            && (uiSnap.sparseUi || agentStep == 1 || isVisualHeavyPackage(uiSnap.packageName));
+            && (uiSnap.sparseUi || explicitDescribe || isVisualHeavyPackage(uiSnap.packageName));
 
         if (needScreenshot) {
-            captureSingleFrameAfterHidingUi(jpeg -> {
-                if (destroyed || !agentActive || agentPaused) return;
-                dispatchAgentDecisionRequest(uiSnap, jpeg);
-            });
+            captureSingleFrameAfterHidingUi(
+                jpeg -> {
+                    if (destroyed || !agentActive || agentPaused || runId != agentRunId) return;
+                    dispatchAgentDecisionRequest(runId, uiSnap, jpeg);
+                },
+                AGENT_CAPTURE_WIDTH,
+                AGENT_JPEG_QUALITY,
+                AGENT_HIDE_CAPTURE_DELAY_MS
+            );
         } else {
-            dispatchAgentDecisionRequest(uiSnap, null);
+            dispatchAgentDecisionRequest(runId, uiSnap, null);
         }
     }
 
     private void dispatchAgentDecisionRequest(
+        final long runId,
         JarvisAccessibilityService.UiTreeSnapshot uiSnap,
         byte[] optionalScreenshotJpeg
     ) {
-        if (destroyed || !agentActive || agentPaused) return;
+        if (destroyed || !agentActive || agentPaused || runId != agentRunId) return;
 
-        showAgentBar(agentStep, agentMaxSteps, "Thinking…", false);
-        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, "Planning next step…", "");
+        int pct = Math.max(12, Math.min(92, Math.round((agentStep * 100f) / Math.max(1, agentMaxSteps))));
+        showAgentBarWithPhase(ActionAgentModels.PHASE_PLANNING, agentStep, agentMaxSteps, "Gemini Hydrogen thinking…", false, pct);
+        coachState.updateAgentProgress(
+            true, false, agentGoal, agentStep, agentMaxSteps, "Thinking with Gemini Hydrogen…", "",
+            ActionAgentModels.PHASE_PLANNING, "", "", pct
+        );
         refreshOrbStateFromContext();
 
-        String prompt = ActionAgentModels.buildStepPrompt(
+        String lastAction = agentHistory.isEmpty() ? "" : agentHistory.get(agentHistory.size() - 1);
+        String prompt = ActionAgentModels.buildCompactStepPrompt(
             agentGoal,
             uiSnap.packageName,
             uiSnap.nodesJson,
-            agentHistory,
+            lastAction,
             agentStep,
             agentMaxSteps
         );
-        final String reqId = "agent_" + System.currentTimeMillis();
+        final String reqId = "agent_" + runId + "_" + System.currentTimeMillis();
         activeAgentRequestId = reqId;
+        taskApiCallCount++;
         String model = settingsRepo.getGeminiVisionModel();
+        boolean simpleReasoning = optionalScreenshotJpeg == null
+            && (activeRoute == null || activeRoute.simpleReasoning);
 
         geminiService.analyzeActionAgentStep(
             reqId,
             prompt,
             optionalScreenshotJpeg,
             model,
+            simpleReasoning,
             new GeminiService.GeminiCallback() {
                 @Override
                 public void onSuccess(String text, String modelUsed, long latencyMs) {
                     mainHandler.post(() -> {
-                        if (!reqId.equals(activeAgentRequestId)) return;
+                        if (!reqId.equals(activeAgentRequestId) || runId != agentRunId) return;
                         activeAgentRequestId = null;
                         if (destroyed || !agentActive || agentPaused) return;
+                        totalAiLatencyMs += Math.max(0L, latencyMs);
 
                         ActionAgentModels.AgentStepDecision decision = ActionAgentModels.parseAgentDecision(text);
-                        handleParsedAgentDecision(decision);
+                        handleParsedAgentDecision(runId, decision);
                     });
                 }
 
                 @Override
                 public void onError(int statusCode, String errorCode, String humanMessage, boolean quotaExhausted) {
                     mainHandler.post(() -> {
-                        if (!reqId.equals(activeAgentRequestId)) return;
+                        if (!reqId.equals(activeAgentRequestId) || runId != agentRunId) return;
                         activeAgentRequestId = null;
                         if (destroyed || !agentActive) return;
 
                         String msg = (humanMessage != null && !humanMessage.trim().isEmpty())
                             ? humanMessage.trim()
                             : "Action Agent failed contacting Gemini (HTTP " + statusCode + ").";
+                        if (quotaExhausted) {
+                            msg = "Free-tier Gemini quota reached. Direct commands (open apps, scroll, back, YouTube/Chrome search) still work locally.";
+                        }
                         coachState.setLastError(msg);
-                        stopActionAgentInternal(msg, true);
+                        finishActionAgentWithOutcome(ActionAgentModels.PHASE_FAILED, "Failed", msg);
                     });
                 }
             }
         );
     }
 
-    private void handleParsedAgentDecision(ActionAgentModels.AgentStepDecision decision) {
+    private void handleParsedAgentDecision(final long runId, ActionAgentModels.AgentStepDecision decision) {
+        if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
         if (ActionAgentModels.ACTION_DONE.equals(decision.action)) {
-            finishActionAgentWithSummary(decision.spokenStatus);
+            finishActionAgentWithOutcome(ActionAgentModels.PHASE_COMPLETED, "Completed", decision.spokenStatus);
             return;
         }
 
@@ -1504,68 +2157,72 @@ public final class ScreenCoachService extends Service {
         }
 
         if (needsApproval) {
-            agentPaused = true;
-            pendingApprovalDecision = decision;
-            unregisterShakeDetector();
             String approvalMsg = decision.spokenStatus + " (" + decision.action
                 + (!decision.text.isEmpty() ? ": \"" + decision.text + "\"" : "") + ")";
-            showAgentBar(agentStep, agentMaxSteps, "Waiting approval", true);
-            coachState.updateAgentState(true, true, agentGoal, agentStep, agentMaxSteps, "Approval needed", approvalMsg);
-            showDock(ScreenCoachOrbView.OrbVisualState.PAUSED, "Confirm Action", false);
-            if (dockView != null) {
-                dockView.showApprovalCard(
-                    "Confirm Step " + agentStep + "/" + agentMaxSteps,
-                    approvalMsg,
-                    true
-                );
-            }
-            speakText(decision.spokenStatus);
+            pauseForApproval(decision, approvalMsg);
             return;
         }
 
-        showAgentBar(agentStep, agentMaxSteps, decision.spokenStatus, false);
-        coachState.updateAgentState(true, false, agentGoal, agentStep, agentMaxSteps, decision.spokenStatus, "");
+        int pct = Math.max(15, Math.min(95, Math.round((agentStep * 100f) / Math.max(1, agentMaxSteps))));
+        showAgentBarWithPhase(ActionAgentModels.PHASE_EXECUTING, agentStep, agentMaxSteps, decision.spokenStatus, false, pct);
+        coachState.updateAgentProgress(
+            true, false, agentGoal, agentStep, agentMaxSteps, decision.spokenStatus, "",
+            ActionAgentModels.PHASE_EXECUTING, "", "", pct
+        );
 
         long visualDelayMs = (
             ActionAgentModels.ACTION_TAP.equals(decision.action)
             || ActionAgentModels.ACTION_TYPE.equals(decision.action)
-        ) ? 420L : 80L;
+        ) ? 160L : 40L;
 
         mainHandler.postDelayed(() -> {
-            if (!destroyed && agentActive && !agentPaused) {
-                executeAgentDecision(decision);
+            if (!destroyed && agentActive && !agentPaused && runId == agentRunId) {
+                executeAgentDecision(runId, decision);
             }
         }, visualDelayMs);
     }
 
-    private void executeAgentDecision(ActionAgentModels.AgentStepDecision decision) {
-        if (destroyed || !agentActive || agentPaused) return;
+    private void executeAgentDecision(final long runId, ActionAgentModels.AgentStepDecision decision) {
+        if (destroyed || !agentActive || agentPaused || runId != agentRunId) return;
         JarvisAccessibilityService accessSvc = JarvisAccessibilityService.getActiveInstance();
         if (accessSvc == null) {
-            stopActionAgentInternal("Accessibility Screen Control disconnected.", true);
+            finishActionAgentWithOutcome(
+                ActionAgentModels.PHASE_FAILED,
+                "Failed",
+                "Accessibility Screen Control disconnected."
+            );
             return;
         }
 
         hideCoachingOverlayImmediate();
-        final String stepSummary = "Step " + agentStep + ": " + decision.action
-            + (!decision.text.isEmpty() ? "(" + decision.text + ")" : "")
-            + " — " + decision.spokenStatus;
+        final String stepSummary = "S" + agentStep + ":" + decision.action
+            + (!decision.text.isEmpty() ? "(" + decision.text + ")" : "");
+        final long actionT0 = System.currentTimeMillis();
 
         if (ActionAgentModels.ACTION_OPEN_APP.equals(decision.action)) {
             boolean opened = accessSvc.openApp(this, decision.text);
-            agentHistory.add(stepSummary + (opened ? " [ok]" : " [not found]"));
+            totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+            agentHistory.add(stepSummary + (opened ? "[ok]" : "[not found]"));
             if (!opened) {
-                stopActionAgentInternal("Could not find app \"" + decision.text + "\" on this phone.", true);
+                taskFailedActionCount++;
+                finishActionAgentWithOutcome(
+                    ActionAgentModels.PHASE_FAILED,
+                    "Failed",
+                    "Could not find app \"" + decision.text + "\" on this phone."
+                );
                 return;
             }
-            mainHandler.postDelayed(this::runNextAgentStep, 1450L);
+            waitForUiChange(runId, ScreenAgentRouter.expectedPackagePrefix(decision.text), 950L, () -> runNextAgentStep(runId));
             return;
         }
 
         if (ActionAgentModels.ACTION_TAP.equals(decision.action)) {
             accessSvc.tapNodeOrCoordinates(decision.targetId, decision.x, decision.y, (ok, detail) -> {
-                agentHistory.add(stepSummary + (ok ? " [ok]" : " [failed: " + detail + "]"));
-                mainHandler.postDelayed(this::runNextAgentStep, 980L);
+                if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
+                totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                if (!ok) taskFailedActionCount++;
+                agentHistory.add(stepSummary + (ok ? "[ok]" : "[err:" + detail + "]"));
+                waitForUiChange(runId, "", 650L, () -> runNextAgentStep(runId));
             });
             return;
         }
@@ -1578,8 +2235,11 @@ public final class ScreenCoachService extends Service {
                 decision.text,
                 decision.submit,
                 (ok, detail) -> {
-                    agentHistory.add(stepSummary + (ok ? " [ok]" : " [failed: " + detail + "]"));
-                    mainHandler.postDelayed(this::runNextAgentStep, 1050L);
+                    if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
+                    totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                    if (!ok) taskFailedActionCount++;
+                    agentHistory.add(stepSummary + (ok ? "[ok]" : "[err:" + detail + "]"));
+                    waitForUiChange(runId, "", 750L, () -> runNextAgentStep(runId));
                 }
             );
             return;
@@ -1587,8 +2247,11 @@ public final class ScreenCoachService extends Service {
 
         if (ActionAgentModels.ACTION_SCROLL.equals(decision.action)) {
             accessSvc.scrollScreen(decision.text, (ok, detail) -> {
-                agentHistory.add(stepSummary + (ok ? " [ok]" : " [" + detail + "]"));
-                mainHandler.postDelayed(this::runNextAgentStep, 950L);
+                if (runId != agentRunId || destroyed || !agentActive || agentPaused) return;
+                totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+                if (!ok) taskFailedActionCount++;
+                agentHistory.add(stepSummary + (ok ? "[ok]" : "[" + detail + "]"));
+                waitForUiChange(runId, "", 550L, () -> runNextAgentStep(runId));
             });
             return;
         }
@@ -1599,22 +2262,24 @@ public final class ScreenCoachService extends Service {
             || ActionAgentModels.ACTION_RECENTS.equals(decision.action)
         ) {
             boolean ok = accessSvc.performGlobalNavigation(decision.action);
-            agentHistory.add(stepSummary + (ok ? " [ok]" : " [failed]"));
-            mainHandler.postDelayed(this::runNextAgentStep, 950L);
+            totalActionLatencyMs += Math.max(0L, System.currentTimeMillis() - actionT0);
+            if (!ok) taskFailedActionCount++;
+            agentHistory.add(stepSummary + (ok ? "[ok]" : "[err]"));
+            waitForUiChange(runId, "", 550L, () -> runNextAgentStep(runId));
             return;
         }
 
         if (ActionAgentModels.ACTION_WAIT.equals(decision.action)) {
-            long waitMs = 1200L;
+            long waitMs = 650L;
             try {
                 if (!decision.text.isEmpty()) {
-                    waitMs = Math.max(500L, Math.min(2500L, Long.parseLong(decision.text.replaceAll("[^0-9]", ""))));
+                    waitMs = Math.max(300L, Math.min(1800L, Long.parseLong(decision.text.replaceAll("[^0-9]", ""))));
                 }
             } catch (Exception ignored) {
-                waitMs = 1200L;
+                waitMs = 650L;
             }
-            agentHistory.add(stepSummary + " [ok]");
-            mainHandler.postDelayed(this::runNextAgentStep, waitMs);
+            agentHistory.add(stepSummary + "[ok]");
+            waitForUiChange(runId, "", waitMs, () -> runNextAgentStep(runId));
             return;
         }
 
@@ -1646,15 +2311,67 @@ public final class ScreenCoachService extends Service {
     }
 
     private static boolean isVisualHeavyPackage(String pkg) {
-        if (pkg == null) return true;
+        if (pkg == null) return false;
         String lower = pkg.toLowerCase(Locale.US);
-        return lower.contains("chrome")
-            || lower.contains("browser")
-            || lower.contains("webview")
-            || lower.contains("chess")
+        return lower.contains("chess")
             || lower.contains("game")
             || lower.contains("freefire")
             || lower.contains("pubg");
+    }
+
+    private void showAgentBarWithPhase(
+        String phase,
+        int step,
+        int maxSteps,
+        String statusText,
+        boolean paused,
+        int progressPercent
+    ) {
+        if (windowManager == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return;
+        }
+        if (agentBarView == null) {
+            agentBarView = new ScreenCoachAgentBarView(this, new ScreenCoachAgentBarView.BarCallbacks() {
+                @Override
+                public void onTogglePause() {
+                    togglePauseActionAgent();
+                }
+
+                @Override
+                public void onEmergencyStop() {
+                    stopActionAgentInternal("Stopped by user.", true);
+                }
+            });
+        }
+        agentBarView.updateProgressWithPhase(phase, step, maxSteps, statusText, paused, progressPercent);
+        attachAgentBarIfNeeded();
+    }
+
+    private void attachAgentBarIfNeeded() {
+        if (agentBarView == null || agentBarAdded || windowManager == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            : WindowManager.LayoutParams.TYPE_PHONE;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int barWidth = Math.min(dm.widthPixels, Math.round(460f * density));
+        agentBarParams = new WindowManager.LayoutParams(
+            barWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        );
+        agentBarParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        agentBarParams.y = Math.round(34f * density);
+        try {
+            windowManager.addView(agentBarView, agentBarParams);
+            agentBarAdded = true;
+        } catch (Throwable ignored) {
+            agentBarAdded = false;
+        }
     }
 
     private void showAgentBar(int step, int maxSteps, String statusText, boolean paused) {
@@ -1745,7 +2462,11 @@ public final class ScreenCoachService extends Service {
     }
 
     private void captureSingleFrameJpeg(FrameCallback callback) {
-        if (mediaProjection == null || captureHandler == null) {
+        captureSingleFrameJpeg(callback, MAX_CAPTURE_WIDTH, JPEG_QUALITY);
+    }
+
+    private void captureSingleFrameJpeg(FrameCallback callback, int maxWidth, int jpegQuality) {
+        if (mediaProjection == null || captureHandler == null || settingsRepo.isScreenCoachPrivacyPaused()) {
             mainHandler.post(() -> callback.onFrame(null));
             return;
         }
@@ -1754,9 +2475,11 @@ public final class ScreenCoachService extends Service {
         int rawH = Math.max(320, dm.heightPixels);
         screenDensityDpi = dm.densityDpi;
 
-        float scale = rawW > MAX_CAPTURE_WIDTH ? ((float) MAX_CAPTURE_WIDTH / rawW) : 1f;
+        int safeMaxW = Math.max(320, maxWidth);
+        float scale = rawW > safeMaxW ? ((float) safeMaxW / rawW) : 1f;
         int targetW = Math.max(320, Math.round(rawW * scale));
         int targetH = Math.max(320, Math.round(rawH * scale));
+        final int safeQuality = Math.max(45, Math.min(90, jpegQuality));
 
         captureHandler.post(() -> {
             try {
@@ -1782,11 +2505,11 @@ public final class ScreenCoachService extends Service {
                     );
                 }
 
-                // Allow surface compositor to publish a clean frame after orb/dock hide
+                // Short compositor settle before reading single frame
                 captureHandler.postDelayed(() -> {
-                    byte[] jpeg = readLatestJpegFromReader();
+                    byte[] jpeg = readLatestJpegFromReader(safeQuality);
                     mainHandler.post(() -> callback.onFrame(jpeg));
-                }, 120L);
+                }, 80L);
             } catch (Throwable t) {
                 Log.e(TAG, "Single-frame capture error", t);
                 mainHandler.post(() -> callback.onFrame(null));
@@ -1794,7 +2517,7 @@ public final class ScreenCoachService extends Service {
         });
     }
 
-    private byte[] readLatestJpegFromReader() {
+    private byte[] readLatestJpegFromReader(int jpegQuality) {
         if (imageReader == null) return null;
         Image image = null;
         Bitmap rawBitmap = null;
@@ -1802,7 +2525,7 @@ public final class ScreenCoachService extends Service {
         try {
             image = imageReader.acquireLatestImage();
             if (image == null) {
-                Thread.sleep(90L);
+                Thread.sleep(60L);
                 image = imageReader.acquireLatestImage();
             }
             if (image == null) return null;
@@ -1824,8 +2547,8 @@ public final class ScreenCoachService extends Service {
             }
 
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            target.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, baos);
-            return baos.toByteArray();
+            target.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos);
+            return baos.size() == 0 ? null : baos.toByteArray();
         } catch (Throwable t) {
             Log.e(TAG, "JPEG encode error", t);
             return null;
@@ -1995,8 +2718,8 @@ public final class ScreenCoachService extends Service {
         String title;
         String text;
         if (privacyPaused) {
-            title = "JARVIS Screen Coach: Paused";
-            text = "Privacy Pause enabled — screen capture blocked.";
+            title = "Screen access paused.";
+            text = "Capture & autonomous actions blocked until resumed.";
         } else if (agentActive) {
             title = "JARVIS Action Agent: Step " + Math.max(1, agentStep) + "/" + agentMaxSteps;
             text = agentPaused ? "Paused — awaiting approval or resume." : "Autonomous control active. Tap STOP anytime.";
@@ -2262,6 +2985,9 @@ public final class ScreenCoachService extends Service {
     @Override
     public void onDestroy() {
         destroyed = true;
+        agentRunId++;
+        clearPendingUiWait();
+        JarvisAccessibilityService.setUiChangeListener(null);
         mainHandler.removeCallbacksAndMessages(null);
         agentActive = false;
         agentPaused = false;
