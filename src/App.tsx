@@ -147,6 +147,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
 import { SidebarNav } from './components/SidebarNav';
 import { CommandCenterView } from './components/CommandCenterView';
+import { HolographicBootSplash } from './components/HolographicBootSplash';
+import {
+  loadVfxSfxMuted,
+  saveVfxSfxMuted,
+} from './utils/holographicTimeline';
 import { BrainCenterView } from './components/BrainCenterView';
 import { VoiceCenterView } from './components/VoiceCenterView';
 import { ProductivityView } from './components/ProductivityView';
@@ -385,6 +390,15 @@ function playGentleChime(): void {
 
 export function AppContent() {
   const [showChronosQuantum, setShowChronosQuantum] = useState(false);
+  const [showBootSplash, setShowBootSplash] = useState(true);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => loadVfxSfxMuted());
+  const toggleSfxMute = useCallback(() => {
+    setSfxMuted((prev) => {
+      const next = !prev;
+      saveVfxSfxMuted(next);
+      return next;
+    });
+  }, []);
   const [cqLaunchTarget, setCqLaunchTarget] = useState<{
     module: SuiteModuleId;
     tab: ChronosTabId;
@@ -3615,8 +3629,11 @@ export function AppContent() {
           onSelectTab={setActiveTab}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenAi={() => navigateAppMode('ai')}
+          onOpenStudy={() => openChronosSuite('chronos', 'schedule')}
           onOpenTerminal={() => setTerminalOpen((o) => !o)}
           onOpenChronos={() => openChronosSuite('chronos', 'clock')}
+          sfxMuted={sfxMuted}
+          onToggleSfxMute={toggleSfxMute}
           user={user}
           authReady={authReady}
           isSigningIn={isSigningIn}
@@ -3648,6 +3665,7 @@ export function AppContent() {
           onCloseMobile={() => setMobileMenuOpen(false)}
           onOpenAi={() => navigateAppMode('ai')}
           onOpenTerminal={() => setTerminalOpen(true)}
+          onReplayIntro={() => setShowBootSplash(true)}
           unreadNotifications={unreadNotifCount}
           unreadWhatsapp={unreadWhatsappCount}
           offlineMode={settings.offlineModeForced || !brainTelemetry.online}
@@ -3778,6 +3796,7 @@ export function AppContent() {
               homeConfig={homeConfig}
               bannerWallpaper={bannerWallpaper}
               nameAnimationConfig={nameAnimationConfig}
+              sfxMuted={sfxMuted}
               sharedAnimationSettings={sharedAnimationSettings}
               videoSettings={videoSettings}
               videoObjectUrl={effectiveVideoUrl}
@@ -4749,6 +4768,13 @@ export function AppContent() {
           </button>
         </div>
       )}
+      <HolographicBootSplash
+        visible={showBootSplash}
+        muted={sfxMuted}
+        animationsEnabled={homeConfig.animationsEnabled}
+        onToggleMute={toggleSfxMute}
+        onComplete={() => setShowBootSplash(false)}
+      />
     </>
   );
 }

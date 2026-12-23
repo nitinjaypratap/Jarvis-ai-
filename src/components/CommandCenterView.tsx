@@ -52,6 +52,16 @@ import {
   type V4Quote,
 } from '../utils/v4Experience';
 import { loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
+import {
+  SEARCH_SHATTER_VIDEO_URL,
+  SEARCH_VFX_DURATION_SEC,
+  formatSearchResultItems,
+  getSearchVfxMeta,
+  prefersReducedMotion,
+  resolveSearchVfxPhase,
+  type SearchVfxPhase,
+} from '../utils/holographicTimeline';
+import { ArcReactorCoreVisual } from './ArcReactorCoreVisual';
 import { ContactProfileCard } from './ContactProfileCard';
 import { HolographicBossHeader } from './HolographicBossHeader';
 import { JarvisNeuralCore, type NeuralCoreState } from './JarvisNeuralCore';
@@ -117,6 +127,7 @@ interface CommandCenterViewProps {
   videoSettings?: OperatorVideoSettings;
   videoObjectUrl?: string | null;
   videoPlaybackCommand?: { state: 'playing' | 'paused'; replayKey: number };
+  sfxMuted?: boolean;
   onUpdateHomeConfig?: (next: HomeStudioConfig) => void;
   onOpenHomeStudio?: () => void;
   onOpenVoiceStudio?: () => void;
@@ -149,6 +160,7 @@ interface CommandCenterViewProps {
 
 export function CommandCenterView({
   messages,
+  tasks,
   activeCall,
   inlineConfirmation,
   isProcessing,
@@ -163,6 +175,7 @@ export function CommandCenterView({
   videoSettings,
   videoObjectUrl,
   videoPlaybackCommand,
+  sfxMuted = true,
   onOpenVoiceStudio,
   onStopSpeaking,
   onDismissLaunchAction,
@@ -190,6 +203,12 @@ export function CommandCenterView({
   const [justCompleted, setJustCompleted] = useState(false);
   const [responseRevealing, setResponseRevealing] = useState(false);
   const [decryptRetriggerKey, setDecryptRetriggerKey] = useState(0);
+  // Video 2 — Synced Search / Energy Shatter VFX state
+  const [vfxActive, setVfxActive] = useState(false);
+  const [vfxPhase, setVfxPhase] = useState<SearchVfxPhase>('idle');
+  const [vfxVideoFailed, setVfxVideoFailed] = useState(false);
+  const [resultPanelOpen, setResultPanelOpen] = useState(false);
+  const [activeSearchQuery, setActiveSearchQuery] = useState('');
 
   // V4 Fresh Quote + Typography variation on every open/refresh (no immediate repeat)
   const [quoteBundle] = useState<{ quote: V4Quote; style: QuoteTypographyStyle }>(() => {
@@ -203,12 +222,89 @@ export function CommandCenterView({
   const [heartFlash, setHeartFlash] = useState<{ key: number; liked: boolean } | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const shatterVideoRef = useRef<HTMLVideoElement | null>(null);
+  const vfxFallbackTimersRef = useRef<number[]>([]);
   const greetedRef = useRef(false);
   const prevProcessingRef = useRef(isProcessing);
   const quoteLastTapRef = useRef(0);
   const heartTimerRef = useRef<number | null>(null);
   const completedTimerRef = useRef<number | null>(null);
   const responseTimerRef = useRef<number | null>(null);
+
+  const clearVfxFallbackTimers = () => {
+    vfxFallbackTimersRef.current.forEach((id) => window.clearTimeout(id));
+    vfxFallbackTimersRef.current = [];
+  };
+
+  const finishSearchVfx = () => {
+    clearVfxFallbackTimers();
+    setVfxActive(false);
+    setVfxPhase('idle');
+    setResultPanelOpen(true);
+    try {
+      shatterVideoRef.current?.pause();
+    } catch {
+      // Ignore
+    }
+  };
+
+  const triggerSearchShatterVfx = (queryText: string) => {
+    clearVfxFallbackTimers();
+    setActiveSearchQuery(queryText);
+    const useFallback =
+      vfxVideoFailed || !homeConfig.animationsEnabled || prefersReducedMotion();
+
+    if (useFallback) {
+      // Seamless lightweight CSS/SVG timeline fallback when video errors or reduced motion is enabled
+      setVfxActive(true);
+      setVfxPhase('charging');
+      vfxFallbackTimersRef.current.push(
+        window.setTimeout(() => setVfxPhase('shattering'), 650),
+        window.setTimeout(() => {
+          setVfxPhase('result_docked');
+          setResultPanelOpen(true);
+        }, 1250),
+        window.setTimeout(() => setVfxPhase('reassembling'), 1850),
+        window.setTimeout(() => finishSearchVfx(), 2500),
+      );
+      return;
+    }
+
+    setResultPanelOpen(false);
+    setVfxActive(true);
+    setVfxPhase('charging');
+
+    const el = shatterVideoRef.current;
+    if (el) {
+      try {
+        el.currentTime = 0;
+        el.muted = sfxMuted;
+        void el.play().catch(() => {
+          el.muted = true;
+          void el.play().catch(() => {
+            setVfxVideoFailed(true);
+            clearVfxFallbackTimers();
+            vfxFallbackTimersRef.current.push(
+              window.setTimeout(() => setVfxPhase('shattering'), 650),
+              window.setTimeout(() => {
+                setVfxPhase('result_docked');
+                setResultPanelOpen(true);
+              }, 1250),
+              window.setTimeout(() => setVfxPhase('reassembling'), 1850),
+              window.setTimeout(() => finishSearchVfx(), 2500),
+            );
+          });
+        });
+      } catch {
+        setVfxVideoFailed(true);
+      }
+    }
+
+    // Hard safety cap at 10.6s so UI never stalls
+    vfxFallbackTimersRef.current.push(
+      window.setTimeout(() => finishSearchVfx(), (SEARCH_VFX_DURATION_SEC + 0.6) * 1000),
+    );
+  };
 
   // Pause decorative animations when tab/app is hidden (low CPU & battery)
   useEffect(() => {
@@ -244,11 +340,18 @@ export function CommandCenterView({
 
   useEffect(() => {
     return () => {
+      clearVfxFallbackTimers();
       if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
       if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
       if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
     };
   }, []);
+
+  // Keep Video 2 mute state synced when header toggle changes
+  useEffect(() => {
+    const el = shatterVideoRef.current;
+    if (el) el.muted = sfxMuted;
+  }, [sfxMuted]);
 
   // Live clock tick — updates greeting & time automatically without page reload
   useEffect(() => {
@@ -305,6 +408,7 @@ export function CommandCenterView({
       setIsListening(false);
       const transcript = detail?.text?.trim() ?? '';
       if (transcript) {
+        triggerSearchShatterVfx(transcript);
         void onSendCommand(transcript, { fromVoice: true });
       } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
         showNotice(`Microphone: ${detail.error}`);
@@ -378,6 +482,7 @@ export function CommandCenterView({
         const transcript = event.results[event.results.length - 1]?.[0]?.transcript?.trim() ?? '';
         setIsListening(false);
         if (transcript) {
+          triggerSearchShatterVfx(transcript);
           void onSendCommand(transcript, { fromVoice: true });
         }
       };
@@ -423,6 +528,7 @@ export function CommandCenterView({
     const trimmed = (overrideText ?? input).trim();
     if (!trimmed || isProcessing) return;
     setInput('');
+    triggerSearchShatterVfx(trimmed);
     await onSendCommand(trimmed, { fromVoice: false });
   };
 
@@ -451,7 +557,7 @@ export function CommandCenterView({
 
   const timeFormatted = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const dateFormatted = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-  const periodLabel = bossGreeting.cardLabel.replace(/,\s*Boss$/i, '');
+  const periodLabel = bossGreeting.cardLabel.split(',')[0] || 'Good Morning';
 
   const latestJarvisReply = useMemo(() => {
     const found = [...messages]
@@ -468,6 +574,14 @@ export function CommandCenterView({
       );
     return found?.text || null;
   }, [messages]);
+
+  const pendingTaskCount = useMemo(() => tasks.filter((t) => !t.completed).length, [tasks]);
+  const vfxMeta = useMemo(() => getSearchVfxMeta(vfxPhase), [vfxPhase]);
+  const showResultSurface = resultPanelOpen || vfxMeta.showResultPanel;
+  const parsedResult = useMemo(
+    () => formatSearchResultItems(latestJarvisReply || ''),
+    [latestJarvisReply],
+  );
 
   const effectiveCoreState: NeuralCoreState = isListening
     ? 'listening'
@@ -704,38 +818,167 @@ export function CommandCenterView({
           }}
         />
 
-        {/* 2. Compact Central Animated Mic Core + Status + 2-Line Preview */}
+        {/* 2. Central Arc Reactor Voice Core OR Frosted-Glass AI Search Result Panel */}
         <section
           data-testid="home-orb-panel"
-          className="flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl border border-sky-400/25 bg-[#050c1f]/75 backdrop-blur-xl px-3 sm:px-5 py-2 sm:py-3 flex flex-col items-center justify-between gap-1.5 sm:gap-2 shadow-[0_12px_32px_rgba(2,6,23,0.5)]"
+          className="relative flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl border border-[#00f0ff]/35 bg-[#040c1f]/82 backdrop-blur-xl px-3 sm:px-5 py-2.5 sm:py-3.5 flex flex-col items-center justify-between gap-2 shadow-[0_12px_36px_rgba(2,6,23,0.62),inset_0_0_24px_rgba(0,240,255,0.06)] overflow-hidden"
         >
-          <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-1.5 sm:gap-2">
-            <JarvisNeuralCore
-              coreState={effectiveCoreState}
-              orbState={orbState}
-              phaseLabel={feelPhase}
-              isListening={isListening}
-              isSpeaking={isTtsSpeaking}
-              orbStyle={homeConfig.orbStyle}
-              orbSize={homeConfig.orbSize}
-              animationsEnabled={homeConfig.animationsEnabled && !docHidden}
-              onTap={handleOrbTap}
-              onDoubleTap={handleOrbDoubleTap}
-              onLongPress={handleOrbLongPress}
-            />
+          {/* Chamfered HUD Corner Accents */}
+          <span aria-hidden="true" className="pointer-events-none absolute top-1.5 left-1.5 w-4 h-4 border-t-2 border-l-2 border-[#00f0ff]/75 rounded-tl" />
+          <span aria-hidden="true" className="pointer-events-none absolute top-1.5 right-1.5 w-4 h-4 border-t-2 border-r-2 border-[#00f0ff]/75 rounded-tr" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 left-1.5 w-4 h-4 border-b-2 border-l-2 border-[#00f0ff]/65 rounded-bl" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 right-1.5 w-4 h-4 border-b-2 border-r-2 border-[#00f0ff]/65 rounded-br" />
 
-            {latestJarvisReply && (
-              <div
-                data-testid="home-latest-reply"
-                className="w-full max-w-xl max-h-12 sm:max-h-14 overflow-y-auto px-3 py-1.5 rounded-xl bg-[#040a1a]/80 border border-[#00f0ff]/20 text-center text-[11px] sm:text-xs text-cyan-50/95 leading-snug"
-              >
-                <p className="line-clamp-2">{latestJarvisReply}</p>
+          {showResultSurface ? (
+            /* Frosted-Glass AI Search Result Panel + Docked Top-Right Mini Arc Reactor */
+            <div
+              data-testid="ai-search-result-panel"
+              className="relative z-10 flex-1 min-h-0 w-full flex flex-col justify-between gap-2 jarvis-result-reveal overflow-y-auto pr-0.5"
+            >
+              {/* Header Bar: Status Summary + Docked Clickable Mini Arc Reactor */}
+              <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#071630]/85 border border-[#00f0ff]/45 shadow-[0_0_18px_rgba(0,240,255,0.16)]">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-[#e0fbff]">
+                    <span className="w-2 h-2 rounded-full bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {isProcessing ? 'Synthesizing Neural Result...' : `RESULT READY • ${pendingTaskCount} pending tasks`}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-300 truncate">
+                    {activeSearchQuery ? `Query: “${activeSearchQuery}”` : parsedResult.headline}
+                  </p>
+                </div>
+
+                {/* Docked Mini Arc Reactor — Clickable anytime for follow-up search/voice */}
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="docked-mini-arc-reactor"
+                    onClick={handleOrbTap}
+                    title="Tap Mini Arc Reactor for follow-up voice search"
+                    aria-label="Follow-up voice search via Mini Arc Reactor"
+                    className={`rounded-full p-0.5 border border-[#00f0ff]/65 bg-[#040f24]/90 shadow-[0_0_18px_rgba(0,240,255,0.42)] hover:scale-105 active:scale-95 transition-transform cursor-pointer ${
+                      vfxActive ? 'jarvis-mini-reactor-dock' : ''
+                    }`}
+                  >
+                    <ArcReactorCoreVisual
+                      size="mini"
+                      state={isListening ? 'listening' : isProcessing ? 'charging' : 'idle'}
+                      animationsEnabled={homeConfig.animationsEnabled && !docHidden}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="close-result-panel-btn"
+                    onClick={() => {
+                      clearVfxFallbackTimers();
+                      setVfxActive(false);
+                      setVfxPhase('idle');
+                      setResultPanelOpen(false);
+                      try {
+                        shatterVideoRef.current?.pause();
+                      } catch {
+                        // Ignore
+                      }
+                    }}
+                    aria-label="Close search result panel"
+                    className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/80 rounded-lg cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-            )}
-          </div>
 
-          {/* 3. Anchored Bottom Command Bar */}
-          <div className="shrink-0 w-full pt-0.5">
+              {/* Structured Search Summary Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-2 py-0.5">
+                <p className="px-1 text-[10px] font-mono uppercase tracking-[0.18em] text-[#7dd3fc]">
+                  Search Summary • {isProcessing ? 'Streaming Live Output' : 'Response Ready'}
+                </p>
+
+                {isProcessing && !latestJarvisReply ? (
+                  <div className="p-3 rounded-xl bg-[#07142b]/80 border border-[#00f0ff]/30 text-xs text-cyan-100 animate-pulse">
+                    Processing your instruction through JARVIS neural core…
+                  </div>
+                ) : (
+                  <>
+                    <div className="px-3 py-2.5 rounded-xl bg-[#07152e]/85 border border-[#00f0ff]/35">
+                      <p className="text-xs sm:text-sm font-medium text-slate-50 leading-relaxed">
+                        {parsedResult.headline}
+                      </p>
+                    </div>
+
+                    {parsedResult.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`px-3 py-2 rounded-xl border ${
+                          item.accent === 'gold'
+                            ? 'bg-[#1a1506]/75 border-[#ffd700]/45'
+                            : 'bg-[#061830]/80 border-[#00f0ff]/35'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-[11px] font-mono font-bold uppercase tracking-wider ${
+                              item.accent === 'gold' ? 'text-[#fde047]' : 'text-[#7dd3fc]'
+                            }`}
+                          >
+                            {item.title}
+                          </span>
+                          <span
+                            className={`w-10 h-1.5 rounded-full ${
+                              item.accent === 'gold' ? 'bg-[#ffd700]/80' : 'bg-[#00f0ff]/80'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-1 text-xs text-slate-200 leading-snug">{item.detail}</p>
+                      </div>
+                    ))}
+
+                    {parsedResult.insight && (
+                      <div className="px-3 py-2 rounded-xl bg-[#041022]/85 border border-slate-700/70 text-[11px] text-slate-300 leading-snug">
+                        <span className="font-semibold text-[#00f0ff]">AI Insights: </span>
+                        {parsedResult.insight}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Default Idle / Active Arc Reactor Core + Breathing PCB Background */
+            <div className="relative z-10 flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-1.5 sm:gap-2">
+              <JarvisNeuralCore
+                coreState={effectiveCoreState}
+                orbState={orbState}
+                phaseLabel={feelPhase}
+                isListening={isListening}
+                isSpeaking={isTtsSpeaking}
+                orbStyle={homeConfig.orbStyle}
+                orbSize={homeConfig.orbSize}
+                animationsEnabled={homeConfig.animationsEnabled && !docHidden}
+                vfxPhase={vfxPhase}
+                pendingTaskCount={pendingTaskCount}
+                onTap={handleOrbTap}
+                onDoubleTap={handleOrbDoubleTap}
+                onLongPress={handleOrbLongPress}
+              />
+
+              {latestJarvisReply && vfxPhase === 'idle' && (
+                <button
+                  type="button"
+                  data-testid="home-latest-reply"
+                  onClick={() => setResultPanelOpen(true)}
+                  className="w-full max-w-xl max-h-12 overflow-hidden px-3 py-1.5 rounded-xl bg-[#040a1a]/80 hover:bg-[#071630]/90 border border-[#00f0ff]/25 hover:border-[#00f0ff]/55 text-center text-[11px] sm:text-xs text-cyan-50/95 leading-snug cursor-pointer transition-colors"
+                >
+                  <p className="line-clamp-2">{latestJarvisReply}</p>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 3. Anchored Bottom Obsidian Microchip PCB Command Bar */}
+          <div className="relative z-20 shrink-0 w-full pt-0.5">
             <NeonCommandBar
               value={input}
               onChangeValue={setInput}
@@ -748,12 +991,46 @@ export function CommandCenterView({
               onToggleVoiceOutput={onToggleVoiceOutput}
               isListening={isListening}
               onToggleMic={handleOrbTap}
+              vfxPhase={vfxPhase}
+              animationsEnabled={homeConfig.animationsEnabled && !docHidden}
               lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
               placeholder="Ask JARVIS..."
             />
           </div>
         </section>
       </div>
+
+      {/* Video 2 — Full-Screen Energy Shatter VFX Overlay (mix-blend-mode: screen, pointer-events-none) */}
+      {!vfxVideoFailed && (
+        <video
+          ref={shatterVideoRef}
+          src={SEARCH_SHATTER_VIDEO_URL}
+          preload="auto"
+          playsInline
+          muted={sfxMuted}
+          aria-hidden="true"
+          data-testid="search-shatter-vfx-video"
+          onError={() => {
+            setVfxVideoFailed(true);
+            if (vfxActive) finishSearchVfx();
+          }}
+          onTimeUpdate={(e) => {
+            if (!vfxActive) return;
+            const nextPhase = resolveSearchVfxPhase(e.currentTarget.currentTime, true);
+            setVfxPhase((prev) => (prev === nextPhase ? prev : nextPhase));
+            if (nextPhase === 'result_docked' || nextPhase === 'reassembling') {
+              setResultPanelOpen(true);
+            }
+          }}
+          onEnded={finishSearchVfx}
+          className="fixed inset-0 z-50 w-full h-full object-cover pointer-events-none transition-opacity duration-500"
+          style={{
+            mixBlendMode: 'screen',
+            opacity: vfxActive ? vfxMeta.videoOpacity : 0,
+            visibility: vfxActive ? 'visible' : 'hidden',
+          }}
+        />
+      )}
     </div>
   );
 }

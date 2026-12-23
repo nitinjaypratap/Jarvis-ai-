@@ -809,3 +809,177 @@
 .mood-anim-drop { animation: moodDrop 2.1s ease-in-out infinite; }
 .mood-anim-shake { animation: moodShake 0.45s ease-in-out infinite; }
 .mood-anim-tilt { animation: moodTilt 2.2s ease-in-out infinite; }
+
+/* =========================================================
+   IRON MAN HOLOGRAPHIC BOOT, PCB & SHATTER VFX SYSTEM
+   ========================================================= */
+
+.jarvis-chamfer-sm {
+  clip-path: polygon(
+    7px 0,
+    calc(100% - 7px) 0,
+    100% 7px,
+    100% calc(100% - 7px),
+    calc(100% - 7px) 100%,
+    7px 100%,
+    0 calc(100% - 7px),
+    0 7px
+  );
+}
+
+.jarvis-chamfer-md {
+  clip-path: polygon(
+    12px 0,
+    calc(100% - 12px) 0,
+    100% 12px,
+    100% calc(100% - 12px),
+    calc(100% - 12px) 100%,
+    12px 100%,
+    0 calc(100% - 12px),
+    0 12px
+  );
+}
+
+/* Always-breathing Radial PCB Circuit Core background (~4.5s smooth visible <-> invisible) */
+@keyframes jarvisPcbBreathe {
+  0%, 100% { opacity: 0.14; transform: scale(0.985); }
+  50% { opacity: 0.92; transform: scale(1.015); }
+}
+
+.jarvis-pcb-breathe {
+  animation: jarvisPcbBreathe 4.5s ease-in-out infinite;
+}
+
+/* Electric cyan & gold circuit traces pulsing along microchip PCB bar */
+@keyframes jarvisTraceDash {
+  0% { stroke-dashoffset: 160; }
+  100% { stroke-dashoffset: 0; }
+}
+
+.jarvis-trace-cyan {
+  stroke-dasharray: 26 24 14 36;
+  animation: jarvisTraceDash 2.8s linear infinite;
+}
+
+.jarvis-trace-gold {
+  stroke-dasharray: 18 32 10 40;
+  animation: jarvisTraceDash 3.4s linear infinite reverse;
+}
+
+.jarvis-trace-fast {
+  stroke-dasharray: 28 18;
+  animation: jarvisTraceDash 0.95s linear infinite;
+}
+
+/* 600ms Cyan Flash Crossfade for Boot Splash -> Live Front Page */
+@keyframes jarvisCyanFlash {
+  0% {
+    opacity: 0;
+    background: radial-gradient(circle at 50% 50%, #e0fbff 0%, #00f0ff 42%, rgba(0, 112, 243, 0.35) 100%);
+  }
+  38% {
+    opacity: 0.92;
+    background: radial-gradient(circle at 50% 50%, #ffffff 0%, #00f0ff 48%, rgba(0, 112, 243, 0.55) 100%);
+  }
+  100% {
+    opacity: 0;
+    background: radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0) 0%, rgba(0, 240, 255, 0) 100%);
+  }
+}
+
+@keyframes jarvisBootFadeOut {
+  0% { opacity: 1; }
+  42% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.jarvis-cyan-flash {
+  animation: jarvisCyanFlash 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.jarvis-boot-fade-out {
+  animation: jarvisBootFadeOut 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Video 2 Synced Bar Shatter / Reassemble & Result Panel Reveal */
+@keyframes jarvisShatterRipple {
+  0% { opacity: 0.95; transform: scale(0.45); }
+  100% { opacity: 0; transform: scale(1.9); }
+}
+
+.jarvis-shatter-ripple {
+  animation: jarvisShatterRipple 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes jarvisBarShatterOut {
+  0% { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1); }
+  45% { opacity: 0.9; transform: scale(1.03) translateY(-2px); filter: brightness(1.85); }
+  100% { opacity: 0; transform: scale(0.84) translateY(10px); filter: brightness(2.2); }
+}
+
+@keyframes jarvisBarReassembleIn {
+  0% { opacity: 0; transform: scale(0.9) translateY(10px); filter: brightness(1.9); }
+  65% { opacity: 1; transform: scale(1.02) translateY(-1px); filter: brightness(1.25); }
+  100% { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1); }
+}
+
+@keyframes jarvisResultReveal {
+  0% { opacity: 0; transform: scale(0.92) translateY(12px); }
+  60% { opacity: 1; transform: scale(1.01) translateY(-1px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes jarvisMiniReactorDock {
+  0% { opacity: 0; transform: translate(-48px, 60px) scale(1.65); }
+  70% { opacity: 1; transform: translate(2px, -2px) scale(1.06); }
+  100% { opacity: 1; transform: translate(0, 0) scale(1); }
+}
+
+.jarvis-bar-shattering {
+  animation: jarvisBarShatterOut 520ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  pointer-events: none;
+}
+
+.jarvis-bar-reassembling {
+  animation: jarvisBarReassembleIn 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.jarvis-result-reveal {
+  animation: jarvisResultReveal 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.jarvis-mini-reactor-dock {
+  animation: jarvisMiniReactorDock 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.jarvis-gold-title {
+  background: linear-gradient(180deg, #fff6b8 0%, #ffd700 48%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 14px rgba(255, 215, 0, 0.65)) drop-shadow(0 2px 6px rgba(245, 158, 11, 0.45));
+}
+
+.jarvis-paused .jarvis-pcb-breathe,
+.jarvis-paused .jarvis-trace-cyan,
+.jarvis-paused .jarvis-trace-gold,
+.jarvis-paused .jarvis-trace-fast {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jarvis-pcb-breathe,
+  .jarvis-trace-cyan,
+  .jarvis-trace-gold,
+  .jarvis-trace-fast,
+  .jarvis-cyan-flash,
+  .jarvis-boot-fade-out,
+  .jarvis-shatter-ripple,
+  .jarvis-bar-shattering,
+  .jarvis-bar-reassembling,
+  .jarvis-result-reveal,
+  .jarvis-mini-reactor-dock {
+    animation: none !important;
+  }
+}
+

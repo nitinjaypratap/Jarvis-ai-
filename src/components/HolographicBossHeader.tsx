@@ -141,7 +141,7 @@ export function HolographicBossHeader({
     bannerVideoRef.current = node;
     setBannerVideoEl(node);
   }, []);
-  const resolvedTitle = (operatorTitle ?? 'Boss').trim();
+  const resolvedTitle = (operatorTitle ?? 'King').trim();
   const resolvedName = (operatorName ?? '').trim() || 'Nitinjay Pratap';
   const fullOperatorLabel = resolvedTitle ? `${resolvedTitle} ${resolvedName}` : resolvedName;
   const greetingHeadline = `${periodLabel}, ${fullOperatorLabel}`;
@@ -445,6 +445,51 @@ export function HolographicBossHeader({
       beam.addColorStop(1, 'rgba(0, 240, 255, 0)');
       ctx.fillStyle = beam;
       ctx.fillRect(width * 0.18, horizonY - 1, width * 0.64, 1.5);
+
+      // Subtle Crescent Moon in upper-right cyberpunk sky (matches reference mockup)
+      const moonX = width * 0.66;
+      const moonY = height * 0.24;
+      const moonR = Math.max(9, Math.min(16, height * 0.082));
+      ctx.save();
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.86)';
+      ctx.shadowColor = '#7dd3fc';
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#020817';
+      ctx.beginPath();
+      ctx.arc(moonX - moonR * 0.36, moonY - moonR * 0.2, moonR * 0.88, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Hooded Operator Silhouette perched on foreground left balcony overlooking city
+      const silX = width * 0.24;
+      const silBaseY = height;
+      const silScale = Math.max(0.75, Math.min(1.2, height / 170));
+      ctx.save();
+      ctx.fillStyle = '#020612';
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.38)';
+      ctx.lineWidth = 1.2;
+      // Shoulders / torso
+      ctx.beginPath();
+      ctx.moveTo(silX - 34 * silScale, silBaseY);
+      ctx.quadraticCurveTo(silX - 30 * silScale, silBaseY - 46 * silScale, silX - 10 * silScale, silBaseY - 56 * silScale);
+      ctx.lineTo(silX + 10 * silScale, silBaseY - 56 * silScale);
+      ctx.quadraticCurveTo(silX + 30 * silScale, silBaseY - 46 * silScale, silX + 34 * silScale, silBaseY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Hood & head
+      ctx.beginPath();
+      ctx.moveTo(silX - 16 * silScale, silBaseY - 54 * silScale);
+      ctx.quadraticCurveTo(silX - 18 * silScale, silBaseY - 82 * silScale, silX, silBaseY - 86 * silScale);
+      ctx.quadraticCurveTo(silX + 18 * silScale, silBaseY - 82 * silScale, silX + 16 * silScale, silBaseY - 54 * silScale);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     };
 
     const renderLoop = (now: number) => {
@@ -591,7 +636,7 @@ export function HolographicBossHeader({
               />
               {dateFormatted} · {timeFormatted}
             </span>
-            <span className="text-cyan-300/75 tracking-[0.18em] uppercase text-[9px] sm:text-[10px] shrink-0">
+            <span className="jarvis-chamfer-sm px-2 py-0.5 bg-[#04142b]/85 border border-[#00f0ff]/55 text-[#7dd3fc] tracking-[0.16em] uppercase text-[9px] sm:text-[10px] shrink-0 shadow-[0_0_10px_rgba(0,240,255,0.2)]">
               JARVIS HUD
             </span>
           </div>

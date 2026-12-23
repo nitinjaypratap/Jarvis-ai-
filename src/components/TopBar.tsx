@@ -1,5 +1,13 @@
 import type { User } from 'firebase/auth';
-import { LogIn, LogOut, Menu, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  LogOut,
+  Menu,
+  RefreshCw,
+  Sparkles,
+  UserCircle2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import type { WorkspaceTab } from '../types/jarvis';
 import {
   DEFAULT_SHARED_ANIMATION_SETTINGS,
@@ -13,8 +21,11 @@ interface TopBarProps {
   onSelectTab: (tab: WorkspaceTab) => void;
   onOpenMobileMenu: () => void;
   onOpenAi?: () => void;
+  onOpenStudy?: () => void;
   onOpenTerminal?: () => void;
   onOpenChronos?: () => void;
+  sfxMuted?: boolean;
+  onToggleSfxMute?: () => void;
   user: User | null;
   authReady: boolean;
   isSigningIn?: boolean;
@@ -41,6 +52,9 @@ export function TopBar({
   onSelectTab,
   onOpenMobileMenu,
   onOpenAi,
+  onOpenStudy,
+  sfxMuted = true,
+  onToggleSfxMute,
   user,
   authReady,
   isSigningIn = false,
@@ -53,17 +67,17 @@ export function TopBar({
   replayKey = 0,
 }: TopBarProps) {
   const firstName = user?.displayName?.split(' ')[0] || user?.email?.split('@')[0] || 'Account';
-  const initial = firstName.charAt(0).toUpperCase() || 'A';
 
   return (
-    <header className="bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/80 sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-6">
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
+    <header className="bg-[#030916]/90 backdrop-blur-xl border-b border-[#00f0ff]/25 sticky top-0 z-30 pt-[env(safe-area-inset-top)] shadow-[0_6px_28px_rgba(0,0,0,0.45)]">
+      <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-5">
+        {/* Left: Hamburger + Glowing Cyan JARVIS Wordmark */}
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open workspace navigation"
-            className="lg:hidden p-1.5 sm:p-2 -ml-1 sm:-ml-2 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800/70 cursor-pointer"
+            className="lg:hidden p-1.5 sm:p-2 -ml-1 text-cyan-200 hover:text-white rounded-lg hover:bg-slate-800/70 cursor-pointer"
           >
             <Menu className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -88,6 +102,7 @@ export function TopBar({
           </a>
         </div>
 
+        {/* Desktop Quick Navigation */}
         <nav
           aria-label="Quick workspace navigation"
           className="hidden md:flex items-center gap-4 lg:gap-5 h-full overflow-x-auto no-scrollbar"
@@ -102,9 +117,7 @@ export function TopBar({
                 onClick={() => onSelectTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative h-full inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-sky-300'
-                    : 'text-slate-300 hover:text-white'
+                  isActive ? 'text-sky-300' : 'text-slate-300 hover:text-white'
                 }`}
               >
                 <span
@@ -127,37 +140,52 @@ export function TopBar({
           })}
         </nav>
 
+        {/* Right: Chamfered Cyber Tags — STUDY | AI | SYNC / LOGIN (+ subtle SFX mute toggle) */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onOpenStudy && (
+            <button
+              type="button"
+              data-testid="topbar-study-btn"
+              onClick={onOpenStudy}
+              title="Open Study & Schedule HUD"
+              className="jarvis-chamfer-sm relative inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.14em] text-[#f8fafc] bg-gradient-to-b from-[#0b1f3b]/95 to-[#061224]/95 border border-[#00f0ff]/65 hover:border-[#ffd700] shadow-[0_0_12px_rgba(0,240,255,0.28),inset_0_-2px_0_rgba(255,215,0,0.65)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              STUDY
+            </button>
+          )}
+
           {onOpenAi && (
             <button
               type="button"
               data-testid="open-ai-btn"
               onClick={onOpenAi}
               title="Open JARVIS AI (or swipe right / Alt+→)"
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-cyan-200 bg-sky-500/20 hover:bg-sky-500/30 border border-cyan-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="jarvis-chamfer-sm relative inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.14em] text-[#e0fbff] bg-gradient-to-b from-[#09294f]/95 to-[#06172d]/95 border border-[#00f0ff]/75 hover:border-[#ffd700] shadow-[0_0_14px_rgba(0,240,255,0.34),inset_0_-2px_0_rgba(255,215,0,0.55)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
+              <Sparkles className="w-3 h-3 text-[#00f0ff]" aria-hidden="true" />
               <span>AI</span>
             </button>
           )}
+
           {!isGuestMode && (
             !authReady ? (
-              <span className="text-xs text-slate-400 whitespace-nowrap shrink-0">
-                Checking...
+              <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap shrink-0 px-1">
+                ...
               </span>
             ) : user ? (
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1.5">
                 {onSyncGoogle && (
                   <button
                     type="button"
+                    data-testid="topbar-sync-btn"
                     onClick={onSyncGoogle}
                     disabled={isSyncing}
                     aria-label="Sync Google Calendar and Tasks"
                     title="Sync Google Calendar & Tasks"
-                    className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="jarvis-chamfer-sm inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-[10px] sm:text-[11px] font-mono font-semibold tracking-[0.08em] text-[#e0fbff] bg-[#081f38]/90 hover:bg-[#0d3054] border border-[#00f0ff]/60 shadow-[0_0_12px_rgba(0,240,255,0.22),inset_0_-2px_0_rgba(255,215,0,0.45)] disabled:opacity-60 transition-all whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
+                    <RefreshCw className={`w-3 h-3 text-[#00f0ff] ${isSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span className="hidden sm:inline">{isSyncing ? 'SYNCING' : 'SYNC'}</span>
                   </button>
                 )}
                 <button
@@ -166,25 +194,10 @@ export function TopBar({
                   onClick={onSignOut}
                   aria-label={`Sign out (${firstName})`}
                   title={`Signed in as ${user.email || firstName}. Click to sign out.`}
-                  className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="jarvis-chamfer-sm inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-[10px] sm:text-[11px] font-mono font-medium text-slate-100 bg-[#0a182d]/90 hover:bg-slate-800 border border-[#00f0ff]/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {user.photoURL ? (
-                    <img
-                      src={user.photoURL}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="w-4 h-4 rounded-full object-cover shrink-0"
-                    />
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className="w-4 h-4 rounded-full bg-sky-500/30 text-sky-200 text-[10px] font-bold inline-flex items-center justify-center shrink-0"
-                    >
-                      {initial}
-                    </span>
-                  )}
-                  <span className="hidden sm:inline max-w-[90px] truncate">{firstName}</span>
-                  <LogOut className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline max-w-[74px] truncate">{firstName}</span>
+                  <LogOut className="w-3 h-3 text-cyan-300 shrink-0" aria-hidden="true" />
                 </button>
               </div>
             ) : (
@@ -193,16 +206,34 @@ export function TopBar({
                 data-testid="topbar-signin-btn"
                 onClick={onSignIn}
                 disabled={isSigningIn || isSyncing}
-                aria-label="Sign in with Google"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label="Sync or Sign in with Google"
+                className="jarvis-chamfer-sm inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.09em] text-[#f8fafc] bg-gradient-to-b from-[#0b2342]/95 to-[#061326]/95 border border-[#00f0ff]/70 hover:border-[#ffd700] shadow-[0_0_14px_rgba(0,240,255,0.28),inset_0_-2px_0_rgba(255,215,0,0.65)] disabled:opacity-60 transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{isSigningIn ? 'Signing in...' : 'Sign In'}</span>
+                <UserCircle2 className="w-3 h-3 text-[#00f0ff] shrink-0" aria-hidden="true" />
+                <span>{isSigningIn ? 'SYNC...' : 'SYNC / LOGIN'}</span>
               </button>
             )
+          )}
+
+          {onToggleSfxMute && (
+            <button
+              type="button"
+              data-testid="topbar-sfx-mute-btn"
+              onClick={onToggleSfxMute}
+              aria-label={sfxMuted ? 'Unmute holographic video audio' : 'Mute holographic video audio'}
+              title={sfxMuted ? 'Audio muted — tap to enable' : 'Audio enabled — tap to mute'}
+              className="p-1.5 text-cyan-200 hover:text-white bg-[#071429]/85 hover:bg-[#0c2345] border border-[#00f0ff]/35 rounded-lg transition-colors shrink-0 cursor-pointer"
+            >
+              {sfxMuted ? (
+                <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 text-[#00f0ff]" aria-hidden="true" />
+              )}
+            </button>
           )}
         </div>
       </div>
     </header>
   );
 }
+

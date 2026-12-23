@@ -389,7 +389,7 @@ export const DEFAULT_WIDGETS: HomeWidgetConfig[] = [
 export const DEFAULT_HOME_STUDIO_CONFIG: HomeStudioConfig = {
   themeId: 'classic_jarvis',
   displayName: 'Nitinjay Pratap',
-  preferredTitle: 'Boss',
+  preferredTitle: 'King',
   greetingLanguage: 'en',
   greetingStyle: 'executive',
   showGreetingTime: true,

@@ -3,6 +3,8 @@ import { AlertTriangle, Mic, Sparkles } from 'lucide-react';
 import type { JarvisFeelPhase, OrbState } from '../types/jarvis';
 import type { OrbSizeId, OrbStyleId } from '../utils/homeStudio';
 import { isNativeAndroid } from '../lib/nativeBridge';
+import type { SearchVfxPhase } from '../utils/holographicTimeline';
+import { ArcReactorCoreVisual } from './ArcReactorCoreVisual';
 
 export type NeuralCoreState =
   | 'idle'
@@ -22,6 +24,8 @@ interface JarvisNeuralCoreProps {
   orbStyle?: OrbStyleId;
   orbSize?: OrbSizeId;
   animationsEnabled?: boolean;
+  vfxPhase?: SearchVfxPhase;
+  pendingTaskCount?: number;
   onTap: () => void;
   onDoubleTap: () => void;
   onLongPress: () => void;
@@ -270,6 +274,8 @@ export function JarvisNeuralCore({
   orbStyle = 'arc',
   orbSize = 'standard',
   animationsEnabled = true,
+  vfxPhase = 'idle',
+  pendingTaskCount = 0,
   onTap,
   onDoubleTap,
   onLongPress,
@@ -277,6 +283,7 @@ export function JarvisNeuralCore({
   const effectiveState: NeuralCoreState =
     coreState ?? mapOrbStateToNeural(orbState, isListening, isSpeaking);
   const visual = STATE_VISUALS[effectiveState];
+  const isChargingVfx = vfxPhase === 'charging';
 
   // Live Web Audio API mic level bars + core pulse intensity
   const [liveBars, setLiveBars] = useState<number[] | null>(null);
@@ -472,10 +479,10 @@ export function JarvisNeuralCore({
 
   const sizeMap =
     orbSize === 'compact'
-      ? { wrap: 'w-24 h-24 sm:w-28 sm:h-28', core: 'w-16 h-16 sm:w-[72px] sm:h-[72px]', icon: 'w-6 h-6', waveH: 28 }
+      ? { wrap: 'w-32 h-32 sm:w-36 sm:h-36', core: 'w-28 h-28 sm:w-32 sm:h-32', icon: 'w-6 h-6', waveH: 26 }
       : orbSize === 'large'
-        ? { wrap: 'w-36 h-36 sm:w-44 sm:h-44', core: 'w-24 h-24 sm:w-28 sm:h-28', icon: 'w-8 h-8', waveH: 44 }
-        : { wrap: 'w-28 h-28 sm:w-36 sm:h-36', core: 'w-20 h-20 sm:w-24 sm:h-24', icon: 'w-7 h-7', waveH: 36 };
+        ? { wrap: 'w-44 h-44 sm:w-52 sm:h-52', core: 'w-36 h-36 sm:w-44 sm:h-44', icon: 'w-8 h-8', waveH: 40 }
+        : { wrap: 'w-36 h-36 sm:w-44 sm:h-44', core: 'w-32 h-32 sm:w-36 sm:h-36', icon: 'w-7 h-7', waveH: 34 };
 
   const isBusy =
     effectiveState === 'listening' ||
@@ -602,7 +609,21 @@ export function JarvisNeuralCore({
       );
     }
 
-    // STATE 1 (IDLE) & STATE 2 (LISTENING)
+    // Metallic & Copper Arc Reactor Core (default in 'arc' style, including charging/idle/listening)
+    if (orbStyle === 'arc') {
+      return (
+        <div className="relative w-full h-full flex items-center justify-center">
+          <ArcReactorCoreVisual
+            size="full"
+            state={isChargingVfx ? 'charging' : effectiveState}
+            showPcbBackground
+            animationsEnabled={animationsEnabled}
+          />
+        </div>
+      );
+    }
+
+    // Minimal / Pulse fallback modes
     return (
       <div className="flex flex-col items-center gap-1">
         <Mic
@@ -752,7 +773,7 @@ export function JarvisNeuralCore({
             </>
           )}
 
-          {/* Central Interactive Core / Brain / Equalizer / Checkmark */}
+          {/* Central Interactive Arc Reactor / Brain / Equalizer / Checkmark */}
           <button
             type="button"
             data-testid="smart-orb-trigger"
@@ -765,18 +786,31 @@ export function JarvisNeuralCore({
               onLongPress();
             }}
             onClick={handleClick}
-            aria-label={`JARVIS Neural Core — ${visual.prompt}`}
-            className={`relative flex items-center justify-center border-2 transition-all duration-300 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${
+            aria-label={`JARVIS Neural Core — ${isChargingVfx ? 'TRANSMITTING...' : visual.prompt}`}
+            className={`relative flex items-center justify-center transition-all duration-300 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${
               effectiveState === 'speaking'
-                ? 'w-full h-16 sm:h-20 rounded-[999px] px-3'
-                : `${sizeMap.core} rounded-full`
-            } ${animationsEnabled && effectiveState !== 'speaking' ? 'animate-glow-pulse' : ''}`}
-            style={{
-              background: visual.coreGradient,
-              borderColor: `${visual.primary}d9`,
-              boxShadow: visual.glow,
-              transform: effectiveState === 'listening' ? `scale(${reactiveScale.toFixed(3)})` : undefined,
-            }}
+                ? 'w-full h-16 sm:h-20 rounded-[999px] px-3 border-2'
+                : orbStyle === 'arc' && effectiveState !== 'thinking' && effectiveState !== 'completed'
+                  ? `${sizeMap.core} rounded-full bg-transparent border-0`
+                  : `${sizeMap.core} rounded-full border-2`
+            } ${animationsEnabled && effectiveState !== 'speaking' && orbStyle !== 'arc' ? 'animate-glow-pulse' : ''}`}
+            style={
+              orbStyle === 'arc' && effectiveState !== 'speaking' && effectiveState !== 'thinking' && effectiveState !== 'completed'
+                ? {
+                    transform:
+                      effectiveState === 'listening'
+                        ? `scale(${reactiveScale.toFixed(3)})`
+                        : isChargingVfx
+                          ? 'scale(1.08)'
+                          : undefined,
+                  }
+                : {
+                    background: visual.coreGradient,
+                    borderColor: `${visual.primary}d9`,
+                    boxShadow: visual.glow,
+                    transform: effectiveState === 'listening' ? `scale(${reactiveScale.toFixed(3)})` : undefined,
+                  }
+            }
           >
             {renderCoreCenter()}
           </button>
@@ -794,21 +828,31 @@ export function JarvisNeuralCore({
         {effectiveState !== 'speaking' && renderSideWaveform('right')}
       </div>
 
-      {/* Compact mobile waveform row (hidden while full equalizer is active) */}
+      {/* Horizontal Cyan/Gold Waveform (Matches Iron Man Reference Mockup) */}
       {effectiveState !== 'speaking' && (
-        <div aria-hidden="true" className="flex sm:hidden items-center justify-center gap-1 h-5">
-          {bars.map((amp, i) => {
+        <div
+          aria-hidden="true"
+          className="flex sm:hidden items-center justify-center gap-1 h-6 w-full max-w-[260px]"
+        >
+          {[...bars, ...[...bars].reverse().slice(1)].map((amp, i) => {
             const isReactive = liveBars !== null;
-            const h = Math.max(4, Math.round(amp * 18));
+            const h = Math.max(4, Math.round(amp * (isChargingVfx ? 24 : 20)));
+            const isGoldEdge = i < 3 || i > 17;
             return (
               <span
                 key={`m-${i}`}
                 className={`w-[2.5px] rounded-full ${animationsEnabled && !isReactive ? 'animate-wave-bar' : ''}`}
                 style={{
                   height: `${h}px`,
-                  background: visual.waveGradient,
-                  opacity: isBusy ? 0.94 : 0.48,
-                  animationDelay: `${(i % 5) * 0.12}s`,
+                  background: isGoldEdge
+                    ? 'linear-gradient(180deg, #ffd700 0%, #f59e0b 100%)'
+                    : 'linear-gradient(180deg, #e0fbff 0%, #00f0ff 55%, #0ea5e9 100%)',
+                  boxShadow: isGoldEdge
+                    ? '0 0 8px rgba(255,215,0,0.65)'
+                    : '0 0 8px rgba(0,240,255,0.72)',
+                  opacity: isBusy || isChargingVfx ? 0.98 : 0.72,
+                  animationDelay: `${(i % 7) * 0.1}s`,
+                  animationDuration: isChargingVfx ? '0.62s' : '1.4s',
                 }}
               />
             );
@@ -816,29 +860,43 @@ export function JarvisNeuralCore({
         </div>
       )}
 
-      {/* Clean HUD Status Indicator */}
+      {/* Clean HUD Status Pill */}
       <p
         data-testid="neural-core-status-label"
-        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono uppercase tracking-[0.2em] ${
-          effectiveState === 'idle'
-            ? 'border-[#00f0ff]/35 bg-[#060f26]/80 text-cyan-200'
-            : effectiveState === 'error'
-              ? 'border-rose-500/45 bg-rose-500/15 text-rose-200'
-              : 'border-[#00f0ff]/60 bg-[#00f0ff]/12 text-[#e0fbff]'
+        className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border text-[10px] sm:text-[11px] font-mono font-semibold uppercase tracking-[0.2em] shadow-[0_0_16px_rgba(0,240,255,0.18)] ${
+          isChargingVfx
+            ? 'border-[#ffd700]/80 bg-[#0b1f38]/90 text-[#fef08a] animate-pulse'
+            : effectiveState === 'idle'
+              ? 'border-[#00f0ff]/45 bg-[#061229]/85 text-cyan-100'
+              : effectiveState === 'error'
+                ? 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+                : 'border-[#00f0ff]/65 bg-[#00f0ff]/14 text-[#e0fbff]'
         }`}
       >
         <span
           aria-hidden="true"
           className={`w-1.5 h-1.5 rounded-full ${
-            effectiveState === 'error'
-              ? 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
-              : effectiveState === 'thinking'
-                ? 'bg-violet-400 shadow-[0_0_8px_#a855f7] animate-pulse'
-                : 'bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] animate-pulse'
+            isChargingVfx
+              ? 'bg-[#ffd700] shadow-[0_0_8px_#ffd700] animate-pulse'
+              : effectiveState === 'error'
+                ? 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
+                : effectiveState === 'thinking'
+                  ? 'bg-violet-400 shadow-[0_0_8px_#a855f7] animate-pulse'
+                  : 'bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] animate-pulse'
           }`}
         />
-        {visual.prompt}
+        {isChargingVfx ? 'TRANSMITTING...' : visual.prompt}
       </p>
+
+      {/* Concise Status Line (hidden during TRANSMITTING charging phase per spec) */}
+      {!isChargingVfx && (
+        <p
+          data-testid="neural-core-status-subline"
+          className="text-[11px] sm:text-xs text-slate-300/90 tracking-wide text-center"
+        >
+          All systems online • {pendingTaskCount} pending {pendingTaskCount === 1 ? 'task' : 'tasks'} today.
+        </p>
+      )}
     </div>
   );
 }

@@ -144,15 +144,16 @@ export function AnimatedOperatorIdentity({
 
       {periodLabel && (
         <p
+          data-testid="operator-greeting-line"
           className={`${
-            compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
-          } font-medium text-sky-100/95 tracking-wide drop-shadow-[0_2px_10px_rgba(0,112,243,0.45)]`}
+            compact ? 'text-[11px] sm:text-xs' : 'text-xs sm:text-sm'
+          } font-display font-bold uppercase tracking-[0.22em] text-slate-100 drop-shadow-[0_2px_10px_rgba(0,112,243,0.55)]`}
         >
-          {periodLabel},
+          {periodLabel.toUpperCase()},
         </p>
       )}
 
-      {/* Animated Operator Name Display via Shared Animation Tag Engine */}
+      {/* Animated Operator Name Display — ONE glowing gold title by default when royal_gold */}
       <h1
         data-testid={testId}
         title="Tap to replay animation"
@@ -162,27 +163,39 @@ export function AnimatedOperatorIdentity({
         }}
         className={`${compact ? 'mt-0.5' : 'mt-1'} inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold tracking-tight leading-tight cursor-pointer select-none break-words`}
         style={{
-          fontSize: compact ? 'clamp(1.2rem, 4.4vw, 1.85rem)' : 'clamp(1.6rem, 4.4vw, 3.1rem)',
+          fontSize: compact ? 'clamp(1.28rem, 4.8vw, 1.95rem)' : 'clamp(1.65rem, 4.6vw, 3.1rem)',
         }}
       >
-        <AnimatedTextTag
-          text={fullLabel}
-          target="operator_name"
-          settings={effectiveSettings}
-          replayKey={replayTrigger + localReplay}
-          videoElement={videoElement}
-          videoTextureActive={videoTextureActive}
-          testId={`${testId}-tag`}
-        />
+        {crownStyle === 'royal_gold' && !videoTextureActive ? (
+          <span data-testid={`${testId}-tag`} className="jarvis-gold-title">
+            {fullLabel}
+          </span>
+        ) : (
+          <AnimatedTextTag
+            text={fullLabel}
+            target="operator_name"
+            settings={effectiveSettings}
+            replayKey={replayTrigger + localReplay}
+            videoElement={videoElement}
+            videoTextureActive={videoTextureActive}
+            testId={`${testId}-tag`}
+          />
+        )}
       </h1>
 
       {showHorizonFlare && (
         <div
           aria-hidden="true"
-          className={`${compact ? 'mt-1.5 w-32' : 'mt-2.5 w-48 sm:w-72'} max-w-[85%] h-[2px] rounded-full`}
+          className={`${compact ? 'mt-1 w-28' : 'mt-2.5 w-48 sm:w-72'} max-w-[85%] h-[1.5px] rounded-full`}
           style={{
-            background: `linear-gradient(to right, transparent, ${colors.c1}, transparent)`,
-            boxShadow: `0 0 16px ${colors.glow}cc`,
+            background:
+              crownStyle === 'royal_gold'
+                ? 'linear-gradient(to right, transparent, rgba(255,215,0,0.85), rgba(0,240,255,0.65), transparent)'
+                : `linear-gradient(to right, transparent, ${colors.c1}, transparent)`,
+            boxShadow:
+              crownStyle === 'royal_gold'
+                ? '0 0 12px rgba(255,215,0,0.65)'
+                : `0 0 16px ${colors.glow}cc`,
           }}
         />
       )}

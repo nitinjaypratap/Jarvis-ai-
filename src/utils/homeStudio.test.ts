@@ -161,7 +161,7 @@ test('HOME_THEMES includes all 5 required themes and defaults match compact mobi
   const ids = HOME_THEMES.map((t) => t.id);
   assert.deepEqual(ids, ['classic_jarvis', 'cyberpunk', 'minimal_dark', 'aurora', 'amoled']);
   assert.equal(DEFAULT_HOME_STUDIO_CONFIG.displayName, 'Nitinjay Pratap');
-  assert.equal(DEFAULT_HOME_STUDIO_CONFIG.preferredTitle, 'Boss');
+  assert.equal(DEFAULT_HOME_STUDIO_CONFIG.preferredTitle, 'King');
   assert.equal(DEFAULT_HOME_STUDIO_CONFIG.orbSize, 'compact');
   assert.equal(DEFAULT_HOME_STUDIO_CONFIG.density, 'compact');
   assert.equal(DEFAULT_QUICK_ACTIONS.length, 5);
