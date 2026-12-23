@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { Clock, Code2, LogIn, LogOut, Menu, RefreshCw, Sparkles } from 'lucide-react';
+import { LogIn, LogOut, Menu, RefreshCw, Sparkles } from 'lucide-react';
 import type { WorkspaceTab } from '../types/jarvis';
 import {
   DEFAULT_SHARED_ANIMATION_SETTINGS,
@@ -41,8 +41,6 @@ export function TopBar({
   onSelectTab,
   onOpenMobileMenu,
   onOpenAi,
-  onOpenTerminal,
-  onOpenChronos,
   user,
   authReady,
   isSigningIn = false,
@@ -130,30 +128,6 @@ export function TopBar({
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {onOpenChronos && (
-            <button
-              type="button"
-              data-testid="open-chronos-btn"
-              onClick={onOpenChronos}
-              aria-label="Open CHRONOS"
-              title="Open CHRONOS (AI Clock & Schedule HUD)"
-              className="p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer"
-            >
-              <Clock className="w-4 h-4" aria-hidden="true" />
-            </button>
-          )}
-          {onOpenTerminal && (
-            <button
-              type="button"
-              data-testid="open-terminal-btn"
-              onClick={onOpenTerminal}
-              aria-label="Open JARVIS Terminal / CLI Console"
-              title="Open JARVIS Terminal / CLI Console"
-              className="p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer"
-            >
-              <Code2 className="w-4 h-4" aria-hidden="true" />
-            </button>
-          )}
           {onOpenAi && (
             <button
               type="button"

@@ -224,18 +224,18 @@ export function drawGifStencilReveal({
   const cycleMs = 4200 / Math.max(0.5, speedMultiplier);
   const p = (elapsedMs % cycleMs) / cycleMs;
 
-  const baseSize = width < 420 ? 26 : 36;
+  const baseSize = Math.min(width < 420 ? 25 : 34, Math.max(20, Math.floor(height * 0.48)));
   ctx.font = `800 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-  const lines = splitBalancedLines(ctx, text, width - 28);
+  const lines = splitBalancedLines(ctx, text, width - 24);
   const fontSize =
-    lines.length > 1 ? Math.max(20, Math.round(baseSize * 0.82)) : baseSize;
+    lines.length > 1 ? Math.min(Math.max(17, Math.round(baseSize * 0.78)), Math.floor(height * 0.36)) : baseSize;
   ctx.font = `800 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
 
-  const lineGap = fontSize * 1.18;
+  const lineGap = fontSize * 1.12;
   const totalTextH = lines.length * lineGap;
-  const topY = (height - totalTextH) / 2 + lineGap / 2 - 4;
+  const topY = (height - totalTextH) / 2 + lineGap / 2 - 2;
 
   // Reveal progress: assemble 0..0.58, hold 0.58..0.88, dissolve 0.88..1.0
   const master =
@@ -347,16 +347,16 @@ export function drawGifKineticScatter({
   const cycleMs = 3900 / Math.max(0.5, speedMultiplier);
   const p = (elapsedMs % cycleMs) / cycleMs;
 
-  const baseSize = width < 420 ? 25 : 35;
+  const baseSize = Math.min(width < 420 ? 24 : 33, Math.max(20, Math.floor(height * 0.46)));
   ctx.font = `900 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-  const lines = splitBalancedLines(ctx, text, width - 32);
+  const lines = splitBalancedLines(ctx, text, width - 28);
   const fontSize =
-    lines.length > 1 ? Math.max(19, Math.round(baseSize * 0.82)) : baseSize;
+    lines.length > 1 ? Math.min(Math.max(17, Math.round(baseSize * 0.78)), Math.floor(height * 0.35)) : baseSize;
   ctx.font = `900 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
 
-  const lineGap = fontSize * 1.18;
+  const lineGap = fontSize * 1.12;
   const topY = (height - lines.length * lineGap) / 2 + lineGap / 2;
 
   const totalChars = Math.max(1, lines.join('').length);
@@ -451,14 +451,14 @@ export function drawGifLiquidMetaball({
   const cycleMs = 4600 / Math.max(0.5, speedMultiplier);
   const p = (elapsedMs % cycleMs) / cycleMs;
 
-  const baseSize = width < 420 ? 24 : 33;
+  const baseSize = Math.min(width < 420 ? 23 : 31, Math.max(19, Math.floor(height * 0.45)));
   ctx.font = `900 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
   if ('letterSpacing' in ctx) {
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '1px';
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0.8px';
   }
-  const lines = splitBalancedLines(ctx, text, width - 34);
+  const lines = splitBalancedLines(ctx, text, width - 28);
   const fontSize =
-    lines.length > 1 ? Math.max(19, Math.round(baseSize * 0.82)) : baseSize;
+    lines.length > 1 ? Math.min(Math.max(16, Math.round(baseSize * 0.78)), Math.floor(height * 0.35)) : baseSize;
   ctx.font = `900 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
@@ -571,21 +571,21 @@ export function drawGifNeonArcReflect({
   const cycleMs = 4600 / Math.max(0.5, speedMultiplier);
   const p = (elapsedMs % cycleMs) / cycleMs;
 
-  const baseSize = width < 420 ? 22 : 30;
+  const baseSize = Math.min(width < 420 ? 21 : 28, Math.max(18, Math.floor(height * 0.42)));
   ctx.font = `800 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
   if ('letterSpacing' in ctx) {
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '1.2px';
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '1px';
   }
-  const lines = splitBalancedLines(ctx, text, width - 36);
+  const lines = splitBalancedLines(ctx, text, width - 30);
   const fontSize =
-    lines.length > 1 ? Math.max(18, Math.round(baseSize * 0.82)) : baseSize;
+    lines.length > 1 ? Math.min(Math.max(16, Math.round(baseSize * 0.78)), Math.floor(height * 0.33)) : baseSize;
   ctx.font = `800 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
 
   const cx = width / 2;
-  const textCenterY = height * 0.5;
-  const lineGap = fontSize * 1.15;
+  const textCenterY = height * 0.46;
+  const lineGap = fontSize * 1.1;
   const topY = textCenterY - ((lines.length - 1) * lineGap) / 2;
   const maxTextW = Math.max(...lines.map((l) => ctx.measureText(l).width), 140);
 

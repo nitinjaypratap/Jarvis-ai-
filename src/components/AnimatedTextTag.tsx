@@ -237,7 +237,7 @@ export function AnimatedTextTag({
     if (!ctx) return;
 
     let width = target === 'header_wordmark' ? 136 : 360;
-    let height = target === 'header_wordmark' ? 34 : 118;
+    let height = target === 'header_wordmark' ? 34 : 60;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const measureAndResize = () => {
@@ -249,8 +249,9 @@ export function AnimatedTextTag({
       } else {
         const host = canvas.parentElement?.parentElement || canvas.parentElement;
         const availW = host?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth - 48 : 360);
-        width = Math.min(720, Math.max(250, availW - 8));
-        height = width < 420 ? 116 : 122;
+        width = Math.min(680, Math.max(240, availW - 8));
+        const likelyTwoLines = width < 380 && text.trim().length > 17;
+        height = likelyTwoLines ? 74 : width < 420 ? 58 : 66;
       }
       const pxW = Math.round(width * dpr);
       const pxH = Math.round(height * dpr);

@@ -372,6 +372,7 @@ public class MainActivity extends BridgeActivity {
         geminiService = new GeminiService(this);
         micManager.registerWebMicReleaser(() -> dispatchSimpleEvent("jarvis-release-web-mic"));
         ScreenCoachService.attachMicManager(micManager);
+        LiveScreenAgentService.attachMicManager(micManager);
         ScreenCoachService.setScreenClipListener((videoPath, posterBase64, durationSec, error) -> {
             JSONObject payload = new JSONObject();
             try {

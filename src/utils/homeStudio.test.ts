@@ -6,13 +6,17 @@ import {
   DEFAULT_WIDGETS,
   HOME_THEMES,
   OFFLINE_QUOTES,
+  OPERATOR_STORAGE_KEY,
+  OPERATOR_TITLE_STORAGE_KEY,
   buildBossGreeting,
   buildSmartRecommendations,
   formatPersonalizedGreeting,
   getDailyQuote,
   getGreetingTimeSlot,
   isValidCustomWallpaperUrl,
+  loadOperatorIdentity,
   reorderList,
+  saveOperatorIdentity,
 } from './homeStudio';
 import type { DeviceHardwareSnapshot } from '../types/jarvis';
 
@@ -61,10 +65,47 @@ test('buildBossGreeting formats card label and voice launch greeting cleanly', (
   assert.equal(m.cardLabel, 'Good Morning, Boss');
   assert.equal(m.speechGreeting, 'Good morning, Boss. All systems online. How can I help you today?');
 
+  const personalized = buildBossGreeting(new Date(2026, 11, 19, 6, 45), 'Boss', 'Nitinjay Pratap');
+  assert.equal(personalized.cardLabel, 'Good Morning, Boss Nitinjay Pratap');
+  assert.equal(
+    personalized.speechGreeting,
+    'Good morning, Boss Nitinjay Pratap. All systems online. How can I help you today?',
+  );
+
   const n = buildBossGreeting(new Date(2026, 11, 19, 22, 30));
   assert.equal(n.slot, 'night');
   assert.equal(n.cardLabel, 'Good Night, Boss');
   assert.equal(n.speechGreeting, 'Good night, Boss. All systems online. How can I help you today?');
+});
+
+test('loadOperatorIdentity and saveOperatorIdentity support dedicated title/name keys and legacy JSON', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: Partial<Storage> }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+  try {
+    saveOperatorIdentity('Commander', 'Nitinjay Pratap');
+    assert.equal(store.get(OPERATOR_TITLE_STORAGE_KEY), 'Commander');
+    assert.equal(store.get(OPERATOR_STORAGE_KEY), 'Nitinjay Pratap');
+    assert.deepEqual(loadOperatorIdentity(), { title: 'Commander', name: 'Nitinjay Pratap' });
+
+    store.clear();
+    store.set(OPERATOR_STORAGE_KEY, JSON.stringify({ title: 'King', name: 'Nitinjay Pratap' }));
+    assert.deepEqual(loadOperatorIdentity(), { title: 'King', name: 'Nitinjay Pratap' });
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  }
 });
 
 test('formatPersonalizedGreeting formats Boss Nitinjay Pratap across English, Hindi, and Hinglish', () => {
@@ -116,11 +157,13 @@ test('OFFLINE_QUOTES provides bilingual quotes with no author attribution field'
   assert.notEqual(base.id, next.id);
 });
 
-test('HOME_THEMES includes all 5 required themes and defaults match V3 spec', () => {
+test('HOME_THEMES includes all 5 required themes and defaults match compact mobile spec', () => {
   const ids = HOME_THEMES.map((t) => t.id);
   assert.deepEqual(ids, ['classic_jarvis', 'cyberpunk', 'minimal_dark', 'aurora', 'amoled']);
   assert.equal(DEFAULT_HOME_STUDIO_CONFIG.displayName, 'Nitinjay Pratap');
   assert.equal(DEFAULT_HOME_STUDIO_CONFIG.preferredTitle, 'Boss');
+  assert.equal(DEFAULT_HOME_STUDIO_CONFIG.orbSize, 'compact');
+  assert.equal(DEFAULT_HOME_STUDIO_CONFIG.density, 'compact');
   assert.equal(DEFAULT_QUICK_ACTIONS.length, 5);
   assert.equal(DEFAULT_WIDGETS.length, 12);
 });

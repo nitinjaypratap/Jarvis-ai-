@@ -126,24 +126,16 @@ type StudioSectionId =
   | 'wallpapers'
   | 'greeting'
   | 'themes'
-  | 'appearance'
   | 'widgets'
-  | 'quick_actions'
-  | 'orb'
-  | 'animations'
-  | 'layout';
+  | 'orb';
 
 const STUDIO_SECTIONS: Array<{ id: StudioSectionId; label: string; icon: typeof Palette }> = [
-  { id: 'studio', label: 'Operator Name & Video Animation', icon: Film },
-  { id: 'wallpapers', label: 'Wallpaper & Themes', icon: ImageIcon },
+  { id: 'studio', label: 'Operator & Video', icon: Film },
+  { id: 'wallpapers', label: 'Wallpaper & Scenes', icon: ImageIcon },
   { id: 'greeting', label: 'Greeting & Speech', icon: Type },
-  { id: 'themes', label: 'Color Themes', icon: Palette },
-  { id: 'appearance', label: 'Appearance', icon: Sliders },
-  { id: 'widgets', label: 'Widgets', icon: Layers },
-  { id: 'quick_actions', label: 'Quick Actions', icon: LayoutGrid },
-  { id: 'orb', label: 'Orb Style', icon: Sparkles },
-  { id: 'animations', label: 'Animations', icon: Zap },
-  { id: 'layout', label: 'Layout', icon: Settings },
+  { id: 'themes', label: 'Themes & Look', icon: Palette },
+  { id: 'widgets', label: 'Widgets & Actions', icon: Layers },
+  { id: 'orb', label: 'Orb & Layout', icon: Sparkles },
 ];
 
 export const QUICK_ACTION_ICONS: Record<QuickActionIconId, typeof Flashlight> = {
@@ -738,7 +730,7 @@ export function HomeStudioView({
             />
           </div>
           <p className="text-[11px] text-slate-400">
-            Saved automatically to localStorage[&apos;jarvis_operator_name&apos;]. Video uploads never alter your name.
+            Saved automatically to localStorage[&apos;jarvis_operator_title&apos;] and localStorage[&apos;jarvis_operator_name&apos;]. Video uploads never alter your name.
           </p>
         </div>
       </div>
@@ -1614,10 +1606,10 @@ export function HomeStudioView({
         </div>
       )}
 
-      {/* Section Navigation Bar */}
+      {/* Section Navigation Bar (6 clean mobile-responsive tabs) */}
       <nav
         aria-label="Home Studio sections"
-        className="flex items-center gap-1.5 overflow-x-auto pb-1"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5 pb-1"
       >
         {STUDIO_SECTIONS.map((item) => {
           const Icon = item.icon;
@@ -1646,13 +1638,13 @@ export function HomeStudioView({
         {section === 'studio' && (
           <div className="space-y-6">
             {renderOperatorNameAndVideoSection()}
-            {renderWallpaperAndThemesCard()}
           </div>
         )}
 
         {section === 'themes' && (
-          <div className="space-y-4">
-            <h2 className="text-base font-semibold text-slate-100">Color Themes</h2>
+          <div className="space-y-6">
+            <div className="space-y-4">
+              <h2 className="text-base font-semibold text-slate-100">Color Themes</h2>
             <p className="text-xs text-slate-400">
               Select a theme for instant live preview across the Home dashboard.
             </p>
@@ -1692,13 +1684,11 @@ export function HomeStudioView({
                 );
               })}
             </div>
-          </div>
-        )}
+            </div>
 
-        {section === 'appearance' && (
-          <div className="space-y-5 max-w-xl">
-            <h2 className="text-base font-semibold text-slate-100">Appearance</h2>
-            <label className="block space-y-2 text-xs text-slate-300">
+            <div className="space-y-5 max-w-xl pt-4 border-t border-slate-800/80">
+              <h3 className="text-sm font-semibold text-slate-100">Appearance &amp; Readability</h3>
+              <label className="block space-y-2 text-xs text-slate-300">
               <span className="flex justify-between">
                 <span>Readability Overlay Darkness</span>
                 <span className="font-mono tabular-nums text-sky-300">
@@ -1751,15 +1741,21 @@ export function HomeStudioView({
                 className="w-full accent-sky-400 cursor-pointer"
               />
             </label>
+            </div>
           </div>
         )}
 
         {section === 'greeting' && (
           <div className="space-y-6">
-            {renderOperatorNameAndVideoSection()}
-
-            <div className="space-y-4 max-w-xl pt-2 border-t border-slate-800/80">
-              <h3 className="text-sm font-semibold text-slate-100">Greeting Speech &amp; Format</h3>
+            <div className="space-y-4 max-w-xl">
+              <h2 className="text-base font-semibold text-slate-100">Greeting &amp; Speech</h2>
+              <p className="text-xs text-slate-400">
+                Configure how JARVIS greets{' '}
+                <span className="text-cyan-200 font-medium">
+                  {[config.preferredTitle, config.displayName].filter(Boolean).join(' ') || 'Boss Nitinjay Pratap'}
+                </span>{' '}
+                on the Home Banner and via voice when enabled.
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label htmlFor="studio-greeting-lang" className="text-xs font-medium text-slate-300">
@@ -1914,9 +1910,10 @@ export function HomeStudioView({
         )}
 
         {section === 'widgets' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-100">Widgets</h2>
+          <div className="space-y-8">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-slate-100">Widgets</h2>
               <button
                 type="button"
                 onClick={() => update({ widgets: DEFAULT_WIDGETS })}
@@ -1998,13 +1995,11 @@ export function HomeStudioView({
                 </div>
               ))}
             </div>
-          </div>
-        )}
+            </div>
 
-        {section === 'quick_actions' && (
-          <div className="space-y-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-100">Quick Actions</h2>
+            <div className="space-y-5 pt-4 border-t border-slate-800/80">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-100">Quick Actions</h3>
               <button
                 type="button"
                 onClick={() => update({ quickActions: DEFAULT_QUICK_ACTIONS })}
@@ -2194,13 +2189,15 @@ export function HomeStudioView({
                 />
               )}
             </form>
+            </div>
           </div>
         )}
 
         {section === 'orb' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-            <div className="space-y-4">
-              <h2 className="text-base font-semibold text-slate-100">Orb Style</h2>
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+              <div className="space-y-4">
+                <h2 className="text-base font-semibold text-slate-100">Orb Style</h2>
               <div className="space-y-2">
                 <p className="text-xs text-slate-400">Visual Style</p>
                 <div className="flex flex-wrap gap-2">
@@ -2258,33 +2255,30 @@ export function HomeStudioView({
                 onDoubleTap={() => setNotice('Double tap gesture stops speaking on Home.')}
                 onLongPress={onOpenVoiceStudio}
               />
-            </div>
-          </div>
-        )}
-
-        {section === 'animations' && (
-          <div className="space-y-4 max-w-xl">
-            <h2 className="text-base font-semibold text-slate-100">Animations</h2>
-            <label className="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer">
-              <div>
-                <p className="text-sm font-medium text-slate-100">Enable Orb &amp; Ring Animations</p>
-                <p className="text-xs text-slate-400">
-                  Turn off for maximum battery efficiency. System reduced-motion is always respected.
-                </p>
               </div>
-              <input
-                type="checkbox"
-                checked={config.animationsEnabled}
-                onChange={(e) => update({ animationsEnabled: e.target.checked })}
-                className="accent-sky-400 w-4 h-4 shrink-0"
-              />
-            </label>
-          </div>
-        )}
+            </div>
 
-        {section === 'layout' && (
-          <div className="space-y-4 max-w-xl">
-            <h2 className="text-base font-semibold text-slate-100">Layout</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-800/80">
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-slate-100">Animations</h3>
+                <label className="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer">
+                  <div>
+                    <p className="text-sm font-medium text-slate-100">Enable Orb &amp; Ring Animations</p>
+                    <p className="text-xs text-slate-400">
+                      Turn off for maximum battery efficiency. System reduced-motion is always respected.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.animationsEnabled}
+                    onChange={(e) => update({ animationsEnabled: e.target.checked })}
+                    className="accent-sky-400 w-4 h-4 shrink-0"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-slate-100">Layout</h3>
             <div className="flex gap-2">
               {(['comfortable', 'compact'] as const).map((d) => (
                 <button
@@ -2321,6 +2315,8 @@ export function HomeStudioView({
                 className="accent-sky-400 w-4 h-4"
               />
             </label>
+              </div>
+            </div>
           </div>
         )}
       </section>

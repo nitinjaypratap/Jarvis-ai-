@@ -281,19 +281,22 @@ export function CommandCenterView({
     return () => window.removeEventListener('jarvis-tts-state', onTts);
   }, []);
 
-  // Time-aware launch greeting ("Good morning/afternoon/evening/night, Boss.")
-  const bossGreeting = useMemo(() => buildBossGreeting(now), [now]);
+  // Time-aware personalized launch greeting
+  const bossGreeting = useMemo(
+    () => buildBossGreeting(now, homeConfig.preferredTitle, homeConfig.displayName),
+    [now, homeConfig.preferredTitle, homeConfig.displayName],
+  );
 
-  // Automatically trigger brief voice greeting once on app launch
+  // Automatically trigger brief voice greeting once on app launch ONLY when enabled in Home Studio
   useEffect(() => {
-    if (greetedRef.current || !voiceOutputEnabled) return;
+    if (greetedRef.current || !voiceOutputEnabled || !homeConfig.speakGreetingOnOpen) return;
     greetedRef.current = true;
     try {
       speakNativeOrWeb(bossGreeting.speechGreeting, true, activePersonaId);
     } catch {
       // Autoplay blocked by browser policy before first user gesture
     }
-  }, [bossGreeting.speechGreeting, voiceOutputEnabled, activePersonaId]);
+  }, [bossGreeting.speechGreeting, voiceOutputEnabled, homeConfig.speakGreetingOnOpen, activePersonaId]);
 
   // Listen for native Android SpeechRecognizer transcript events -> send directly to Cloud Gemini
   useEffect(() => {
@@ -517,19 +520,23 @@ export function CommandCenterView({
         docHidden ? 'jarvis-paused' : ''
       }`}
     >
-      {/* Consistent Dark Futuristic Ambient Background (translucent when Full Screen Custom Wallpaper is active) */}
+      {/* Consistent Dark Futuristic Ambient Background (respects Home Studio overlay & fullscreen wallpaper) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"
         style={{
           background: hasFullscreenCustomWallpaper
-            ? 'rgba(3, 7, 18, 0.14)'
+            ? `rgba(3, 7, 18, ${Math.min(0.85, Math.max(0.12, homeConfig.overlayOpacity * 0.45)).toFixed(2)})`
             : 'radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.12), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.12), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)',
+          backdropFilter:
+            hasFullscreenCustomWallpaper && homeConfig.wallpaperBlur > 0
+              ? `blur(${Math.min(12, homeConfig.wallpaperBlur * 0.35).toFixed(1)}px)`
+              : undefined,
         }}
       />
 
-      {/* Single-Screen Zero-Scroll Tony Stark HUD Stack */}
-      <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between gap-2.5 sm:gap-3.5 p-2.5 sm:p-4">
+      {/* Single-Screen Zero-Clip HUD Stack */}
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between gap-2 sm:gap-3 p-2 sm:p-3.5 overflow-y-auto overflow-x-hidden">
         {activeCall && activeCall.status !== 'ended' && (
           <div
             role="status"
@@ -697,12 +704,12 @@ export function CommandCenterView({
           }}
         />
 
-        {/* 2. Central Animated Mic Core + Status + Response Readout (Fills Available Viewport Space) */}
+        {/* 2. Compact Central Animated Mic Core + Status + 2-Line Preview */}
         <section
           data-testid="home-orb-panel"
-          className="flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl border border-sky-400/25 bg-[#050c1f]/75 backdrop-blur-xl px-3 sm:px-6 py-3 sm:py-4 flex flex-col items-center justify-between gap-2.5 shadow-[0_14px_40px_rgba(2,6,23,0.52)]"
+          className="flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl border border-sky-400/25 bg-[#050c1f]/75 backdrop-blur-xl px-3 sm:px-5 py-2 sm:py-3 flex flex-col items-center justify-between gap-1.5 sm:gap-2 shadow-[0_12px_32px_rgba(2,6,23,0.5)]"
         >
-          <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-2 sm:gap-3">
+          <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-1.5 sm:gap-2">
             <JarvisNeuralCore
               coreState={effectiveCoreState}
               orbState={orbState}
@@ -720,15 +727,15 @@ export function CommandCenterView({
             {latestJarvisReply && (
               <div
                 data-testid="home-latest-reply"
-                className="w-full max-w-2xl max-h-24 sm:max-h-28 overflow-y-auto px-3.5 py-2 rounded-xl bg-[#040a1a]/75 border border-[#00f0ff]/20 text-center text-xs sm:text-sm text-cyan-50/95 leading-snug"
+                className="w-full max-w-xl max-h-12 sm:max-h-14 overflow-y-auto px-3 py-1.5 rounded-xl bg-[#040a1a]/80 border border-[#00f0ff]/20 text-center text-[11px] sm:text-xs text-cyan-50/95 leading-snug"
               >
-                {latestJarvisReply}
+                <p className="line-clamp-2">{latestJarvisReply}</p>
               </div>
             )}
           </div>
 
-          {/* 3. Anchored Bottom Command Bar (Zero Scroll Needed) */}
-          <div className="shrink-0 w-full pt-1">
+          {/* 3. Anchored Bottom Command Bar */}
+          <div className="shrink-0 w-full pt-0.5">
             <NeonCommandBar
               value={input}
               onChangeValue={setInput}

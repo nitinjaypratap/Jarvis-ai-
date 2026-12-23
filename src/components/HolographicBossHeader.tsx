@@ -19,7 +19,7 @@ import {
   type CustomBannerWallpaperConfig,
 } from '../utils/wallpaperEngine';
 import type { QuoteTypographyStyle } from '../utils/v4Experience';
-import { AnimatedTextTag } from './AnimatedTextTag';
+import { AnimatedOperatorIdentity } from './AnimatedOperatorIdentity';
 
 interface HolographicBossHeaderProps {
   dateFormatted: string;
@@ -113,6 +113,8 @@ export function HolographicBossHeader({
   dateFormatted,
   timeFormatted,
   periodLabel,
+  operatorTitle,
+  operatorName,
   showGreetingTime,
   showQuote,
   quoteId,
@@ -139,7 +141,10 @@ export function HolographicBossHeader({
     bannerVideoRef.current = node;
     setBannerVideoEl(node);
   }, []);
-  const greetingHeadline = `${periodLabel}, Boss`;
+  const resolvedTitle = (operatorTitle ?? 'Boss').trim();
+  const resolvedName = (operatorName ?? '').trim() || 'Nitinjay Pratap';
+  const fullOperatorLabel = resolvedTitle ? `${resolvedTitle} ${resolvedName}` : resolvedName;
+  const greetingHeadline = `${periodLabel}, ${fullOperatorLabel}`;
 
   const [localWallpaper, setLocalWallpaper] = useState<CustomBannerWallpaperConfig>(() =>
     wallpaperConfig ?? loadCustomBannerWallpaperSync(),
@@ -572,41 +577,43 @@ export function HolographicBossHeader({
         className="pointer-events-none absolute bottom-1.5 right-1.5 w-3.5 h-3.5 border-b border-r border-[#00f0ff]/65 rounded-br"
       />
 
-      {/* Sleek Compact Single-Card HUD Content (~50% reduced height) */}
-      <div className="relative z-10 px-3.5 sm:px-5 py-2.5 sm:py-3.5 flex flex-col items-center text-center gap-1.5 sm:gap-2">
+      {/* Balanced Complete Hero Greeting Card Content */}
+      <div className="relative z-10 px-3 sm:px-5 py-2.5 sm:py-3 flex flex-col items-center text-center gap-1.5">
         {showGreetingTime && (
-          <div className="w-full flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-cyan-200/90">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#060f26]/80 border border-[#00f0ff]/30 backdrop-blur-md">
+          <div className="w-full flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-cyan-200/95">
+            <span
+              data-testid="greeting-datetime-pill"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#060f26]/85 border border-[#00f0ff]/35 backdrop-blur-md shadow-[0_0_12px_rgba(0,240,255,0.12)]"
+            >
               <span
                 className="w-1.5 h-1.5 rounded-full bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]"
                 aria-hidden="true"
               />
               {dateFormatted} · {timeFormatted}
             </span>
-            <span className="text-cyan-300/70 tracking-[0.18em] uppercase text-[9px] sm:text-[10px]">
+            <span className="text-cyan-300/75 tracking-[0.18em] uppercase text-[9px] sm:text-[10px] shrink-0">
               JARVIS HUD
             </span>
           </div>
         )}
 
-        {/* Dynamic Time Greeting (Zero user name / subtitle clutter) */}
-        <h1
-          data-testid="boss-decrypt-name"
-          className="font-display font-bold tracking-tight leading-tight text-[17px] sm:text-xl w-full flex items-center justify-center flex-wrap gap-1.5 drop-shadow-[0_0_16px_rgba(0,240,255,0.45)]"
-        >
-          <AnimatedTextTag
-            text={greetingHeadline}
-            target="operator_name"
-            settings={{
-              ...activeSharedAnim,
-              animationsEnabled: animationsEnabled && activeSharedAnim.animationsEnabled,
-            }}
-            replayKey={retriggerKey}
+        {/* Crown Icon + Dynamic Greeting + Animated Operator Identity */}
+        <div className="w-full flex flex-col items-center justify-center py-0.5">
+          <AnimatedOperatorIdentity
+            operatorTitle={resolvedTitle}
+            operatorName={resolvedName}
+            sharedAnimation={activeSharedAnim}
+            crownStyle={nameAnimationConfig?.crownStyle ?? 'royal_gold'}
+            animationsEnabled={animationsEnabled}
+            replayTrigger={retriggerKey}
+            compact
+            showHorizonFlare
+            periodLabel={periodLabel}
             videoElement={renderNameTextureVideo ? bannerVideoEl : null}
             videoTextureActive={renderNameTextureVideo}
-            testId="boss-decrypt-name-tag"
+            testId="boss-decrypt-name"
           />
-        </h1>
+        </div>
 
         {/* Condensed Embedded Daily Quote */}
         {showQuote && (

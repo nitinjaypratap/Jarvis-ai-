@@ -127,6 +127,7 @@ export interface SmartRecommendation {
 
 export const HOME_STUDIO_STORAGE_KEY = 'jarvis_home_studio_v3';
 export const QUOTE_FAVORITES_STORAGE_KEY = 'jarvis_quote_favorites_v1';
+export const OPERATOR_TITLE_STORAGE_KEY = 'jarvis_operator_title';
 export const OPERATOR_STORAGE_KEY = 'jarvis_operator_name';
 
 export interface OperatorIdentity {
@@ -136,23 +137,40 @@ export interface OperatorIdentity {
 
 export function loadOperatorIdentity(): OperatorIdentity | null {
   try {
-    const raw = localStorage.getItem(OPERATOR_STORAGE_KEY);
-    if (!raw) return null;
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    if (trimmed.startsWith('{')) {
-      const parsed = JSON.parse(trimmed) as Partial<OperatorIdentity>;
-      const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
-      const name = typeof parsed.name === 'string' ? parsed.name.trim() : '';
-      if (!name && !title) return null;
-      return { title, name: name || 'Nitinjay Pratap' };
+    const rawTitle = localStorage.getItem(OPERATOR_TITLE_STORAGE_KEY);
+    const rawName = localStorage.getItem(OPERATOR_STORAGE_KEY);
+    if (!rawTitle && !rawName) return null;
+
+    const trimmedName = rawName?.trim() ?? '';
+    const trimmedTitle = rawTitle?.trim() ?? '';
+
+    // Backward compatibility with legacy JSON stored in jarvis_operator_name
+    if (trimmedName.startsWith('{')) {
+      const parsed = JSON.parse(trimmedName) as Partial<OperatorIdentity>;
+      const legacyTitle = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+      const legacyName = typeof parsed.name === 'string' ? parsed.name.trim() : '';
+      const resolvedTitle = trimmedTitle || legacyTitle;
+      const resolvedName = legacyName || 'Nitinjay Pratap';
+      if (!resolvedName && !resolvedTitle) return null;
+      return { title: resolvedTitle, name: resolvedName };
     }
+
+    // If separate title key exists, use it cleanly with plain name key
+    if (rawTitle !== null) {
+      return {
+        title: trimmedTitle,
+        name: trimmedName || 'Nitinjay Pratap',
+      };
+    }
+
+    if (!trimmedName) return null;
+
     // Support plain string formats like "Boss Nitinjay Pratap"
-    const parts = trimmed.split(/\s+/);
-    if (parts.length >= 2 && /^(boss|commander|sir|captain|chief|dr\.?|mr\.?|ms\.?)$/i.test(parts[0])) {
+    const parts = trimmedName.split(/\s+/);
+    if (parts.length >= 2 && /^(boss|commander|sir|king|captain|chief|dr\.?|mr\.?|ms\.?)$/i.test(parts[0])) {
       return { title: parts[0], name: parts.slice(1).join(' ') };
     }
-    return { title: '', name: trimmed };
+    return { title: 'Boss', name: trimmedName };
   } catch {
     return null;
   }
@@ -164,7 +182,8 @@ export function saveOperatorIdentity(title: string, name: string): void {
     name: name.trim() || 'Nitinjay Pratap',
   };
   try {
-    localStorage.setItem(OPERATOR_STORAGE_KEY, JSON.stringify(payload));
+    localStorage.setItem(OPERATOR_TITLE_STORAGE_KEY, payload.title);
+    localStorage.setItem(OPERATOR_STORAGE_KEY, payload.name);
   } catch {
     // Ignore storage quota errors
   }
@@ -385,9 +404,9 @@ export const DEFAULT_HOME_STUDIO_CONFIG: HomeStudioConfig = {
   quoteLanguage: 'en',
   quoteOffset: 0,
   orbStyle: 'arc',
-  orbSize: 'standard',
+  orbSize: 'compact',
   animationsEnabled: true,
-  density: 'comfortable',
+  density: 'compact',
   showSmartRecommendations: true,
   quickActions: DEFAULT_QUICK_ACTIONS,
   widgets: DEFAULT_WIDGETS,
@@ -511,9 +530,9 @@ export function loadHomeStudioConfig(): HomeStudioConfig {
       orbStyle:
         parsed.orbStyle === 'minimal' || parsed.orbStyle === 'pulse' ? parsed.orbStyle : 'arc',
       orbSize:
-        parsed.orbSize === 'compact' || parsed.orbSize === 'large' ? parsed.orbSize : 'standard',
+        parsed.orbSize === 'standard' || parsed.orbSize === 'large' ? parsed.orbSize : 'compact',
       animationsEnabled: parsed.animationsEnabled !== false,
-      density: parsed.density === 'compact' ? 'compact' : 'comfortable',
+      density: parsed.density === 'comfortable' ? 'comfortable' : 'compact',
       showSmartRecommendations: parsed.showSmartRecommendations !== false,
       quickActions: safeActions,
       widgets: mergedWidgets.map((w, idx) => ({ ...w, order: idx })),
@@ -541,28 +560,35 @@ export function getGreetingTimeSlot(date: Date = new Date()): GreetingTimeSlot {
   return 'night';
 }
 
-export function buildBossGreeting(date: Date = new Date()): {
+export function buildBossGreeting(
+  date: Date = new Date(),
+  operatorTitle?: string,
+  operatorName?: string,
+): {
   slot: GreetingTimeSlot;
   cardLabel: string;
   speechGreeting: string;
 } {
   const slot = getGreetingTimeSlot(date);
-  const labelMap: Record<GreetingTimeSlot, string> = {
-    morning: 'Good Morning, Boss',
-    afternoon: 'Good Afternoon, Boss',
-    evening: 'Good Evening, Boss',
-    night: 'Good Night, Boss',
+  const titlePart = (operatorTitle ?? 'Boss').trim();
+  const namePart = (operatorName ?? '').trim();
+  const addressee = [titlePart, namePart].filter(Boolean).join(' ') || 'Boss';
+  const periodMap: Record<GreetingTimeSlot, string> = {
+    morning: 'Good Morning',
+    afternoon: 'Good Afternoon',
+    evening: 'Good Evening',
+    night: 'Good Night',
   };
-  const speechSlotMap: Record<GreetingTimeSlot, string> = {
-    morning: 'Good morning, Boss.',
-    afternoon: 'Good afternoon, Boss.',
-    evening: 'Good evening, Boss.',
-    night: 'Good night, Boss.',
+  const speechPeriodMap: Record<GreetingTimeSlot, string> = {
+    morning: 'Good morning',
+    afternoon: 'Good afternoon',
+    evening: 'Good evening',
+    night: 'Good night',
   };
   return {
     slot,
-    cardLabel: labelMap[slot],
-    speechGreeting: `${speechSlotMap[slot]} All systems online. How can I help you today?`,
+    cardLabel: `${periodMap[slot]}, ${addressee}`,
+    speechGreeting: `${speechPeriodMap[slot]}, ${addressee}. All systems online. How can I help you today?`,
   };
 }
 

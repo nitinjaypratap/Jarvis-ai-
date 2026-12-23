@@ -384,7 +384,7 @@ function playGentleChime(): void {
 }
 
 export function AppContent() {
-  const [showChronosQuantum, setShowChronosQuantum] = useState(true);
+  const [showChronosQuantum, setShowChronosQuantum] = useState(false);
   const [cqLaunchTarget, setCqLaunchTarget] = useState<{
     module: SuiteModuleId;
     tab: ChronosTabId;
@@ -3543,14 +3543,29 @@ export function AppContent() {
       navigateAppMode('ai');
     };
 
+    const handleOperatorChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ title?: string; name?: string }>).detail;
+      if (!detail) return;
+      setHomeConfig((prev) => ({
+        ...prev,
+        preferredTitle: typeof detail.title === 'string' ? detail.title : prev.preferredTitle,
+        displayName:
+          typeof detail.name === 'string' && detail.name.trim()
+            ? detail.name.trim()
+            : prev.displayName,
+      }));
+    };
+
     window.addEventListener('popstate', handlePopState);
     window.addEventListener('jarvis-android-back', handleAndroidBack);
     window.addEventListener('jarvis-open-ai-chat', handleOpenAiChat);
+    window.addEventListener('jarvis-operator-changed', handleOperatorChanged);
     document.addEventListener('backbutton', handleAndroidBack);
     return () => {
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('jarvis-android-back', handleAndroidBack);
       window.removeEventListener('jarvis-open-ai-chat', handleOpenAiChat);
+      window.removeEventListener('jarvis-operator-changed', handleOperatorChanged);
       document.removeEventListener('backbutton', handleAndroidBack);
     };
   }, [navigateAppMode]);

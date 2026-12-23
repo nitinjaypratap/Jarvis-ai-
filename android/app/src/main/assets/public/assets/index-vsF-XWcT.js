@@ -14053,50 +14053,6 @@ var SkipForward = createLucideIcon("skip-forward", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var SlidersVertical = createLucideIcon("sliders-vertical", [
-	["path", {
-		d: "M10 8h4",
-		key: "1sr2af"
-	}],
-	["path", {
-		d: "M12 21v-9",
-		key: "17s77i"
-	}],
-	["path", {
-		d: "M12 8V3",
-		key: "13r4qs"
-	}],
-	["path", {
-		d: "M17 16h4",
-		key: "h1uq16"
-	}],
-	["path", {
-		d: "M19 12V3",
-		key: "o1uvq1"
-	}],
-	["path", {
-		d: "M19 21v-5",
-		key: "qua636"
-	}],
-	["path", {
-		d: "M3 14h4",
-		key: "bcjad9"
-	}],
-	["path", {
-		d: "M5 10V3",
-		key: "cb8scm"
-	}],
-	["path", {
-		d: "M5 21v-7",
-		key: "1w1uti"
-	}]
-]);
-/**
-* @license lucide-react v0.546.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
 var Smartphone = createLucideIcon("smartphone", [["rect", {
 	width: "14",
 	height: "20",
@@ -58909,15 +58865,15 @@ function drawGifStencilReveal({ ctx, width, height, text, elapsedMs, speedMultip
 	const intensityScale = Math.max(.2, animationIntensity / 100);
 	const cycleMs = 4200 / Math.max(.5, speedMultiplier);
 	const p = elapsedMs % cycleMs / cycleMs;
-	const baseSize = width < 420 ? 26 : 36;
+	const baseSize = Math.min(width < 420 ? 25 : 34, Math.max(20, Math.floor(height * .48)));
 	ctx.font = `800 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-	const lines = splitBalancedLines(ctx, text, width - 28);
-	const fontSize = lines.length > 1 ? Math.max(20, Math.round(baseSize * .82)) : baseSize;
+	const lines = splitBalancedLines(ctx, text, width - 24);
+	const fontSize = lines.length > 1 ? Math.min(Math.max(17, Math.round(baseSize * .78)), Math.floor(height * .36)) : baseSize;
 	ctx.font = `800 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
 	ctx.textBaseline = "middle";
 	ctx.textAlign = "left";
-	const lineGap = fontSize * 1.18;
-	const topY = (height - lines.length * lineGap) / 2 + lineGap / 2 - 4;
+	const lineGap = fontSize * 1.12;
+	const topY = (height - lines.length * lineGap) / 2 + lineGap / 2 - 2;
 	const master = p < .58 ? easeOutCubic(p / .58) : p < .88 ? 1 : 1 - easeInOutQuad((p - .88) / .12);
 	let maxLineW = 0;
 	let globalIdx = 0;
@@ -58991,14 +58947,14 @@ function drawGifKineticScatter({ ctx, width, height, text, elapsedMs, speedMulti
 	const intensityScale = Math.max(.25, animationIntensity / 100);
 	const cycleMs = 3900 / Math.max(.5, speedMultiplier);
 	const p = elapsedMs % cycleMs / cycleMs;
-	const baseSize = width < 420 ? 25 : 35;
+	const baseSize = Math.min(width < 420 ? 24 : 33, Math.max(20, Math.floor(height * .46)));
 	ctx.font = `900 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-	const lines = splitBalancedLines(ctx, text, width - 32);
-	const fontSize = lines.length > 1 ? Math.max(19, Math.round(baseSize * .82)) : baseSize;
+	const lines = splitBalancedLines(ctx, text, width - 28);
+	const fontSize = lines.length > 1 ? Math.min(Math.max(17, Math.round(baseSize * .78)), Math.floor(height * .35)) : baseSize;
 	ctx.font = `900 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
 	ctx.textBaseline = "middle";
 	ctx.textAlign = "center";
-	const lineGap = fontSize * 1.18;
+	const lineGap = fontSize * 1.12;
 	const topY = (height - lines.length * lineGap) / 2 + lineGap / 2;
 	const totalChars = Math.max(1, lines.join("").length);
 	let idx = 0;
@@ -59068,11 +59024,11 @@ function drawGifLiquidMetaball({ ctx, width, height, text, elapsedMs, speedMulti
 	const intensityScale = Math.max(.25, animationIntensity / 100);
 	const cycleMs = 4600 / Math.max(.5, speedMultiplier);
 	const p = elapsedMs % cycleMs / cycleMs;
-	const baseSize = width < 420 ? 24 : 33;
+	const baseSize = Math.min(width < 420 ? 23 : 31, Math.max(19, Math.floor(height * .45)));
 	ctx.font = `900 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-	if ("letterSpacing" in ctx) ctx.letterSpacing = "1px";
-	const lines = splitBalancedLines(ctx, text, width - 34);
-	const fontSize = lines.length > 1 ? Math.max(19, Math.round(baseSize * .82)) : baseSize;
+	if ("letterSpacing" in ctx) ctx.letterSpacing = "0.8px";
+	const lines = splitBalancedLines(ctx, text, width - 28);
+	const fontSize = lines.length > 1 ? Math.min(Math.max(16, Math.round(baseSize * .78)), Math.floor(height * .35)) : baseSize;
 	ctx.font = `900 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
 	ctx.textBaseline = "middle";
 	ctx.textAlign = "center";
@@ -59157,17 +59113,17 @@ function drawGifNeonArcReflect({ ctx, width, height, text, elapsedMs, speedMulti
 	const intensityScale = Math.max(.25, animationIntensity / 100);
 	const cycleMs = 4600 / Math.max(.5, speedMultiplier);
 	const p = elapsedMs % cycleMs / cycleMs;
-	const baseSize = width < 420 ? 22 : 30;
+	const baseSize = Math.min(width < 420 ? 21 : 28, Math.max(18, Math.floor(height * .42)));
 	ctx.font = `800 ${baseSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-	if ("letterSpacing" in ctx) ctx.letterSpacing = "1.2px";
-	const lines = splitBalancedLines(ctx, text, width - 36);
-	const fontSize = lines.length > 1 ? Math.max(18, Math.round(baseSize * .82)) : baseSize;
+	if ("letterSpacing" in ctx) ctx.letterSpacing = "1px";
+	const lines = splitBalancedLines(ctx, text, width - 30);
+	const fontSize = lines.length > 1 ? Math.min(Math.max(16, Math.round(baseSize * .78)), Math.floor(height * .33)) : baseSize;
 	ctx.font = `800 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
 	ctx.textBaseline = "middle";
 	ctx.textAlign = "center";
 	const cx = width / 2;
-	const textCenterY = height * .5;
-	const lineGap = fontSize * 1.15;
+	const textCenterY = height * .46;
+	const lineGap = fontSize * 1.1;
 	const topY = textCenterY - (lines.length - 1) * lineGap / 2;
 	const maxTextW = Math.max(...lines.map((l) => ctx.measureText(l).width), 140);
 	const arcProg = p < .72 ? easeOutCubic(p / .55) : p < .9 ? 1 : 1 - (p - .9) / .1;
@@ -59425,7 +59381,7 @@ function AnimatedTextTag({ text, target, settings, replayKey = 0, className = ""
 		const ctx = canvas.getContext("2d");
 		if (!ctx) return;
 		let width = target === "header_wordmark" ? 136 : 360;
-		let height = target === "header_wordmark" ? 34 : 118;
+		let height = target === "header_wordmark" ? 34 : 60;
 		let dpr = Math.min(window.devicePixelRatio || 1, 2);
 		const measureAndResize = () => {
 			dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -59435,8 +59391,8 @@ function AnimatedTextTag({ text, target, settings, replayKey = 0, className = ""
 				height = isNarrow ? 32 : 34;
 			} else {
 				const availW = (canvas.parentElement?.parentElement || canvas.parentElement)?.clientWidth || (typeof window !== "undefined" ? window.innerWidth - 48 : 360);
-				width = Math.min(720, Math.max(250, availW - 8));
-				height = width < 420 ? 116 : 122;
+				width = Math.min(680, Math.max(240, availW - 8));
+				height = width < 380 && text.trim().length > 17 ? 74 : width < 420 ? 58 : 66;
 			}
 			const pxW = Math.round(width * dpr);
 			const pxH = Math.round(height * dpr);
@@ -59448,11 +59404,19 @@ function AnimatedTextTag({ text, target, settings, replayKey = 0, className = ""
 				canvas.style.height = `${height}px`;
 			}
 		};
+		let resizeRafId = 0;
+		const scheduleMeasureAndResize = () => {
+			if (resizeRafId) return;
+			resizeRafId = window.requestAnimationFrame(() => {
+				resizeRafId = 0;
+				measureAndResize();
+			});
+		};
 		measureAndResize();
 		const hostEl = canvas.parentElement?.parentElement || canvas.parentElement;
-		const ro = typeof ResizeObserver !== "undefined" && hostEl ? new ResizeObserver(() => measureAndResize()) : null;
+		const ro = typeof ResizeObserver !== "undefined" && hostEl ? new ResizeObserver(scheduleMeasureAndResize) : null;
 		if (ro && hostEl) ro.observe(hostEl);
-		window.addEventListener("resize", measureAndResize);
+		window.addEventListener("resize", scheduleMeasureAndResize);
 		const startTime = performance.now();
 		let rafId = 0;
 		const tick = (now) => {
@@ -59473,8 +59437,9 @@ function AnimatedTextTag({ text, target, settings, replayKey = 0, className = ""
 		rafId = window.requestAnimationFrame(tick);
 		return () => {
 			window.cancelAnimationFrame(rafId);
+			if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
 			ro?.disconnect();
-			window.removeEventListener("resize", measureAndResize);
+			window.removeEventListener("resize", scheduleMeasureAndResize);
 		};
 	}, [
 		useGifCanvas,
@@ -59769,7 +59734,7 @@ var PRIMARY_LINKS = [
 		label: "Automation v2"
 	}
 ];
-function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenTerminal, onOpenChronos, user, authReady, isSigningIn = false, isSyncing = false, onSignIn, onSyncGoogle, onSignOut, isGuestMode = false, animationSettings = DEFAULT_SHARED_ANIMATION_SETTINGS, replayKey = 0 }) {
+function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, user, authReady, isSigningIn = false, isSyncing = false, onSignIn, onSyncGoogle, onSignOut, isGuestMode = false, animationSettings = DEFAULT_SHARED_ANIMATION_SETTINGS, replayKey = 0 }) {
 	const firstName = user?.displayName?.split(" ")[0] || user?.email?.split("@")[0] || "Account";
 	const initial = firstName.charAt(0).toUpperCase() || "A";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", {
@@ -59834,99 +59799,72 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenTerm
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center gap-1.5 sm:gap-2 shrink-0",
-					children: [
-						onOpenChronos && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					children: [onOpenAi && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						"data-testid": "open-ai-btn",
+						onClick: onOpenAi,
+						title: "Open JARVIS AI (or swipe right / Alt+→)",
+						className: "inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-cyan-200 bg-sky-500/20 hover:bg-sky-500/30 border border-cyan-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+							className: "w-3.5 h-3.5 text-cyan-300",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "AI" })]
+					}), !isGuestMode && (!authReady ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-xs text-slate-400 whitespace-nowrap shrink-0",
+						children: "Checking..."
+					}) : user ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-1.5 sm:gap-2",
+						children: [onSyncGoogle && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
-							"data-testid": "open-chronos-btn",
-							onClick: onOpenChronos,
-							"aria-label": "Open CHRONOS",
-							title: "Open CHRONOS (AI Clock & Schedule HUD)",
-							className: "p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, {
-								className: "w-4 h-4",
+							onClick: onSyncGoogle,
+							disabled: isSyncing,
+							"aria-label": "Sync Google Calendar and Tasks",
+							title: "Sync Google Calendar & Tasks",
+							className: "hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, {
+								className: `w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`,
 								"aria-hidden": "true"
-							})
-						}),
-						onOpenTerminal && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isSyncing ? "Syncing..." : "Sync" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
-							"data-testid": "open-terminal-btn",
-							onClick: onOpenTerminal,
-							"aria-label": "Open JARVIS Terminal / CLI Console",
-							title: "Open JARVIS Terminal / CLI Console",
-							className: "p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CodeXml, {
-								className: "w-4 h-4",
-								"aria-hidden": "true"
-							})
-						}),
-						onOpenAi && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							"data-testid": "open-ai-btn",
-							onClick: onOpenAi,
-							title: "Open JARVIS AI (or swipe right / Alt+→)",
-							className: "inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-cyan-200 bg-sky-500/20 hover:bg-sky-500/30 border border-cyan-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
-								className: "w-3.5 h-3.5 text-cyan-300",
-								"aria-hidden": "true"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "AI" })]
-						}),
-						!isGuestMode && (!authReady ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: "text-xs text-slate-400 whitespace-nowrap shrink-0",
-							children: "Checking..."
-						}) : user ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-1.5 sm:gap-2",
-							children: [onSyncGoogle && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: onSyncGoogle,
-								disabled: isSyncing,
-								"aria-label": "Sync Google Calendar and Tasks",
-								title: "Sync Google Calendar & Tasks",
-								className: "hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, {
-									className: `w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`,
+							"data-testid": "topbar-signout-btn",
+							onClick: onSignOut,
+							"aria-label": `Sign out (${firstName})`,
+							title: `Signed in as ${user.email || firstName}. Click to sign out.`,
+							className: "inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+							children: [
+								user.photoURL ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+									src: user.photoURL,
+									alt: "",
+									referrerPolicy: "no-referrer",
+									className: "w-4 h-4 rounded-full object-cover shrink-0"
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									"aria-hidden": "true",
+									className: "w-4 h-4 rounded-full bg-sky-500/30 text-sky-200 text-[10px] font-bold inline-flex items-center justify-center shrink-0",
+									children: initial
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "hidden sm:inline max-w-[90px] truncate",
+									children: firstName
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LogOut, {
+									className: "w-3.5 h-3.5 text-slate-400 shrink-0",
 									"aria-hidden": "true"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isSyncing ? "Syncing..." : "Sync" })]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								"data-testid": "topbar-signout-btn",
-								onClick: onSignOut,
-								"aria-label": `Sign out (${firstName})`,
-								title: `Signed in as ${user.email || firstName}. Click to sign out.`,
-								className: "inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-								children: [
-									user.photoURL ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
-										src: user.photoURL,
-										alt: "",
-										referrerPolicy: "no-referrer",
-										className: "w-4 h-4 rounded-full object-cover shrink-0"
-									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										className: "w-4 h-4 rounded-full bg-sky-500/30 text-sky-200 text-[10px] font-bold inline-flex items-center justify-center shrink-0",
-										children: initial
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "hidden sm:inline max-w-[90px] truncate",
-										children: firstName
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LogOut, {
-										className: "w-3.5 h-3.5 text-slate-400 shrink-0",
-										"aria-hidden": "true"
-									})
-								]
-							})]
-						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							"data-testid": "topbar-signin-btn",
-							onClick: onSignIn,
-							disabled: isSigningIn || isSyncing,
-							"aria-label": "Sign in with Google",
-							className: "inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LogIn, {
-								className: "w-3.5 h-3.5 shrink-0",
-								"aria-hidden": "true"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isSigningIn ? "Signing in..." : "Sign In" })]
-						}))
-					]
+								})
+							]
+						})]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						"data-testid": "topbar-signin-btn",
+						onClick: onSignIn,
+						disabled: isSigningIn || isSyncing,
+						"aria-label": "Sign in with Google",
+						className: "inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LogIn, {
+							className: "w-3.5 h-3.5 shrink-0",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isSigningIn ? "Signing in..." : "Sign In" })]
+					}))]
 				})
 			]
 		})
@@ -60156,31 +60094,40 @@ function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, onOpenA
 }
 // src/utils/homeStudio.ts
 var HOME_STUDIO_STORAGE_KEY = "jarvis_home_studio_v3";
+var OPERATOR_TITLE_STORAGE_KEY = "jarvis_operator_title";
 var OPERATOR_STORAGE_KEY = "jarvis_operator_name";
 function loadOperatorIdentity() {
 	try {
-		const raw = localStorage.getItem(OPERATOR_STORAGE_KEY);
-		if (!raw) return null;
-		const trimmed = raw.trim();
-		if (!trimmed) return null;
-		if (trimmed.startsWith("{")) {
-			const parsed = JSON.parse(trimmed);
-			const title = typeof parsed.title === "string" ? parsed.title.trim() : "";
-			const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
-			if (!name && !title) return null;
+		const rawTitle = localStorage.getItem(OPERATOR_TITLE_STORAGE_KEY);
+		const rawName = localStorage.getItem(OPERATOR_STORAGE_KEY);
+		if (!rawTitle && !rawName) return null;
+		const trimmedName = rawName?.trim() ?? "";
+		const trimmedTitle = rawTitle?.trim() ?? "";
+		if (trimmedName.startsWith("{")) {
+			const parsed = JSON.parse(trimmedName);
+			const legacyTitle = typeof parsed.title === "string" ? parsed.title.trim() : "";
+			const legacyName = typeof parsed.name === "string" ? parsed.name.trim() : "";
+			const resolvedTitle = trimmedTitle || legacyTitle;
+			const resolvedName = legacyName || "Nitinjay Pratap";
+			if (!resolvedName && !resolvedTitle) return null;
 			return {
-				title,
-				name: name || "Nitinjay Pratap"
+				title: resolvedTitle,
+				name: resolvedName
 			};
 		}
-		const parts = trimmed.split(/\s+/);
-		if (parts.length >= 2 && /^(boss|commander|sir|captain|chief|dr\.?|mr\.?|ms\.?)$/i.test(parts[0])) return {
+		if (rawTitle !== null) return {
+			title: trimmedTitle,
+			name: trimmedName || "Nitinjay Pratap"
+		};
+		if (!trimmedName) return null;
+		const parts = trimmedName.split(/\s+/);
+		if (parts.length >= 2 && /^(boss|commander|sir|king|captain|chief|dr\.?|mr\.?|ms\.?)$/i.test(parts[0])) return {
 			title: parts[0],
 			name: parts.slice(1).join(" ")
 		};
 		return {
-			title: "",
-			name: trimmed
+			title: "Boss",
+			name: trimmedName
 		};
 	} catch {
 		return null;
@@ -60192,7 +60139,8 @@ function saveOperatorIdentity(title, name) {
 		name: name.trim() || "Nitinjay Pratap"
 	};
 	try {
-		localStorage.setItem(OPERATOR_STORAGE_KEY, JSON.stringify(payload));
+		localStorage.setItem(OPERATOR_TITLE_STORAGE_KEY, payload.title);
+		localStorage.setItem(OPERATOR_STORAGE_KEY, payload.name);
 	} catch {}
 	if (typeof window !== "undefined") try {
 		window.dispatchEvent(new CustomEvent("jarvis-operator-changed", { detail: payload }));
@@ -60449,9 +60397,9 @@ var DEFAULT_HOME_STUDIO_CONFIG = {
 	quoteLanguage: "en",
 	quoteOffset: 0,
 	orbStyle: "arc",
-	orbSize: "standard",
+	orbSize: "compact",
 	animationsEnabled: true,
-	density: "comfortable",
+	density: "compact",
 	showSmartRecommendations: true,
 	quickActions: DEFAULT_QUICK_ACTIONS,
 	widgets: DEFAULT_WIDGETS
@@ -60513,9 +60461,9 @@ function loadHomeStudioConfig() {
 			quoteLanguage: parsed.quoteLanguage === "hi" ? "hi" : "en",
 			quoteOffset: typeof parsed.quoteOffset === "number" && Number.isFinite(parsed.quoteOffset) ? Math.max(0, Math.floor(parsed.quoteOffset)) : 0,
 			orbStyle: parsed.orbStyle === "minimal" || parsed.orbStyle === "pulse" ? parsed.orbStyle : "arc",
-			orbSize: parsed.orbSize === "compact" || parsed.orbSize === "large" ? parsed.orbSize : "standard",
+			orbSize: parsed.orbSize === "standard" || parsed.orbSize === "large" ? parsed.orbSize : "compact",
 			animationsEnabled: parsed.animationsEnabled !== false,
-			density: parsed.density === "compact" ? "compact" : "comfortable",
+			density: parsed.density === "comfortable" ? "comfortable" : "compact",
 			showSmartRecommendations: parsed.showSmartRecommendations !== false,
 			quickActions: safeActions,
 			widgets: mergedWidgets.map((w, idx) => ({
@@ -60541,22 +60489,23 @@ function getGreetingTimeSlot(date = /* @__PURE__ */ new Date()) {
 	if (hour >= 17 && hour <= 21) return "evening";
 	return "night";
 }
-function buildBossGreeting(date = /* @__PURE__ */ new Date()) {
+function buildBossGreeting(date = /* @__PURE__ */ new Date(), operatorTitle, operatorName) {
 	const slot = getGreetingTimeSlot(date);
+	const addressee = [(operatorTitle ?? "Boss").trim(), (operatorName ?? "").trim()].filter(Boolean).join(" ") || "Boss";
 	return {
 		slot,
-		cardLabel: {
-			morning: "Good Morning, Boss",
-			afternoon: "Good Afternoon, Boss",
-			evening: "Good Evening, Boss",
-			night: "Good Night, Boss"
-		}[slot],
+		cardLabel: `${{
+			morning: "Good Morning",
+			afternoon: "Good Afternoon",
+			evening: "Good Evening",
+			night: "Good Night"
+		}[slot]}, ${addressee}`,
 		speechGreeting: `${{
-			morning: "Good morning, Boss.",
-			afternoon: "Good afternoon, Boss.",
-			evening: "Good evening, Boss.",
-			night: "Good night, Boss."
-		}[slot]} All systems online. How can I help you today?`
+			morning: "Good morning",
+			afternoon: "Good afternoon",
+			evening: "Good evening",
+			night: "Good night"
+		}[slot]}, ${addressee}. All systems online. How can I help you today?`
 	};
 }
 function formatPersonalizedGreeting(config, date = /* @__PURE__ */ new Date()) {
@@ -61493,6 +61442,152 @@ async function compressImageFileToDataUrl(file, maxDimension = 1600, quality = .
 		img.src = rawDataUrl;
 	});
 }
+// src/components/AnimatedOperatorIdentity.tsx
+var CROWN_PALETTES = {
+	royal_gold: {
+		stop1: "#ffd700",
+		stop2: "#fff3a1",
+		stop3: "#f59e0b",
+		gemSide: "#fde047",
+		gemCenter: "#ffd700",
+		glow: "drop-shadow(0 0 12px rgba(255,215,0,0.78)) drop-shadow(0 0 22px rgba(245,158,11,0.45))"
+	},
+	cyber_cyan: {
+		stop1: "#00f0ff",
+		stop2: "#bae6fd",
+		stop3: "#0070f3",
+		gemSide: "#00f0ff",
+		gemCenter: "#e0f2fe",
+		glow: "drop-shadow(0 0 12px rgba(0,240,255,0.85)) drop-shadow(0 0 24px rgba(0,112,243,0.55))"
+	},
+	neon_purple: {
+		stop1: "#c084fc",
+		stop2: "#f0abfc",
+		stop3: "#00f0ff",
+		gemSide: "#00f0ff",
+		gemCenter: "#c084fc",
+		glow: "drop-shadow(0 0 12px rgba(168,85,247,0.85)) drop-shadow(0 0 24px rgba(0,240,255,0.45))"
+	}
+};
+function AnimatedOperatorIdentity({ operatorTitle, operatorName, sharedAnimation = DEFAULT_SHARED_ANIMATION_SETTINGS, crownStyle = "royal_gold", animationsEnabled = true, replayTrigger = 0, compact = false, showHorizonFlare = true, periodLabel, videoElement = null, videoTextureActive = false, onClickName, testId = "boss-decrypt-name" }) {
+	const gradId = (0, import_react.useId)().replace(/:/g, "");
+	const fullLabel = (0, import_react.useMemo)(() => {
+		const t = operatorTitle.trim();
+		const n = operatorName.trim() || "Nitinjay Pratap";
+		return t ? `${t} ${n}` : n;
+	}, [operatorTitle, operatorName]);
+	const [localReplay, setLocalReplay] = (0, import_react.useState)(0);
+	const colors = (0, import_react.useMemo)(() => resolveTagColors(sharedAnimation), [sharedAnimation]);
+	const effectiveSettings = (0, import_react.useMemo)(() => ({
+		...sharedAnimation,
+		animationsEnabled: animationsEnabled && sharedAnimation.animationsEnabled
+	}), [sharedAnimation, animationsEnabled]);
+	const crownPalette = crownStyle === "none" ? null : CROWN_PALETTES[crownStyle] ?? CROWN_PALETTES.royal_gold;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "flex flex-col items-center text-center max-w-full",
+		"data-animation-style": effectiveSettings.tagId,
+		"data-animation-speed": effectiveSettings.speedMultiplier,
+		"data-crown-style": crownStyle,
+		children: [
+			crownPalette && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+				"aria-hidden": "true",
+				"data-testid": "operator-crown-svg",
+				viewBox: "0 0 64 44",
+				style: { filter: crownPalette.glow },
+				className: `${compact ? "w-8 h-5.5 mb-0.5" : "w-12 h-9 sm:w-14 sm:h-10 mb-1"} animate-crown-float`,
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
+						id: `crown-${gradId}`,
+						x1: "0%",
+						y1: "0%",
+						x2: "100%",
+						y2: "100%",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "0%",
+								stopColor: crownPalette.stop1
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "52%",
+								stopColor: crownPalette.stop2
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "100%",
+								stopColor: crownPalette.stop3
+							})
+						]
+					}) }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
+						d: "M8 34 L5 13 L20 22 L32 6 L44 22 L59 13 L56 34 Z",
+						fill: `url(#crown-${gradId})`,
+						fillOpacity: "0.24",
+						stroke: `url(#crown-${gradId})`,
+						strokeWidth: "2.8",
+						strokeLinejoin: "round"
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
+						x: "9",
+						y: "34",
+						width: "46",
+						height: "4.5",
+						rx: "2.2",
+						fill: `url(#crown-${gradId})`,
+						opacity: "0.94"
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx: "5",
+						cy: "11.5",
+						r: "2.8",
+						fill: crownPalette.gemSide
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx: "32",
+						cy: "5",
+						r: "3.2",
+						fill: crownPalette.gemCenter
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx: "59",
+						cy: "11.5",
+						r: "2.8",
+						fill: crownPalette.gemSide
+					})
+				]
+			}),
+			periodLabel && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+				className: `${compact ? "text-xs sm:text-sm" : "text-sm sm:text-base"} font-medium text-sky-100/95 tracking-wide drop-shadow-[0_2px_10px_rgba(0,112,243,0.45)]`,
+				children: [periodLabel, ","]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+				"data-testid": testId,
+				title: "Tap to replay animation",
+				onClick: () => {
+					setLocalReplay((k) => k + 1);
+					onClickName?.();
+				},
+				className: `${compact ? "mt-0.5" : "mt-1"} inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold tracking-tight leading-tight cursor-pointer select-none break-words`,
+				style: { fontSize: compact ? "clamp(1.2rem, 4.4vw, 1.85rem)" : "clamp(1.6rem, 4.4vw, 3.1rem)" },
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedTextTag, {
+					text: fullLabel,
+					target: "operator_name",
+					settings: effectiveSettings,
+					replayKey: replayTrigger + localReplay,
+					videoElement,
+					videoTextureActive,
+					testId: `${testId}-tag`
+				})
+			}),
+			showHorizonFlare && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				"aria-hidden": "true",
+				className: `${compact ? "mt-1.5 w-32" : "mt-2.5 w-48 sm:w-72"} max-w-[85%] h-[2px] rounded-full`,
+				style: {
+					background: `linear-gradient(to right, transparent, ${colors.c1}, transparent)`,
+					boxShadow: `0 0 16px ${colors.glow}cc`
+				}
+			})
+		]
+	});
+}
 // src/components/HolographicBossHeader.tsx
 function buildSkyline() {
 	const towers = [];
@@ -61536,7 +61631,7 @@ function buildStars(count = 72) {
 	return list;
 }
 var STAR_FIELD = buildStars(76);
-function HolographicBossHeader({ dateFormatted, timeFormatted, periodLabel, showGreetingTime, showQuote, quoteId, quoteText, quoteStyle, isQuoteLiked, heartFlash, animationsEnabled, docHidden, retriggerKey = 0, wallpaperConfig, nameAnimationConfig, sharedAnimationSettings, videoSettings, videoObjectUrl = null, videoPlaybackCommand, onQuoteTap, onQuoteKeyDown }) {
+function HolographicBossHeader({ dateFormatted, timeFormatted, periodLabel, operatorTitle, operatorName, showGreetingTime, showQuote, quoteId, quoteText, quoteStyle, isQuoteLiked, heartFlash, animationsEnabled, docHidden, retriggerKey = 0, wallpaperConfig, nameAnimationConfig, sharedAnimationSettings, videoSettings, videoObjectUrl = null, videoPlaybackCommand, onQuoteTap, onQuoteKeyDown }) {
 	const canvasRef = (0, import_react.useRef)(null);
 	const bannerVideoRef = (0, import_react.useRef)(null);
 	const [bannerVideoEl, setBannerVideoEl] = (0, import_react.useState)(null);
@@ -61544,7 +61639,9 @@ function HolographicBossHeader({ dateFormatted, timeFormatted, periodLabel, show
 		bannerVideoRef.current = node;
 		setBannerVideoEl(node);
 	}, []);
-	const greetingHeadline = `${periodLabel}, Boss`;
+	const resolvedTitle = (operatorTitle ?? "Boss").trim();
+	const resolvedName = (operatorName ?? "").trim() || "Nitinjay Pratap";
+	const greetingHeadline = `${periodLabel}, ${resolvedTitle ? `${resolvedTitle} ${resolvedName}` : resolvedName}`;
 	const [localWallpaper, setLocalWallpaper] = (0, import_react.useState)(() => wallpaperConfig ?? loadCustomBannerWallpaperSync());
 	const [localSharedAnim, setLocalSharedAnim] = (0, import_react.useState)(() => sharedAnimationSettings ?? loadSharedAnimationSettings());
 	const [localVideoSettings, setLocalVideoSettings] = (0, import_react.useState)(() => videoSettings ?? loadOperatorVideoSettings());
@@ -61624,17 +61721,31 @@ function HolographicBossHeader({ dateFormatted, timeFormatted, periodLabel, show
 		let width = 0;
 		let height = 0;
 		let rafId = 0;
+		let resizeRafId = 0;
 		const resize = () => {
 			const rect = canvas.getBoundingClientRect();
 			const dpr = Math.min(window.devicePixelRatio || 1, 2);
 			width = Math.max(1, rect.width);
 			height = Math.max(1, rect.height);
-			canvas.width = Math.round(width * dpr);
-			canvas.height = Math.round(height * dpr);
+			const pxW = Math.round(width * dpr);
+			const pxH = Math.round(height * dpr);
+			const resized = canvas.width !== pxW || canvas.height !== pxH;
+			if (resized) {
+				canvas.width = pxW;
+				canvas.height = pxH;
+			}
 			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			return resized;
 		};
 		resize();
-		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+		const scheduleResize = () => {
+			if (resizeRafId) return;
+			resizeRafId = window.requestAnimationFrame(() => {
+				resizeRafId = 0;
+				if (resize() && !shouldAnimate) drawScene(performance.now());
+			});
+		};
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleResize) : null;
 		ro?.observe(canvas);
 		const drawScene = (timeMs) => {
 			const t = timeMs * .001;
@@ -61763,6 +61874,7 @@ function HolographicBossHeader({ dateFormatted, timeFormatted, periodLabel, show
 		if (shouldAnimate) rafId = window.requestAnimationFrame(renderLoop);
 		return () => {
 			if (rafId) window.cancelAnimationFrame(rafId);
+			if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
 			ro?.disconnect();
 		};
 	}, [
@@ -61839,12 +61951,13 @@ function HolographicBossHeader({ dateFormatted, timeFormatted, periodLabel, show
 				className: "pointer-events-none absolute bottom-1.5 right-1.5 w-3.5 h-3.5 border-b border-r border-[#00f0ff]/65 rounded-br"
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "relative z-10 px-3.5 sm:px-5 py-2.5 sm:py-3.5 flex flex-col items-center text-center gap-1.5 sm:gap-2",
+				className: "relative z-10 px-3 sm:px-5 py-2.5 sm:py-3 flex flex-col items-center text-center gap-1.5",
 				children: [
 					showGreetingTime && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "w-full flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-cyan-200/90",
+						className: "w-full flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-cyan-200/95",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-							className: "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#060f26]/80 border border-[#00f0ff]/30 backdrop-blur-md",
+							"data-testid": "greeting-datetime-pill",
+							className: "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#060f26]/85 border border-[#00f0ff]/35 backdrop-blur-md shadow-[0_0_12px_rgba(0,240,255,0.12)]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 									className: "w-1.5 h-1.5 rounded-full bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]",
@@ -61855,24 +61968,25 @@ function HolographicBossHeader({ dateFormatted, timeFormatted, periodLabel, show
 								timeFormatted
 							]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: "text-cyan-300/70 tracking-[0.18em] uppercase text-[9px] sm:text-[10px]",
+							className: "text-cyan-300/75 tracking-[0.18em] uppercase text-[9px] sm:text-[10px] shrink-0",
 							children: "JARVIS HUD"
 						})]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-						"data-testid": "boss-decrypt-name",
-						className: "font-display font-bold tracking-tight leading-tight text-[17px] sm:text-xl w-full flex items-center justify-center flex-wrap gap-1.5 drop-shadow-[0_0_16px_rgba(0,240,255,0.45)]",
-						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedTextTag, {
-							text: greetingHeadline,
-							target: "operator_name",
-							settings: {
-								...activeSharedAnim,
-								animationsEnabled: animationsEnabled && activeSharedAnim.animationsEnabled
-							},
-							replayKey: retriggerKey,
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "w-full flex flex-col items-center justify-center py-0.5",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedOperatorIdentity, {
+							operatorTitle: resolvedTitle,
+							operatorName: resolvedName,
+							sharedAnimation: activeSharedAnim,
+							crownStyle: nameAnimationConfig?.crownStyle ?? "royal_gold",
+							animationsEnabled,
+							replayTrigger: retriggerKey,
+							compact: true,
+							showHorizonFlare: true,
+							periodLabel,
 							videoElement: renderNameTextureVideo ? bannerVideoEl : null,
 							videoTextureActive: renderNameTextureVideo,
-							testId: "boss-decrypt-name-tag"
+							testId: "boss-decrypt-name"
 						})
 					}),
 					showQuote && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -62426,20 +62540,20 @@ function JarvisNeuralCore({ coreState, orbState, phaseLabel, isListening = false
 		}, 260);
 	};
 	const sizeMap = orbSize === "compact" ? {
-		wrap: "w-36 h-36 sm:w-40 sm:h-40",
-		core: "w-22 h-22 sm:w-24 sm:h-24",
-		icon: "w-7 h-7",
-		waveH: 38
+		wrap: "w-24 h-24 sm:w-28 sm:h-28",
+		core: "w-16 h-16 sm:w-[72px] sm:h-[72px]",
+		icon: "w-6 h-6",
+		waveH: 28
 	} : orbSize === "large" ? {
-		wrap: "w-48 h-48 sm:w-56 sm:h-56",
-		core: "w-32 h-32 sm:w-36 sm:h-36",
-		icon: "w-9 h-9",
-		waveH: 56
+		wrap: "w-36 h-36 sm:w-44 sm:h-44",
+		core: "w-24 h-24 sm:w-28 sm:h-28",
+		icon: "w-8 h-8",
+		waveH: 44
 	} : {
-		wrap: "w-44 h-44 sm:w-52 sm:h-52",
-		core: "w-28 h-28 sm:w-32 sm:h-32",
-		icon: "w-8 h-8 sm:w-9 sm:h-9",
-		waveH: 48
+		wrap: "w-28 h-28 sm:w-36 sm:h-36",
+		core: "w-20 h-20 sm:w-24 sm:h-24",
+		icon: "w-7 h-7",
+		waveH: 36
 	};
 	const isBusy = effectiveState === "listening" || effectiveState === "thinking" || effectiveState === "speaking" || effectiveState === "executing";
 	const bars = (0, import_react.useMemo)(() => liveBars ?? SIDE_BARS, [liveBars]);
@@ -62474,13 +62588,13 @@ function JarvisNeuralCore({ coreState, orbState, phaseLabel, isListening = false
 		if (effectiveState === "thinking") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HolographicBrainCore, { active: animationsEnabled });
 		if (effectiveState === "speaking") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			"aria-hidden": "true",
-			className: "flex items-center justify-center gap-[3.5px] w-full h-16 sm:h-20 px-2",
+			className: "flex items-center justify-center gap-[3px] w-full h-12 sm:h-14 px-2",
 			children: speakFrame.map((amp, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-				className: "w-[4px] sm:w-[4.5px] rounded-full transition-transform duration-75",
+				className: "w-[3.5px] sm:w-[4px] rounded-full transition-transform duration-75",
 				style: {
-					height: `${Math.max(10, Math.round(amp * 74))}px`,
+					height: `${Math.max(8, Math.round(amp * 46))}px`,
 					background: "linear-gradient(180deg, #00f0ff 0%, #0070f3 42%, #a855f7 76%, #ec4899 100%)",
-					boxShadow: "0 0 10px rgba(0, 240, 255, 0.72)"
+					boxShadow: "0 0 8px rgba(0, 240, 255, 0.72)"
 				}
 			}, idx))
 		});
@@ -62539,14 +62653,14 @@ function JarvisNeuralCore({ coreState, orbState, phaseLabel, isListening = false
 		"data-testid": "jarvis-neural-core",
 		"data-orb-state": effectiveState,
 		"data-phase": phaseLabel,
-		className: "w-full flex flex-col items-center gap-2 sm:gap-2.5 select-none",
+		className: "w-full flex flex-col items-center gap-1.5 sm:gap-2 select-none",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "w-full flex items-center justify-center gap-4 sm:gap-7",
+				className: "w-full flex items-center justify-center gap-3 sm:gap-6",
 				children: [
 					effectiveState !== "speaking" && renderSideWaveform("left"),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: `relative ${effectiveState === "speaking" ? "w-full max-w-[320px] h-40 sm:h-44" : sizeMap.wrap} flex items-center justify-center shrink-0 transition-all duration-300`,
+						className: `relative ${effectiveState === "speaking" ? "w-full max-w-[260px] h-20 sm:h-24" : sizeMap.wrap} flex items-center justify-center shrink-0 transition-all duration-300`,
 						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 								"aria-hidden": "true",
@@ -62662,7 +62776,7 @@ function JarvisNeuralCore({ coreState, orbState, phaseLabel, isListening = false
 								},
 								onClick: handleClick,
 								"aria-label": `JARVIS Neural Core — ${visual.prompt}`,
-								className: `relative flex items-center justify-center border-2 transition-all duration-300 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${effectiveState === "speaking" ? "w-full h-28 sm:h-32 rounded-[999px] px-4" : `${sizeMap.core} rounded-full`} ${animationsEnabled && effectiveState !== "speaking" ? "animate-glow-pulse" : ""}`,
+								className: `relative flex items-center justify-center border-2 transition-all duration-300 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${effectiveState === "speaking" ? "w-full h-16 sm:h-20 rounded-[999px] px-3" : `${sizeMap.core} rounded-full`} ${animationsEnabled && effectiveState !== "speaking" ? "animate-glow-pulse" : ""}`,
 								style: {
 									background: visual.coreGradient,
 									borderColor: `${visual.primary}d9`,
@@ -62673,7 +62787,7 @@ function JarvisNeuralCore({ coreState, orbState, phaseLabel, isListening = false
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 								"aria-hidden": "true",
-								className: "absolute -bottom-2 left-1/2 -translate-x-1/2 w-32 sm:w-44 h-3.5 rounded-[100%] blur-[1px] pointer-events-none opacity-85",
+								className: "absolute -bottom-1 left-1/2 -translate-x-1/2 w-24 sm:w-32 h-2.5 rounded-[100%] blur-[1px] pointer-events-none opacity-80",
 								style: { background: `radial-gradient(ellipse at center, ${visual.primary}cc 0%, ${visual.secondary}55 46%, transparent 78%)` }
 							})
 						]
@@ -62683,12 +62797,12 @@ function JarvisNeuralCore({ coreState, orbState, phaseLabel, isListening = false
 			}),
 			effectiveState !== "speaking" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				"aria-hidden": "true",
-				className: "flex sm:hidden items-center justify-center gap-1 h-7 mt-1",
+				className: "flex sm:hidden items-center justify-center gap-1 h-5",
 				children: bars.map((amp, i) => {
 					const isReactive = liveBars !== null;
-					const h = Math.max(6, Math.round(amp * 24));
+					const h = Math.max(4, Math.round(amp * 18));
 					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: `w-[3px] rounded-full ${animationsEnabled && !isReactive ? "animate-wave-bar" : ""}`,
+						className: `w-[2.5px] rounded-full ${animationsEnabled && !isReactive ? "animate-wave-bar" : ""}`,
 						style: {
 							height: `${h}px`,
 							background: visual.waveGradient,
@@ -62700,7 +62814,7 @@ function JarvisNeuralCore({ coreState, orbState, phaseLabel, isListening = false
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 				"data-testid": "neural-core-status-label",
-				className: `inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[11px] font-mono uppercase tracking-[0.2em] ${effectiveState === "idle" ? "border-[#00f0ff]/35 bg-[#060f26]/80 text-cyan-200" : effectiveState === "error" ? "border-rose-500/45 bg-rose-500/15 text-rose-200" : "border-[#00f0ff]/60 bg-[#00f0ff]/12 text-[#e0fbff]"}`,
+				className: `inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono uppercase tracking-[0.2em] ${effectiveState === "idle" ? "border-[#00f0ff]/35 bg-[#060f26]/80 text-cyan-200" : effectiveState === "error" ? "border-rose-500/45 bg-rose-500/15 text-rose-200" : "border-[#00f0ff]/60 bg-[#00f0ff]/12 text-[#e0fbff]"}`,
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					"aria-hidden": "true",
 					className: `w-1.5 h-1.5 rounded-full ${effectiveState === "error" ? "bg-rose-400 shadow-[0_0_8px_#fb7185]" : effectiveState === "thinking" ? "bg-violet-400 shadow-[0_0_8px_#a855f7] animate-pulse" : "bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] animate-pulse"}`
@@ -63316,9 +63430,13 @@ function CommandCenterView({ messages, activeCall, inlineConfirmation, isProcess
 		window.addEventListener("jarvis-tts-state", onTts);
 		return () => window.removeEventListener("jarvis-tts-state", onTts);
 	}, []);
-	const bossGreeting = (0, import_react.useMemo)(() => buildBossGreeting(now), [now]);
+	const bossGreeting = (0, import_react.useMemo)(() => buildBossGreeting(now, homeConfig.preferredTitle, homeConfig.displayName), [
+		now,
+		homeConfig.preferredTitle,
+		homeConfig.displayName
+	]);
 	(0, import_react.useEffect)(() => {
-		if (greetedRef.current || !voiceOutputEnabled) return;
+		if (greetedRef.current || !voiceOutputEnabled || !homeConfig.speakGreetingOnOpen) return;
 		greetedRef.current = true;
 		try {
 			speakNativeOrWeb(bossGreeting.speechGreeting, true, activePersonaId);
@@ -63326,6 +63444,7 @@ function CommandCenterView({ messages, activeCall, inlineConfirmation, isProcess
 	}, [
 		bossGreeting.speechGreeting,
 		voiceOutputEnabled,
+		homeConfig.speakGreetingOnOpen,
 		activePersonaId
 	]);
 	(0, import_react.useEffect)(() => {
@@ -63475,9 +63594,12 @@ function CommandCenterView({ messages, activeCall, inlineConfirmation, isProcess
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			"aria-hidden": "true",
 			className: "pointer-events-none absolute inset-0 z-0",
-			style: { background: hasFullscreenCustomWallpaper ? "rgba(3, 7, 18, 0.14)" : "radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.12), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.12), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)" }
+			style: {
+				background: hasFullscreenCustomWallpaper ? `rgba(3, 7, 18, ${Math.min(.85, Math.max(.12, homeConfig.overlayOpacity * .45)).toFixed(2)})` : "radial-gradient(880px 460px at 18% 8%, rgba(34, 211, 238, 0.12), transparent 62%), radial-gradient(760px 440px at 84% 22%, rgba(139, 92, 246, 0.12), transparent 64%), linear-gradient(180deg, rgba(3, 8, 22, 0.92) 0%, rgba(2, 6, 18, 0.98) 100%)",
+				backdropFilter: hasFullscreenCustomWallpaper && homeConfig.wallpaperBlur > 0 ? `blur(${Math.min(12, homeConfig.wallpaperBlur * .35).toFixed(1)}px)` : void 0
+			}
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "relative z-10 flex-1 min-h-0 flex flex-col justify-between gap-2.5 sm:gap-3.5 p-2.5 sm:p-4",
+			className: "relative z-10 flex-1 min-h-0 flex flex-col justify-between gap-2 sm:gap-3 p-2 sm:p-3.5 overflow-y-auto overflow-x-hidden",
 			children: [
 				activeCall && activeCall.status !== "ended" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					role: "status",
@@ -63625,9 +63747,9 @@ function CommandCenterView({ messages, activeCall, inlineConfirmation, isProcess
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 					"data-testid": "home-orb-panel",
-					className: "flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl border border-sky-400/25 bg-[#050c1f]/75 backdrop-blur-xl px-3 sm:px-6 py-3 sm:py-4 flex flex-col items-center justify-between gap-2.5 shadow-[0_14px_40px_rgba(2,6,23,0.52)]",
+					className: "flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl border border-sky-400/25 bg-[#050c1f]/75 backdrop-blur-xl px-3 sm:px-5 py-2 sm:py-3 flex flex-col items-center justify-between gap-1.5 sm:gap-2 shadow-[0_12px_32px_rgba(2,6,23,0.5)]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-2 sm:gap-3",
+						className: "flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-1.5 sm:gap-2",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(JarvisNeuralCore, {
 							coreState: effectiveCoreState,
 							orbState,
@@ -63642,11 +63764,14 @@ function CommandCenterView({ messages, activeCall, inlineConfirmation, isProcess
 							onLongPress: handleOrbLongPress
 						}), latestJarvisReply && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							"data-testid": "home-latest-reply",
-							className: "w-full max-w-2xl max-h-24 sm:max-h-28 overflow-y-auto px-3.5 py-2 rounded-xl bg-[#040a1a]/75 border border-[#00f0ff]/20 text-center text-xs sm:text-sm text-cyan-50/95 leading-snug",
-							children: latestJarvisReply
+							className: "w-full max-w-xl max-h-12 sm:max-h-14 overflow-y-auto px-3 py-1.5 rounded-xl bg-[#040a1a]/80 border border-[#00f0ff]/20 text-center text-[11px] sm:text-xs text-cyan-50/95 leading-snug",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "line-clamp-2",
+								children: latestJarvisReply
+							})
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "shrink-0 w-full pt-1",
+						className: "shrink-0 w-full pt-0.5",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(NeonCommandBar, {
 							value: input,
 							onChangeValue: setInput,
@@ -82756,162 +82881,16 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 		]
 	});
 }
-// src/components/AnimatedOperatorIdentity.tsx
-var CROWN_PALETTES = {
-	royal_gold: {
-		stop1: "#ffd700",
-		stop2: "#fff3a1",
-		stop3: "#f59e0b",
-		gemSide: "#fde047",
-		gemCenter: "#ffd700",
-		glow: "drop-shadow(0 0 12px rgba(255,215,0,0.78)) drop-shadow(0 0 22px rgba(245,158,11,0.45))"
-	},
-	cyber_cyan: {
-		stop1: "#00f0ff",
-		stop2: "#bae6fd",
-		stop3: "#0070f3",
-		gemSide: "#00f0ff",
-		gemCenter: "#e0f2fe",
-		glow: "drop-shadow(0 0 12px rgba(0,240,255,0.85)) drop-shadow(0 0 24px rgba(0,112,243,0.55))"
-	},
-	neon_purple: {
-		stop1: "#c084fc",
-		stop2: "#f0abfc",
-		stop3: "#00f0ff",
-		gemSide: "#00f0ff",
-		gemCenter: "#c084fc",
-		glow: "drop-shadow(0 0 12px rgba(168,85,247,0.85)) drop-shadow(0 0 24px rgba(0,240,255,0.45))"
-	}
-};
-function AnimatedOperatorIdentity({ operatorTitle, operatorName, sharedAnimation = DEFAULT_SHARED_ANIMATION_SETTINGS, crownStyle = "royal_gold", animationsEnabled = true, replayTrigger = 0, compact = false, showHorizonFlare = true, periodLabel, videoElement = null, videoTextureActive = false, onClickName, testId = "boss-decrypt-name" }) {
-	const gradId = (0, import_react.useId)().replace(/:/g, "");
-	const fullLabel = (0, import_react.useMemo)(() => {
-		const t = operatorTitle.trim();
-		const n = operatorName.trim() || "Nitinjay Pratap";
-		return t ? `${t} ${n}` : n;
-	}, [operatorTitle, operatorName]);
-	const [localReplay, setLocalReplay] = (0, import_react.useState)(0);
-	const colors = (0, import_react.useMemo)(() => resolveTagColors(sharedAnimation), [sharedAnimation]);
-	const effectiveSettings = (0, import_react.useMemo)(() => ({
-		...sharedAnimation,
-		animationsEnabled: animationsEnabled && sharedAnimation.animationsEnabled
-	}), [sharedAnimation, animationsEnabled]);
-	const crownPalette = crownStyle === "none" ? null : CROWN_PALETTES[crownStyle] ?? CROWN_PALETTES.royal_gold;
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: "flex flex-col items-center text-center max-w-full",
-		"data-animation-style": effectiveSettings.tagId,
-		"data-animation-speed": effectiveSettings.speedMultiplier,
-		"data-crown-style": crownStyle,
-		children: [
-			crownPalette && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
-				"aria-hidden": "true",
-				"data-testid": "operator-crown-svg",
-				viewBox: "0 0 64 44",
-				style: { filter: crownPalette.glow },
-				className: `${compact ? "w-10 h-7 mb-1" : "w-12 h-9 sm:w-14 sm:h-10 mb-1"} animate-crown-float`,
-				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
-						id: `crown-${gradId}`,
-						x1: "0%",
-						y1: "0%",
-						x2: "100%",
-						y2: "100%",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "0%",
-								stopColor: crownPalette.stop1
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "52%",
-								stopColor: crownPalette.stop2
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "100%",
-								stopColor: crownPalette.stop3
-							})
-						]
-					}) }),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
-						d: "M8 34 L5 13 L20 22 L32 6 L44 22 L59 13 L56 34 Z",
-						fill: `url(#crown-${gradId})`,
-						fillOpacity: "0.24",
-						stroke: `url(#crown-${gradId})`,
-						strokeWidth: "2.8",
-						strokeLinejoin: "round"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
-						x: "9",
-						y: "34",
-						width: "46",
-						height: "4.5",
-						rx: "2.2",
-						fill: `url(#crown-${gradId})`,
-						opacity: "0.94"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-						cx: "5",
-						cy: "11.5",
-						r: "2.8",
-						fill: crownPalette.gemSide
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-						cx: "32",
-						cy: "5",
-						r: "3.2",
-						fill: crownPalette.gemCenter
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-						cx: "59",
-						cy: "11.5",
-						r: "2.8",
-						fill: crownPalette.gemSide
-					})
-				]
-			}),
-			periodLabel && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-				className: "text-sm sm:text-base font-medium text-sky-100/95 tracking-wide drop-shadow-[0_2px_10px_rgba(0,112,243,0.45)]",
-				children: [periodLabel, ","]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-				"data-testid": testId,
-				title: "Tap to replay animation",
-				onClick: () => {
-					setLocalReplay((k) => k + 1);
-					onClickName?.();
-				},
-				className: "mt-1 inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold tracking-tight leading-tight cursor-pointer select-none break-words",
-				style: { fontSize: compact ? "clamp(1.35rem, 3vw, 2rem)" : "clamp(1.6rem, 4.4vw, 3.1rem)" },
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedTextTag, {
-					text: fullLabel,
-					target: "operator_name",
-					settings: effectiveSettings,
-					replayKey: replayTrigger + localReplay,
-					videoElement,
-					videoTextureActive,
-					testId: `${testId}-tag`
-				})
-			}),
-			showHorizonFlare && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				"aria-hidden": "true",
-				className: `mt-2.5 ${compact ? "w-36" : "w-48 sm:w-72"} max-w-[85%] h-[2px] rounded-full`,
-				style: {
-					background: `linear-gradient(to right, transparent, ${colors.c1}, transparent)`,
-					boxShadow: `0 0 16px ${colors.glow}cc`
-				}
-			})
-		]
-	});
-}
 // src/components/HomeStudioView.tsx
 var STUDIO_SECTIONS = [
 	{
 		id: "studio",
-		label: "Operator Name & Video Animation",
+		label: "Operator & Video",
 		icon: Film
 	},
 	{
 		id: "wallpapers",
-		label: "Wallpaper & Themes",
+		label: "Wallpaper & Scenes",
 		icon: Image$1
 	},
 	{
@@ -82921,38 +82900,18 @@ var STUDIO_SECTIONS = [
 	},
 	{
 		id: "themes",
-		label: "Color Themes",
+		label: "Themes & Look",
 		icon: Palette
 	},
 	{
-		id: "appearance",
-		label: "Appearance",
-		icon: SlidersVertical
-	},
-	{
 		id: "widgets",
-		label: "Widgets",
+		label: "Widgets & Actions",
 		icon: Layers
 	},
 	{
-		id: "quick_actions",
-		label: "Quick Actions",
-		icon: LayoutGrid
-	},
-	{
 		id: "orb",
-		label: "Orb Style",
+		label: "Orb & Layout",
 		icon: Sparkles
-	},
-	{
-		id: "animations",
-		label: "Animations",
-		icon: Zap
-	},
-	{
-		id: "layout",
-		label: "Layout",
-		icon: Settings
 	}
 ];
 var QUICK_ACTION_ICONS = {
@@ -83478,7 +83437,7 @@ function HomeStudioView({ config, onUpdateConfig, bannerWallpaper: externalBanne
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							className: "text-[11px] text-slate-400",
-							children: "Saved automatically to localStorage['jarvis_operator_name']. Video uploads never alter your name."
+							children: "Saved automatically to localStorage['jarvis_operator_title'] and localStorage['jarvis_operator_name']. Video uploads never alter your name."
 						})
 					]
 				})]
@@ -84322,7 +84281,7 @@ function HomeStudioView({ config, onUpdateConfig, bannerWallpaper: externalBanne
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("nav", {
 				"aria-label": "Home Studio sections",
-				className: "flex items-center gap-1.5 overflow-x-auto pb-1",
+				className: "grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch gap-1.5 pb-1",
 				children: STUDIO_SECTIONS.map((item) => {
 					const Icon = item.icon;
 					const active = section === item.id;
@@ -84341,132 +84300,147 @@ function HomeStudioView({ config, onUpdateConfig, bannerWallpaper: externalBanne
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 				className: "glass-panel rounded-2xl p-4 sm:p-6 space-y-6",
 				children: [
-					section === "studio" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					section === "studio" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: "space-y-6",
-						children: [renderOperatorNameAndVideoSection(), renderWallpaperAndThemesCard()]
+						children: renderOperatorNameAndVideoSection()
 					}),
 					section === "themes" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-4",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-								className: "text-base font-semibold text-slate-100",
-								children: "Color Themes"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "text-xs text-slate-400",
-								children: "Select a theme for instant live preview across the Home dashboard."
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5",
-								children: HOME_THEMES.map((theme) => {
-									const selected = config.themeId === theme.id;
-									return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "button",
-										"data-testid": `studio-theme-${theme.id}`,
-										onClick: () => {
-											update({ themeId: theme.id });
-											setNotice(`Applied "${theme.name}" theme.`);
-										},
-										className: `p-4 rounded-xl border text-left space-y-3 cursor-pointer transition-all ${selected ? "border-sky-400 bg-sky-500/12" : "border-slate-800 bg-slate-950/70 hover:border-slate-600"}`,
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center justify-between gap-2",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-sm font-semibold text-slate-100",
-													children: theme.name
-												}), selected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
-													className: "w-4 h-4 text-sky-300",
-													"aria-hidden": "true"
-												})]
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-												className: "flex items-center gap-2",
-												children: theme.previewSwatches.map((hex, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "h-6 flex-1 rounded-md border border-white/10",
-													style: { backgroundColor: hex }
-												}, i))
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												className: "text-xs text-slate-400 leading-relaxed",
-												children: theme.description
-											})
-										]
-									}, theme.id);
-								})
-							})
-						]
-					}),
-					section === "appearance" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-5 max-w-xl",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-								className: "text-base font-semibold text-slate-100",
-								children: "Appearance"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-								className: "block space-y-2 text-xs text-slate-300",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "flex justify-between",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Readability Overlay Darkness" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "font-mono tabular-nums text-sky-300",
-										children: [Math.round(config.overlayOpacity * 100), "%"]
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-									type: "range",
-									min: .3,
-									max: .92,
-									step: .02,
-									value: config.overlayOpacity,
-									onChange: (e) => update({ overlayOpacity: Number(e.target.value) }),
-									className: "w-full accent-sky-400 cursor-pointer"
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-								className: "block space-y-2 text-xs text-slate-300",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "flex justify-between",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Background Blur" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "font-mono tabular-nums text-sky-300",
-										children: [config.wallpaperBlur, "px"]
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-									type: "range",
-									min: 0,
-									max: 20,
-									step: 1,
-									value: config.wallpaperBlur,
-									onChange: (e) => update({ wallpaperBlur: Number(e.target.value) }),
-									className: "w-full accent-sky-400 cursor-pointer"
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-								className: "block space-y-2 text-xs text-slate-300",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "flex justify-between",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Background Brightness" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "font-mono tabular-nums text-sky-300",
-										children: [Math.round(config.wallpaperBrightness * 100), "%"]
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-									type: "range",
-									min: .25,
-									max: 1.2,
-									step: .05,
-									value: config.wallpaperBrightness,
-									onChange: (e) => update({ wallpaperBrightness: Number(e.target.value) }),
-									className: "w-full accent-sky-400 cursor-pointer"
-								})]
-							})
-						]
-					}),
-					section === "greeting" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "space-y-6",
-						children: [renderOperatorNameAndVideoSection(), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "space-y-4 max-w-xl pt-2 border-t border-slate-800/80",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-4",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+									className: "text-base font-semibold text-slate-100",
+									children: "Color Themes"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-400",
+									children: "Select a theme for instant live preview across the Home dashboard."
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5",
+									children: HOME_THEMES.map((theme) => {
+										const selected = config.themeId === theme.id;
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											"data-testid": `studio-theme-${theme.id}`,
+											onClick: () => {
+												update({ themeId: theme.id });
+												setNotice(`Applied "${theme.name}" theme.`);
+											},
+											className: `p-4 rounded-xl border text-left space-y-3 cursor-pointer transition-all ${selected ? "border-sky-400 bg-sky-500/12" : "border-slate-800 bg-slate-950/70 hover:border-slate-600"}`,
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-between gap-2",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-sm font-semibold text-slate-100",
+														children: theme.name
+													}), selected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+														className: "w-4 h-4 text-sky-300",
+														"aria-hidden": "true"
+													})]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+													className: "flex items-center gap-2",
+													children: theme.previewSwatches.map((hex, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "h-6 flex-1 rounded-md border border-white/10",
+														style: { backgroundColor: hex }
+													}, i))
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "text-xs text-slate-400 leading-relaxed",
+													children: theme.description
+												})
+											]
+										}, theme.id);
+									})
+								})
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-5 max-w-xl pt-4 border-t border-slate-800/80",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
 									className: "text-sm font-semibold text-slate-100",
-									children: "Greeting Speech & Format"
+									children: "Appearance & Readability"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+									className: "block space-y-2 text-xs text-slate-300",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex justify-between",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Readability Overlay Darkness" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-mono tabular-nums text-sky-300",
+											children: [Math.round(config.overlayOpacity * 100), "%"]
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "range",
+										min: .3,
+										max: .92,
+										step: .02,
+										value: config.overlayOpacity,
+										onChange: (e) => update({ overlayOpacity: Number(e.target.value) }),
+										className: "w-full accent-sky-400 cursor-pointer"
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+									className: "block space-y-2 text-xs text-slate-300",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex justify-between",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Background Blur" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-mono tabular-nums text-sky-300",
+											children: [config.wallpaperBlur, "px"]
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "range",
+										min: 0,
+										max: 20,
+										step: 1,
+										value: config.wallpaperBlur,
+										onChange: (e) => update({ wallpaperBlur: Number(e.target.value) }),
+										className: "w-full accent-sky-400 cursor-pointer"
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+									className: "block space-y-2 text-xs text-slate-300",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex justify-between",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Background Brightness" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-mono tabular-nums text-sky-300",
+											children: [Math.round(config.wallpaperBrightness * 100), "%"]
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "range",
+										min: .25,
+										max: 1.2,
+										step: .05,
+										value: config.wallpaperBrightness,
+										onChange: (e) => update({ wallpaperBrightness: Number(e.target.value) }),
+										className: "w-full accent-sky-400 cursor-pointer"
+									})]
+								})
+							]
+						})]
+					}),
+					section === "greeting" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "space-y-6",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-4 max-w-xl",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+									className: "text-base font-semibold text-slate-100",
+									children: "Greeting & Speech"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-xs text-slate-400",
+									children: [
+										"Configure how JARVIS greets",
+										" ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-cyan-200 font-medium",
+											children: [config.preferredTitle, config.displayName].filter(Boolean).join(" ") || "Boss Nitinjay Pratap"
+										}),
+										" ",
+										"on the Home Banner and via voice when enabled."
+									]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "grid grid-cols-1 sm:grid-cols-2 gap-4",
@@ -84554,7 +84528,7 @@ function HomeStudioView({ config, onUpdateConfig, bannerWallpaper: externalBanne
 									]
 								})
 							]
-						})]
+						})
 					}),
 					section === "wallpapers" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "space-y-6",
@@ -84657,429 +84631,435 @@ function HomeStudioView({ config, onUpdateConfig, bannerWallpaper: externalBanne
 						})]
 					}),
 					section === "widgets" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-4",
+						className: "space-y-8",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-								className: "text-base font-semibold text-slate-100",
-								children: "Widgets"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => update({ widgets: DEFAULT_WIDGETS }),
-								className: "text-xs font-medium text-sky-300 hover:text-sky-200 cursor-pointer",
-								children: "Reset Layout"
-							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "divide-y divide-slate-800/80",
-							children: config.widgets.map((widget, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "py-3 flex flex-wrap items-center justify-between gap-3",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-3 min-w-0",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-										type: "button",
-										onClick: () => update({ widgets: config.widgets.map((w) => w.id === widget.id ? {
-											...w,
-											visible: !w.visible
-										} : w) }),
-										"aria-label": `${widget.visible ? "Hide" : "Show"} ${widget.label}`,
-										className: `p-2 rounded-lg border cursor-pointer ${widget.visible ? "bg-sky-500/15 border-sky-400/40 text-sky-200" : "bg-slate-950 border-slate-800 text-slate-500"}`,
-										children: widget.visible ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Eye, {
-											className: "w-4 h-4",
-											"aria-hidden": "true"
-										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EyeOff, {
-											className: "w-4 h-4",
-											"aria-hidden": "true"
-										})
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-sm font-medium text-slate-100",
-										children: widget.label
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
-											"aria-label": `${widget.label} size`,
-											value: widget.size,
-											onChange: (e) => update({ widgets: config.widgets.map((w) => w.id === widget.id ? {
-												...w,
-												size: e.target.value
-											} : w) }),
-											className: "px-2.5 py-1.5 text-xs text-slate-200 bg-slate-950 border border-slate-700 rounded-lg",
-											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-													value: "compact",
-													children: "Compact"
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-													value: "standard",
-													children: "Standard"
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-													value: "wide",
-													children: "Wide"
-												})
-											]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											disabled: idx === 0,
-											onClick: () => handleMoveWidget(idx, -1),
-											"aria-label": `Move ${widget.label} up`,
-											className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
-											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUp, {
-												className: "w-3.5 h-3.5",
-												"aria-hidden": "true"
-											})
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											disabled: idx === config.widgets.length - 1,
-											onClick: () => handleMoveWidget(idx, 1),
-											"aria-label": `Move ${widget.label} down`,
-											className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
-											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDown, {
-												className: "w-3.5 h-3.5",
-												"aria-hidden": "true"
-											})
-										})
-									]
-								})]
-							}, widget.id))
-						})]
-					}),
-					section === "quick_actions" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-5",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-4",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "flex items-center justify-between gap-2",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 									className: "text-base font-semibold text-slate-100",
-									children: "Quick Actions"
+									children: "Widgets"
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
-									onClick: () => update({ quickActions: DEFAULT_QUICK_ACTIONS }),
+									onClick: () => update({ widgets: DEFAULT_WIDGETS }),
 									className: "text-xs font-medium text-sky-300 hover:text-sky-200 cursor-pointer",
-									children: "Reset Defaults"
+									children: "Reset Layout"
 								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 								className: "divide-y divide-slate-800/80",
-								children: config.quickActions.map((action, idx) => {
-									const Icon = QUICK_ACTION_ICONS[action.icon] ?? Globe;
-									const isEditing = editingActionId === action.id;
-									return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "py-3 space-y-2",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex flex-wrap items-center justify-between gap-3",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center gap-3 min-w-0",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "p-2 rounded-lg bg-slate-900 border border-slate-700 text-sky-300",
-													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, {
-														className: "w-4 h-4",
-														"aria-hidden": "true"
-													})
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-sm font-medium text-slate-100 truncate",
-													children: action.label
-												})]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center gap-1.5",
+								children: config.widgets.map((widget, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "py-3 flex flex-wrap items-center justify-between gap-3",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-3 min-w-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => update({ widgets: config.widgets.map((w) => w.id === widget.id ? {
+												...w,
+												visible: !w.visible
+											} : w) }),
+											"aria-label": `${widget.visible ? "Hide" : "Show"} ${widget.label}`,
+											className: `p-2 rounded-lg border cursor-pointer ${widget.visible ? "bg-sky-500/15 border-sky-400/40 text-sky-200" : "bg-slate-950 border-slate-800 text-slate-500"}`,
+											children: widget.visible ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Eye, {
+												className: "w-4 h-4",
+												"aria-hidden": "true"
+											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EyeOff, {
+												className: "w-4 h-4",
+												"aria-hidden": "true"
+											})
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-sm font-medium text-slate-100",
+											children: widget.label
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+												"aria-label": `${widget.label} size`,
+												value: widget.size,
+												onChange: (e) => update({ widgets: config.widgets.map((w) => w.id === widget.id ? {
+													...w,
+													size: e.target.value
+												} : w) }),
+												className: "px-2.5 py-1.5 text-xs text-slate-200 bg-slate-950 border border-slate-700 rounded-lg",
 												children: [
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-														type: "button",
-														onClick: () => setEditingActionId(isEditing ? null : action.id),
-														className: "px-2.5 py-1.5 text-xs text-slate-300 bg-slate-950 border border-slate-800 hover:border-slate-600 rounded-lg cursor-pointer",
-														children: isEditing ? "Done" : "Edit"
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+														value: "compact",
+														children: "Compact"
 													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-														type: "button",
-														disabled: idx === 0,
-														onClick: () => update({ quickActions: reorderList(config.quickActions, idx, idx - 1) }),
-														"aria-label": `Move ${action.label} up`,
-														className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
-														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUp, {
-															className: "w-3.5 h-3.5",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+														value: "standard",
+														children: "Standard"
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+														value: "wide",
+														children: "Wide"
+													})
+												]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												disabled: idx === 0,
+												onClick: () => handleMoveWidget(idx, -1),
+												"aria-label": `Move ${widget.label} up`,
+												className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUp, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												})
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												disabled: idx === config.widgets.length - 1,
+												onClick: () => handleMoveWidget(idx, 1),
+												"aria-label": `Move ${widget.label} down`,
+												className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDown, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												})
+											})
+										]
+									})]
+								}, widget.id))
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-5 pt-4 border-t border-slate-800/80",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+										className: "text-sm font-semibold text-slate-100",
+										children: "Quick Actions"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => update({ quickActions: DEFAULT_QUICK_ACTIONS }),
+										className: "text-xs font-medium text-sky-300 hover:text-sky-200 cursor-pointer",
+										children: "Reset Defaults"
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "divide-y divide-slate-800/80",
+									children: config.quickActions.map((action, idx) => {
+										const Icon = QUICK_ACTION_ICONS[action.icon] ?? Globe;
+										const isEditing = editingActionId === action.id;
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "py-3 space-y-2",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex flex-wrap items-center justify-between gap-3",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center gap-3 min-w-0",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "p-2 rounded-lg bg-slate-900 border border-slate-700 text-sky-300",
+														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, {
+															className: "w-4 h-4",
 															"aria-hidden": "true"
 														})
-													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-														type: "button",
-														disabled: idx === config.quickActions.length - 1,
-														onClick: () => update({ quickActions: reorderList(config.quickActions, idx, idx + 1) }),
-														"aria-label": `Move ${action.label} down`,
-														className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
-														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDown, {
-															className: "w-3.5 h-3.5",
-															"aria-hidden": "true"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-sm font-medium text-slate-100 truncate",
+														children: action.label
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center gap-1.5",
+													children: [
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+															type: "button",
+															onClick: () => setEditingActionId(isEditing ? null : action.id),
+															className: "px-2.5 py-1.5 text-xs text-slate-300 bg-slate-950 border border-slate-800 hover:border-slate-600 rounded-lg cursor-pointer",
+															children: isEditing ? "Done" : "Edit"
+														}),
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+															type: "button",
+															disabled: idx === 0,
+															onClick: () => update({ quickActions: reorderList(config.quickActions, idx, idx - 1) }),
+															"aria-label": `Move ${action.label} up`,
+															className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
+															children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUp, {
+																className: "w-3.5 h-3.5",
+																"aria-hidden": "true"
+															})
+														}),
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+															type: "button",
+															disabled: idx === config.quickActions.length - 1,
+															onClick: () => update({ quickActions: reorderList(config.quickActions, idx, idx + 1) }),
+															"aria-label": `Move ${action.label} down`,
+															className: "p-1.5 text-slate-300 disabled:text-slate-600 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
+															children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDown, {
+																className: "w-3.5 h-3.5",
+																"aria-hidden": "true"
+															})
+														}),
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+															type: "button",
+															onClick: () => update({ quickActions: config.quickActions.filter((a) => a.id !== action.id) }),
+															"aria-label": `Remove ${action.label}`,
+															className: "p-1.5 text-slate-400 hover:text-rose-300 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
+															children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+																className: "w-3.5 h-3.5",
+																"aria-hidden": "true"
+															})
 														})
+													]
+												})]
+											}), isEditing && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+														type: "text",
+														value: action.label,
+														onChange: (e) => update({ quickActions: config.quickActions.map((a) => a.id === action.id ? {
+															...a,
+															label: e.target.value
+														} : a) }),
+														"aria-label": "Edit shortcut label",
+														className: "px-3 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
 													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-														type: "button",
-														onClick: () => update({ quickActions: config.quickActions.filter((a) => a.id !== action.id) }),
-														"aria-label": `Remove ${action.label}`,
-														className: "p-1.5 text-slate-400 hover:text-rose-300 bg-slate-950 border border-slate-800 rounded-lg cursor-pointer",
-														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
-															className: "w-3.5 h-3.5",
-															"aria-hidden": "true"
-														})
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+														"aria-label": "Change shortcut icon",
+														value: action.icon,
+														onChange: (e) => update({ quickActions: config.quickActions.map((a) => a.id === action.id ? {
+															...a,
+															icon: e.target.value
+														} : a) }),
+														className: "px-3 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg",
+														children: ICON_OPTIONS.map((ic) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: ic,
+															children: ic
+														}, ic))
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+														type: "text",
+														value: action.target || "",
+														placeholder: "Optional URL or tab",
+														onChange: (e) => update({ quickActions: config.quickActions.map((a) => a.id === action.id ? {
+															...a,
+															target: e.target.value
+														} : a) }),
+														className: "px-3 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
 													})
 												]
 											})]
-										}), isEditing && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2",
+										}, action.id);
+									})
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+									onSubmit: handleAddQuickAction,
+									className: "pt-4 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-4 gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-1.5",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+												ref: newLabelRef,
+												type: "text",
+												value: newActionLabel,
+												onChange: (e) => setNewActionLabel(e.target.value),
+												placeholder: "Shortcut name",
+												className: "flex-1 min-w-0 px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
+												value: newActionLabel,
+												onChangeValue: setNewActionLabel,
+												inputRef: newLabelRef,
+												size: "xs",
+												label: "Dictate shortcut name"
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+											"aria-label": "New shortcut icon",
+											value: newActionIcon,
+											onChange: (e) => setNewActionIcon(e.target.value),
+											className: "px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg",
+											children: ICON_OPTIONS.map((ic) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: ic,
+												children: ic
+											}, ic))
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+											"aria-label": "New shortcut action type",
+											value: newActionType,
+											onChange: (e) => setNewActionType(e.target.value),
+											className: "px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg",
 											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-													type: "text",
-													value: action.label,
-													onChange: (e) => update({ quickActions: config.quickActions.map((a) => a.id === action.id ? {
-														...a,
-														label: e.target.value
-													} : a) }),
-													"aria-label": "Edit shortcut label",
-													className: "px-3 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+													value: "url",
+													children: "Open URL"
 												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
-													"aria-label": "Change shortcut icon",
-													value: action.icon,
-													onChange: (e) => update({ quickActions: config.quickActions.map((a) => a.id === action.id ? {
-														...a,
-														icon: e.target.value
-													} : a) }),
-													className: "px-3 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg",
-													children: ICON_OPTIONS.map((ic) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-														value: ic,
-														children: ic
-													}, ic))
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+													value: "flashlight",
+													children: "Flashlight"
 												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-													type: "text",
-													value: action.target || "",
-													placeholder: "Optional URL or tab",
-													onChange: (e) => update({ quickActions: config.quickActions.map((a) => a.id === action.id ? {
-														...a,
-														target: e.target.value
-													} : a) }),
-													className: "px-3 py-1.5 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+													value: "wifi",
+													children: "WiFi Panel"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+													value: "bluetooth",
+													children: "Bluetooth Panel"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+													value: "whatsapp",
+													children: "WhatsApp"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+													value: "music",
+													children: "Music"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+													value: "camera",
+													children: "Camera"
 												})
 											]
-										})]
-									}, action.id);
-								})
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-								onSubmit: handleAddQuickAction,
-								className: "pt-4 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-4 gap-2",
-								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-1.5",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-											ref: newLabelRef,
-											type: "text",
-											value: newActionLabel,
-											onChange: (e) => setNewActionLabel(e.target.value),
-											placeholder: "Shortcut name",
-											className: "flex-1 min-w-0 px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
-											value: newActionLabel,
-											onChangeValue: setNewActionLabel,
-											inputRef: newLabelRef,
-											size: "xs",
-											label: "Dictate shortcut name"
-										})]
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
-										"aria-label": "New shortcut icon",
-										value: newActionIcon,
-										onChange: (e) => setNewActionIcon(e.target.value),
-										className: "px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg",
-										children: ICON_OPTIONS.map((ic) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-											value: ic,
-											children: ic
-										}, ic))
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
-										"aria-label": "New shortcut action type",
-										value: newActionType,
-										onChange: (e) => setNewActionType(e.target.value),
-										className: "px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "url",
-												children: "Open URL"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "flashlight",
-												children: "Flashlight"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "wifi",
-												children: "WiFi Panel"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "bluetooth",
-												children: "Bluetooth Panel"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "whatsapp",
-												children: "WhatsApp"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "music",
-												children: "Music"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "camera",
-												children: "Camera"
-											})
-										]
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "submit",
-										className: "inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
-											className: "w-3.5 h-3.5",
-											"aria-hidden": "true"
-										}), "Add Shortcut"]
-									}),
-									newActionType === "url" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										type: "url",
-										value: newActionTarget,
-										onChange: (e) => setNewActionTarget(e.target.value),
-										placeholder: "https://example.com",
-										className: "sm:col-span-4 px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
-									})
-								]
-							})
-						]
-					}),
-					section === "orb" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "grid grid-cols-1 md:grid-cols-2 gap-6 items-center",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "space-y-4",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-									className: "text-base font-semibold text-slate-100",
-									children: "Orb Style"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-										className: "text-xs text-slate-400",
-										children: "Visual Style"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-										className: "flex flex-wrap gap-2",
-										children: [
-											{
-												id: "arc",
-												label: "Arc Reactor"
-											},
-											{
-												id: "pulse",
-												label: "Pulse Rings"
-											},
-											{
-												id: "minimal",
-												label: "Minimal Core"
-											}
-										].map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											onClick: () => update({ orbStyle: s.id }),
-											className: `px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer ${config.orbStyle === s.id ? "bg-sky-500/20 text-sky-200 border-sky-400/50" : "bg-slate-950 text-slate-300 border-slate-800"}`,
-											children: s.label
-										}, s.id))
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-										className: "text-xs text-slate-400",
-										children: "Orb Size"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-										className: "flex flex-wrap gap-2",
-										children: [
-											"compact",
-											"standard",
-											"large"
-										].map((sz) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											onClick: () => update({ orbSize: sz }),
-											className: `px-3.5 py-2 text-xs font-medium rounded-lg border capitalize cursor-pointer ${config.orbSize === sz ? "bg-sky-500/20 text-sky-200 border-sky-400/50" : "bg-slate-950 text-slate-300 border-slate-800"}`,
-											children: sz
-										}, sz))
-									})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "submit",
+											className: "inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
+												className: "w-3.5 h-3.5",
+												"aria-hidden": "true"
+											}), "Add Shortcut"]
+										}),
+										newActionType === "url" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											type: "url",
+											value: newActionTarget,
+											onChange: (e) => setNewActionTarget(e.target.value),
+											placeholder: "https://example.com",
+											className: "sm:col-span-4 px-3 py-2 text-xs text-slate-100 bg-slate-950 border border-slate-700 rounded-lg"
+										})
+									]
 								})
 							]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "p-6 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-center",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(JarvisNeuralCore, {
-								orbState: "idle",
-								phaseLabel: "Idle",
-								orbStyle: config.orbStyle,
-								orbSize: config.orbSize,
-								animationsEnabled: config.animationsEnabled,
-								onTap: () => setNotice("Tap gesture triggers voice listening on Home."),
-								onDoubleTap: () => setNotice("Double tap gesture stops speaking on Home."),
-								onLongPress: onOpenVoiceStudio
-							})
 						})]
 					}),
-					section === "animations" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-4 max-w-xl",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-							className: "text-base font-semibold text-slate-100",
-							children: "Animations"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-							className: "flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "text-sm font-medium text-slate-100",
-								children: "Enable Orb & Ring Animations"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "text-xs text-slate-400",
-								children: "Turn off for maximum battery efficiency. System reduced-motion is always respected."
-							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "checkbox",
-								checked: config.animationsEnabled,
-								onChange: (e) => update({ animationsEnabled: e.target.checked }),
-								className: "accent-sky-400 w-4 h-4 shrink-0"
+					section === "orb" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "space-y-6",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 md:grid-cols-2 gap-6 items-center",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-4",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+										className: "text-base font-semibold text-slate-100",
+										children: "Orb Style"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "space-y-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-xs text-slate-400",
+											children: "Visual Style"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "flex flex-wrap gap-2",
+											children: [
+												{
+													id: "arc",
+													label: "Arc Reactor"
+												},
+												{
+													id: "pulse",
+													label: "Pulse Rings"
+												},
+												{
+													id: "minimal",
+													label: "Minimal Core"
+												}
+											].map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => update({ orbStyle: s.id }),
+												className: `px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer ${config.orbStyle === s.id ? "bg-sky-500/20 text-sky-200 border-sky-400/50" : "bg-slate-950 text-slate-300 border-slate-800"}`,
+												children: s.label
+											}, s.id))
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "space-y-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-xs text-slate-400",
+											children: "Orb Size"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "flex flex-wrap gap-2",
+											children: [
+												"compact",
+												"standard",
+												"large"
+											].map((sz) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => update({ orbSize: sz }),
+												className: `px-3.5 py-2 text-xs font-medium rounded-lg border capitalize cursor-pointer ${config.orbSize === sz ? "bg-sky-500/20 text-sky-200 border-sky-400/50" : "bg-slate-950 text-slate-300 border-slate-800"}`,
+												children: sz
+											}, sz))
+										})]
+									})
+								]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "p-6 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-center",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(JarvisNeuralCore, {
+									orbState: "idle",
+									phaseLabel: "Idle",
+									orbStyle: config.orbStyle,
+									orbSize: config.orbSize,
+									animationsEnabled: config.animationsEnabled,
+									onTap: () => setNotice("Tap gesture triggers voice listening on Home."),
+									onDoubleTap: () => setNotice("Double tap gesture stops speaking on Home."),
+									onLongPress: onOpenVoiceStudio
+								})
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-800/80",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-4",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+									className: "text-sm font-semibold text-slate-100",
+									children: "Animations"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+									className: "flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm font-medium text-slate-100",
+										children: "Enable Orb & Ring Animations"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs text-slate-400",
+										children: "Turn off for maximum battery efficiency. System reduced-motion is always respected."
+									})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "checkbox",
+										checked: config.animationsEnabled,
+										onChange: (e) => update({ animationsEnabled: e.target.checked }),
+										className: "accent-sky-400 w-4 h-4 shrink-0"
+									})]
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-4",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+										className: "text-sm font-semibold text-slate-100",
+										children: "Layout"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "flex gap-2",
+										children: ["comfortable", "compact"].map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => update({ density: d }),
+											className: `px-4 py-2 text-xs font-medium rounded-lg border capitalize cursor-pointer ${config.density === d ? "bg-sky-500/20 text-sky-200 border-sky-400/50" : "bg-slate-950 text-slate-300 border-slate-800"}`,
+											children: d
+										}, d))
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+										className: "flex items-center justify-between gap-4 text-xs text-slate-200 cursor-pointer pt-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Show Daily Quote Card" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											type: "checkbox",
+											checked: config.showQuote,
+											onChange: (e) => update({ showQuote: e.target.checked }),
+											className: "accent-sky-400 w-4 h-4"
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+										className: "flex items-center justify-between gap-4 text-xs text-slate-200 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Show Smart Recommendations" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											type: "checkbox",
+											checked: config.showSmartRecommendations,
+											onChange: (e) => update({ showSmartRecommendations: e.target.checked }),
+											className: "accent-sky-400 w-4 h-4"
+										})]
+									})
+								]
 							})]
 						})]
-					}),
-					section === "layout" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-4 max-w-xl",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-								className: "text-base font-semibold text-slate-100",
-								children: "Layout"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "flex gap-2",
-								children: ["comfortable", "compact"].map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									onClick: () => update({ density: d }),
-									className: `px-4 py-2 text-xs font-medium rounded-lg border capitalize cursor-pointer ${config.density === d ? "bg-sky-500/20 text-sky-200 border-sky-400/50" : "bg-slate-950 text-slate-300 border-slate-800"}`,
-									children: d
-								}, d))
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-								className: "flex items-center justify-between gap-4 text-xs text-slate-200 cursor-pointer pt-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Show Daily Quote Card" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-									type: "checkbox",
-									checked: config.showQuote,
-									onChange: (e) => update({ showQuote: e.target.checked }),
-									className: "accent-sky-400 w-4 h-4"
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-								className: "flex items-center justify-between gap-4 text-xs text-slate-200 cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Show Smart Recommendations" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-									type: "checkbox",
-									checked: config.showSmartRecommendations,
-									onChange: (e) => update({ showSmartRecommendations: e.target.checked }),
-									className: "accent-sky-400 w-4 h-4"
-								})]
-							})
-						]
 					})
 				]
 			})
@@ -92979,7 +92959,7 @@ function playGentleChime() {
 	} catch {}
 }
 function AppContent() {
-	const [showChronosQuantum, setShowChronosQuantum] = (0, import_react.useState)(true);
+	const [showChronosQuantum, setShowChronosQuantum] = (0, import_react.useState)(false);
 	const [cqLaunchTarget, setCqLaunchTarget] = (0, import_react.useState)({
 		module: "chronos",
 		tab: "clock",
@@ -95609,14 +95589,25 @@ function AppContent() {
 		const handleOpenAiChat = () => {
 			navigateAppMode("ai");
 		};
+		const handleOperatorChanged = (ev) => {
+			const detail = ev.detail;
+			if (!detail) return;
+			setHomeConfig((prev) => ({
+				...prev,
+				preferredTitle: typeof detail.title === "string" ? detail.title : prev.preferredTitle,
+				displayName: typeof detail.name === "string" && detail.name.trim() ? detail.name.trim() : prev.displayName
+			}));
+		};
 		window.addEventListener("popstate", handlePopState);
 		window.addEventListener("jarvis-android-back", handleAndroidBack);
 		window.addEventListener("jarvis-open-ai-chat", handleOpenAiChat);
+		window.addEventListener("jarvis-operator-changed", handleOperatorChanged);
 		document.addEventListener("backbutton", handleAndroidBack);
 		return () => {
 			window.removeEventListener("popstate", handlePopState);
 			window.removeEventListener("jarvis-android-back", handleAndroidBack);
 			window.removeEventListener("jarvis-open-ai-chat", handleOpenAiChat);
+			window.removeEventListener("jarvis-operator-changed", handleOperatorChanged);
 			document.removeEventListener("backbutton", handleAndroidBack);
 		};
 	}, [navigateAppMode]);

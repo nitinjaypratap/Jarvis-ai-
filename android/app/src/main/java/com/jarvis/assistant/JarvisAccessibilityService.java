@@ -149,6 +149,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastBackPressMs = 0L;
+    private volatile boolean gesturesAborted = false;
 
     private final Runnable pollRunnable = new Runnable() {
         @Override
@@ -239,6 +240,13 @@ public class JarvisAccessibilityService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        if (agentEmergencyStopArmed && event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                abortActiveGestures("Emergency abort via hardware volume button.");
+                return true;
+            }
+        }
         if (
             agentEmergencyStopArmed
             && event != null
@@ -248,15 +256,28 @@ public class JarvisAccessibilityService extends AccessibilityService {
             long now = System.currentTimeMillis();
             if (now - lastBackPressMs <= DOUBLE_BACK_WINDOW_MS) {
                 lastBackPressMs = 0L;
-                EmergencyStopListener listener = emergencyStopListener;
-                if (listener != null) {
-                    handler.post(() -> listener.onEmergencyStop("Stopped via double Back press."));
-                }
+                abortActiveGestures("Stopped via double Back press.");
                 return true;
             }
             lastBackPressMs = now;
         }
         return super.onKeyEvent(event);
+    }
+
+    /**
+     * Immediately aborts pending gestures/callbacks and triggers the registered EmergencyStopListener.
+     */
+    public void abortActiveGestures(String reason) {
+        gesturesAborted = true;
+        handler.removeCallbacksAndMessages(null);
+        EmergencyStopListener listener = emergencyStopListener;
+        if (listener != null) {
+            handler.post(() -> listener.onEmergencyStop(reason != null ? reason : "Aborted by user."));
+        }
+    }
+
+    public void clearGestureAbort() {
+        gesturesAborted = false;
     }
 
     @Override
@@ -996,6 +1017,136 @@ public class JarvisAccessibilityService extends AccessibilityService {
             return performGlobalAction(GLOBAL_ACTION_RECENTS);
         }
         return false;
+    }
+
+    /**
+     * Unified executor for GeminiScreenAgentService JSON actions:
+     * TAP (50ms), SWIPE (300ms), TYPE (ACTION_SET_TEXT), BACK, HOME, WAIT.
+     */
+    public void executeAgentAction(GeminiScreenAgentService.AgentAction action, ActionCallback callback) {
+        if (action == null) {
+            notifyActionCallback(callback, false, "No action provided.");
+            return;
+        }
+        if (gesturesAborted) {
+            notifyActionCallback(callback, false, "Action aborted for safety.");
+            return;
+        }
+        String type = action.type;
+        if (GeminiScreenAgentService.ACTION_WAIT.equals(type)) {
+            notifyActionCallback(callback, true, "Waiting / voice-only response.");
+            return;
+        }
+        if (GeminiScreenAgentService.ACTION_BACK.equals(type)) {
+            boolean ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            notifyActionCallback(callback, ok, ok ? "Navigated Back." : "Back action unavailable.");
+            return;
+        }
+        if (GeminiScreenAgentService.ACTION_HOME.equals(type)) {
+            boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
+            notifyActionCallback(callback, ok, ok ? "Navigated Home." : "Home action unavailable.");
+            return;
+        }
+        if (GeminiScreenAgentService.ACTION_TAP.equals(type)) {
+            dispatchNormalizedTap(action.x, action.y, callback);
+            return;
+        }
+        if (GeminiScreenAgentService.ACTION_SWIPE.equals(type)) {
+            dispatchNormalizedSwipe(action.x, action.y, action.toX, action.toY, callback);
+            return;
+        }
+        if (GeminiScreenAgentService.ACTION_TYPE.equals(type)) {
+            typeText("", action.x, action.y, action.text, false, callback);
+            return;
+        }
+        notifyActionCallback(callback, false, "Unsupported action: " + type);
+    }
+
+    /**
+     * Maps normalized (0-1000) coordinates to real screen pixels and dispatches a 50ms TAP gesture.
+     */
+    public void dispatchNormalizedTap(int x, int y, ActionCallback callback) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            notifyActionCallback(callback, false, "Gesture taps require Android 7.0+.");
+            return;
+        }
+        if (gesturesAborted) {
+            notifyActionCallback(callback, false, "Tap aborted.");
+            return;
+        }
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenWidth = Math.max(320, dm.widthPixels);
+        int screenHeight = Math.max(320, dm.heightPixels);
+        float realX = (float) ((Math.max(0, Math.min(1000, x)) / 1000.0) * screenWidth);
+        float realY = (float) ((Math.max(0, Math.min(1000, y)) / 1000.0) * screenHeight);
+        float safeX = Math.max(2f, Math.min(screenWidth - 2f, realX));
+        float safeY = Math.max(2f, Math.min(screenHeight - 2f, realY));
+
+        Path tapPath = new Path();
+        tapPath.moveTo(safeX, safeY);
+        GestureDescription gesture = new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(tapPath, 0L, 50L))
+            .build();
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                notifyActionCallback(callback, true, "Tapped (" + Math.round(safeX) + ", " + Math.round(safeY) + ")");
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                notifyActionCallback(callback, false, "Tap gesture cancelled.");
+            }
+        }, handler);
+        if (!dispatched) {
+            notifyActionCallback(callback, false, "System rejected tap gesture.");
+        }
+    }
+
+    /**
+     * Maps normalized (0-1000) start/end coordinates to real pixels and dispatches a smooth 300ms SWIPE gesture.
+     */
+    public void dispatchNormalizedSwipe(int x, int y, int toX, int toY, ActionCallback callback) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            notifyActionCallback(callback, false, "Gesture swipes require Android 7.0+.");
+            return;
+        }
+        if (gesturesAborted) {
+            notifyActionCallback(callback, false, "Swipe aborted.");
+            return;
+        }
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenWidth = Math.max(320, dm.widthPixels);
+        int screenHeight = Math.max(320, dm.heightPixels);
+        float realX = Math.max(2f, Math.min(screenWidth - 2f, (float) ((Math.max(0, Math.min(1000, x)) / 1000.0) * screenWidth)));
+        float realY = Math.max(2f, Math.min(screenHeight - 2f, (float) ((Math.max(0, Math.min(1000, y)) / 1000.0) * screenHeight)));
+        float realToX = Math.max(2f, Math.min(screenWidth - 2f, (float) ((Math.max(0, Math.min(1000, toX)) / 1000.0) * screenWidth)));
+        float realToY = Math.max(2f, Math.min(screenHeight - 2f, (float) ((Math.max(0, Math.min(1000, toY)) / 1000.0) * screenHeight)));
+
+        Path swipePath = new Path();
+        swipePath.moveTo(realX, realY);
+        swipePath.lineTo(realToX, realToY);
+        GestureDescription gesture = new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(swipePath, 0L, 300L))
+            .build();
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                notifyActionCallback(
+                    callback,
+                    true,
+                    "Swiped (" + Math.round(realX) + "," + Math.round(realY) + ") -> (" + Math.round(realToX) + "," + Math.round(realToY) + ")"
+                );
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                notifyActionCallback(callback, false, "Swipe gesture cancelled.");
+            }
+        }, handler);
+        if (!dispatched) {
+            notifyActionCallback(callback, false, "System rejected swipe gesture.");
+        }
     }
 
     private void dispatchTapPx(float px, float py, ActionCallback callback) {

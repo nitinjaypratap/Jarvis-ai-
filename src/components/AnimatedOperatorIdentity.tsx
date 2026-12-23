@@ -110,7 +110,7 @@ export function AnimatedOperatorIdentity({
           data-testid="operator-crown-svg"
           viewBox="0 0 64 44"
           style={{ filter: crownPalette.glow }}
-          className={`${compact ? 'w-10 h-7 mb-1' : 'w-12 h-9 sm:w-14 sm:h-10 mb-1'} animate-crown-float`}
+          className={`${compact ? 'w-8 h-5.5 mb-0.5' : 'w-12 h-9 sm:w-14 sm:h-10 mb-1'} animate-crown-float`}
         >
           <defs>
             <linearGradient id={`crown-${gradId}`} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -143,7 +143,11 @@ export function AnimatedOperatorIdentity({
       )}
 
       {periodLabel && (
-        <p className="text-sm sm:text-base font-medium text-sky-100/95 tracking-wide drop-shadow-[0_2px_10px_rgba(0,112,243,0.45)]">
+        <p
+          className={`${
+            compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
+          } font-medium text-sky-100/95 tracking-wide drop-shadow-[0_2px_10px_rgba(0,112,243,0.45)]`}
+        >
           {periodLabel},
         </p>
       )}
@@ -156,9 +160,9 @@ export function AnimatedOperatorIdentity({
           setLocalReplay((k) => k + 1);
           onClickName?.();
         }}
-        className="mt-1 inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold tracking-tight leading-tight cursor-pointer select-none break-words"
+        className={`${compact ? 'mt-0.5' : 'mt-1'} inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold tracking-tight leading-tight cursor-pointer select-none break-words`}
         style={{
-          fontSize: compact ? 'clamp(1.35rem, 3vw, 2rem)' : 'clamp(1.6rem, 4.4vw, 3.1rem)',
+          fontSize: compact ? 'clamp(1.2rem, 4.4vw, 1.85rem)' : 'clamp(1.6rem, 4.4vw, 3.1rem)',
         }}
       >
         <AnimatedTextTag
@@ -175,7 +179,7 @@ export function AnimatedOperatorIdentity({
       {showHorizonFlare && (
         <div
           aria-hidden="true"
-          className={`mt-2.5 ${compact ? 'w-36' : 'w-48 sm:w-72'} max-w-[85%] h-[2px] rounded-full`}
+          className={`${compact ? 'mt-1.5 w-32' : 'mt-2.5 w-48 sm:w-72'} max-w-[85%] h-[2px] rounded-full`}
           style={{
             background: `linear-gradient(to right, transparent, ${colors.c1}, transparent)`,
             boxShadow: `0 0 16px ${colors.glow}cc`,

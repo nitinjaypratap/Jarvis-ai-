@@ -472,10 +472,10 @@ export function JarvisNeuralCore({
 
   const sizeMap =
     orbSize === 'compact'
-      ? { wrap: 'w-36 h-36 sm:w-40 sm:h-40', core: 'w-22 h-22 sm:w-24 sm:h-24', icon: 'w-7 h-7', waveH: 38 }
+      ? { wrap: 'w-24 h-24 sm:w-28 sm:h-28', core: 'w-16 h-16 sm:w-[72px] sm:h-[72px]', icon: 'w-6 h-6', waveH: 28 }
       : orbSize === 'large'
-        ? { wrap: 'w-48 h-48 sm:w-56 sm:h-56', core: 'w-32 h-32 sm:w-36 sm:h-36', icon: 'w-9 h-9', waveH: 56 }
-        : { wrap: 'w-44 h-44 sm:w-52 sm:h-52', core: 'w-28 h-28 sm:w-32 sm:h-32', icon: 'w-8 h-8 sm:w-9 sm:h-9', waveH: 48 };
+        ? { wrap: 'w-36 h-36 sm:w-44 sm:h-44', core: 'w-24 h-24 sm:w-28 sm:h-28', icon: 'w-8 h-8', waveH: 44 }
+        : { wrap: 'w-28 h-28 sm:w-36 sm:h-36', core: 'w-20 h-20 sm:w-24 sm:h-24', icon: 'w-7 h-7', waveH: 36 };
 
   const isBusy =
     effectiveState === 'listening' ||
@@ -537,16 +537,16 @@ export function JarvisNeuralCore({
       return (
         <div
           aria-hidden="true"
-          className="flex items-center justify-center gap-[3.5px] w-full h-16 sm:h-20 px-2"
+          className="flex items-center justify-center gap-[3px] w-full h-12 sm:h-14 px-2"
         >
           {speakFrame.map((amp, idx) => (
             <span
               key={idx}
-              className="w-[4px] sm:w-[4.5px] rounded-full transition-transform duration-75"
+              className="w-[3.5px] sm:w-[4px] rounded-full transition-transform duration-75"
               style={{
-                height: `${Math.max(10, Math.round(amp * 74))}px`,
+                height: `${Math.max(8, Math.round(amp * 46))}px`,
                 background: 'linear-gradient(180deg, #00f0ff 0%, #0070f3 42%, #a855f7 76%, #ec4899 100%)',
-                boxShadow: '0 0 10px rgba(0, 240, 255, 0.72)',
+                boxShadow: '0 0 8px rgba(0, 240, 255, 0.72)',
               }}
             />
           ))}
@@ -623,15 +623,15 @@ export function JarvisNeuralCore({
       data-testid="jarvis-neural-core"
       data-orb-state={effectiveState}
       data-phase={phaseLabel}
-      className="w-full flex flex-col items-center gap-2 sm:gap-2.5 select-none"
+      className="w-full flex flex-col items-center gap-1.5 sm:gap-2 select-none"
     >
       {/* Core + Left/Right Symmetric Waveforms */}
-      <div className="w-full flex items-center justify-center gap-4 sm:gap-7">
+      <div className="w-full flex items-center justify-center gap-3 sm:gap-6">
         {effectiveState !== 'speaking' && renderSideWaveform('left')}
 
         <div
           className={`relative ${
-            effectiveState === 'speaking' ? 'w-full max-w-[320px] h-40 sm:h-44' : sizeMap.wrap
+            effectiveState === 'speaking' ? 'w-full max-w-[260px] h-20 sm:h-24' : sizeMap.wrap
           } flex items-center justify-center shrink-0 transition-all duration-300`}
         >
           {/* Ambient radial aura behind reactor */}
@@ -768,7 +768,7 @@ export function JarvisNeuralCore({
             aria-label={`JARVIS Neural Core — ${visual.prompt}`}
             className={`relative flex items-center justify-center border-2 transition-all duration-300 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${
               effectiveState === 'speaking'
-                ? 'w-full h-28 sm:h-32 rounded-[999px] px-4'
+                ? 'w-full h-16 sm:h-20 rounded-[999px] px-3'
                 : `${sizeMap.core} rounded-full`
             } ${animationsEnabled && effectiveState !== 'speaking' ? 'animate-glow-pulse' : ''}`}
             style={{
@@ -784,7 +784,7 @@ export function JarvisNeuralCore({
           {/* Subtle glowing holographic pedestal ring beneath core */}
           <div
             aria-hidden="true"
-            className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-32 sm:w-44 h-3.5 rounded-[100%] blur-[1px] pointer-events-none opacity-85"
+            className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-24 sm:w-32 h-2.5 rounded-[100%] blur-[1px] pointer-events-none opacity-80"
             style={{
               background: `radial-gradient(ellipse at center, ${visual.primary}cc 0%, ${visual.secondary}55 46%, transparent 78%)`,
             }}
@@ -796,14 +796,14 @@ export function JarvisNeuralCore({
 
       {/* Compact mobile waveform row (hidden while full equalizer is active) */}
       {effectiveState !== 'speaking' && (
-        <div aria-hidden="true" className="flex sm:hidden items-center justify-center gap-1 h-7 mt-1">
+        <div aria-hidden="true" className="flex sm:hidden items-center justify-center gap-1 h-5">
           {bars.map((amp, i) => {
             const isReactive = liveBars !== null;
-            const h = Math.max(6, Math.round(amp * 24));
+            const h = Math.max(4, Math.round(amp * 18));
             return (
               <span
                 key={`m-${i}`}
-                className={`w-[3px] rounded-full ${animationsEnabled && !isReactive ? 'animate-wave-bar' : ''}`}
+                className={`w-[2.5px] rounded-full ${animationsEnabled && !isReactive ? 'animate-wave-bar' : ''}`}
                 style={{
                   height: `${h}px`,
                   background: visual.waveGradient,
@@ -816,10 +816,10 @@ export function JarvisNeuralCore({
         </div>
       )}
 
-      {/* Clean HUD Status Indicator (all hint/debug subtitles permanently removed) */}
+      {/* Clean HUD Status Indicator */}
       <p
         data-testid="neural-core-status-label"
-        className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[11px] font-mono uppercase tracking-[0.2em] ${
+        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono uppercase tracking-[0.2em] ${
           effectiveState === 'idle'
             ? 'border-[#00f0ff]/35 bg-[#060f26]/80 text-cyan-200'
             : effectiveState === 'error'
