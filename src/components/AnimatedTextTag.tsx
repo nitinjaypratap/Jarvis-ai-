@@ -263,14 +263,23 @@ export function AnimatedTextTag({
       }
     };
 
+    let resizeRafId = 0;
+    const scheduleMeasureAndResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        measureAndResize();
+      });
+    };
+
     measureAndResize();
     const hostEl = canvas.parentElement?.parentElement || canvas.parentElement;
     const ro =
       typeof ResizeObserver !== 'undefined' && hostEl
-        ? new ResizeObserver(() => measureAndResize())
+        ? new ResizeObserver(scheduleMeasureAndResize)
         : null;
     if (ro && hostEl) ro.observe(hostEl);
-    window.addEventListener('resize', measureAndResize);
+    window.addEventListener('resize', scheduleMeasureAndResize);
 
     const startTime = performance.now();
     let rafId = 0;
@@ -294,8 +303,9 @@ export function AnimatedTextTag({
     rafId = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(rafId);
+      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
-      window.removeEventListener('resize', measureAndResize);
+      window.removeEventListener('resize', scheduleMeasureAndResize);
     };
   }, [
     useGifCanvas,

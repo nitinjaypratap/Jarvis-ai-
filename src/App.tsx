@@ -166,6 +166,12 @@ import { JarvisAiShell } from './components/ai/JarvisAiShell';
 import { JarvisTerminalDrawer } from './components/JarvisTerminalDrawer';
 import { HomeStudioView } from './components/HomeStudioView';
 import { ChronosQuantumSuite } from './chronos/ChronosQuantumSuite';
+import type { ChronosTabId, SuiteModuleId } from './chronos/types';
+import {
+  SCHEDULE_UPDATED_EVENT,
+  evaluateFocusGuardState,
+  loadScheduleTasks,
+} from './utils/chronosSchedule';
 import {
   applyHomeThemeCssVars,
   loadHomeStudioConfig,
@@ -379,6 +385,36 @@ function playGentleChime(): void {
 
 export function AppContent() {
   const [showChronosQuantum, setShowChronosQuantum] = useState(true);
+  const [cqLaunchTarget, setCqLaunchTarget] = useState<{
+    module: SuiteModuleId;
+    tab: ChronosTabId;
+    nonce: number;
+    openLockNonce: number;
+  }>({ module: 'chronos', tab: 'clock', nonce: 0, openLockNonce: 0 });
+  const [focusGuardSnapshot, setFocusGuardSnapshot] = useState(() =>
+    evaluateFocusGuardState(loadScheduleTasks()),
+  );
+  const openChronosSuite = (module: SuiteModuleId, tab: ChronosTabId = 'clock', openLock = false) => {
+    setCqLaunchTarget((prev) => ({
+      module,
+      tab,
+      nonce: prev.nonce + 1,
+      openLockNonce: openLock ? prev.openLockNonce + 1 : prev.openLockNonce,
+    }));
+    setShowChronosQuantum(true);
+  };
+  useEffect(() => {
+    const refresh = () => setFocusGuardSnapshot(evaluateFocusGuardState(loadScheduleTasks()));
+    refresh();
+    window.addEventListener(SCHEDULE_UPDATED_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    const id = window.setInterval(refresh, 10_000);
+    return () => {
+      window.removeEventListener(SCHEDULE_UPDATED_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+      window.clearInterval(id);
+    };
+  }, []);
   const [appMode, setAppMode] = useState<AppMode>('home');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -3565,7 +3601,7 @@ export function AppContent() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenAi={() => navigateAppMode('ai')}
           onOpenTerminal={() => setTerminalOpen((o) => !o)}
-          onOpenChronos={() => setShowChronosQuantum(true)}
+          onOpenChronos={() => openChronosSuite('chronos', 'clock')}
           user={user}
           authReady={authReady}
           isSigningIn={isSigningIn}
@@ -4062,6 +4098,11 @@ export function AppContent() {
               }}
               onOpenDevicePanel={handleOpenDevicePanel}
               onSpeakFeedback={speakText}
+              onOpenChronos={(tab) => openChronosSuite('chronos', tab ?? 'clock')}
+              onOpenQuantum={() => openChronosSuite('quantum', 'clock')}
+              blockedAppCentreIds={focusGuardSnapshot.blockedAppCentreIds}
+              activeLockTaskTitle={focusGuardSnapshot.primaryLockedTask?.title ?? null}
+              onOpenFocusLock={() => openChronosSuite('chronos', 'schedule', true)}
             />
           )}
 
@@ -4610,6 +4651,10 @@ export function AppContent() {
     return (
       <ChronosQuantumSuite
         onOpenJarvisOs={() => setShowChronosQuantum(false)}
+        initialModule={cqLaunchTarget.module}
+        initialChronosTab={cqLaunchTarget.tab}
+        launchNonce={cqLaunchTarget.nonce}
+        openLockOverlayNonce={cqLaunchTarget.openLockNonce}
       />
     );
   }

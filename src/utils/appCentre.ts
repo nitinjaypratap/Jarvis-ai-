@@ -39,7 +39,16 @@ export interface RoutedAppCommandResult {
   launchUrl?: string;
   launchLabel?: string;
   requiresConfirmation?: boolean;
-  delegateAction?: 'call' | 'whatsapp_send' | 'whatsapp_call' | 'whatsapp_video' | 'settings_panel' | 'schedule_whatsapp' | 'general_command';
+  delegateAction?:
+    | 'call'
+    | 'whatsapp_send'
+    | 'whatsapp_call'
+    | 'whatsapp_video'
+    | 'settings_panel'
+    | 'schedule_whatsapp'
+    | 'open_chronos'
+    | 'open_quantum'
+    | 'general_command';
   delegateValue?: string;
 }
 
@@ -203,26 +212,49 @@ export const DEFAULT_PHONE_APPS: PhoneAppEntry[] = [
     keywords: ['files', 'file manager', 'documents', 'drive'],
   },
   {
-    id: 'clock',
-    name: 'Clock',
+    id: 'chronos',
+    name: 'CHRONOS',
     category: 'Productivity',
     deepLink: '',
     fallbackUrl: '',
-    packageName: 'com.google.android.deskclock',
-    iconKey: 'clock',
-    accentColor: 'text-cyan-300',
-    keywords: ['clock', 'alarm', 'timer', 'stopwatch'],
+    packageName: 'com.jarvis.chronos',
+    iconKey: 'chronos',
+    accentColor: 'text-amber-400',
+    keywords: [
+      'chronos',
+      'clock',
+      'alarm',
+      'alarms',
+      'timer',
+      'stopwatch',
+      'schedule',
+      'timetable',
+      'planner',
+      'focus lock',
+      'world clock',
+    ],
   },
   {
-    id: 'calculator',
-    name: 'Calculator',
+    id: 'quantum',
+    name: 'QUANTUM',
     category: 'Utilities',
-    deepLink: 'https://www.google.com/search?q=calculator',
-    fallbackUrl: 'https://www.google.com/search?q=calculator',
-    packageName: 'com.google.android.calculator',
-    iconKey: 'calculator',
-    accentColor: 'text-amber-400',
-    keywords: ['calculator', 'calc', 'hisab'],
+    deepLink: '',
+    fallbackUrl: '',
+    packageName: 'com.jarvis.quantum',
+    iconKey: 'quantum',
+    accentColor: 'text-cyan-400',
+    keywords: [
+      'quantum',
+      'calculator',
+      'calc',
+      'math',
+      'maths',
+      'hisab',
+      'scientific',
+      'units',
+      'converter',
+      'ar calc',
+    ],
   },
   {
     id: 'playstore',
@@ -263,8 +295,8 @@ export const APP_COMMAND_CHIPS: Record<string, string[]> = {
   gpay: ['Open Google Pay', 'Check history'],
   phonepe: ['Open PhonePe', 'Check history'],
   files: ['Open Files', 'Recent downloads', 'Search documents'],
-  clock: ['Set alarm', 'Set timer', 'Open stopwatch'],
-  calculator: ['Calculate 25 * 40', 'Open calculator'],
+  chronos: ['Open Clock', 'Open Schedule', 'Set alarm', 'Start timer'],
+  quantum: ['Standard calc', 'Scientific calc', 'Unit converter', 'AR calc HUD'],
   playstore: ['Search app', 'My apps', 'Top charts'],
   photos: ['Open gallery', 'Recent photos', 'Search memories'],
 };
@@ -610,29 +642,39 @@ export function routeAppCommand(
       };
     }
 
-    case 'clock': {
+    case 'chronos': {
+      const targetTab = /schedule|timetable|planner|task|focus\s*lock|lock/i.test(lower)
+        ? 'schedule'
+        : /alarm/i.test(lower)
+          ? 'alarms'
+          : /timer/i.test(lower)
+            ? 'timer'
+            : /stopwatch/i.test(lower)
+              ? 'stopwatch'
+              : /world/i.test(lower)
+                ? 'world'
+                : 'clock';
       return {
-        appId: 'clock',
-        appName: 'Clock',
-        actionLabel: 'Clock Command',
-        replyText: `Routing "${command}" to JARVIS Clock & Alarms.`,
-        delegateAction: 'general_command',
-        delegateValue: command,
+        appId: 'chronos',
+        appName: 'CHRONOS',
+        actionLabel: targetTab === 'schedule' ? 'Open Schedule' : 'Open CHRONOS',
+        replyText:
+          targetTab === 'schedule'
+            ? 'Opening CHRONOS Schedule & Focus-Lock HUD.'
+            : `Opening CHRONOS HUD (${targetTab}).`,
+        delegateAction: 'open_chronos',
+        delegateValue: targetTab,
       };
     }
 
-    case 'calculator': {
-      const expr = cleanQueryForApp(command, ['calculator', 'calc', 'calculate', 'open']);
-      const url = expr
-        ? `https://www.google.com/search?q=${encodeURIComponent(expr)}`
-        : 'https://www.google.com/search?q=calculator';
+    case 'quantum': {
       return {
-        appId: 'calculator',
-        appName: 'Calculator',
-        actionLabel: 'Calculate',
-        replyText: expr ? `Opening calculation for "${expr}".` : 'Opening Calculator.',
-        launchUrl: url,
-        launchLabel: 'Open Calculator',
+        appId: 'quantum',
+        appName: 'QUANTUM',
+        actionLabel: 'Open QUANTUM',
+        replyText: 'Opening QUANTUM AI & AR Calculator HUD.',
+        delegateAction: 'open_quantum',
+        delegateValue: command,
       };
     }
 

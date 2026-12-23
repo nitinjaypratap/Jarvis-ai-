@@ -147,6 +147,43 @@ export function AppBrandIcon({ iconKey, className = 'w-7 h-7' }: AppBrandIconPro
           <polygon points="27,24 39,24 10,41" fill="#EA4335" />
         </svg>
       );
+    case 'chronos':
+      return (
+        <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+          <defs>
+            <linearGradient id="chronosRing" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FFB703" />
+              <stop offset="100%" stopColor="#FB923C" />
+            </linearGradient>
+          </defs>
+          <rect x="4" y="4" width="40" height="40" rx="12" fill="#060D1A" stroke="url(#chronosRing)" strokeWidth="2.4" />
+          <circle cx="24" cy="24" r="13.5" fill="none" stroke="#FFB703" strokeWidth="1.6" strokeDasharray="3 3" opacity="0.65" />
+          <circle cx="24" cy="24" r="10" fill="none" stroke="url(#chronosRing)" strokeWidth="2.6" />
+          <line x1="24" y1="24" x2="24" y2="16.5" stroke="#F8FAFC" strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="24" y1="24" x2="30.5" y2="27.5" stroke="#FFB703" strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx="24" cy="24" r="2.2" fill="#FFB703" />
+          <circle cx="24" cy="10.5" r="1.8" fill="#F8FAFC" />
+        </svg>
+      );
+    case 'quantum':
+      return (
+        <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+          <defs>
+            <linearGradient id="quantumRing" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#00F0FF" />
+              <stop offset="100%" stopColor="#E040FB" />
+            </linearGradient>
+          </defs>
+          <rect x="4" y="4" width="40" height="40" rx="12" fill="#060D1A" stroke="url(#quantumRing)" strokeWidth="2.4" />
+          <rect x="13" y="10.5" width="22" height="7.5" rx="2.2" fill="#0B2239" stroke="#00F0FF" strokeWidth="1.5" />
+          <circle cx="16.5" cy="24.5" r="2.3" fill="#E2E8F0" />
+          <circle cx="24" cy="24.5" r="2.3" fill="#E2E8F0" />
+          <circle cx="31.5" cy="24.5" r="2.3" fill="#00F0FF" />
+          <circle cx="16.5" cy="32" r="2.3" fill="#E2E8F0" />
+          <circle cx="24" cy="32" r="2.3" fill="#E2E8F0" />
+          <rect x="28.5" y="29.7" width="6" height="4.8" rx="1.6" fill="#00F0FF" />
+        </svg>
+      );
     case 'clock':
       return (
         <svg viewBox="0 0 48 48" className={className} aria-hidden="true">

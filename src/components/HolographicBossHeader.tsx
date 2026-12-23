@@ -252,19 +252,36 @@ export function HolographicBossHeader({
     let width = 0;
     let height = 0;
     let rafId = 0;
+    let resizeRafId = 0;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
+      const pxW = Math.round(width * dpr);
+      const pxH = Math.round(height * dpr);
+      const resized = canvas.width !== pxW || canvas.height !== pxH;
+      if (resized) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return resized;
     };
 
     resize();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    const scheduleResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        const resized = resize();
+        if (resized && !shouldAnimate) {
+          drawScene(performance.now());
+        }
+      });
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
     ro?.observe(canvas);
 
     const drawScene = (timeMs: number) => {
@@ -439,6 +456,7 @@ export function HolographicBossHeader({
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
     };
   }, [animationsEnabled, docHidden, showCosmicEarthCanvas]);

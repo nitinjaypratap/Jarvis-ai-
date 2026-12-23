@@ -707,7 +707,32 @@
   50% { transform: scale(1.015); opacity: 1; }
 }
 
+@keyframes cqProofLaserSweep {
+  0% { top: 4%; opacity: 0.85; }
+  50% { top: 92%; opacity: 1; }
+  100% { top: 4%; opacity: 0.85; }
+}
+
+@keyframes cqFocusLockPulse {
+  0%, 100% {
+    box-shadow: 0 0 26px rgba(244, 63, 94, 0.38), inset 0 0 30px rgba(245, 158, 11, 0.14);
+    border-color: rgba(244, 63, 94, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 60px rgba(245, 158, 11, 0.55), inset 0 0 46px rgba(244, 63, 94, 0.28);
+    border-color: rgba(251, 191, 36, 0.9);
+  }
+}
+
+@keyframes cqConfettiBurst {
+  0% { transform: translate3d(0, 0, 0) scale(0.5); opacity: 1; }
+  100% { transform: translate3d(var(--cq-dx, 40px), var(--cq-dy, -60px), 0) rotate(220deg) scale(1.1); opacity: 0; }
+}
+
 .cq-laser-scan { animation: cqLaserScan 2.2s ease-in-out infinite; }
+.cq-proof-laser { animation: cqProofLaserSweep 1.35s ease-in-out infinite; }
+.cq-focus-lock-pulse { animation: cqFocusLockPulse 1.6s ease-in-out infinite; }
+.cq-confetti-dot { animation: cqConfettiBurst 880ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 .cq-reticle-pulse { animation: cqReticlePulse 2.6s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -723,6 +748,9 @@
   .cq-ripple-span,
   .cq-toast-enter,
   .cq-laser-scan,
+  .cq-proof-laser,
+  .cq-focus-lock-pulse,
+  .cq-confetti-dot,
   .cq-reticle-pulse,
   .mood-anim-float,
   .mood-anim-bounce,

@@ -28,13 +28,15 @@ test('DEFAULT_PHONE_APPS includes all 18 requested phone apps with safe links', 
     'Google Pay',
     'PhonePe',
     'Files',
-    'Clock',
-    'Calculator',
+    'CHRONOS',
+    'QUANTUM',
     'Play Store',
     'Photos',
   ]) {
     assert.ok(names.includes(required), `Missing default app: ${required}`);
   }
+  assert.ok(!names.includes('Clock'), 'Old Clock card should be replaced by CHRONOS');
+  assert.ok(!names.includes('Calculator'), 'Old Calculator card should be replaced by QUANTUM');
   assert.equal(DEFAULT_PHONE_APPS.length, 18);
 });
 
@@ -59,7 +61,23 @@ test('routeAppCommand strictly routes to selectedApp when an app is selected', (
   assert.ok(getAppCommandChips('youtube').includes('Trending'));
 });
 
-test('routeAppCommand auto-detects mentioned app when no app is selected and supports Hinglish', () => {
+test('routeAppCommand auto-detects CHRONOS & QUANTUM queries and supports Hinglish', () => {
+  for (const q of ['clock', 'set alarm', 'open schedule', 'my timetable', 'chronos']) {
+    const r = routeAppCommand(q, null, DEFAULT_PHONE_APPS);
+    assert.ok(r, `Expected route for "${q}"`);
+    assert.equal(r.appId, 'chronos', `Expected "${q}" to route to chronos`);
+    assert.equal(r.delegateAction, 'open_chronos');
+  }
+  assert.equal(routeAppCommand('open schedule', null, DEFAULT_PHONE_APPS)?.delegateValue, 'schedule');
+  assert.equal(routeAppCommand('my timetable', null, DEFAULT_PHONE_APPS)?.delegateValue, 'schedule');
+
+  for (const q of ['calc', 'open calculator', 'solve math', 'quantum']) {
+    const r = routeAppCommand(q, null, DEFAULT_PHONE_APPS);
+    assert.ok(r, `Expected route for "${q}"`);
+    assert.equal(r.appId, 'quantum', `Expected "${q}" to route to quantum`);
+    assert.equal(r.delegateAction, 'open_quantum');
+  }
+
   const ytRoute = routeAppCommand('youtube par gaana chalao', null, DEFAULT_PHONE_APPS);
   assert.ok(ytRoute);
   assert.equal(ytRoute.appId, 'youtube');

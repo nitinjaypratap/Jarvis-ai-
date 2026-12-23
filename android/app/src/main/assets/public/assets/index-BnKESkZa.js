@@ -12264,6 +12264,28 @@ var CircleCheck = createLucideIcon("circle-check", [["circle", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var CircleQuestionMark = createLucideIcon("circle-question-mark", [
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "10",
+		key: "1mglay"
+	}],
+	["path", {
+		d: "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3",
+		key: "1u773s"
+	}],
+	["path", {
+		d: "M12 17h.01",
+		key: "p32p05"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var CircleX = createLucideIcon("circle-x", [
 	["circle", {
 		cx: "12",
@@ -12887,6 +12909,16 @@ var Film = createLucideIcon("film", [
 var Flag = createLucideIcon("flag", [["path", {
 	d: "M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528",
 	key: "1jaruq"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Flame = createLucideIcon("flame", [["path", {
+	d: "M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4",
+	key: "1slcih"
 }]]);
 /**
 * @license lucide-react v0.546.0 - ISC
@@ -56693,34 +56725,48 @@ var DEFAULT_PHONE_APPS = [
 		]
 	},
 	{
-		id: "clock",
-		name: "Clock",
+		id: "chronos",
+		name: "CHRONOS",
 		category: "Productivity",
 		deepLink: "",
 		fallbackUrl: "",
-		packageName: "com.google.android.deskclock",
-		iconKey: "clock",
-		accentColor: "text-cyan-300",
+		packageName: "com.jarvis.chronos",
+		iconKey: "chronos",
+		accentColor: "text-amber-400",
 		keywords: [
+			"chronos",
 			"clock",
 			"alarm",
+			"alarms",
 			"timer",
-			"stopwatch"
+			"stopwatch",
+			"schedule",
+			"timetable",
+			"planner",
+			"focus lock",
+			"world clock"
 		]
 	},
 	{
-		id: "calculator",
-		name: "Calculator",
+		id: "quantum",
+		name: "QUANTUM",
 		category: "Utilities",
-		deepLink: "https://www.google.com/search?q=calculator",
-		fallbackUrl: "https://www.google.com/search?q=calculator",
-		packageName: "com.google.android.calculator",
-		iconKey: "calculator",
-		accentColor: "text-amber-400",
+		deepLink: "",
+		fallbackUrl: "",
+		packageName: "com.jarvis.quantum",
+		iconKey: "quantum",
+		accentColor: "text-cyan-400",
 		keywords: [
+			"quantum",
 			"calculator",
 			"calc",
-			"hisab"
+			"math",
+			"maths",
+			"hisab",
+			"scientific",
+			"units",
+			"converter",
+			"ar calc"
 		]
 	},
 	{
@@ -56826,12 +56872,18 @@ var APP_COMMAND_CHIPS = {
 		"Recent downloads",
 		"Search documents"
 	],
-	clock: [
+	chronos: [
+		"Open Clock",
+		"Open Schedule",
 		"Set alarm",
-		"Set timer",
-		"Open stopwatch"
+		"Start timer"
 	],
-	calculator: ["Calculate 25 * 40", "Open calculator"],
+	quantum: [
+		"Standard calc",
+		"Scientific calc",
+		"Unit converter",
+		"AR calc HUD"
+	],
 	playstore: [
 		"Search app",
 		"My apps",
@@ -57107,31 +57159,25 @@ function routeAppCommand(rawCommand, selectedApp, allApps) {
 				launchLabel: query ? `Play Store: ${query}` : "Open Play Store"
 			};
 		}
-		case "clock": return {
-			appId: "clock",
-			appName: "Clock",
-			actionLabel: "Clock Command",
-			replyText: `Routing "${command}" to JARVIS Clock & Alarms.`,
-			delegateAction: "general_command",
-			delegateValue: command
-		};
-		case "calculator": {
-			const expr = cleanQueryForApp(command, [
-				"calculator",
-				"calc",
-				"calculate",
-				"open"
-			]);
-			const url = expr ? `https://www.google.com/search?q=${encodeURIComponent(expr)}` : "https://www.google.com/search?q=calculator";
+		case "chronos": {
+			const targetTab = /schedule|timetable|planner|task|focus\s*lock|lock/i.test(lower) ? "schedule" : /alarm/i.test(lower) ? "alarms" : /timer/i.test(lower) ? "timer" : /stopwatch/i.test(lower) ? "stopwatch" : /world/i.test(lower) ? "world" : "clock";
 			return {
-				appId: "calculator",
-				appName: "Calculator",
-				actionLabel: "Calculate",
-				replyText: expr ? `Opening calculation for "${expr}".` : "Opening Calculator.",
-				launchUrl: url,
-				launchLabel: "Open Calculator"
+				appId: "chronos",
+				appName: "CHRONOS",
+				actionLabel: targetTab === "schedule" ? "Open Schedule" : "Open CHRONOS",
+				replyText: targetTab === "schedule" ? "Opening CHRONOS Schedule & Focus-Lock HUD." : `Opening CHRONOS HUD (${targetTab}).`,
+				delegateAction: "open_chronos",
+				delegateValue: targetTab
 			};
 		}
+		case "quantum": return {
+			appId: "quantum",
+			appName: "QUANTUM",
+			actionLabel: "Open QUANTUM",
+			replyText: "Opening QUANTUM AI & AR Calculator HUD.",
+			delegateAction: "open_quantum",
+			delegateValue: command
+		};
 		default: {
 			const url = targetApp.fallbackUrl || targetApp.deepLink;
 			return {
@@ -59793,8 +59839,8 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenTerm
 							type: "button",
 							"data-testid": "open-chronos-btn",
 							onClick: onOpenChronos,
-							"aria-label": "Open Chronos & Quantum suite",
-							title: "Open Chronos & Quantum suite",
+							"aria-label": "Open CHRONOS",
+							title: "Open CHRONOS (AI Clock & Schedule HUD)",
 							className: "p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer",
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, {
 								className: "w-4 h-4",
@@ -69872,6 +69918,164 @@ function AppBrandIcon({ iconKey, className = "w-7 h-7" }) {
 				})
 			]
 		});
+		case "chronos": return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+			viewBox: "0 0 48 48",
+			className,
+			"aria-hidden": "true",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
+					id: "chronosRing",
+					x1: "0",
+					y1: "0",
+					x2: "1",
+					y2: "1",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+						offset: "0%",
+						stopColor: "#FFB703"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+						offset: "100%",
+						stopColor: "#FB923C"
+					})]
+				}) }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
+					x: "4",
+					y: "4",
+					width: "40",
+					height: "40",
+					rx: "12",
+					fill: "#060D1A",
+					stroke: "url(#chronosRing)",
+					strokeWidth: "2.4"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "24",
+					cy: "24",
+					r: "13.5",
+					fill: "none",
+					stroke: "#FFB703",
+					strokeWidth: "1.6",
+					strokeDasharray: "3 3",
+					opacity: "0.65"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "24",
+					cy: "24",
+					r: "10",
+					fill: "none",
+					stroke: "url(#chronosRing)",
+					strokeWidth: "2.6"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
+					x1: "24",
+					y1: "24",
+					x2: "24",
+					y2: "16.5",
+					stroke: "#F8FAFC",
+					strokeWidth: "2.8",
+					strokeLinecap: "round"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
+					x1: "24",
+					y1: "24",
+					x2: "30.5",
+					y2: "27.5",
+					stroke: "#FFB703",
+					strokeWidth: "2.6",
+					strokeLinecap: "round"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "24",
+					cy: "24",
+					r: "2.2",
+					fill: "#FFB703"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "24",
+					cy: "10.5",
+					r: "1.8",
+					fill: "#F8FAFC"
+				})
+			]
+		});
+		case "quantum": return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+			viewBox: "0 0 48 48",
+			className,
+			"aria-hidden": "true",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("defs", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
+					id: "quantumRing",
+					x1: "0",
+					y1: "0",
+					x2: "1",
+					y2: "1",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+						offset: "0%",
+						stopColor: "#00F0FF"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+						offset: "100%",
+						stopColor: "#E040FB"
+					})]
+				}) }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
+					x: "4",
+					y: "4",
+					width: "40",
+					height: "40",
+					rx: "12",
+					fill: "#060D1A",
+					stroke: "url(#quantumRing)",
+					strokeWidth: "2.4"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
+					x: "13",
+					y: "10.5",
+					width: "22",
+					height: "7.5",
+					rx: "2.2",
+					fill: "#0B2239",
+					stroke: "#00F0FF",
+					strokeWidth: "1.5"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "16.5",
+					cy: "24.5",
+					r: "2.3",
+					fill: "#E2E8F0"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "24",
+					cy: "24.5",
+					r: "2.3",
+					fill: "#E2E8F0"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "31.5",
+					cy: "24.5",
+					r: "2.3",
+					fill: "#00F0FF"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "16.5",
+					cy: "32",
+					r: "2.3",
+					fill: "#E2E8F0"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					cx: "24",
+					cy: "32",
+					r: "2.3",
+					fill: "#E2E8F0"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
+					x: "28.5",
+					y: "29.7",
+					width: "6",
+					height: "4.8",
+					rx: "1.6",
+					fill: "#00F0FF"
+				})
+			]
+		});
 		case "clock": return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
 			viewBox: "0 0 48 48",
 			className,
@@ -70024,643 +70228,6 @@ function AppBrandIcon({ iconKey, className = "w-7 h-7" }) {
 			})]
 		});
 	}
-}
-// src/utils/scientificCalc.ts
-function evaluateScientificExpression(rawInput) {
-	const expr = rawInput.replace(/\s+/g, "").replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-").replace(/π/g, `(${Math.PI})`).replace(/√\(/g, "sqrt(").replace(/√(\d+(?:\.\d+)?)/g, "sqrt($1)");
-	if (!expr) return "0";
-	let pos = 0;
-	const peek = () => expr[pos] ?? "";
-	const consume = () => expr[pos++] ?? "";
-	function parseExpression() {
-		let left = parseTerm();
-		while (peek() === "+" || peek() === "-") {
-			const op = consume();
-			const right = parseTerm();
-			left = op === "+" ? left + right : left - right;
-		}
-		return left;
-	}
-	function parseTerm() {
-		let left = parsePower();
-		while (peek() === "*" || peek() === "/" || peek() === "%") {
-			const op = consume();
-			const right = parsePower();
-			if (op === "*") left *= right;
-			else if (op === "/") {
-				if (right === 0) throw new Error("Division by zero");
-				left /= right;
-			} else left = left * right / 100;
-		}
-		return left;
-	}
-	function parsePower() {
-		const base = parseUnary();
-		if (peek() === "^") {
-			consume();
-			const exp = parsePower();
-			return Math.pow(base, exp);
-		}
-		return base;
-	}
-	function parseUnary() {
-		if (peek() === "+") {
-			consume();
-			return parseUnary();
-		}
-		if (peek() === "-") {
-			consume();
-			return -parseUnary();
-		}
-		return parsePostfix();
-	}
-	function parsePostfix() {
-		let val = parsePrimary();
-		while (peek() === "%") {
-			const next = expr[pos + 1] ?? "";
-			if (!next || /[+\-*/^)]/.test(next)) {
-				consume();
-				val /= 100;
-			} else break;
-		}
-		return val;
-	}
-	function parsePrimary() {
-		if (peek() === "(") {
-			consume();
-			const val = parseExpression();
-			if (peek() !== ")") throw new Error("Missing closing parenthesis");
-			consume();
-			return val;
-		}
-		const fnMatch = expr.slice(pos).match(/^(sqrt|sin|cos|tan|log|ln|abs)\(/i);
-		if (fnMatch) {
-			const fn = fnMatch[1].toLowerCase();
-			pos += fnMatch[0].length;
-			const arg = parseExpression();
-			if (peek() !== ")") throw new Error(`Missing closing parenthesis for ${fn}`);
-			consume();
-			switch (fn) {
-				case "sqrt":
-					if (arg < 0) throw new Error("Negative sqrt");
-					return Math.sqrt(arg);
-				case "sin": return Math.sin(arg * Math.PI / 180);
-				case "cos": return Math.cos(arg * Math.PI / 180);
-				case "tan": return Math.tan(arg * Math.PI / 180);
-				case "log":
-					if (arg <= 0) throw new Error("Invalid log");
-					return Math.log10(arg);
-				case "ln":
-					if (arg <= 0) throw new Error("Invalid ln");
-					return Math.log(arg);
-				case "abs": return Math.abs(arg);
-			}
-		}
-		const numMatch = expr.slice(pos).match(/^\d+(?:\.\d+)?/);
-		if (numMatch) {
-			pos += numMatch[0].length;
-			return Number.parseFloat(numMatch[0]);
-		}
-		throw new Error("Invalid expression");
-	}
-	const result = parseExpression();
-	if (pos < expr.length) throw new Error("Unexpected character");
-	if (!Number.isFinite(result)) throw new Error("Result out of range");
-	const rounded = Number(result.toPrecision(10));
-	return String(rounded);
-}
-// src/components/miniapps/HudCalculatorMiniApp.tsx
-var KEYS = [
-	[
-		"(",
-		")",
-		"√(",
-		"%",
-		"C"
-	],
-	[
-		"sin(",
-		"cos(",
-		"tan(",
-		"log(",
-		"^"
-	],
-	[
-		"7",
-		"8",
-		"9",
-		"÷",
-		"π"
-	],
-	[
-		"4",
-		"5",
-		"6",
-		"×",
-		"ln("
-	],
-	[
-		"1",
-		"2",
-		"3",
-		"−",
-		"DEL"
-	],
-	[
-		"0",
-		".",
-		"00",
-		"+",
-		"="
-	]
-];
-function HudCalculatorMiniApp() {
-	const [expression, setExpression] = (0, import_react.useState)("");
-	const [result, setResult] = (0, import_react.useState)("0");
-	const [error, setError] = (0, import_react.useState)(null);
-	const [history, setHistory] = (0, import_react.useState)([]);
-	const handleKey = (key) => {
-		setError(null);
-		if (key === "C") {
-			setExpression("");
-			setResult("0");
-			return;
-		}
-		if (key === "DEL") {
-			setExpression((prev) => prev.slice(0, -1));
-			return;
-		}
-		if (key === "=") {
-			if (!expression.trim()) return;
-			try {
-				const evaluated = evaluateScientificExpression(expression);
-				setResult(evaluated);
-				setHistory((prev) => [{
-					expr: expression,
-					res: evaluated
-				}, ...prev].slice(0, 8));
-				setExpression(evaluated);
-			} catch (err) {
-				setError(err instanceof Error ? err.message : "Invalid expression");
-			}
-			return;
-		}
-		setExpression((prev) => prev + key);
-	};
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-		"data-testid": "hud-calculator-miniapp",
-		className: "glass-panel rounded-xl p-5 space-y-4 border border-cyan-400/30 max-w-md mx-auto w-full",
-		children: [
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "flex items-center justify-between",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-					className: "text-base font-bold text-slate-100",
-					children: "HUD Scientific Calculator"
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-					className: "text-[11px] font-mono text-cyan-300",
-					children: "deg"
-				})]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "rounded-xl bg-slate-950/90 border border-slate-800 p-4 text-right space-y-1",
-				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						"data-testid": "calc-expression",
-						className: "font-mono text-xs text-slate-400 min-h-[18px] truncate",
-						children: expression || " "
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						"data-testid": "calc-result",
-						className: "font-mono text-3xl font-bold text-sky-300 tabular-nums truncate",
-						children: error ? "Error" : result
-					}),
-					error && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						className: "text-[11px] text-rose-300",
-						children: error
-					})
-				]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "grid grid-cols-5 gap-2",
-				children: KEYS.flat().map((key) => {
-					const isEquals = key === "=";
-					const isClear = key === "C" || key === "DEL";
-					const isOp = [
-						"÷",
-						"×",
-						"−",
-						"+",
-						"^",
-						"%"
-					].includes(key);
-					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => handleKey(key),
-						"aria-label": key === "DEL" ? "Delete" : key,
-						className: `h-11 rounded-lg font-mono text-sm font-semibold transition-colors cursor-pointer flex items-center justify-center ${isEquals ? "bg-sky-400 hover:bg-sky-300 text-slate-950" : isClear ? "bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/30" : isOp ? "bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-400/30" : "bg-slate-900/90 hover:bg-slate-800 text-slate-100 border border-slate-800"}`,
-						children: key === "DEL" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Delete, {
-							className: "w-4 h-4",
-							"aria-hidden": "true"
-						}) : key
-					}, key);
-				})
-			}),
-			history.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "pt-2 border-t border-slate-800 space-y-1",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-					className: "text-[11px] font-medium text-slate-400",
-					children: "Recent Calculations"
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-					className: "max-h-24 overflow-y-auto space-y-1",
-					children: history.map((h, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
-						className: "flex items-center justify-between text-xs font-mono",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							onClick: () => setExpression(h.expr),
-							className: "text-slate-400 hover:text-sky-300 truncate cursor-pointer",
-							children: h.expr
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-							className: "text-slate-100 tabular-nums ml-2",
-							children: ["= ", h.res]
-						})]
-					}, `${h.expr}-${i}`))
-				})]
-			})
-		]
-	});
-}
-// src/components/miniapps/HudClockMiniApp.tsx
-function playTimerChime() {
-	try {
-		const AudioCtx = window.AudioContext || window.webkitAudioContext;
-		if (!AudioCtx) return;
-		const ctx = new AudioCtx();
-		[
-			523.25,
-			659.25,
-			783.99
-		].forEach((freq, i) => {
-			const osc = ctx.createOscillator();
-			const gain = ctx.createGain();
-			osc.type = "sine";
-			osc.frequency.setValueAtTime(freq, ctx.currentTime + i * .22);
-			gain.gain.setValueAtTime(.18, ctx.currentTime + i * .22);
-			gain.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + i * .22 + .45);
-			osc.connect(gain);
-			gain.connect(ctx.destination);
-			osc.start(ctx.currentTime + i * .22);
-			osc.stop(ctx.currentTime + i * .22 + .5);
-		});
-		setTimeout(() => void ctx.close().catch(() => void 0), 1500);
-	} catch {}
-}
-function formatMs(ms) {
-	const totalSec = Math.floor(ms / 1e3);
-	const mins = Math.floor(totalSec / 60);
-	const secs = totalSec % 60;
-	const centi = Math.floor(ms % 1e3 / 10);
-	return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(centi).padStart(2, "0")}`;
-}
-function HudClockMiniApp() {
-	const [tab, setTab] = (0, import_react.useState)("clock");
-	const [now, setNow] = (0, import_react.useState)(() => /* @__PURE__ */ new Date());
-	const [swRunning, setSwRunning] = (0, import_react.useState)(false);
-	const [swElapsedMs, setSwElapsedMs] = (0, import_react.useState)(0);
-	const [laps, setLaps] = (0, import_react.useState)([]);
-	const swStartRef = (0, import_react.useRef)(0);
-	const [timerMinInput, setTimerMinInput] = (0, import_react.useState)("5");
-	const [timerSecInput, setTimerSecInput] = (0, import_react.useState)("0");
-	const [timerRemainingSec, setTimerRemainingSec] = (0, import_react.useState)(0);
-	const [timerRunning, setTimerRunning] = (0, import_react.useState)(false);
-	const [timerDone, setTimerDone] = (0, import_react.useState)(false);
-	(0, import_react.useEffect)(() => {
-		const id = setInterval(() => setNow(/* @__PURE__ */ new Date()), 1e3);
-		return () => clearInterval(id);
-	}, []);
-	(0, import_react.useEffect)(() => {
-		if (!swRunning) return;
-		swStartRef.current = performance.now() - swElapsedMs;
-		const id = setInterval(() => {
-			setSwElapsedMs(performance.now() - swStartRef.current);
-		}, 30);
-		return () => clearInterval(id);
-	}, [swRunning]);
-	(0, import_react.useEffect)(() => {
-		if (!timerRunning || timerRemainingSec <= 0) return;
-		const id = setInterval(() => {
-			setTimerRemainingSec((prev) => {
-				if (prev <= 1) {
-					setTimerRunning(false);
-					setTimerDone(true);
-					playTimerChime();
-					speakNativeOrWeb("HUD countdown timer complete.", true);
-					return 0;
-				}
-				return prev - 1;
-			});
-		}, 1e3);
-		return () => clearInterval(id);
-	}, [timerRunning, timerRemainingSec]);
-	const secDeg = now.getSeconds() * 6;
-	const minDeg = now.getMinutes() * 6 + now.getSeconds() * .1;
-	const hrDeg = now.getHours() % 12 * 30 + now.getMinutes() * .5;
-	const startCountdown = (totalSec) => {
-		if (totalSec <= 0) return;
-		setTimerDone(false);
-		setTimerRemainingSec(totalSec);
-		setTimerRunning(true);
-	};
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-		"data-testid": "hud-clock-miniapp",
-		className: "glass-panel rounded-xl p-5 space-y-5 border border-sky-400/30",
-		children: [
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-between gap-3",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-					className: "text-base font-bold text-slate-100",
-					children: "HUD Clock Mini-App"
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-					className: "text-xs text-slate-400",
-					children: "Analog/Digital time, lap stopwatch, and countdown alarm."
-				})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "flex items-center gap-1.5 bg-slate-950/80 p-1 rounded-lg border border-slate-800",
-					children: [
-						"clock",
-						"stopwatch",
-						"timer"
-					].map((t) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => setTab(t),
-						className: `px-3 py-1.5 text-xs font-semibold rounded-md capitalize cursor-pointer ${tab === t ? "bg-sky-400 text-slate-950" : "text-slate-300 hover:text-white"}`,
-						children: t
-					}, t))
-				})]
-			}),
-			tab === "clock" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "flex flex-col sm:flex-row items-center justify-center gap-8 py-4",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
-					viewBox: "0 0 180 180",
-					className: "w-44 h-44 shrink-0",
-					"aria-label": "Analog Clock",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-							cx: "90",
-							cy: "90",
-							r: "82",
-							fill: "#020617",
-							stroke: "#38BDF8",
-							strokeWidth: "3"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-							cx: "90",
-							cy: "90",
-							r: "74",
-							fill: "none",
-							stroke: "#1E293B",
-							strokeWidth: "1.5",
-							strokeDasharray: "3 5"
-						}),
-						Array.from({ length: 12 }).map((_, i) => {
-							const ang = i * 30 * Math.PI / 180;
-							const x1 = 90 + Math.sin(ang) * 64;
-							const y1 = 90 - Math.cos(ang) * 64;
-							const x2 = 90 + Math.sin(ang) * 73;
-							const y2 = 90 - Math.cos(ang) * 73;
-							return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-								x1,
-								y1,
-								x2,
-								y2,
-								stroke: "#94A3B8",
-								strokeWidth: i % 3 === 0 ? 3 : 1.5
-							}, i);
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-							x1: "90",
-							y1: "90",
-							x2: "90",
-							y2: "46",
-							stroke: "#F8FAFC",
-							strokeWidth: "4",
-							strokeLinecap: "round",
-							transform: `rotate(${hrDeg} 90 90)`
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-							x1: "90",
-							y1: "90",
-							x2: "90",
-							y2: "30",
-							stroke: "#38BDF8",
-							strokeWidth: "3",
-							strokeLinecap: "round",
-							transform: `rotate(${minDeg} 90 90)`
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-							x1: "90",
-							y1: "98",
-							x2: "90",
-							y2: "22",
-							stroke: "#22D3EE",
-							strokeWidth: "1.8",
-							strokeLinecap: "round",
-							transform: `rotate(${secDeg} 90 90)`
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-							cx: "90",
-							cy: "90",
-							r: "4.5",
-							fill: "#38BDF8"
-						})
-					]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "text-center sm:text-left space-y-2",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						className: "font-mono text-4xl sm:text-5xl font-bold text-slate-100 tabular-nums tracking-tight",
-						children: now.toLocaleTimeString("en-US", {
-							hour: "2-digit",
-							minute: "2-digit",
-							second: "2-digit"
-						})
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						className: "text-sm text-sky-300 font-medium",
-						children: now.toLocaleDateString("en-US", {
-							weekday: "long",
-							year: "numeric",
-							month: "long",
-							day: "numeric"
-						})
-					})]
-				})]
-			}),
-			tab === "stopwatch" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "space-y-4 py-2",
-				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						className: "font-mono text-4xl sm:text-5xl font-bold text-center text-cyan-300 tabular-nums",
-						children: formatMs(swElapsedMs)
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-center gap-2.5",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: () => setSwRunning((r) => !r),
-								className: "inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer",
-								children: [swRunning ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pause, {
-									className: "w-4 h-4",
-									"aria-hidden": "true"
-								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, {
-									className: "w-4 h-4",
-									"aria-hidden": "true"
-								}), swRunning ? "Pause" : "Start"]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: () => setLaps((prev) => [formatMs(swElapsedMs), ...prev]),
-								disabled: swElapsedMs === 0,
-								className: "inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-900 border border-slate-700 hover:border-sky-400/40 rounded-lg disabled:opacity-40 cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Flag, {
-									className: "w-4 h-4 text-cyan-300",
-									"aria-hidden": "true"
-								}), "Lap"]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: () => {
-									setSwRunning(false);
-									setSwElapsedMs(0);
-									setLaps([]);
-								},
-								className: "inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-900 border border-slate-700 hover:border-rose-400/40 rounded-lg cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RotateCcw, {
-									className: "w-4 h-4",
-									"aria-hidden": "true"
-								}), "Reset"]
-							})
-						]
-					}),
-					laps.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-						className: "max-h-40 overflow-y-auto divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950/70",
-						children: laps.map((lap, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
-							className: "px-4 py-2 flex items-center justify-between text-xs font-mono",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "text-slate-400",
-								children: ["Lap #", laps.length - idx]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-slate-100 tabular-nums",
-								children: lap
-							})]
-						}, `${lap}-${idx}`))
-					})
-				]
-			}),
-			tab === "timer" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "space-y-4 py-2",
-				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-col items-center gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-							className: `font-mono text-4xl sm:text-5xl font-bold tabular-nums ${timerDone ? "text-amber-300" : "text-sky-300"}`,
-							children: [
-								String(Math.floor(timerRemainingSec / 60)).padStart(2, "0"),
-								":",
-								String(timerRemainingSec % 60).padStart(2, "0")
-							]
-						}), timerDone && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-							className: "inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BellRing, {
-								className: "w-4 h-4",
-								"aria-hidden": "true"
-							}), "Timer finished!"]
-						})]
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "flex flex-wrap items-center justify-center gap-2",
-						children: [
-							{
-								label: "1 min",
-								sec: 60
-							},
-							{
-								label: "5 min",
-								sec: 300
-							},
-							{
-								label: "15 min",
-								sec: 900
-							},
-							{
-								label: "25 min",
-								sec: 1500
-							}
-						].map((p) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							onClick: () => startCountdown(p.sec),
-							className: "px-3 py-1.5 text-xs font-medium text-cyan-200 bg-slate-900 border border-slate-700 hover:border-sky-400/50 rounded-lg cursor-pointer",
-							children: p.label
-						}, p.label))
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-center gap-2",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "number",
-								min: 0,
-								max: 180,
-								"aria-label": "Timer minutes",
-								value: timerMinInput,
-								onChange: (e) => setTimerMinInput(e.target.value),
-								className: "w-20 px-2.5 py-2 text-xs font-mono text-center text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-xs text-slate-400",
-								children: "min"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "number",
-								min: 0,
-								max: 59,
-								"aria-label": "Timer seconds",
-								value: timerSecInput,
-								onChange: (e) => setTimerSecInput(e.target.value),
-								className: "w-20 px-2.5 py-2 text-xs font-mono text-center text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-xs text-slate-400",
-								children: "sec"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: () => startCountdown(Math.max(0, Number(timerMinInput) || 0) * 60 + Math.max(0, Number(timerSecInput) || 0)),
-								className: "inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Timer, {
-									className: "w-4 h-4",
-									"aria-hidden": "true"
-								}), "Start"]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setTimerRunning((r) => !r),
-								disabled: timerRemainingSec === 0,
-								className: "px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900 border border-slate-700 rounded-lg disabled:opacity-40 cursor-pointer",
-								children: timerRunning ? "Pause" : "Resume"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => {
-									setTimerRunning(false);
-									setTimerRemainingSec(0);
-									setTimerDone(false);
-								},
-								className: "px-3 py-2 text-xs font-medium text-slate-300 bg-slate-900 border border-slate-700 rounded-lg cursor-pointer",
-								children: "Clear"
-							})
-						]
-					})
-				]
-			})
-		]
-	});
 }
 // src/components/WhatsAppCenterView.tsx
 var VOICE_STATUS_LABELS = {
@@ -72164,7 +71731,7 @@ function WhatsAppScheduledSection({ contacts, scheduledMessages, onSaveScheduled
 	});
 }
 // src/components/AppCentreView.tsx
-function AppCentreView({ contacts, threads, notifications, offlineModeForced, initialSelectedContact, initialAppId, scheduledMessages, onSaveScheduledMessage, onCancelScheduledMessage, onSendScheduledNow, onSelectThread, onMarkNotificationRead, onReadNotificationsAloud, onOpenWhatsAppDirect, onRequestExternalLaunch, onPlacePhoneCall, onOpenWhatsAppCall, onOpenWhatsAppVideo, onDelegateCommand, onOpenDevicePanel, onSpeakFeedback }) {
+function AppCentreView({ contacts, threads, notifications, offlineModeForced, initialSelectedContact, initialAppId, scheduledMessages, onSaveScheduledMessage, onCancelScheduledMessage, onSendScheduledNow, onSelectThread, onMarkNotificationRead, onReadNotificationsAloud, onOpenWhatsAppDirect, onRequestExternalLaunch, onPlacePhoneCall, onOpenWhatsAppCall, onOpenWhatsAppVideo, onDelegateCommand, onOpenDevicePanel, onSpeakFeedback, onOpenChronos, onOpenQuantum, blockedAppCentreIds = [], activeLockTaskTitle = null, onOpenFocusLock }) {
 	const [searchQuery, setSearchQuery] = (0, import_react.useState)("");
 	const [selectedAppId, setSelectedAppId] = (0, import_react.useState)(initialSelectedContact ? "whatsapp" : initialAppId || null);
 	const [globalInput, setGlobalInput] = (0, import_react.useState)("");
@@ -72229,6 +71796,24 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 			setYtEmbedUrl(yt.embedAutoPlayUrl);
 			replyText = `Auto-playing "${yt.query}" on YouTube.`;
 		}
+		if (routed.delegateAction === "open_chronos") {
+			const tab = routed.delegateValue || "clock";
+			setLastGlobalNotice(replyText);
+			onOpenChronos?.(tab);
+			return;
+		}
+		if (routed.delegateAction === "open_quantum") {
+			setLastGlobalNotice(replyText);
+			onOpenQuantum?.();
+			return;
+		}
+		if (blockedAppCentreIds.includes(targetAppId)) {
+			const msg = `${routed.appName} is locked by Focus Guard${activeLockTaskTitle ? ` (${activeLockTaskTitle})` : ""}. Submit proof to unlock.`;
+			setLastGlobalNotice(msg);
+			onSpeakFeedback(msg);
+			onOpenFocusLock?.();
+			return;
+		}
 		if (!forcedApp) {
 			setSelectedAppId(targetAppId);
 			const updated = [
@@ -72283,7 +71868,7 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 	if (selectedApp) {
 		const chips = getAppCommandChips(selectedApp.id);
 		const launchUrl = selectedApp.fallbackUrl || selectedApp.deepLink;
-		const isMiniApp = selectedApp.id === "clock" || selectedApp.id === "calculator";
+		const isMiniApp = selectedApp.id === "chronos" || selectedApp.id === "quantum";
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			className: "space-y-5",
 			children: [
@@ -72340,8 +71925,30 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 						]
 					})]
 				}),
-				selectedApp.id === "clock" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HudClockMiniApp, {}),
-				selectedApp.id === "calculator" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HudCalculatorMiniApp, {}),
+				selectedApp.id === "chronos" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+					className: "glass-panel rounded-xl p-6 text-center space-y-3 border border-amber-400/30",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-sm text-slate-200",
+						children: "AI Clock, Orbital Dial, Alarms & Focus-Lock Schedule Timetable HUD."
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: () => onOpenChronos?.("clock"),
+						className: "inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl cursor-pointer",
+						children: "Launch CHRONOS HUD"
+					})]
+				}),
+				selectedApp.id === "quantum" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+					className: "glass-panel rounded-xl p-6 text-center space-y-3 border border-cyan-400/30",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-sm text-slate-200",
+						children: "Standard, Scientific, Unit Converter & AR Camera Calculator HUD."
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: () => onOpenQuantum?.(),
+						className: "inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-xl cursor-pointer",
+						children: "Launch QUANTUM HUD"
+					})]
+				}),
 				selectedApp.id === "youtube" && ytEmbedUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 					className: "glass-panel rounded-xl p-4 space-y-2.5 border border-rose-500/30",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -72502,8 +72109,33 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 				children: "App Centre"
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 				className: "text-sm text-slate-400",
-				children: "Auto-populated installed apps with native brand icons, built-in Clock & Calculator HUD mini-apps, and smart auto-routing."
+				children: "Auto-populated installed apps with native brand icons, built-in CHRONOS & QUANTUM HUD modules, and smart auto-routing."
 			})] }),
+			blockedAppCentreIds.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+				type: "button",
+				"data-testid": "app-centre-focus-lock-banner",
+				onClick: () => onOpenFocusLock?.(),
+				className: "w-full text-left rounded-xl p-3.5 bg-rose-500/15 border border-rose-500/50 hover:border-rose-400 flex items-center justify-between gap-3 cursor-pointer transition-colors",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-2.5 min-w-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+						className: "w-5 h-5 text-rose-400 shrink-0",
+						"aria-hidden": "true"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs font-bold uppercase tracking-wider text-rose-300",
+							children: "Focus Guard · ACTIVE LOCK"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-rose-100/90 truncate",
+							children: activeLockTaskTitle ? `"${activeLockTaskTitle}" is overdue — tap to submit photo proof and unlock apps.` : "Distracted apps are locked until photo proof is verified."
+						})]
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: "shrink-0 px-2.5 py-1 text-[11px] font-semibold bg-rose-500 text-white rounded-lg",
+					children: "Unlock"
+				})]
+			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "grid grid-cols-1 lg:grid-cols-12 gap-4",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -72526,7 +72158,7 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 								type: "text",
 								value: searchQuery,
 								onChange: (e) => setSearchQuery(e.target.value),
-								placeholder: "Search apps (YouTube, WhatsApp, Clock, Calculator…)",
+								placeholder: "Search apps (YouTube, WhatsApp, CHRONOS, QUANTUM…)",
 								className: "w-full pl-9 pr-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
 							})
 						]
@@ -72596,24 +72228,52 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5",
 				children: filteredApps.map((app) => {
-					const isMiniApp = app.id === "clock" || app.id === "calculator";
+					const isChronos = app.id === "chronos";
+					const isQuantum = app.id === "quantum";
+					const isMiniApp = isChronos || isQuantum;
+					const isBlocked = blockedAppCentreIds.includes(app.id);
 					const badgeCount = app.id === "whatsapp" ? threads.reduce((acc, t) => acc + t.unreadCount, 0) + notifications.filter((n) => n.unread).length : 0;
+					const subtitle = isChronos ? "AI Clock & Schedule HUD" : isQuantum ? "AI & AR Calc HUD" : isBlocked ? "Locked by Focus Guard" : app.category;
 					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						"data-testid": `app-tile-${app.id}`,
-						onClick: () => setSelectedAppId(app.id),
-						className: "glass-panel hover:border-sky-400/50 rounded-xl p-4 flex flex-col items-center gap-2.5 text-center transition-colors cursor-pointer relative group",
+						onClick: () => {
+							if (isChronos) {
+								if (onOpenChronos) {
+									onOpenChronos("clock");
+									return;
+								}
+							} else if (isQuantum) {
+								if (onOpenQuantum) {
+									onOpenQuantum();
+									return;
+								}
+							} else if (isBlocked) {
+								onSpeakFeedback(`${app.name} is locked. Submit photo proof in CHRONOS Schedule to unlock.`);
+								onOpenFocusLock?.();
+								return;
+							}
+							setSelectedAppId(app.id);
+						},
+						className: `glass-panel rounded-xl p-4 flex flex-col items-center gap-2.5 text-center transition-colors cursor-pointer relative group overflow-hidden ${isBlocked ? "border-rose-500/60 bg-rose-950/25 hover:border-rose-400" : isChronos ? "hover:border-amber-400/60 border-amber-400/25" : isQuantum ? "hover:border-cyan-400/60 border-cyan-400/25" : "hover:border-sky-400/50"}`,
 						children: [
-							badgeCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							badgeCount > 0 && !isBlocked && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "absolute top-2.5 right-2.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-950 bg-sky-400 rounded-md tabular-nums",
 								children: badgeCount
 							}),
 							isMiniApp && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "absolute top-2 left-2 px-1.5 py-0.5 text-[9px] font-mono uppercase text-cyan-300 bg-cyan-500/15 border border-cyan-400/30 rounded",
+								className: `absolute top-2 left-2 px-1.5 py-0.5 text-[9px] font-mono uppercase rounded border ${isChronos ? "text-amber-300 bg-amber-500/15 border-amber-400/35" : "text-cyan-300 bg-cyan-500/15 border-cyan-400/35"}`,
 								children: "HUD"
 							}),
+							isBlocked && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase text-rose-200 bg-rose-600/40 border border-rose-400/60 rounded",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
+									className: "w-2.5 h-2.5",
+									"aria-hidden": "true"
+								}), "LOCKED"]
+							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "w-12 h-12 rounded-xl bg-slate-900/90 border border-slate-800 group-hover:border-sky-400/40 flex items-center justify-center",
+								className: `w-12 h-12 rounded-xl bg-slate-900/90 border flex items-center justify-center relative ${isBlocked ? "border-rose-500/50 opacity-55" : isChronos ? "border-amber-400/30 group-hover:border-amber-400/70" : isQuantum ? "border-cyan-400/30 group-hover:border-cyan-400/70" : "border-slate-800 group-hover:border-sky-400/40"}`,
 								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AppBrandIcon, {
 									iconKey: app.iconKey,
 									className: "w-8 h-8"
@@ -72625,8 +72285,8 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 									className: "text-xs font-semibold text-slate-100 truncate",
 									children: app.name
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-[11px] text-slate-400 truncate",
-									children: isMiniApp ? "In-App Mini-App" : app.category
+									className: `text-[11px] truncate ${isBlocked ? "text-rose-300 font-medium" : "text-slate-400"}`,
+									children: subtitle
 								})]
 							})
 						]
@@ -85681,6 +85341,17 @@ var SciFiSoundEngine = class {
 		this.tone(520, .06, "sine", .06, 0, 740);
 		this.tone(880, .08, "sine", .05, .055, 1040);
 	}
+	playProofSuccess() {
+		this.tone(523.25, .12, "triangle", .09, 0);
+		this.tone(659.25, .12, "triangle", .09, .08);
+		this.tone(783.99, .14, "sine", .095, .16);
+		this.tone(1046.5, .34, "sine", .1, .25);
+		this.tone(1318.5, .28, "triangle", .06, .32);
+	}
+	playLockAlert() {
+		this.tone(240, .18, "sawtooth", .055, 0, 170);
+		this.tone(190, .22, "sawtooth", .05, .18, 130);
+	}
 	playAlarmBurst(toneId) {
 		if (toneId === "pulse") {
 			this.tone(660, .13, "square", .045, 0, 880);
@@ -86660,6 +86331,624 @@ function ClockPanel({ theme, clockFace, use24Hour, showMilliseconds, zenMode, on
 				]
 			})
 		]
+	});
+}
+// src/utils/chronosSchedule.ts
+var BLOCKED_APP_OPTIONS = [
+	{
+		id: "youtube_shorts",
+		label: "YouTube Shorts",
+		shortLabel: "YT Shorts",
+		packageNames: ["com.google.android.youtube"],
+		appCentreIds: ["youtube"]
+	},
+	{
+		id: "games",
+		label: "Games",
+		shortLabel: "Games",
+		packageNames: ["com.android.vending"],
+		appCentreIds: ["playstore"]
+	},
+	{
+		id: "instagram_reels",
+		label: "Instagram Reels",
+		shortLabel: "IG Reels",
+		packageNames: ["com.instagram.android"],
+		appCentreIds: ["instagram"]
+	},
+	{
+		id: "social_chat",
+		label: "Social Chat",
+		shortLabel: "Telegram",
+		packageNames: ["org.telegram.messenger"],
+		appCentreIds: ["telegram"]
+	},
+	{
+		id: "streaming",
+		label: "Streaming",
+		shortLabel: "Music",
+		packageNames: ["com.spotify.music"],
+		appCentreIds: ["spotify"]
+	},
+	{
+		id: "browser",
+		label: "Browser",
+		shortLabel: "Chrome",
+		packageNames: ["com.android.chrome"],
+		appCentreIds: ["chrome"]
+	}
+];
+var DEFAULT_BLOCKED_APPS = [
+	"youtube_shorts",
+	"games",
+	"instagram_reels"
+];
+var SCHEDULE_TASKS_STORAGE_KEY = "jarvis_cq_schedule_tasks_v1";
+var SCHEDULE_STREAK_STORAGE_KEY = "jarvis_cq_schedule_streak_v1";
+var SCHEDULE_UPDATED_EVENT = "jarvis-schedule-updated";
+var DEFAULT_STREAK_STATE = {
+	streakDays: 0,
+	lastCompletedDateKey: null,
+	totalBlockedMinutesSaved: 0,
+	totalVerifiedTasks: 0
+};
+function getBlockedAppOption(id) {
+	return BLOCKED_APP_OPTIONS.find((opt) => opt.id === id);
+}
+function getTodayDateKey(now = /* @__PURE__ */ new Date()) {
+	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+function timeHHMMToMinutes(hhmm) {
+	const match = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
+	if (!match) return 0;
+	const h = Math.min(23, Math.max(0, Number.parseInt(match[1], 10) || 0));
+	const m = Math.min(59, Math.max(0, Number.parseInt(match[2], 10) || 0));
+	return h * 60 + m;
+}
+function minutesToHHMM(totalMins) {
+	const clamped = (Math.round(totalMins) % 1440 + 1440) % 1440;
+	const h = Math.floor(clamped / 60);
+	const m = clamped % 60;
+	return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+function formatTime12Hour(hhmm) {
+	const total = timeHHMMToMinutes(hhmm);
+	const h24 = Math.floor(total / 60);
+	const m = total % 60;
+	const suffix = h24 >= 12 ? "PM" : "AM";
+	return `${h24 % 12 || 12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+function computeEndTimeHHMM(startHHMM, durationMinutes) {
+	return minutesToHHMM(timeHHMMToMinutes(startHHMM) + Math.max(5, Math.min(480, Math.round(durationMinutes || 30))));
+}
+function formatOverdueDuration(seconds) {
+	const s = Math.max(0, Math.floor(seconds));
+	const hrs = Math.floor(s / 3600);
+	const mins = Math.floor(s % 3600 / 60);
+	const secs = s % 60;
+	const pad = (n) => String(n).padStart(2, "0");
+	if (hrs > 0) return `${hrs}:${pad(mins)}:${pad(secs)}`;
+	return `${pad(mins)}:${pad(secs)}`;
+}
+function makeSubtaskId(idx) {
+	return `st_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+}
+function estimateTaskPlanOffline(title, difficulty = "medium") {
+	const clean = title.trim() || "Focus Task";
+	const lower = clean.toLowerCase();
+	const mult = difficulty === "easy" ? .75 : difficulty === "hard" ? 1.35 : 1;
+	const isMathOrStudy = /\b(math|maths|chapter|ch\b|study|padhai|practice|homework|exam|test|revision|notes|science|physics|chemistry|english|reading|book|lecture|quiz)\b/i.test(lower);
+	const isClean = /\b(clean|cleaning|room|saaf|safai|desk|tidy|organize|arrange|wash|laundry|kitchen)\b/i.test(lower);
+	const isCoding = /\b(code|coding|program|app|build|bug|fix|project|design|github|api|script|website)\b/i.test(lower);
+	const isWorkout = /\b(workout|exercise|gym|run|walk|yoga|stretch|fitness|cardio|pushup)\b/i.test(lower);
+	let baseMins = 30;
+	let stepTitles = [];
+	let aiTip = "Silence notifications, work in one focused sprint, and snap a clear proof photo when finished.";
+	if (isMathOrStudy) {
+		baseMins = 45;
+		stepTitles = [
+			"Gather notebook, formulas & textbook page",
+			"Review key concepts & solved examples (10m)",
+			"Solve core practice questions without phone",
+			"Double-check mistakes & highlight weak points"
+		];
+		aiTip = "Keep your phone face-down while solving problems; write steps clearly so your proof photo is easy to verify.";
+	} else if (isClean) {
+		baseMins = 35;
+		stepTitles = [
+			"Pick up trash, wrappers & loose clothes",
+			"Clear and wipe desk / flat surfaces",
+			"Organize books, cables & daily items",
+			"Quick sweep & snap final tidy room photo"
+		];
+		aiTip = "Work corner-to-corner using a 10-minute speed timer—seeing one clear zone boosts momentum fast.";
+	} else if (isCoding) {
+		baseMins = 50;
+		stepTitles = [
+			"Define the exact goal & edge cases in 3 bullets",
+			"Implement core logic in small clean steps",
+			"Test edge cases & fix any errors",
+			"Review output & capture completion screenshot/photo"
+		];
+		aiTip = "Ship one working slice first before optimizing. Keep Shorts & Reels locked until tests pass.";
+	} else if (isWorkout) {
+		baseMins = 30;
+		stepTitles = [
+			"Warm up joints & light mobility (5m)",
+			"Complete main workout sets with steady pace",
+			"Cool down stretching & hydration"
+		];
+		aiTip = "Focus on form over speed—log your finished timer or workout setup as proof.";
+	} else {
+		baseMins = 30;
+		stepTitles = [
+			`Prepare materials for "${clean}"`,
+			"Complete the first focused 15-minute sprint",
+			"Finish remaining details & verify quality",
+			"Capture a clear completion proof photo"
+		];
+	}
+	const estimatedMinutes = Math.max(10, Math.min(180, Math.round(baseMins * mult / 5) * 5));
+	const perStep = Math.max(5, Math.round(estimatedMinutes / stepTitles.length));
+	return {
+		estimatedMinutes,
+		subtasks: stepTitles.map((t, i) => ({
+			id: makeSubtaskId(i),
+			title: t,
+			done: false,
+			estMinutes: perStep
+		})),
+		aiTip
+	};
+}
+function buildAiTaskPlanPrompt(title, difficulty) {
+	return [
+		`Create a realistic focus plan for the task: "${title.trim()}" (difficulty: ${difficulty}).`,
+		"Reply ONLY with valid JSON (no markdown fences) matching this exact schema:",
+		"{\"estimatedMinutes\": 45, \"subtasks\": [\"step 1\", \"step 2\", \"step 3\", \"step 4\"], \"aiTip\": \"one concise motivating focus tip\"}",
+		"Rules: estimatedMinutes between 10 and 180 (multiple of 5); 3 to 5 concrete, short, actionable subtasks; match user language (English or Hinglish)."
+	].join("\n");
+}
+function extractJsonObject(rawText) {
+	const trimmed = String(rawText || "").replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+	if (!trimmed) return null;
+	try {
+		const parsed = JSON.parse(trimmed);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+	} catch {}
+	const start = trimmed.indexOf("{");
+	const end = trimmed.lastIndexOf("}");
+	if (start >= 0 && end > start) try {
+		const parsed = JSON.parse(trimmed.slice(start, end + 1));
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+	} catch {
+		return null;
+	}
+	return null;
+}
+function parseAiTaskPlanJson(rawText, fallbackTitle, difficulty) {
+	const fallback = estimateTaskPlanOffline(fallbackTitle, difficulty);
+	const obj = extractJsonObject(rawText);
+	if (!obj) return fallback;
+	const rawMins = Number(obj.estimatedMinutes);
+	const estimatedMinutes = Number.isFinite(rawMins) ? Math.max(10, Math.min(180, Math.round(rawMins / 5) * 5)) : fallback.estimatedMinutes;
+	const rawSteps = Array.isArray(obj.subtasks) ? obj.subtasks.map((s) => typeof s === "string" ? s.trim() : "").filter((s) => s.length > 0).slice(0, 6) : [];
+	return {
+		estimatedMinutes,
+		subtasks: rawSteps.length >= 2 ? rawSteps.map((s, i) => ({
+			id: makeSubtaskId(i),
+			title: s,
+			done: false,
+			estMinutes: Math.max(5, Math.round(estimatedMinutes / rawSteps.length))
+		})) : fallback.subtasks,
+		aiTip: typeof obj.aiTip === "string" && obj.aiTip.trim().length > 4 ? obj.aiTip.trim().slice(0, 220) : fallback.aiTip
+	};
+}
+function getTaskProgressPercent(task) {
+	if (task.status === "completed" || task.proofStatus === "verified") return 100;
+	if (!task.subtasks.length) return 0;
+	const doneCount = task.subtasks.filter((s) => s.done).length;
+	return Math.round(doneCount / task.subtasks.length * 100);
+}
+function getTaskEndEpochMs(task) {
+	const [y, m, d] = task.dateKey.split("-").map((n) => Number.parseInt(n, 10));
+	const endMins = timeHHMMToMinutes(task.endTimeHHMM);
+	const extraDay = endMins < timeHHMMToMinutes(task.startTimeHHMM) ? 1 : 0;
+	return new Date(y, (m || 1) - 1, (d || 1) + extraDay, Math.floor(endMins / 60), endMins % 60, 0, 0).getTime();
+}
+function isTaskOverdue(task, now = /* @__PURE__ */ new Date()) {
+	if (task.status === "completed" || task.proofStatus === "verified") return false;
+	if (task.forceLocked) return true;
+	const today = getTodayDateKey(now);
+	if (task.dateKey < today) return true;
+	if (task.dateKey > today) return false;
+	return now.getTime() >= getTaskEndEpochMs(task);
+}
+function getTaskOverdueSeconds(task, now = /* @__PURE__ */ new Date()) {
+	if (task.status === "completed" || task.proofStatus === "verified") return 0;
+	const diffSec = Math.floor((now.getTime() - getTaskEndEpochMs(task)) / 1e3);
+	if (diffSec > 0) return diffSec;
+	return task.forceLocked ? 1 : 0;
+}
+function evaluateTaskShieldStatus(task, now = /* @__PURE__ */ new Date()) {
+	if (task.status === "completed" || task.proofStatus === "verified") return "UNLOCKED";
+	if (!task.focusLockEnabled || task.blockedApps.length === 0) return "UNLOCKED";
+	if (isTaskOverdue(task, now)) return "ACTIVE LOCK";
+	return "LOCK ARMED";
+}
+function evaluateFocusGuardState(tasks, now = /* @__PURE__ */ new Date()) {
+	const activeLockedTasks = tasks.filter((t) => t.status !== "completed" && t.proofStatus !== "verified" && t.focusLockEnabled && t.blockedApps.length > 0 && isTaskOverdue(t, now));
+	const armedTasks = tasks.filter((t) => t.status !== "completed" && t.proofStatus !== "verified" && t.focusLockEnabled && t.blockedApps.length > 0 && !isTaskOverdue(t, now));
+	const blockedAppIdsSet = /* @__PURE__ */ new Set();
+	const blockedCentreSet = /* @__PURE__ */ new Set();
+	const blockedPkgSet = /* @__PURE__ */ new Set();
+	for (const t of activeLockedTasks) for (const appId of t.blockedApps) {
+		blockedAppIdsSet.add(appId);
+		const opt = getBlockedAppOption(appId);
+		if (opt) {
+			opt.appCentreIds.forEach((cid) => blockedCentreSet.add(cid));
+			opt.packageNames.forEach((pkg) => blockedPkgSet.add(pkg));
+		}
+	}
+	const primaryLockedTask = activeLockedTasks[0] ?? null;
+	const overdueSeconds = primaryLockedTask ? getTaskOverdueSeconds(primaryLockedTask, now) : 0;
+	const shieldStatus = activeLockedTasks.length > 0 ? "ACTIVE LOCK" : armedTasks.length > 0 ? "LOCK ARMED" : "UNLOCKED";
+	return {
+		activeLockedTasks,
+		armedTasks,
+		primaryLockedTask,
+		blockedAppIds: Array.from(blockedAppIdsSet),
+		blockedAppCentreIds: Array.from(blockedCentreSet),
+		blockedPackages: Array.from(blockedPkgSet),
+		overdueSeconds,
+		shieldStatus
+	};
+}
+function getDailyTimetableStats(tasks, streak, dateKey = getTodayDateKey(), now = /* @__PURE__ */ new Date()) {
+	const todayTasks = tasks.filter((t) => t.dateKey === dateKey);
+	const completed = todayTasks.filter((t) => t.status === "completed" || t.proofStatus === "verified");
+	const activeLockedCount = todayTasks.filter((t) => evaluateTaskShieldStatus(t, now) === "ACTIVE LOCK").length;
+	const plannedMinutes = todayTasks.reduce((sum, t) => sum + t.estimatedMinutes, 0);
+	const completedMinutes = completed.reduce((sum, t) => sum + t.estimatedMinutes, 0);
+	return {
+		totalPlanned: todayTasks.length,
+		completed: completed.length,
+		activeLockedCount,
+		streakDays: streak.streakDays,
+		blockedMinutesSaved: streak.totalBlockedMinutesSaved,
+		plannedMinutes,
+		completedMinutes
+	};
+}
+function buildProofVerificationPrompt(task) {
+	const stepsText = task.subtasks.map((s) => `- ${s.title}`).join("\n");
+	return [
+		"You are JARVIS Proof-Lock Verifier. Inspect this submitted photo honestly and strictly.",
+		`Assigned task: "${task.title}"`,
+		stepsText ? `Expected steps:\n${stepsText}` : "",
+		"Does this image show real, plausible proof of work or completion for the assigned task (e.g., solved notebook pages for math, tidy room/desk for cleaning, code screen for coding, finished activity)?",
+		"Reject blurry black screens, blank walls, unrelated selfies, memes, or random screenshots.",
+		"Reply ONLY with valid JSON (no markdown):",
+		"{\"verified\": true, \"confidence\": 85, \"feedback\": \"short crisp verdict\", \"missing\": \"if rejected, explain what is missing\"}"
+	].filter(Boolean).join("\n");
+}
+function parseProofVerificationResponse(rawText) {
+	const obj = extractJsonObject(rawText);
+	if (!obj) {
+		const lower = String(rawText || "").toLowerCase();
+		const likelyPass = /\b(verified|approved|matches|valid proof|pass)\b/.test(lower) && !/\b(not valid|reject|fail|unrelated|blurry|unclear|does not match)\b/.test(lower);
+		return {
+			verified: likelyPass,
+			confidence: likelyPass ? 65 : 25,
+			feedback: String(rawText || "Could not verify photo clearly.").trim().slice(0, 220),
+			missing: likelyPass ? void 0 : "Submit a clearer photo showing the completed work."
+		};
+	}
+	const verified = Boolean(obj.verified);
+	const confRaw = Number(obj.confidence);
+	return {
+		verified,
+		confidence: Number.isFinite(confRaw) ? Math.max(0, Math.min(100, Math.round(confRaw))) : verified ? 80 : 30,
+		feedback: typeof obj.feedback === "string" && obj.feedback.trim() ? obj.feedback.trim().slice(0, 220) : verified ? "Proof matches the assigned task. Unlocking focus shield." : "Photo does not clearly prove task completion.",
+		missing: !verified && typeof obj.missing === "string" && obj.missing.trim() ? obj.missing.trim().slice(0, 200) : !verified ? "Please upload a brighter, closer photo of the finished task." : void 0
+	};
+}
+function evaluateProofOfflineFallback(meta) {
+	const checkedAtIso = (/* @__PURE__ */ new Date()).toISOString();
+	if (meta.byteSize < 4e3 || meta.width < 120 || meta.height < 120) return {
+		verified: false,
+		confidence: 12,
+		feedback: "Photo resolution or file size is too low to verify.",
+		missing: "Capture a clear, well-lit photo (at least 120×120 px) showing your finished work.",
+		source: "offline_heuristic",
+		checkedAtIso
+	};
+	return {
+		verified: true,
+		confidence: meta.allSubtasksDone ? 78 : 66,
+		feedback: `Offline check accepted for "${meta.taskTitle}". Add a Gemini API key in Settings → AI Brain for AI Vision verification.`,
+		source: "offline_heuristic",
+		checkedAtIso
+	};
+}
+function generateOfflineTaskHelp(task) {
+	const remaining = task.subtasks.filter((s) => !s.done);
+	return `Next best move: ${remaining[0]?.title || "Capture your final proof photo"}. Tip: ${task.aiTip || estimateTaskPlanOffline(task.title, task.difficulty).aiTip} (${remaining.length} step${remaining.length === 1 ? "" : "s"} left)`;
+}
+function recordTaskCompletionStreak(streak, dateKey = getTodayDateKey(), minutesSaved = 0) {
+	let nextStreakDays = streak.streakDays;
+	if (streak.lastCompletedDateKey !== dateKey) {
+		if (!streak.lastCompletedDateKey) nextStreakDays = 1;
+		else {
+			const prev = /* @__PURE__ */ new Date(`${streak.lastCompletedDateKey}T00:00:00`);
+			const curr = /* @__PURE__ */ new Date(`${dateKey}T00:00:00`);
+			const diffDays = Math.round((curr.getTime() - prev.getTime()) / 864e5);
+			nextStreakDays = diffDays === 1 ? streak.streakDays + 1 : diffDays > 1 ? 1 : streak.streakDays;
+		}
+	}
+	return {
+		streakDays: Math.max(1, nextStreakDays),
+		lastCompletedDateKey: dateKey,
+		totalBlockedMinutesSaved: streak.totalBlockedMinutesSaved + Math.max(0, Math.round(minutesSaved)),
+		totalVerifiedTasks: streak.totalVerifiedTasks + 1
+	};
+}
+function sortTasksChronologically(tasks) {
+	return [...tasks].sort((a, b) => {
+		if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+		return timeHHMMToMinutes(a.startTimeHHMM) - timeHHMMToMinutes(b.startTimeHHMM);
+	});
+}
+function createStarterTasks(now = /* @__PURE__ */ new Date()) {
+	const dateKey = getTodayDateKey(now);
+	const nowMins = now.getHours() * 60 + now.getMinutes();
+	const slot1Start = minutesToHHMM(Math.max(360, Math.min(1320, Math.floor((nowMins + 15) / 15) * 15)));
+	const plan1 = estimateTaskPlanOffline("Math Chapter 5 practice", "medium");
+	const slot2Start = computeEndTimeHHMM(slot1Start, plan1.estimatedMinutes + 15);
+	const plan2 = estimateTaskPlanOffline("Room clean karna", "easy");
+	return [{
+		id: "starter_math_ch5",
+		title: "Math Chapter 5 practice",
+		difficulty: "medium",
+		estimatedMinutes: plan1.estimatedMinutes,
+		startTimeHHMM: slot1Start,
+		endTimeHHMM: computeEndTimeHHMM(slot1Start, plan1.estimatedMinutes),
+		dateKey,
+		subtasks: plan1.subtasks,
+		focusLockEnabled: true,
+		blockedApps: [
+			"youtube_shorts",
+			"games",
+			"instagram_reels"
+		],
+		status: "planned",
+		proofStatus: "none",
+		aiTip: plan1.aiTip,
+		createdAtIso: now.toISOString()
+	}, {
+		id: "starter_room_clean",
+		title: "Room clean karna",
+		difficulty: "easy",
+		estimatedMinutes: plan2.estimatedMinutes,
+		startTimeHHMM: slot2Start,
+		endTimeHHMM: computeEndTimeHHMM(slot2Start, plan2.estimatedMinutes),
+		dateKey,
+		subtasks: plan2.subtasks,
+		focusLockEnabled: true,
+		blockedApps: ["youtube_shorts", "instagram_reels"],
+		status: "planned",
+		proofStatus: "none",
+		aiTip: plan2.aiTip,
+		createdAtIso: now.toISOString()
+	}];
+}
+function emitScheduleUpdated() {
+	if (typeof window === "undefined") return;
+	try {
+		window.dispatchEvent(new CustomEvent(SCHEDULE_UPDATED_EVENT));
+	} catch {}
+}
+function loadScheduleTasks() {
+	if (typeof window === "undefined") return [];
+	try {
+		const raw = window.localStorage.getItem(SCHEDULE_TASKS_STORAGE_KEY);
+		if (raw === null) {
+			const seeded = createStarterTasks();
+			saveScheduleTasks(seeded);
+			return seeded;
+		}
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter((item) => Boolean(item) && typeof item.id === "string" && typeof item.title === "string" && Array.isArray(item.subtasks));
+	} catch {
+		return [];
+	}
+}
+function saveScheduleTasks(tasks) {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(SCHEDULE_TASKS_STORAGE_KEY, JSON.stringify(tasks.slice(0, 120)));
+		emitScheduleUpdated();
+	} catch {}
+}
+function loadScheduleStreak() {
+	if (typeof window === "undefined") return { ...DEFAULT_STREAK_STATE };
+	try {
+		const raw = window.localStorage.getItem(SCHEDULE_STREAK_STORAGE_KEY);
+		if (!raw) return { ...DEFAULT_STREAK_STATE };
+		const parsed = JSON.parse(raw);
+		return {
+			streakDays: typeof parsed.streakDays === "number" && parsed.streakDays >= 0 ? parsed.streakDays : 0,
+			lastCompletedDateKey: typeof parsed.lastCompletedDateKey === "string" ? parsed.lastCompletedDateKey : null,
+			totalBlockedMinutesSaved: typeof parsed.totalBlockedMinutesSaved === "number" && parsed.totalBlockedMinutesSaved >= 0 ? parsed.totalBlockedMinutesSaved : 0,
+			totalVerifiedTasks: typeof parsed.totalVerifiedTasks === "number" && parsed.totalVerifiedTasks >= 0 ? parsed.totalVerifiedTasks : 0
+		};
+	} catch {
+		return { ...DEFAULT_STREAK_STATE };
+	}
+}
+function saveScheduleStreak(streak) {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(SCHEDULE_STREAK_STORAGE_KEY, JSON.stringify(streak));
+		emitScheduleUpdated();
+	} catch {}
+}
+// src/chronos/FocusLockOverlay.tsx
+function FocusLockOverlay({ task, overdueSeconds, onSubmitProof, onMinimize, onCancelForceLock }) {
+	const remainingSteps = task.subtasks.filter((s) => !s.done);
+	const blockedOptions = task.blockedApps.map((id) => getBlockedAppOption(id)).filter((o) => Boolean(o));
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		role: "alertdialog",
+		"aria-modal": "true",
+		"aria-labelledby": "focus-lock-title",
+		"data-testid": "focus-lock-overlay",
+		className: "fixed inset-0 z-[75] flex items-center justify-center p-4 bg-[#070204]/92 backdrop-blur-xl overflow-y-auto",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			"aria-hidden": "true",
+			className: "pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(244,63,94,0.22),transparent_55%),radial-gradient(circle_at_50%_90%,rgba(245,158,11,0.16),transparent_55%)]"
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "relative w-full max-w-md rounded-3xl bg-[#0c070c]/95 border border-rose-500/70 cq-focus-lock-pulse p-6 sm:p-7 space-y-5 text-center my-auto",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: onMinimize,
+					"aria-label": "Minimize to Schedule",
+					title: "Minimize to Schedule (apps stay locked)",
+					className: "absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-white bg-slate-900/70 border border-slate-700/70 cursor-pointer",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+						className: "w-4 h-4",
+						"aria-hidden": "true"
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-rose-500/30 to-amber-500/20 border border-rose-400/70 flex items-center justify-center shadow-[0_0_32px_rgba(244,63,94,0.45)]",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+						className: "w-8 h-8 text-rose-300",
+						"aria-hidden": "true"
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "space-y-1.5",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+							className: "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold uppercase tracking-widest text-rose-200 bg-rose-500/20 border border-rose-400/50",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
+								className: "w-3 h-3",
+								"aria-hidden": "true"
+							}), "ACTIVE LOCK · PROOF REQUIRED"]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							id: "focus-lock-title",
+							className: "text-xl font-bold text-slate-50 leading-snug",
+							children: task.title
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-amber-200/90",
+							children: "Allotted time expired without verified completion."
+						})
+					]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-2xl bg-slate-950/80 border border-rose-500/35 px-4 py-3 flex items-center justify-between gap-3",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-xs uppercase tracking-wider text-slate-400 font-mono",
+						children: "Overdue"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						"data-testid": "focus-lock-overdue-timer",
+						className: "font-mono tabular-nums text-2xl font-bold text-rose-300",
+						children: ["+", formatOverdueDuration(overdueSeconds)]
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "text-left space-y-2",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+							className: "text-[11px] font-mono uppercase tracking-wider text-rose-200/90",
+							children: [
+								"Blocked Apps (",
+								blockedOptions.length,
+								")"
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "grid grid-cols-2 gap-2",
+							children: blockedOptions.map((opt) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-100",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
+									className: "w-3.5 h-3.5 text-amber-400 shrink-0",
+									"aria-hidden": "true"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "truncate font-medium",
+									children: opt.label
+								})]
+							}, opt.id))
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-[10px] text-slate-400 leading-relaxed",
+							children: "In-app Focus Guard blocks these apps inside App Centre on Web/PWA; Android APK system blocking requires Accessibility permission."
+						})
+					]
+				}),
+				remainingSteps.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "text-left space-y-1.5 rounded-2xl bg-slate-950/65 border border-slate-800/80 p-3.5 max-h-36 overflow-y-auto",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+							className: "text-[11px] font-mono uppercase tracking-wider text-slate-400",
+							children: [
+								"Remaining Steps (",
+								remainingSteps.length,
+								")"
+							]
+						}),
+						remainingSteps.slice(0, 4).map((step) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-start gap-2 text-xs text-slate-200",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, {
+								className: "w-3.5 h-3.5 text-amber-400/70 mt-0.5 shrink-0",
+								"aria-hidden": "true"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "leading-snug",
+								children: step.title
+							})]
+						}, step.id)),
+						remainingSteps.length > 4 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+							className: "text-[10px] text-slate-400 pl-5",
+							children: [
+								"+",
+								remainingSteps.length - 4,
+								" more step(s) in Schedule"
+							]
+						})
+					]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "space-y-2.5 pt-1",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						"data-testid": "focus-lock-submit-proof-btn",
+						onClick: () => onSubmitProof(task),
+						className: "w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-rose-400 hover:from-amber-300 hover:to-rose-300 shadow-[0_0_24px_rgba(245,158,11,0.45)] cursor-pointer transition-all",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Camera, {
+							className: "w-4 h-4",
+							"aria-hidden": "true"
+						}), "Submit Proof Photo to Unlock"]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center justify-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: onMinimize,
+							className: "flex-1 px-4 py-2 rounded-xl text-xs font-medium text-slate-200 bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 cursor-pointer",
+							children: "Open Schedule View"
+						}), task.forceLocked && onCancelForceLock && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: () => onCancelForceLock(task.id),
+							className: "px-3.5 py-2 rounded-xl text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/35 cursor-pointer",
+							children: "Exit Test"
+						})]
+					})]
+				})
+			]
+		})]
 	});
 }
 // src/chronos/HolographicBackdrop.tsx
@@ -90008,6 +90297,1032 @@ function QuantumCalcModule({ theme, mode, angleMode, memory, history, soundMuted
 		})
 	})] });
 }
+// src/chronos/SchedulePanel.tsx
+var CONFETTI_VECTORS = [
+	{
+		dx: -68,
+		dy: -56,
+		c: "#00f0ff"
+	},
+	{
+		dx: -40,
+		dy: -82,
+		c: "#ffb703"
+	},
+	{
+		dx: 0,
+		dy: -92,
+		c: "#00f59b"
+	},
+	{
+		dx: 42,
+		dy: -80,
+		c: "#e040fb"
+	},
+	{
+		dx: 70,
+		dy: -52,
+		c: "#00f0ff"
+	},
+	{
+		dx: -76,
+		dy: -10,
+		c: "#00f59b"
+	},
+	{
+		dx: 78,
+		dy: -14,
+		c: "#ffb703"
+	},
+	{
+		dx: -52,
+		dy: 44,
+		c: "#e040fb"
+	},
+	{
+		dx: 54,
+		dy: 42,
+		c: "#00f0ff"
+	},
+	{
+		dx: 12,
+		dy: -66,
+		c: "#00f59b"
+	},
+	{
+		dx: -20,
+		dy: -64,
+		c: "#ffb703"
+	},
+	{
+		dx: 24,
+		dy: 50,
+		c: "#00f59b"
+	}
+];
+function ProgressRing({ percent, color }) {
+	const r = 17;
+	const circ = 2 * Math.PI * r;
+	const dashOffset = circ - Math.max(0, Math.min(100, percent)) / 100 * circ;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "relative w-11 h-11 shrink-0 flex items-center justify-center",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+			viewBox: "0 0 42 42",
+			className: "w-11 h-11 -rotate-90",
+			"aria-hidden": "true",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+				cx: "21",
+				cy: "21",
+				r,
+				fill: "none",
+				stroke: "rgba(148,163,184,0.18)",
+				strokeWidth: "3.2"
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+				cx: "21",
+				cy: "21",
+				r,
+				fill: "none",
+				stroke: color,
+				strokeWidth: "3.2",
+				strokeLinecap: "round",
+				strokeDasharray: circ,
+				strokeDashoffset: dashOffset,
+				style: { transition: "stroke-dashoffset 320ms ease" }
+			})]
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+			className: "absolute text-[10px] font-mono font-bold text-slate-100 tabular-nums",
+			children: [percent, "%"]
+		})]
+	});
+}
+function readFileAsDataUrl(file) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onerror = () => reject(/* @__PURE__ */ new Error("Could not read selected image file."));
+		reader.onload = () => {
+			const dataUrl = String(reader.result || "");
+			const img = new Image();
+			img.onload = () => {
+				const scale = Math.min(1, 1024 / Math.max(img.width || 1, img.height || 1));
+				const w = Math.max(1, Math.round((img.width || 1) * scale));
+				const h = Math.max(1, Math.round((img.height || 1) * scale));
+				try {
+					const canvas = document.createElement("canvas");
+					canvas.width = w;
+					canvas.height = h;
+					const ctx = canvas.getContext("2d");
+					if (!ctx) {
+						resolve({
+							dataUrl,
+							width: img.width,
+							height: img.height
+						});
+						return;
+					}
+					ctx.drawImage(img, 0, 0, w, h);
+					resolve({
+						dataUrl: canvas.toDataURL("image/jpeg", .78),
+						width: img.width,
+						height: img.height
+					});
+				} catch {
+					resolve({
+						dataUrl,
+						width: img.width,
+						height: img.height
+					});
+				}
+			};
+			img.onerror = () => resolve({
+				dataUrl,
+				width: 0,
+				height: 0
+			});
+			img.src = dataUrl;
+		};
+		reader.readAsDataURL(file);
+	});
+}
+function SchedulePanel({ theme, use24Hour, tasks, streak, now, proofModalTaskId, onChangeProofModalTaskId, onAddTask, onToggleSubtask, onToggleFocusLock, onDeleteTask, onPreviewLockTask, onRecordProofResult, onOpenLockOverlay, onToast }) {
+	const [title, setTitle] = (0, import_react.useState)("");
+	const [difficulty, setDifficulty] = (0, import_react.useState)("medium");
+	const [startTime, setStartTime] = (0, import_react.useState)(() => minutesToHHMM(Math.floor((now.getHours() * 60 + now.getMinutes() + 10) / 15) * 15));
+	const [focusLockEnabled, setFocusLockEnabled] = (0, import_react.useState)(true);
+	const [selectedBlockedApps, setSelectedBlockedApps] = (0, import_react.useState)(() => [...DEFAULT_BLOCKED_APPS]);
+	const [planning, setPlanning] = (0, import_react.useState)(false);
+	const [openHelpTaskId, setOpenHelpTaskId] = (0, import_react.useState)(null);
+	const [helpLoadingId, setHelpLoadingId] = (0, import_react.useState)(null);
+	const [helpAnswers, setHelpAnswers] = (0, import_react.useState)({});
+	const [proofPreviewUrl, setProofPreviewUrl] = (0, import_react.useState)(null);
+	const [proofScanning, setProofScanning] = (0, import_react.useState)(false);
+	const [proofResult, setProofResult] = (0, import_react.useState)(null);
+	const [showConfetti, setShowConfetti] = (0, import_react.useState)(false);
+	const cameraInputRef = (0, import_react.useRef)(null);
+	const uploadInputRef = (0, import_react.useRef)(null);
+	const todayKey = getTodayDateKey(now);
+	const guard = (0, import_react.useMemo)(() => evaluateFocusGuardState(tasks, now), [tasks, now]);
+	const stats = (0, import_react.useMemo)(() => getDailyTimetableStats(tasks, streak, todayKey, now), [
+		tasks,
+		streak,
+		todayKey,
+		now
+	]);
+	const sortedTasks = (0, import_react.useMemo)(() => sortTasksChronologically(tasks), [tasks]);
+	const nowMinutes = now.getHours() * 60 + now.getMinutes();
+	const proofTask = (0, import_react.useMemo)(() => proofModalTaskId ? tasks.find((t) => t.id === proofModalTaskId) || null : null, [tasks, proofModalTaskId]);
+	(0, import_react.useEffect)(() => {
+		setProofPreviewUrl(null);
+		setProofScanning(false);
+		setProofResult(null);
+		setShowConfetti(false);
+	}, [proofModalTaskId]);
+	const formatSlot = (hhmm) => use24Hour ? hhmm : formatTime12Hour(hhmm);
+	const toggleBlockedAppChip = (id) => {
+		soundEngine.playClick();
+		setSelectedBlockedApps((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]);
+	};
+	const handlePlanTask = async (e) => {
+		e.preventDefault();
+		const cleanTitle = title.trim();
+		if (!cleanTitle) {
+			onToast("Enter a task name first");
+			return;
+		}
+		setPlanning(true);
+		soundEngine.playToggle(true);
+		let plan = estimateTaskPlanOffline(cleanTitle, difficulty);
+		let usedGemini = false;
+		try {
+			if (getSavedGeminiKeyStatus().hasKey && navigator.onLine) {
+				plan = parseAiTaskPlanJson((await generateDirectGeminiText({
+					requestId: `cq_plan_${Date.now()}`,
+					prompt: buildAiTaskPlanPrompt(cleanTitle, difficulty),
+					taskKind: "routine"
+				})).text, cleanTitle, difficulty);
+				usedGemini = true;
+			}
+		} catch {}
+		onAddTask({
+			id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+			title: cleanTitle,
+			difficulty,
+			estimatedMinutes: plan.estimatedMinutes,
+			startTimeHHMM: startTime,
+			endTimeHHMM: computeEndTimeHHMM(startTime, plan.estimatedMinutes),
+			dateKey: todayKey,
+			subtasks: plan.subtasks,
+			focusLockEnabled,
+			blockedApps: focusLockEnabled ? selectedBlockedApps : [],
+			status: "planned",
+			proofStatus: "none",
+			aiTip: plan.aiTip,
+			createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
+		});
+		setTitle("");
+		setStartTime(computeEndTimeHHMM(startTime, plan.estimatedMinutes + 10));
+		setPlanning(false);
+		onToast(usedGemini ? `AI planned "${cleanTitle}" (${plan.estimatedMinutes}m)` : `Planned "${cleanTitle}" (${plan.estimatedMinutes}m · Offline AI)`);
+	};
+	const handleAskAiHelp = async (task) => {
+		if (openHelpTaskId === task.id && helpAnswers[task.id]) {
+			setOpenHelpTaskId(null);
+			return;
+		}
+		soundEngine.playClick();
+		setOpenHelpTaskId(task.id);
+		setHelpLoadingId(task.id);
+		let text = generateOfflineTaskHelp(task);
+		let source = "Offline Coach";
+		try {
+			if (getSavedGeminiKeyStatus().hasKey && navigator.onLine) {
+				const remaining = task.subtasks.filter((s) => !s.done).map((s) => `- ${s.title}`).join("\n");
+				const res = await generateDirectGeminiText({
+					requestId: `cq_help_${Date.now()}`,
+					prompt: `Task: "${task.title}" (${task.estimatedMinutes} min, ${task.difficulty}).\nRemaining steps:\n${remaining || "Final check & proof photo"}\nGive ONE short, practical focus hint + quick summary in 2 concise sentences. Match the language of the task (English/Hinglish).`,
+					taskKind: "voice_reply"
+				});
+				if (res.text.trim()) {
+					text = res.text.trim().slice(0, 360);
+					source = `Gemini (${res.modelUsed})`;
+				}
+			}
+		} catch {}
+		setHelpAnswers((prev) => ({
+			...prev,
+			[task.id]: {
+				text,
+				source
+			}
+		}));
+		setHelpLoadingId(null);
+	};
+	const handleProofFileSelected = async (file) => {
+		if (!file || !proofTask) return;
+		soundEngine.playLaserSweep();
+		setProofResult(null);
+		setShowConfetti(false);
+		setProofScanning(true);
+		try {
+			const { dataUrl, width, height } = await readFileAsDataUrl(file);
+			setProofPreviewUrl(dataUrl);
+			const scanDelay = new Promise((r) => window.setTimeout(r, 1200));
+			let verification = null;
+			if (getSavedGeminiKeyStatus().hasKey && navigator.onLine && dataUrl.startsWith("data:image/")) try {
+				const geminiPromise = generateDirectGeminiText({
+					requestId: `cq_proof_${Date.now()}`,
+					prompt: buildProofVerificationPrompt(proofTask),
+					taskKind: "screen_vision",
+					imageParts: [{
+						mimeType: "image/jpeg",
+						base64Data: dataUrl
+					}]
+				});
+				const [res] = await Promise.all([geminiPromise, scanDelay]);
+				verification = {
+					...parseProofVerificationResponse(res.text),
+					source: "gemini_vision",
+					modelUsed: res.modelUsed,
+					checkedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+				};
+			} catch {
+				await scanDelay;
+				verification = evaluateProofOfflineFallback({
+					width,
+					height,
+					byteSize: file.size,
+					taskTitle: proofTask.title,
+					allSubtasksDone: proofTask.subtasks.every((s) => s.done)
+				});
+			}
+			else {
+				await scanDelay;
+				verification = evaluateProofOfflineFallback({
+					width,
+					height,
+					byteSize: file.size,
+					taskTitle: proofTask.title,
+					allSubtasksDone: proofTask.subtasks.every((s) => s.done)
+				});
+			}
+			setProofScanning(false);
+			setProofResult(verification);
+			onRecordProofResult(proofTask.id, verification);
+			if (verification.verified) {
+				soundEngine.playProofSuccess();
+				setShowConfetti(true);
+				onToast("Proof verified! Focus shield unlocked (+1 Streak)");
+				window.setTimeout(() => setShowConfetti(false), 1200);
+			} else {
+				soundEngine.playError();
+				onToast("Proof not clear enough — apps stay locked");
+			}
+		} catch {
+			setProofScanning(false);
+			const failRec = {
+				verified: false,
+				confidence: 0,
+				feedback: "Unable to read this photo file.",
+				missing: "Please try taking a fresh photo or uploading a valid JPEG/PNG image.",
+				source: "offline_heuristic",
+				checkedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+			};
+			setProofResult(failRec);
+			soundEngine.playError();
+		}
+	};
+	const nowInsertIndex = (0, import_react.useMemo)(() => {
+		let idx = sortedTasks.length;
+		for (let i = 0; i < sortedTasks.length; i += 1) if (timeHHMMToMinutes(sortedTasks[i].startTimeHHMM) > nowMinutes) {
+			idx = i;
+			break;
+		}
+		return idx;
+	}, [sortedTasks, nowMinutes]);
+	const nowTimeLabel = formatSlot(minutesToHHMM(nowMinutes));
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "cq-panel-enter space-y-5",
+		"data-testid": "chronos-schedule-panel",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				className: "cq-glass-accent rounded-3xl p-4 sm:p-5 space-y-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-2.5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+							className: "w-4 h-4 shrink-0",
+							style: { color: theme.hex },
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							className: "text-sm sm:text-base font-bold text-slate-100 truncate",
+							children: "AI Timetable & Proof-Lock"
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						"data-testid": "schedule-shield-badge",
+						onClick: () => {
+							if (guard.shieldStatus === "ACTIVE LOCK") onOpenLockOverlay();
+							else onToast(guard.shieldStatus === "LOCK ARMED" ? `${guard.armedTasks.length} task(s) armed with Focus Lock` : "No active Focus Locks right now");
+						},
+						className: `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider border cursor-pointer shrink-0 ${guard.shieldStatus === "ACTIVE LOCK" ? "bg-rose-500/20 text-rose-200 border-rose-400/70 cq-focus-lock-pulse" : guard.shieldStatus === "LOCK ARMED" ? "bg-amber-500/15 text-amber-200 border-amber-400/50" : "bg-emerald-500/15 text-emerald-200 border-emerald-400/40"}`,
+						children: [guard.shieldStatus === "ACTIVE LOCK" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+							className: "w-3.5 h-3.5",
+							"aria-hidden": "true"
+						}) : guard.shieldStatus === "LOCK ARMED" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shield, {
+							className: "w-3.5 h-3.5",
+							"aria-hidden": "true"
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, {
+							className: "w-3.5 h-3.5",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: guard.shieldStatus })]
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-2 sm:grid-cols-4 gap-2.5",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl bg-slate-950/70 border border-slate-800/80 px-3 py-2.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-mono uppercase tracking-wider text-slate-400",
+								children: "Total Planned"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "mt-1 font-mono tabular-nums text-lg font-bold text-slate-100",
+								children: [stats.totalPlanned, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-xs font-normal text-slate-400 ml-1",
+									children: [
+										"(",
+										stats.plannedMinutes,
+										"m)"
+									]
+								})]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl bg-slate-950/70 border border-slate-800/80 px-3 py-2.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-mono uppercase tracking-wider text-slate-400",
+								children: "Completed"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "mt-1 font-mono tabular-nums text-lg font-bold",
+								style: { color: theme.hex },
+								children: [stats.completed, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-xs font-normal text-slate-400 ml-1",
+									children: ["/ ", stats.totalPlanned]
+								})]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl bg-slate-950/70 border border-slate-800/80 px-3 py-2.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Flame, {
+									className: "w-3 h-3 text-amber-400",
+									"aria-hidden": "true"
+								}), "Streak Days"]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 font-mono tabular-nums text-lg font-bold text-amber-300",
+								children: stats.streakDays
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl bg-slate-950/70 border border-slate-800/80 px-3 py-2.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-mono uppercase tracking-wider text-slate-400",
+								children: "Blocked Saved"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "mt-1 font-mono tabular-nums text-lg font-bold text-emerald-300",
+								children: [stats.blockedMinutesSaved, "m"]
+							})]
+						})
+					]
+				})]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "grid grid-cols-1 lg:grid-cols-12 gap-5 items-start",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: (e) => void handlePlanTask(e),
+					className: "lg:col-span-5 cq-glass-accent rounded-3xl p-4 sm:p-5 space-y-4",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
+								className: "text-sm font-semibold text-slate-100 flex items-center gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
+									className: "w-4 h-4",
+									style: { color: theme.hex },
+									"aria-hidden": "true"
+								}), "AI Task Planner"]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[10px] font-mono text-slate-400",
+								children: "Auto-estimates duration"
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+							className: "block space-y-1.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-xs text-slate-400",
+								children: "Task"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								"data-testid": "schedule-task-input",
+								value: title,
+								onChange: (e) => setTitle(e.target.value),
+								placeholder: "e.g. \"Math Chapter 5 practice\" or \"Room clean karna\"",
+								className: "w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-700/75 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/70"
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-2 gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "block space-y-1.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-xs text-slate-400",
+									children: "Start Time"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "time",
+									value: startTime,
+									onChange: (e) => setStartTime(e.target.value),
+									className: "w-full px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-700/75 font-mono tabular-nums text-sm text-slate-100 focus:outline-none focus:border-cyan-400/70"
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-1.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-xs text-slate-400 block",
+									children: "Difficulty"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-slate-950/80 border border-slate-700/75",
+									children: [
+										"easy",
+										"medium",
+										"hard"
+									].map((d) => {
+										const active = difficulty === d;
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => {
+												soundEngine.playClick();
+												setDifficulty(d);
+											},
+											className: `py-1.5 rounded-lg text-[10px] font-semibold capitalize cursor-pointer transition-all ${active ? "text-slate-950" : "text-slate-400 hover:text-white"}`,
+											style: active ? { background: theme.hex } : void 0,
+											children: d
+										}, d);
+									})
+								})]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl bg-slate-950/65 border border-slate-800/80 p-3.5 space-y-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2 min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
+										className: "w-3.5 h-3.5 shrink-0",
+										style: { color: focusLockEnabled ? "#fbbf24" : "#64748b" },
+										"aria-hidden": "true"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-xs font-semibold text-slate-200 truncate",
+										children: "Strict Focus Lock"
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									role: "switch",
+									"aria-checked": focusLockEnabled,
+									onClick: () => {
+										soundEngine.playToggle(!focusLockEnabled);
+										setFocusLockEnabled((v) => !v);
+									},
+									className: `relative w-10 h-5 rounded-full transition-colors cursor-pointer shrink-0 ${focusLockEnabled ? "bg-amber-400" : "bg-slate-700"}`,
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `absolute top-0.5 w-4 h-4 rounded-full bg-slate-950 transition-transform ${focusLockEnabled ? "left-5.5" : "left-0.5"}` })
+								})]
+							}), focusLockEnabled && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-[11px] text-slate-400",
+									children: "Block if overdue until photo proof is verified:"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "flex flex-wrap gap-1.5",
+									children: BLOCKED_APP_OPTIONS.map((opt) => {
+										const active = selectedBlockedApps.includes(opt.id);
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => toggleBlockedAppChip(opt.id),
+											className: `px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-all ${active ? "bg-rose-500/20 text-rose-200 border-rose-400/60" : "bg-slate-900/70 text-slate-400 border-slate-700/70 hover:text-slate-200"}`,
+											children: opt.label
+										}, opt.id);
+									})
+								})]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "submit",
+							disabled: planning || !title.trim(),
+							"data-testid": "schedule-plan-submit-btn",
+							className: "w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer transition-all",
+							style: {
+								background: theme.hex,
+								boxShadow: `0 0 22px rgba(${theme.rgb}, 0.36)`
+							},
+							children: planning ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
+								className: "w-4 h-4 animate-spin",
+								"aria-hidden": "true"
+							}), "Planning…"] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+								className: "w-4 h-4",
+								"aria-hidden": "true"
+							}), "Plan with AI & Add to Timetable"] })
+						})
+					]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "lg:col-span-7 space-y-3",
+					children: sortedTasks.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "cq-glass rounded-3xl p-8 text-center space-y-2",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, {
+								className: "w-8 h-8 mx-auto text-slate-500",
+								"aria-hidden": "true"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-sm font-medium text-slate-300",
+								children: "No tasks scheduled yet"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500",
+								children: "Add a task on the left to generate steps, duration, and Focus-Lock protection."
+							})
+						]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "space-y-3",
+						children: [sortedTasks.map((task, idx) => {
+							const progress = getTaskProgressPercent(task);
+							const shield = evaluateTaskShieldStatus(task, now);
+							const isDone = task.status === "completed" || task.proofStatus === "verified";
+							const overdueSec = shield === "ACTIVE LOCK" ? getTaskOverdueSeconds(task, now) : 0;
+							const showNowLineBefore = idx === nowInsertIndex;
+							const helpOpen = openHelpTaskId === task.id;
+							const helpData = helpAnswers[task.id];
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-3",
+								children: [showNowLineBefore && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									"data-testid": "schedule-now-line",
+									className: "flex items-center gap-2 py-0.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "px-2 py-0.5 rounded text-[10px] font-mono font-bold text-slate-950 shrink-0",
+										style: { background: theme.hex },
+										children: ["NOW · ", nowTimeLabel]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "flex-1 h-0.5 rounded-full",
+										style: {
+											background: `linear-gradient(90deg, ${theme.hex}, rgba(${theme.rgb}, 0.08))`,
+											boxShadow: `0 0 12px rgba(${theme.rgb}, 0.6)`
+										}
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", {
+									"data-testid": `schedule-task-card-${task.id}`,
+									className: `cq-glass rounded-3xl p-4 sm:p-5 space-y-3.5 transition-all ${shield === "ACTIVE LOCK" ? "border-rose-500/65 shadow-[0_0_24px_rgba(244,63,94,0.2)]" : isDone ? "border-emerald-400/35 opacity-90" : "border-slate-700/60"}`,
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-start gap-3",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ProgressRing, {
+												percent: progress,
+												color: shield === "ACTIVE LOCK" ? "#fb7185" : isDone ? "#34d399" : theme.hex
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex-1 min-w-0 space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex flex-wrap items-center gap-1.5 justify-between",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h4", {
+														className: `text-sm sm:text-base font-semibold leading-snug ${isDone ? "text-slate-400 line-through" : "text-slate-100"}`,
+														children: task.title
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: `inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase border shrink-0 ${shield === "ACTIVE LOCK" ? "text-rose-200 bg-rose-500/20 border-rose-400/60" : shield === "LOCK ARMED" ? "text-amber-200 bg-amber-500/15 border-amber-400/45" : "text-emerald-200 bg-emerald-500/15 border-emerald-400/40"}`,
+														children: [shield === "ACTIVE LOCK" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
+															className: "w-2.5 h-2.5",
+															"aria-hidden": "true"
+														}) : shield === "LOCK ARMED" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shield, {
+															className: "w-2.5 h-2.5",
+															"aria-hidden": "true"
+														}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, {
+															className: "w-2.5 h-2.5",
+															"aria-hidden": "true"
+														}), shield]
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono text-slate-400",
+													children: [
+														/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+															formatSlot(task.startTimeHHMM),
+															" – ",
+															formatSlot(task.endTimeHHMM)
+														] }),
+														/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+															"· ",
+															task.estimatedMinutes,
+															" min"
+														] }),
+														/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: "capitalize",
+															children: ["· ", task.difficulty]
+														}),
+														shield === "ACTIVE LOCK" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: "text-rose-300 font-bold",
+															children: ["· Overdue +", formatOverdueDuration(overdueSec)]
+														})
+													]
+												})]
+											})]
+										}),
+										task.focusLockEnabled && task.blockedApps.length > 0 && !isDone && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex flex-wrap items-center gap-1.5",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-[10px] font-mono uppercase text-slate-500 mr-0.5",
+												children: "Blocks:"
+											}), task.blockedApps.map((bid) => {
+												const opt = getBlockedAppOption(bid);
+												if (!opt) return null;
+												return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+													className: "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] bg-slate-950/75 border border-slate-700/80 text-slate-300",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
+														className: "w-2.5 h-2.5 text-amber-400",
+														"aria-hidden": "true"
+													}), opt.shortLabel]
+												}, bid);
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "space-y-1.5",
+											children: task.subtasks.map((st) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												type: "button",
+												onClick: () => {
+													soundEngine.playToggle(!st.done);
+													onToggleSubtask(task.id, st.id);
+												},
+												className: "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl bg-slate-950/55 hover:bg-slate-900/80 border border-slate-800/70 text-left cursor-pointer transition-colors",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: `mt-0.5 w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${st.done ? "border-transparent text-slate-950" : "border-slate-600 bg-transparent"}`,
+														style: st.done ? { background: theme.hex } : void 0,
+														children: st.done && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+															className: "w-3 h-3",
+															"aria-hidden": "true"
+														})
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: `text-xs leading-snug flex-1 ${st.done ? "text-slate-500 line-through" : "text-slate-200"}`,
+														children: st.title
+													}),
+													st.estMinutes && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "text-[10px] font-mono text-slate-500 shrink-0 tabular-nums",
+														children: [st.estMinutes, "m"]
+													})
+												]
+											}, st.id))
+										}),
+										helpOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "rounded-2xl bg-slate-950/85 border border-slate-700/80 p-3 text-xs space-y-1",
+											children: helpLoadingId === task.id ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "flex items-center gap-2 text-slate-400",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
+													className: "w-3.5 h-3.5 animate-spin",
+													"aria-hidden": "true"
+												}), "Getting focus hint…"]
+											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: "text-slate-200 leading-relaxed",
+												children: helpData?.text
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: "text-[10px] font-mono text-slate-500",
+												children: helpData?.source
+											})] })
+										}),
+										task.lastProof && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: `rounded-xl px-3 py-2 text-[11px] flex items-start gap-2 border ${task.lastProof.verified ? "bg-emerald-500/10 border-emerald-400/35 text-emerald-200" : "bg-rose-500/10 border-rose-400/40 text-rose-200"}`,
+											children: [task.lastProof.verified ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, {
+												className: "w-3.5 h-3.5 mt-0.5 shrink-0",
+												"aria-hidden": "true"
+											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+												className: "w-3.5 h-3.5 mt-0.5 shrink-0",
+												"aria-hidden": "true"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "min-w-0",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+														className: "leading-snug",
+														children: task.lastProof.feedback
+													}),
+													task.lastProof.missing && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+														className: "text-rose-300/90 mt-0.5",
+														children: task.lastProof.missing
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+														className: "text-[10px] font-mono opacity-75 mt-0.5",
+														children: [
+															task.lastProof.source === "gemini_vision" ? `AI Vision (${task.lastProof.modelUsed || "Gemini"})` : "Offline Check",
+															" ",
+															"· ",
+															task.lastProof.confidence,
+															"% conf"
+														]
+													})
+												]
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex flex-wrap items-center gap-2 pt-1",
+											children: [
+												!isDone && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													"data-testid": `submit-proof-btn-${task.id}`,
+													onClick: () => {
+														soundEngine.playClick();
+														onChangeProofModalTaskId(task.id);
+													},
+													className: "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-950 cursor-pointer transition-all",
+													style: { background: shield === "ACTIVE LOCK" ? "#fbbf24" : theme.hex },
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Camera, {
+														className: "w-3.5 h-3.5",
+														"aria-hidden": "true"
+													}), "Submit Proof Photo"]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => void handleAskAiHelp(task),
+													className: "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-200 bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 cursor-pointer",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleQuestionMark, {
+														className: "w-3.5 h-3.5",
+														style: { color: theme.hex },
+														"aria-hidden": "true"
+													}), "Ask AI Help"]
+												}),
+												!isDone && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => {
+														soundEngine.playToggle(!task.focusLockEnabled);
+														onToggleFocusLock(task.id);
+													},
+													title: "Toggle Focus Lock",
+													className: `px-2.5 py-2 rounded-xl text-[11px] font-medium border cursor-pointer ${task.focusLockEnabled ? "text-amber-200 bg-amber-500/15 border-amber-400/40" : "text-slate-400 bg-slate-900/60 border-slate-700/70"}`,
+													children: task.focusLockEnabled ? "Lock On" : "Lock Off"
+												}),
+												!isDone && task.focusLockEnabled && shield === "LOCK ARMED" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													"data-testid": `preview-lock-btn-${task.id}`,
+													onClick: () => onPreviewLockTask(task.id),
+													className: "px-2.5 py-2 rounded-xl text-[11px] font-medium text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/35 cursor-pointer",
+													children: "Test Lock"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => {
+														soundEngine.playClick();
+														onDeleteTask(task.id);
+													},
+													"aria-label": `Delete task ${task.title}`,
+													className: "ml-auto p-2 rounded-xl text-slate-500 hover:text-rose-300 bg-slate-900/50 border border-slate-800/70 cursor-pointer",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+														className: "w-3.5 h-3.5",
+														"aria-hidden": "true"
+													})
+												})
+											]
+										})
+									]
+								})]
+							}, task.id);
+						}), nowInsertIndex === sortedTasks.length && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-testid": "schedule-now-line",
+							className: "flex items-center gap-2 py-0.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "px-2 py-0.5 rounded text-[10px] font-mono font-bold text-slate-950 shrink-0",
+								style: { background: theme.hex },
+								children: ["NOW · ", nowTimeLabel]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "flex-1 h-0.5 rounded-full",
+								style: {
+									background: `linear-gradient(90deg, ${theme.hex}, rgba(${theme.rgb}, 0.08))`,
+									boxShadow: `0 0 12px rgba(${theme.rgb}, 0.6)`
+								}
+							})]
+						})]
+					})
+				})]
+			}),
+			proofTask && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				role: "dialog",
+				"aria-modal": "true",
+				"aria-labelledby": "proof-modal-title",
+				"data-testid": "proof-verification-modal",
+				className: "fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#02050c]/90 backdrop-blur-xl",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "relative w-full max-w-md cq-glass-accent rounded-3xl p-5 sm:p-6 space-y-4 overflow-hidden",
+					children: [
+						showConfetti && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							"aria-hidden": "true",
+							className: "pointer-events-none absolute inset-0 flex items-center justify-center z-20",
+							children: CONFETTI_VECTORS.map((v, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "cq-confetti-dot absolute w-2.5 h-2.5 rounded-sm",
+								style: {
+									background: v.c,
+									boxShadow: `0 0 10px ${v.c}`,
+									"--cq-dx": `${v.dx}px`,
+									"--cq-dy": `${v.dy}px`
+								}
+							}, i))
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-start justify-between gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-[10px] font-mono font-bold uppercase tracking-widest",
+									style: { color: theme.hex },
+									children: "Photo Proof Verification"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+									id: "proof-modal-title",
+									className: "text-base font-bold text-slate-100 truncate",
+									children: proofTask.title
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								"aria-label": "Close proof modal",
+								onClick: () => onChangeProofModalTaskId(null),
+								className: "p-1.5 rounded-lg text-slate-400 hover:text-white bg-slate-900/70 border border-slate-700/70 cursor-pointer",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+									className: "w-4 h-4",
+									"aria-hidden": "true"
+								})
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+							ref: cameraInputRef,
+							type: "file",
+							accept: "image/*",
+							capture: "environment",
+							className: "hidden",
+							onChange: (e) => {
+								const file = e.target.files?.[0] ?? null;
+								e.target.value = "";
+								handleProofFileSelected(file);
+							}
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+							ref: uploadInputRef,
+							type: "file",
+							accept: "image/*",
+							className: "hidden",
+							onChange: (e) => {
+								const file = e.target.files?.[0] ?? null;
+								e.target.value = "";
+								handleProofFileSelected(file);
+							}
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-slate-950/90 border border-slate-700/80 flex items-center justify-center",
+							children: proofPreviewUrl ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+								src: proofPreviewUrl,
+								alt: "Submitted task proof",
+								className: "w-full h-full object-cover"
+							}), proofScanning && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									"aria-hidden": "true",
+									className: "absolute inset-0 bg-cyan-500/12 pointer-events-none"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									"aria-hidden": "true",
+									className: "cq-proof-laser absolute left-0 right-0 h-1 pointer-events-none",
+									style: {
+										background: `linear-gradient(90deg, transparent, ${theme.hex}, #ffffff, ${theme.hex}, transparent)`,
+										boxShadow: `0 0 22px ${theme.hex}`
+									}
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg bg-slate-950/90 border border-cyan-400/60 text-[11px] font-mono text-cyan-200 flex items-center gap-1.5 whitespace-nowrap",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
+										className: "w-3.5 h-3.5 animate-spin",
+										"aria-hidden": "true"
+									}), "Scanning proof photo…"]
+								})
+							] })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "p-6 text-center space-y-2",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Camera, {
+										className: "w-9 h-9 mx-auto text-slate-500",
+										"aria-hidden": "true"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs text-slate-300",
+										children: "Snap or upload proof of your finished work to unlock blocked apps."
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[10px] font-mono text-slate-500",
+										children: getSavedGeminiKeyStatus().hasKey ? "AI Vision ready (Gemini)" : "Offline check active (add Gemini key in Settings for AI Vision)"
+									})
+								]
+							})
+						}),
+						proofResult && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-testid": "proof-verification-result",
+							className: `rounded-2xl p-3.5 text-xs space-y-1 border ${proofResult.verified ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-100" : "bg-rose-500/15 border-rose-400/60 text-rose-100"}`,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "font-bold flex items-center gap-1.5",
+									children: proofResult.verified ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, {
+											className: "w-4 h-4 text-emerald-300",
+											"aria-hidden": "true"
+										}),
+										"PASS · Verified (",
+										proofResult.confidence,
+										"%)"
+									] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+										className: "w-4 h-4 text-rose-300",
+										"aria-hidden": "true"
+									}), "FAIL · Apps Remain Locked"] })
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "leading-snug",
+									children: proofResult.feedback
+								}),
+								proofResult.missing && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-amber-200 leading-snug",
+									children: proofResult.missing
+								})
+							]
+						}),
+						proofResult?.verified ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: () => onChangeProofModalTaskId(null),
+							className: "w-full py-2.5 rounded-xl text-sm font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 cursor-pointer",
+							children: "Done · Back to Timetable"
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-2 gap-2.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								disabled: proofScanning,
+								onClick: () => cameraInputRef.current?.click(),
+								className: "inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer",
+								style: { background: theme.hex },
+								children: [proofResult && !proofResult.verified ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RotateCcw, {
+									className: "w-3.5 h-3.5",
+									"aria-hidden": "true"
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Camera, {
+									className: "w-3.5 h-3.5",
+									"aria-hidden": "true"
+								}), "Take Photo"]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								disabled: proofScanning,
+								onClick: () => uploadInputRef.current?.click(),
+								className: "inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-100 bg-slate-900 hover:bg-slate-800 border border-slate-700 disabled:opacity-50 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
+									className: "w-3.5 h-3.5",
+									"aria-hidden": "true"
+								}), "Upload Image"]
+							})]
+						})
+					]
+				})
+			})
+		]
+	});
+}
 // src/chronos/StopwatchPanel.tsx
 function StopwatchPanel({ theme, elapsedMs, running, laps, onStartPause, onLap, onReset, onToast }) {
 	const formatted = formatStopwatchMs(elapsedMs);
@@ -90635,12 +91950,14 @@ var CHRONOS_TABS = [
 	{
 		id: "world",
 		label: "World Clock",
+		shortLabel: "World",
 		keyNum: "2",
 		icon: Earth
 	},
 	{
 		id: "stopwatch",
 		label: "Stopwatch",
+		shortLabel: "Watch",
 		keyNum: "3",
 		icon: Watch
 	},
@@ -90655,9 +91972,15 @@ var CHRONOS_TABS = [
 		label: "Alarms",
 		keyNum: "5",
 		icon: AlarmClock
+	},
+	{
+		id: "schedule",
+		label: "Schedule",
+		keyNum: "6",
+		icon: CalendarClock
 	}
 ];
-function ChronosQuantumSuite({ onOpenJarvisOs }) {
+function ChronosQuantumSuite({ onOpenJarvisOs, initialModule, initialChronosTab, launchNonce = 0, openLockOverlayNonce = 0 }) {
 	const [prefs, setPrefs] = (0, import_react.useState)(() => ({
 		...DEFAULT_SUITE_PREFS,
 		...readJson(CQ_STORAGE_KEYS.prefs, {})
@@ -90695,7 +92018,59 @@ function ChronosQuantumSuite({ onOpenJarvisOs }) {
 	const tmEndMsRef = (0, import_react.useRef)(0);
 	const [ringingAlarm, setRingingAlarm] = (0, import_react.useState)(null);
 	const lastFiredMinRef = (0, import_react.useRef)("");
+	const [scheduleTasks, setScheduleTasks] = (0, import_react.useState)(() => loadScheduleTasks());
+	const [scheduleStreak, setScheduleStreak] = (0, import_react.useState)(() => loadScheduleStreak());
+	const [nowTick, setNowTick] = (0, import_react.useState)(() => /* @__PURE__ */ new Date());
+	const [lockOverlayVisible, setLockOverlayVisible] = (0, import_react.useState)(false);
+	const [proofModalTaskId, setProofModalTaskId] = (0, import_react.useState)(null);
+	const lastAlertedLockKeyRef = (0, import_react.useRef)("");
 	const theme = getSuiteTheme(prefs.theme);
+	(0, import_react.useEffect)(() => {
+		if (!initialModule && !initialChronosTab) return;
+		setPrefs((p) => ({
+			...p,
+			activeModule: initialModule ?? p.activeModule,
+			chronosTab: initialChronosTab ?? p.chronosTab
+		}));
+	}, [
+		initialModule,
+		initialChronosTab,
+		launchNonce
+	]);
+	(0, import_react.useEffect)(() => {
+		if (openLockOverlayNonce > 0) {
+			setPrefs((p) => ({
+				...p,
+				activeModule: "chronos",
+				chronosTab: "schedule"
+			}));
+			setLockOverlayVisible(true);
+		}
+	}, [openLockOverlayNonce]);
+	(0, import_react.useEffect)(() => {
+		saveScheduleTasks(scheduleTasks);
+	}, [scheduleTasks]);
+	(0, import_react.useEffect)(() => {
+		saveScheduleStreak(scheduleStreak);
+	}, [scheduleStreak]);
+	(0, import_react.useEffect)(() => {
+		const id = window.setInterval(() => setNowTick(/* @__PURE__ */ new Date()), 1e3);
+		return () => window.clearInterval(id);
+	}, []);
+	const focusGuard = evaluateFocusGuardState(scheduleTasks, nowTick);
+	(0, import_react.useEffect)(() => {
+		if (!focusGuard.primaryLockedTask) {
+			lastAlertedLockKeyRef.current = "";
+			setLockOverlayVisible(false);
+			return;
+		}
+		const lockKey = `${focusGuard.primaryLockedTask.id}:${Boolean(focusGuard.primaryLockedTask.forceLocked)}`;
+		if (lastAlertedLockKeyRef.current !== lockKey) {
+			lastAlertedLockKeyRef.current = lockKey;
+			setLockOverlayVisible(true);
+			soundEngine.playLockAlert();
+		}
+	}, [focusGuard.primaryLockedTask]);
 	const showToast = (0, import_react.useCallback)((msg) => {
 		setToast(msg);
 		if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -90856,14 +92231,16 @@ function ChronosQuantumSuite({ onOpenJarvisOs }) {
 				"2",
 				"3",
 				"4",
-				"5"
+				"5",
+				"6"
 			].includes(e.key)) {
 				const nextTab = [
 					"clock",
 					"world",
 					"stopwatch",
 					"timer",
-					"alarms"
+					"alarms",
+					"schedule"
 				][Number(e.key) - 1];
 				if (nextTab) {
 					e.preventDefault();
@@ -91175,10 +92552,11 @@ function ChronosQuantumSuite({ onOpenJarvisOs }) {
 						"aria-label": "Chronos modules",
 						className: "w-full flex items-center justify-center",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "w-full sm:w-auto grid grid-cols-5 sm:inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl cq-glass",
+							className: "w-full sm:w-auto grid grid-cols-6 sm:inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl cq-glass",
 							children: CHRONOS_TABS.map((tab) => {
 								const Icon = tab.icon;
 								const active = prefs.chronosTab === tab.id;
+								const hasLockAlert = tab.id === "schedule" && focusGuard.shieldStatus === "ACTIVE LOCK";
 								return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
 									"data-testid": `chronos-tab-${tab.id}`,
@@ -91189,24 +92567,31 @@ function ChronosQuantumSuite({ onOpenJarvisOs }) {
 											chronosTab: tab.id
 										}));
 									},
-									className: `inline-flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-4 py-2 rounded-xl text-[10px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-all min-w-0 ${active ? "text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+									className: `relative inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-0.5 sm:px-3.5 py-2 rounded-xl text-[9.5px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-all min-w-0 ${active ? "text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
 									style: active ? {
 										background: theme.hex,
 										boxShadow: `0 0 18px rgba(${theme.rgb}, 0.42)`
 									} : void 0,
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, {
-										className: "w-3.5 h-3.5 shrink-0",
-										"aria-hidden": "true"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "truncate max-w-full",
-										children: tab.id === "world" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "sm:hidden",
-											children: "World"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "hidden sm:inline",
-											children: "World Clock"
-										})] }) : tab.label
-									})]
+									children: [
+										hasLockAlert && !active && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											"aria-hidden": "true",
+											className: "absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, {
+											className: "w-3.5 h-3.5 shrink-0",
+											"aria-hidden": "true"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "truncate max-w-full leading-tight",
+											children: tab.shortLabel ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "sm:hidden",
+												children: tab.shortLabel
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "hidden sm:inline",
+												children: tab.label
+											})] }) : tab.label
+										})
+									]
 								}, tab.id);
 							})
 						})
@@ -91293,6 +92678,69 @@ function ChronosQuantumSuite({ onOpenJarvisOs }) {
 							setRingingAlarm(alarm);
 							soundEngine.startAlarmLoop(alarm.tone);
 						}
+					}),
+					prefs.chronosTab === "schedule" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SchedulePanel, {
+						theme,
+						use24Hour: prefs.use24Hour,
+						tasks: scheduleTasks,
+						streak: scheduleStreak,
+						now: nowTick,
+						proofModalTaskId,
+						onChangeProofModalTaskId: setProofModalTaskId,
+						onAddTask: (task) => setScheduleTasks((prev) => [...prev, task]),
+						onToggleSubtask: (taskId, subtaskId) => setScheduleTasks((prev) => prev.map((t) => t.id !== taskId ? t : {
+							...t,
+							subtasks: t.subtasks.map((s) => s.id === subtaskId ? {
+								...s,
+								done: !s.done
+							} : s),
+							status: t.status === "planned" ? "in_progress" : t.status
+						})),
+						onToggleFocusLock: (taskId) => setScheduleTasks((prev) => prev.map((t) => t.id !== taskId ? t : {
+							...t,
+							focusLockEnabled: !t.focusLockEnabled,
+							forceLocked: !t.focusLockEnabled ? t.forceLocked : false
+						})),
+						onDeleteTask: (taskId) => setScheduleTasks((prev) => prev.filter((t) => t.id !== taskId)),
+						onPreviewLockTask: (taskId) => {
+							setScheduleTasks((prev) => prev.map((t) => t.id === taskId ? {
+								...t,
+								forceLocked: true
+							} : t));
+							setLockOverlayVisible(true);
+							soundEngine.playLockAlert();
+						},
+						onRecordProofResult: (taskId, result) => {
+							setScheduleTasks((prev) => prev.map((t) => {
+								if (t.id !== taskId) return t;
+								if (result.verified) return {
+									...t,
+									status: "completed",
+									proofStatus: "verified",
+									lastProof: result,
+									forceLocked: false,
+									completedAtIso: result.checkedAtIso,
+									blockedMinutesSaved: t.focusLockEnabled ? t.estimatedMinutes : 0,
+									subtasks: t.subtasks.map((s) => ({
+										...s,
+										done: true
+									}))
+								};
+								return {
+									...t,
+									proofStatus: "rejected",
+									lastProof: result
+								};
+							}));
+							if (result.verified) {
+								const matched = scheduleTasks.find((t) => t.id === taskId);
+								const savedMins = matched?.focusLockEnabled ? matched.estimatedMinutes : 0;
+								setScheduleStreak((prev) => recordTaskCompletionStreak(prev, matched?.dateKey, savedMins));
+								setLockOverlayVisible(false);
+							}
+						},
+						onOpenLockOverlay: () => setLockOverlayVisible(true),
+						onToast: showToast
 					})
 				] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(QuantumCalcModule, {
 					theme,
@@ -91317,7 +92765,36 @@ function ChronosQuantumSuite({ onOpenJarvisOs }) {
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("footer", {
 				className: "relative z-10 max-w-[1280px] w-full mx-auto px-4 sm:px-6 pb-5 pt-1 text-center text-[11px] text-slate-500",
-				children: prefs.activeModule === "chronos" ? "Keys: 1–5 switch tabs · Space starts/pauses timer & stopwatch · F toggles Focus Mode" : "Keys: 0–9, + − × ÷, Enter evaluates · Backspace deletes · Esc clears · Voice & AR HUD active"
+				children: prefs.activeModule === "chronos" ? "Keys: 1–6 switch tabs · Space starts/pauses timer & stopwatch · F toggles Focus Mode" : "Keys: 0–9, + − × ÷, Enter evaluates · Backspace deletes · Esc clears · Voice & AR HUD active"
+			}),
+			lockOverlayVisible && focusGuard.primaryLockedTask && !proofModalTaskId && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(FocusLockOverlay, {
+				task: focusGuard.primaryLockedTask,
+				overdueSeconds: focusGuard.overdueSeconds,
+				onSubmitProof: (task) => {
+					setLockOverlayVisible(false);
+					setPrefs((p) => ({
+						...p,
+						activeModule: "chronos",
+						chronosTab: "schedule"
+					}));
+					setProofModalTaskId(task.id);
+				},
+				onMinimize: () => {
+					setLockOverlayVisible(false);
+					setPrefs((p) => ({
+						...p,
+						activeModule: "chronos",
+						chronosTab: "schedule"
+					}));
+				},
+				onCancelForceLock: (taskId) => {
+					setScheduleTasks((prev) => prev.map((t) => t.id === taskId ? {
+						...t,
+						forceLocked: false
+					} : t));
+					setLockOverlayVisible(false);
+					showToast("Exited lock preview");
+				}
 			}),
 			ringingAlarm && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				role: "alertdialog",
@@ -91503,6 +92980,34 @@ function playGentleChime() {
 }
 function AppContent() {
 	const [showChronosQuantum, setShowChronosQuantum] = (0, import_react.useState)(true);
+	const [cqLaunchTarget, setCqLaunchTarget] = (0, import_react.useState)({
+		module: "chronos",
+		tab: "clock",
+		nonce: 0,
+		openLockNonce: 0
+	});
+	const [focusGuardSnapshot, setFocusGuardSnapshot] = (0, import_react.useState)(() => evaluateFocusGuardState(loadScheduleTasks()));
+	const openChronosSuite = (module, tab = "clock", openLock = false) => {
+		setCqLaunchTarget((prev) => ({
+			module,
+			tab,
+			nonce: prev.nonce + 1,
+			openLockNonce: openLock ? prev.openLockNonce + 1 : prev.openLockNonce
+		}));
+		setShowChronosQuantum(true);
+	};
+	(0, import_react.useEffect)(() => {
+		const refresh = () => setFocusGuardSnapshot(evaluateFocusGuardState(loadScheduleTasks()));
+		refresh();
+		window.addEventListener(SCHEDULE_UPDATED_EVENT, refresh);
+		window.addEventListener("storage", refresh);
+		const id = window.setInterval(refresh, 1e4);
+		return () => {
+			window.removeEventListener(SCHEDULE_UPDATED_EVENT, refresh);
+			window.removeEventListener("storage", refresh);
+			window.clearInterval(id);
+		};
+	}, []);
 	const [appMode, setAppMode] = (0, import_react.useState)("home");
 	const [activeTab, setActiveTab] = (0, import_react.useState)("command");
 	const [mobileMenuOpen, setMobileMenuOpen] = (0, import_react.useState)(false);
@@ -94149,7 +95654,7 @@ function AppContent() {
 					onOpenMobileMenu: () => setMobileMenuOpen(true),
 					onOpenAi: () => navigateAppMode("ai"),
 					onOpenTerminal: () => setTerminalOpen((o) => !o),
-					onOpenChronos: () => setShowChronosQuantum(true),
+					onOpenChronos: () => openChronosSuite("chronos", "clock"),
 					user,
 					authReady,
 					isSigningIn,
@@ -94581,7 +96086,12 @@ function AppContent() {
 								await handleSendCommand(cmd);
 							},
 							onOpenDevicePanel: handleOpenDevicePanel,
-							onSpeakFeedback: speakText
+							onSpeakFeedback: speakText,
+							onOpenChronos: (tab) => openChronosSuite("chronos", tab ?? "clock"),
+							onOpenQuantum: () => openChronosSuite("quantum", "clock"),
+							blockedAppCentreIds: focusGuardSnapshot.blockedAppCentreIds,
+							activeLockTaskTitle: focusGuardSnapshot.primaryLockedTask?.title ?? null,
+							onOpenFocusLock: () => openChronosSuite("chronos", "schedule", true)
 						}),
 						(activeTab === "commands" || activeTab === "automation") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CommandsView, {
 							onSpeakConfirmation: speakText,
@@ -95039,7 +96549,13 @@ function AppContent() {
 			})
 		]
 	});
-	if (showChronosQuantum) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChronosQuantumSuite, { onOpenJarvisOs: () => setShowChronosQuantum(false) });
+	if (showChronosQuantum) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChronosQuantumSuite, {
+		onOpenJarvisOs: () => setShowChronosQuantum(false),
+		initialModule: cqLaunchTarget.module,
+		initialChronosTab: cqLaunchTarget.tab,
+		launchNonce: cqLaunchTarget.nonce,
+		openLockOverlayNonce: cqLaunchTarget.openLockNonce
+	});
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(HorizontalModeDeck, {
 		mode: appMode,
 		onChangeMode: (next) => navigateAppMode(next),

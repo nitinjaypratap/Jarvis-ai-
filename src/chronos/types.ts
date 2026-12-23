@@ -1,6 +1,6 @@
 export type SuiteThemeId = 'cyan' | 'amber' | 'violet' | 'emerald';
 export type SuiteModuleId = 'chronos' | 'quantum';
-export type ChronosTabId = 'clock' | 'world' | 'stopwatch' | 'timer' | 'alarms';
+export type ChronosTabId = 'clock' | 'world' | 'stopwatch' | 'timer' | 'alarms' | 'schedule';
 export type ClockFaceStyle = 'orbital' | 'flip';
 export type AlarmToneId = 'pulse' | 'chime' | 'radar';
 export type CalcModeId = 'standard' | 'scientific' | 'converter' | 'ar';

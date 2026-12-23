@@ -119,6 +119,19 @@ class SciFiSoundEngine {
     this.tone(880, 0.08, 'sine', 0.05, 0.055, 1040);
   }
 
+  public playProofSuccess(): void {
+    this.tone(523.25, 0.12, 'triangle', 0.09, 0);
+    this.tone(659.25, 0.12, 'triangle', 0.09, 0.08);
+    this.tone(783.99, 0.14, 'sine', 0.095, 0.16);
+    this.tone(1046.5, 0.34, 'sine', 0.1, 0.25);
+    this.tone(1318.5, 0.28, 'triangle', 0.06, 0.32);
+  }
+
+  public playLockAlert(): void {
+    this.tone(240, 0.18, 'sawtooth', 0.055, 0, 170);
+    this.tone(190, 0.22, 'sawtooth', 0.05, 0.18, 130);
+  }
+
   public playAlarmBurst(toneId: AlarmToneId): void {
     if (toneId === 'pulse') {
       this.tone(660, 0.13, 'square', 0.045, 0, 880);

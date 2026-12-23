@@ -135,8 +135,8 @@ export function TopBar({
               type="button"
               data-testid="open-chronos-btn"
               onClick={onOpenChronos}
-              aria-label="Open Chronos & Quantum suite"
-              title="Open Chronos & Quantum suite"
+              aria-label="Open CHRONOS"
+              title="Open CHRONOS (AI Clock & Schedule HUD)"
               className="p-2 text-cyan-300 hover:text-white bg-slate-900/90 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0 cursor-pointer"
             >
               <Clock className="w-4 h-4" aria-hidden="true" />

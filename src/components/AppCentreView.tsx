@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ExternalLink,
+  Lock,
   Search,
   Send,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -25,11 +27,10 @@ import {
 import { buildYouTubeAutoPlayUrls, extractYouTubeQuery } from '../utils/commandRoutines';
 import { openExternalUrl } from '../lib/nativeBridge';
 import { AppBrandIcon } from './miniapps/AppBrandIcon';
-import { HudCalculatorMiniApp } from './miniapps/HudCalculatorMiniApp';
-import { HudClockMiniApp } from './miniapps/HudClockMiniApp';
 import { WhatsAppCenterView } from './WhatsAppCenterView';
 import { WhatsAppScheduledSection } from './WhatsAppScheduledSection';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import type { ChronosTabId } from '../chronos/types';
 
 interface AppCentreViewProps {
   contacts: JarvisContact[];
@@ -63,6 +64,11 @@ interface AppCentreViewProps {
   onDelegateCommand: (command: string) => Promise<void>;
   onOpenDevicePanel: (panel: 'wifi' | 'bluetooth' | 'hotspot' | 'brightness' | 'mobile_data') => void;
   onSpeakFeedback: (text: string) => void;
+  onOpenChronos?: (tab?: ChronosTabId) => void;
+  onOpenQuantum?: () => void;
+  blockedAppCentreIds?: string[];
+  activeLockTaskTitle?: string | null;
+  onOpenFocusLock?: () => void;
 }
 
 export function AppCentreView({
@@ -87,6 +93,11 @@ export function AppCentreView({
   onDelegateCommand,
   onOpenDevicePanel,
   onSpeakFeedback,
+  onOpenChronos,
+  onOpenQuantum,
+  blockedAppCentreIds = [],
+  activeLockTaskTitle = null,
+  onOpenFocusLock,
 }: AppCentreViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAppId, setSelectedAppId] = useState<string | null>(
@@ -176,6 +187,27 @@ export function AppCentreView({
       replyText = `Auto-playing "${yt.query}" on YouTube.`;
     }
 
+    if (routed.delegateAction === 'open_chronos') {
+      const tab = (routed.delegateValue as ChronosTabId) || 'clock';
+      setLastGlobalNotice(replyText);
+      onOpenChronos?.(tab);
+      return;
+    }
+
+    if (routed.delegateAction === 'open_quantum') {
+      setLastGlobalNotice(replyText);
+      onOpenQuantum?.();
+      return;
+    }
+
+    if (blockedAppCentreIds.includes(targetAppId)) {
+      const msg = `${routed.appName} is locked by Focus Guard${activeLockTaskTitle ? ` (${activeLockTaskTitle})` : ''}. Submit proof to unlock.`;
+      setLastGlobalNotice(msg);
+      onSpeakFeedback(msg);
+      onOpenFocusLock?.();
+      return;
+    }
+
     if (!forcedApp) {
       setSelectedAppId(targetAppId);
       const existing = loadAppChatHistory(targetAppId);
@@ -250,7 +282,7 @@ export function AppCentreView({
   if (selectedApp) {
     const chips = getAppCommandChips(selectedApp.id);
     const launchUrl = selectedApp.fallbackUrl || selectedApp.deepLink;
-    const isMiniApp = selectedApp.id === 'clock' || selectedApp.id === 'calculator';
+    const isMiniApp = selectedApp.id === 'chronos' || selectedApp.id === 'quantum';
 
     return (
       <div className="space-y-5">
@@ -295,9 +327,35 @@ export function AppCentreView({
           )}
         </section>
 
-        {/* Built-in HUD Mini-Apps */}
-        {selectedApp.id === 'clock' && <HudClockMiniApp />}
-        {selectedApp.id === 'calculator' && <HudCalculatorMiniApp />}
+        {/* Direct HUD Suite Launchers */}
+        {selectedApp.id === 'chronos' && (
+          <section className="glass-panel rounded-xl p-6 text-center space-y-3 border border-amber-400/30">
+            <p className="text-sm text-slate-200">
+              AI Clock, Orbital Dial, Alarms &amp; Focus-Lock Schedule Timetable HUD.
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenChronos?.('clock')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl cursor-pointer"
+            >
+              Launch CHRONOS HUD
+            </button>
+          </section>
+        )}
+        {selectedApp.id === 'quantum' && (
+          <section className="glass-panel rounded-xl p-6 text-center space-y-3 border border-cyan-400/30">
+            <p className="text-sm text-slate-200">
+              Standard, Scientific, Unit Converter &amp; AR Camera Calculator HUD.
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenQuantum?.()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-xl cursor-pointer"
+            >
+              Launch QUANTUM HUD
+            </button>
+          </section>
+        )}
 
         {/* In-app YouTube Auto-Play Player */}
         {selectedApp.id === 'youtube' && ytEmbedUrl && (
@@ -475,15 +533,41 @@ export function AppCentreView({
     );
   }
 
-  // APP CENTRE LANDING GRID (auto-populated installed apps + built-in mini-apps)
+  // APP CENTRE LANDING GRID (auto-populated installed apps + CHRONOS & QUANTUM HUD cards)
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold text-slate-100">App Centre</h1>
         <p className="text-sm text-slate-400">
-          Auto-populated installed apps with native brand icons, built-in Clock &amp; Calculator HUD mini-apps, and smart auto-routing.
+          Auto-populated installed apps with native brand icons, built-in CHRONOS &amp; QUANTUM HUD modules, and smart auto-routing.
         </p>
       </div>
+
+      {blockedAppCentreIds.length > 0 && (
+        <button
+          type="button"
+          data-testid="app-centre-focus-lock-banner"
+          onClick={() => onOpenFocusLock?.()}
+          className="w-full text-left rounded-xl p-3.5 bg-rose-500/15 border border-rose-500/50 hover:border-rose-400 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                Focus Guard · ACTIVE LOCK
+              </p>
+              <p className="text-xs text-rose-100/90 truncate">
+                {activeLockTaskTitle
+                  ? `"${activeLockTaskTitle}" is overdue — tap to submit photo proof and unlock apps.`
+                  : 'Distracted apps are locked until photo proof is verified.'}
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 px-2.5 py-1 text-[11px] font-semibold bg-rose-500 text-white rounded-lg">
+            Unlock
+          </span>
+        </button>
+      )}
 
       {/* Smart Global Auto-Router Bar + Search */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -499,7 +583,7 @@ export function AppCentreView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search apps (YouTube, WhatsApp, Clock, Calculator…)"
+              placeholder="Search apps (YouTube, WhatsApp, CHRONOS, QUANTUM…)"
               className="w-full pl-9 pr-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
             />
           </div>
@@ -565,37 +649,98 @@ export function AppCentreView({
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
           {filteredApps.map((app) => {
-            const isMiniApp = app.id === 'clock' || app.id === 'calculator';
+            const isChronos = app.id === 'chronos';
+            const isQuantum = app.id === 'quantum';
+            const isMiniApp = isChronos || isQuantum;
+            const isBlocked = blockedAppCentreIds.includes(app.id);
             const badgeCount =
               app.id === 'whatsapp'
                 ? threads.reduce((acc, t) => acc + t.unreadCount, 0) +
                   notifications.filter((n) => n.unread).length
                 : 0;
+            const subtitle = isChronos
+              ? 'AI Clock & Schedule HUD'
+              : isQuantum
+                ? 'AI & AR Calc HUD'
+                : isBlocked
+                  ? 'Locked by Focus Guard'
+                  : app.category;
             return (
               <button
                 key={app.id}
                 type="button"
                 data-testid={`app-tile-${app.id}`}
-                onClick={() => setSelectedAppId(app.id)}
-                className="glass-panel hover:border-sky-400/50 rounded-xl p-4 flex flex-col items-center gap-2.5 text-center transition-colors cursor-pointer relative group"
+                onClick={() => {
+                  if (isChronos) {
+                    if (onOpenChronos) {
+                      onOpenChronos('clock');
+                      return;
+                    }
+                  } else if (isQuantum) {
+                    if (onOpenQuantum) {
+                      onOpenQuantum();
+                      return;
+                    }
+                  } else if (isBlocked) {
+                    onSpeakFeedback(`${app.name} is locked. Submit photo proof in CHRONOS Schedule to unlock.`);
+                    onOpenFocusLock?.();
+                    return;
+                  }
+                  setSelectedAppId(app.id);
+                }}
+                className={`glass-panel rounded-xl p-4 flex flex-col items-center gap-2.5 text-center transition-colors cursor-pointer relative group overflow-hidden ${
+                  isBlocked
+                    ? 'border-rose-500/60 bg-rose-950/25 hover:border-rose-400'
+                    : isChronos
+                      ? 'hover:border-amber-400/60 border-amber-400/25'
+                      : isQuantum
+                        ? 'hover:border-cyan-400/60 border-cyan-400/25'
+                        : 'hover:border-sky-400/50'
+                }`}
               >
-                {badgeCount > 0 && (
+                {badgeCount > 0 && !isBlocked && (
                   <span className="absolute top-2.5 right-2.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-950 bg-sky-400 rounded-md tabular-nums">
                     {badgeCount}
                   </span>
                 )}
                 {isMiniApp && (
-                  <span className="absolute top-2 left-2 px-1.5 py-0.5 text-[9px] font-mono uppercase text-cyan-300 bg-cyan-500/15 border border-cyan-400/30 rounded">
+                  <span
+                    className={`absolute top-2 left-2 px-1.5 py-0.5 text-[9px] font-mono uppercase rounded border ${
+                      isChronos
+                        ? 'text-amber-300 bg-amber-500/15 border-amber-400/35'
+                        : 'text-cyan-300 bg-cyan-500/15 border-cyan-400/35'
+                    }`}
+                  >
                     HUD
                   </span>
                 )}
-                <div className="w-12 h-12 rounded-xl bg-slate-900/90 border border-slate-800 group-hover:border-sky-400/40 flex items-center justify-center">
+                {isBlocked && (
+                  <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase text-rose-200 bg-rose-600/40 border border-rose-400/60 rounded">
+                    <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                    LOCKED
+                  </span>
+                )}
+                <div
+                  className={`w-12 h-12 rounded-xl bg-slate-900/90 border flex items-center justify-center relative ${
+                    isBlocked
+                      ? 'border-rose-500/50 opacity-55'
+                      : isChronos
+                        ? 'border-amber-400/30 group-hover:border-amber-400/70'
+                        : isQuantum
+                          ? 'border-cyan-400/30 group-hover:border-cyan-400/70'
+                          : 'border-slate-800 group-hover:border-sky-400/40'
+                  }`}
+                >
                   <AppBrandIcon iconKey={app.iconKey} className="w-8 h-8" />
                 </div>
                 <div className="min-w-0 w-full">
                   <p className="text-xs font-semibold text-slate-100 truncate">{app.name}</p>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    {isMiniApp ? 'In-App Mini-App' : app.category}
+                  <p
+                    className={`text-[11px] truncate ${
+                      isBlocked ? 'text-rose-300 font-medium' : 'text-slate-400'
+                    }`}
+                  >
+                    {subtitle}
                   </p>
                 </div>
               </button>

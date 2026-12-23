@@ -3,6 +3,7 @@ import {
   AlarmClock,
   BellRing,
   Calculator,
+  CalendarClock,
   Clock,
   Globe2,
   Home,
@@ -14,13 +15,26 @@ import {
 } from 'lucide-react';
 import { AlarmsPanel } from './AlarmsPanel';
 import { ClockPanel } from './ClockPanel';
+import { FocusLockOverlay } from './FocusLockOverlay';
 import { HolographicBackdrop } from './HolographicBackdrop';
 import { QuantumCalcModule } from './QuantumCalcModule';
+import { SchedulePanel } from './SchedulePanel';
 import { StopwatchPanel } from './StopwatchPanel';
 import { TimerPanel } from './TimerPanel';
 import { WorldClockPanel } from './WorldClockPanel';
 import { formatAlarmClockLabel, shouldAlarmTrigger } from './chronosLogic';
 import { soundEngine } from './soundEngine';
+import {
+  evaluateFocusGuardState,
+  loadScheduleStreak,
+  loadScheduleTasks,
+  recordTaskCompletionStreak,
+  saveScheduleStreak,
+  saveScheduleTasks,
+  type ProofVerificationRecord,
+  type ScheduleStreakState,
+  type ScheduledTask,
+} from '../utils/chronosSchedule';
 import {
   CQ_STORAGE_KEYS,
   DEFAULT_SUITE_PREFS,
@@ -31,6 +45,7 @@ import {
   type ChronosAlarm,
   type ChronosTabId,
   type StopwatchLap,
+  type SuiteModuleId,
   type SuitePreferences,
   type WorldClockCity,
 } from './types';
@@ -45,19 +60,30 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-const CHRONOS_TABS: readonly { id: ChronosTabId; label: string; keyNum: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const CHRONOS_TABS: readonly { id: ChronosTabId; label: string; shortLabel?: string; keyNum: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'clock', label: 'Clock', keyNum: '1', icon: Clock },
-  { id: 'world', label: 'World Clock', keyNum: '2', icon: Globe2 },
-  { id: 'stopwatch', label: 'Stopwatch', keyNum: '3', icon: Watch },
+  { id: 'world', label: 'World Clock', shortLabel: 'World', keyNum: '2', icon: Globe2 },
+  { id: 'stopwatch', label: 'Stopwatch', shortLabel: 'Watch', keyNum: '3', icon: Watch },
   { id: 'timer', label: 'Timer', keyNum: '4', icon: Timer },
   { id: 'alarms', label: 'Alarms', keyNum: '5', icon: AlarmClock },
+  { id: 'schedule', label: 'Schedule', keyNum: '6', icon: CalendarClock },
 ] as const;
 
 interface ChronosQuantumSuiteProps {
   onOpenJarvisOs?: () => void;
+  initialModule?: SuiteModuleId;
+  initialChronosTab?: ChronosTabId;
+  launchNonce?: number;
+  openLockOverlayNonce?: number;
 }
 
-export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps) {
+export function ChronosQuantumSuite({
+  onOpenJarvisOs,
+  initialModule,
+  initialChronosTab,
+  launchNonce = 0,
+  openLockOverlayNonce = 0,
+}: ChronosQuantumSuiteProps) {
   const [prefs, setPrefs] = useState<SuitePreferences>(() => ({
     ...DEFAULT_SUITE_PREFS,
     ...readJson<Partial<SuitePreferences>>(CQ_STORAGE_KEYS.prefs, {}),
@@ -106,7 +132,63 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
   const [ringingAlarm, setRingingAlarm] = useState<ChronosAlarm | null>(null);
   const lastFiredMinRef = useRef<string>('');
 
+  // Schedule & Focus-Lock state
+  const [scheduleTasks, setScheduleTasks] = useState<ScheduledTask[]>(() => loadScheduleTasks());
+  const [scheduleStreak, setScheduleStreak] = useState<ScheduleStreakState>(() => loadScheduleStreak());
+  const [nowTick, setNowTick] = useState<Date>(() => new Date());
+  const [lockOverlayVisible, setLockOverlayVisible] = useState(false);
+  const [proofModalTaskId, setProofModalTaskId] = useState<string | null>(null);
+  const lastAlertedLockKeyRef = useRef<string>('');
+
   const theme = getSuiteTheme(prefs.theme);
+
+  // Respect explicit deep-link launch targets (e.g., from App Centre or TopBar clock shortcut)
+  useEffect(() => {
+    if (!initialModule && !initialChronosTab) return;
+    setPrefs((p) => ({
+      ...p,
+      activeModule: initialModule ?? p.activeModule,
+      chronosTab: initialChronosTab ?? p.chronosTab,
+    }));
+  }, [initialModule, initialChronosTab, launchNonce]);
+
+  useEffect(() => {
+    if (openLockOverlayNonce > 0) {
+      setPrefs((p) => ({ ...p, activeModule: 'chronos', chronosTab: 'schedule' }));
+      setLockOverlayVisible(true);
+    }
+  }, [openLockOverlayNonce]);
+
+  // Persist schedule & streak
+  useEffect(() => {
+    saveScheduleTasks(scheduleTasks);
+  }, [scheduleTasks]);
+  useEffect(() => {
+    saveScheduleStreak(scheduleStreak);
+  }, [scheduleStreak]);
+
+  // Live 1s clock tick for overdue Focus-Lock timers & NOW line
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const focusGuard = evaluateFocusGuardState(scheduleTasks, nowTick);
+
+  // Automatically raise Focus Lock overlay once when a task newly becomes overdue
+  useEffect(() => {
+    if (!focusGuard.primaryLockedTask) {
+      lastAlertedLockKeyRef.current = '';
+      setLockOverlayVisible(false);
+      return;
+    }
+    const lockKey = `${focusGuard.primaryLockedTask.id}:${Boolean(focusGuard.primaryLockedTask.forceLocked)}`;
+    if (lastAlertedLockKeyRef.current !== lockKey) {
+      lastAlertedLockKeyRef.current = lockKey;
+      setLockOverlayVisible(true);
+      soundEngine.playLockAlert();
+    }
+  }, [focusGuard.primaryLockedTask]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -269,8 +351,8 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
         return;
       }
 
-      if (prefs.activeModule === 'chronos' && ['1', '2', '3', '4', '5'].includes(e.key)) {
-        const tabMap: ChronosTabId[] = ['clock', 'world', 'stopwatch', 'timer', 'alarms'];
+      if (prefs.activeModule === 'chronos' && ['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+        const tabMap: ChronosTabId[] = ['clock', 'world', 'stopwatch', 'timer', 'alarms', 'schedule'];
         const nextTab = tabMap[Number(e.key) - 1];
         if (nextTab) {
           e.preventDefault();
@@ -566,10 +648,11 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
               aria-label="Chronos modules"
               className="w-full flex items-center justify-center"
             >
-              <div className="w-full sm:w-auto grid grid-cols-5 sm:inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl cq-glass">
+              <div className="w-full sm:w-auto grid grid-cols-6 sm:inline-flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl cq-glass">
                 {CHRONOS_TABS.map((tab) => {
                   const Icon = tab.icon;
                   const active = prefs.chronosTab === tab.id;
+                  const hasLockAlert = tab.id === 'schedule' && focusGuard.shieldStatus === 'ACTIVE LOCK';
                   return (
                     <button
                       key={tab.id}
@@ -579,7 +662,7 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
                         soundEngine.playClick();
                         setPrefs((p) => ({ ...p, chronosTab: tab.id }));
                       }}
-                      className={`inline-flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-4 py-2 rounded-xl text-[10px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-all min-w-0 ${
+                      className={`relative inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-0.5 sm:px-3.5 py-2 rounded-xl text-[9.5px] sm:text-xs font-medium whitespace-nowrap cursor-pointer transition-all min-w-0 ${
                         active ? 'text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
                       }`}
                       style={
@@ -588,12 +671,18 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
                           : undefined
                       }
                     >
+                      {hasLockAlert && !active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]"
+                        />
+                      )}
                       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate max-w-full">
-                        {tab.id === 'world' ? (
+                      <span className="truncate max-w-full leading-tight">
+                        {tab.shortLabel ? (
                           <>
-                            <span className="sm:hidden">World</span>
-                            <span className="hidden sm:inline">World Clock</span>
+                            <span className="sm:hidden">{tab.shortLabel}</span>
+                            <span className="hidden sm:inline">{tab.label}</span>
                           </>
                         ) : (
                           tab.label
@@ -703,6 +792,91 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
                 }}
               />
             )}
+
+            {prefs.chronosTab === 'schedule' && (
+              <SchedulePanel
+                theme={theme}
+                use24Hour={prefs.use24Hour}
+                tasks={scheduleTasks}
+                streak={scheduleStreak}
+                now={nowTick}
+                proofModalTaskId={proofModalTaskId}
+                onChangeProofModalTaskId={setProofModalTaskId}
+                onAddTask={(task) => setScheduleTasks((prev) => [...prev, task])}
+                onToggleSubtask={(taskId, subtaskId) =>
+                  setScheduleTasks((prev) =>
+                    prev.map((t) =>
+                      t.id !== taskId
+                        ? t
+                        : {
+                            ...t,
+                            subtasks: t.subtasks.map((s) =>
+                              s.id === subtaskId ? { ...s, done: !s.done } : s,
+                            ),
+                            status: t.status === 'planned' ? 'in_progress' : t.status,
+                          },
+                    ),
+                  )
+                }
+                onToggleFocusLock={(taskId) =>
+                  setScheduleTasks((prev) =>
+                    prev.map((t) =>
+                      t.id !== taskId
+                        ? t
+                        : {
+                            ...t,
+                            focusLockEnabled: !t.focusLockEnabled,
+                            forceLocked: !t.focusLockEnabled ? t.forceLocked : false,
+                          },
+                    ),
+                  )
+                }
+                onDeleteTask={(taskId) =>
+                  setScheduleTasks((prev) => prev.filter((t) => t.id !== taskId))
+                }
+                onPreviewLockTask={(taskId) => {
+                  setScheduleTasks((prev) =>
+                    prev.map((t) => (t.id === taskId ? { ...t, forceLocked: true } : t)),
+                  );
+                  setLockOverlayVisible(true);
+                  soundEngine.playLockAlert();
+                }}
+                onRecordProofResult={(taskId, result: ProofVerificationRecord) => {
+                  setScheduleTasks((prev) =>
+                    prev.map((t) => {
+                      if (t.id !== taskId) return t;
+                      if (result.verified) {
+                        return {
+                          ...t,
+                          status: 'completed',
+                          proofStatus: 'verified',
+                          lastProof: result,
+                          forceLocked: false,
+                          completedAtIso: result.checkedAtIso,
+                          blockedMinutesSaved: t.focusLockEnabled ? t.estimatedMinutes : 0,
+                          subtasks: t.subtasks.map((s) => ({ ...s, done: true })),
+                        };
+                      }
+                      return {
+                        ...t,
+                        proofStatus: 'rejected',
+                        lastProof: result,
+                      };
+                    }),
+                  );
+                  if (result.verified) {
+                    const matched = scheduleTasks.find((t) => t.id === taskId);
+                    const savedMins = matched?.focusLockEnabled ? matched.estimatedMinutes : 0;
+                    setScheduleStreak((prev) =>
+                      recordTaskCompletionStreak(prev, matched?.dateKey, savedMins),
+                    );
+                    setLockOverlayVisible(false);
+                  }
+                }}
+                onOpenLockOverlay={() => setLockOverlayVisible(true)}
+                onToast={showToast}
+              />
+            )}
           </>
         ) : (
           <QuantumCalcModule
@@ -727,9 +901,33 @@ export function ChronosQuantumSuite({ onOpenJarvisOs }: ChronosQuantumSuiteProps
       {/* Quiet Keyboard Shortcuts Footer Hint */}
       <footer className="relative z-10 max-w-[1280px] w-full mx-auto px-4 sm:px-6 pb-5 pt-1 text-center text-[11px] text-slate-500">
         {prefs.activeModule === 'chronos'
-          ? 'Keys: 1–5 switch tabs · Space starts/pauses timer & stopwatch · F toggles Focus Mode'
+          ? 'Keys: 1–6 switch tabs · Space starts/pauses timer & stopwatch · F toggles Focus Mode'
           : 'Keys: 0–9, + − × ÷, Enter evaluates · Backspace deletes · Esc clears · Voice & AR HUD active'}
       </footer>
+
+      {/* Dramatic Focus-Lock Red/Amber Holographic Overlay */}
+      {lockOverlayVisible && focusGuard.primaryLockedTask && !proofModalTaskId && (
+        <FocusLockOverlay
+          task={focusGuard.primaryLockedTask}
+          overdueSeconds={focusGuard.overdueSeconds}
+          onSubmitProof={(task) => {
+            setLockOverlayVisible(false);
+            setPrefs((p) => ({ ...p, activeModule: 'chronos', chronosTab: 'schedule' }));
+            setProofModalTaskId(task.id);
+          }}
+          onMinimize={() => {
+            setLockOverlayVisible(false);
+            setPrefs((p) => ({ ...p, activeModule: 'chronos', chronosTab: 'schedule' }));
+          }}
+          onCancelForceLock={(taskId) => {
+            setScheduleTasks((prev) =>
+              prev.map((t) => (t.id === taskId ? { ...t, forceLocked: false } : t)),
+            );
+            setLockOverlayVisible(false);
+            showToast('Exited lock preview');
+          }}
+        />
+      )}
 
       {/* Full-Screen Pulsing Alarm Overlay */}
       {ringingAlarm && (
