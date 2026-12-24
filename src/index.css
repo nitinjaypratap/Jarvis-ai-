@@ -960,14 +960,121 @@
   filter: drop-shadow(0 0 14px rgba(255, 215, 0, 0.65)) drop-shadow(0 2px 6px rgba(245, 158, 11, 0.45));
 }
 
+/* Phase 1 — Ultra-Realistic Arc Reactor Idle Breathing (~4.5s) & Power-On Charging */
 @keyframes jarvisReactorBreathe {
   0%, 100% {
-    transform: scale(0.985);
-    filter: brightness(0.96);
+    transform: scale(0.992);
+    filter: brightness(0.98);
   }
   50% {
-    transform: scale(1.03);
-    filter: brightness(1.16);
+    transform: scale(1.012);
+    filter: brightness(1.08);
+  }
+}
+
+@keyframes jarvisAuraBreathe {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.48;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.78;
+  }
+}
+
+@keyframes jarvisAuraCharge {
+  0%, 100% {
+    transform: scale(1.04);
+    opacity: 0.82;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+@keyframes jarvisCoreBreathe {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.56;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.86;
+  }
+}
+
+@keyframes jarvisCoreCharge {
+  0%, 100% {
+    transform: scale(1.04);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+}
+
+@keyframes jarvisCorePulse {
+  0%, 100% {
+    transform: scale(0.98);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.94;
+  }
+}
+
+@keyframes jarvisCopperBreathe {
+  0%, 100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+@keyframes jarvisCopperCharge {
+  0%, 100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 0.86;
+  }
+}
+
+@keyframes jarvisRingBreathe {
+  0%, 100% {
+    opacity: 0.34;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
+@keyframes jarvisRingIgnite {
+  0% {
+    opacity: 0.32;
+    filter: brightness(0.9);
+  }
+  42% {
+    opacity: 1;
+    filter: brightness(1.45);
+  }
+  100% {
+    opacity: 0.72;
+    filter: brightness(1.15);
+  }
+}
+
+@keyframes jarvisParticleOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -975,11 +1082,73 @@
   animation: jarvisReactorBreathe 4.5s ease-in-out infinite;
 }
 
+.jarvis-aura-breathe {
+  animation: jarvisAuraBreathe 4.5s ease-in-out infinite;
+}
+
+.jarvis-aura-charge {
+  animation: jarvisAuraCharge 1.15s ease-in-out infinite;
+}
+
+.jarvis-core-breathe {
+  animation: jarvisCoreBreathe 4.5s ease-in-out infinite;
+}
+
+.jarvis-core-charge {
+  animation: jarvisCoreCharge 0.95s ease-in-out infinite;
+}
+
+.jarvis-core-pulse {
+  animation: jarvisCorePulse 1.8s ease-in-out infinite;
+}
+
+.jarvis-copper-breathe {
+  animation: jarvisCopperBreathe 4.5s ease-in-out infinite;
+}
+
+.jarvis-copper-charge {
+  animation: jarvisCopperCharge 1.05s ease-in-out infinite;
+}
+
+.jarvis-ring-breathe {
+  animation: jarvisRingBreathe 4.5s ease-in-out infinite;
+}
+
+.jarvis-ring-ignite {
+  animation: jarvisRingIgnite 1.2s ease-in-out infinite;
+}
+
+.jarvis-sheen-slow {
+  transform-origin: 120px 120px;
+  animation: jarvisParticleOrbit 9s linear infinite;
+}
+
+.jarvis-sheen-fast {
+  transform-origin: 120px 120px;
+  animation: jarvisParticleOrbit 2.4s linear infinite;
+}
+
+.jarvis-particle-orbit {
+  animation: jarvisParticleOrbit 12s linear infinite;
+}
+
 .jarvis-paused .jarvis-pcb-breathe,
 .jarvis-paused .jarvis-trace-cyan,
 .jarvis-paused .jarvis-trace-gold,
 .jarvis-paused .jarvis-trace-fast,
-.jarvis-paused .jarvis-reactor-breathe {
+.jarvis-paused .jarvis-reactor-breathe,
+.jarvis-paused .jarvis-aura-breathe,
+.jarvis-paused .jarvis-aura-charge,
+.jarvis-paused .jarvis-core-breathe,
+.jarvis-paused .jarvis-core-charge,
+.jarvis-paused .jarvis-core-pulse,
+.jarvis-paused .jarvis-copper-breathe,
+.jarvis-paused .jarvis-copper-charge,
+.jarvis-paused .jarvis-ring-breathe,
+.jarvis-paused .jarvis-ring-ignite,
+.jarvis-paused .jarvis-sheen-slow,
+.jarvis-paused .jarvis-sheen-fast,
+.jarvis-paused .jarvis-particle-orbit {
   animation-play-state: paused !important;
 }
 
@@ -989,6 +1158,18 @@
   .jarvis-trace-gold,
   .jarvis-trace-fast,
   .jarvis-reactor-breathe,
+  .jarvis-aura-breathe,
+  .jarvis-aura-charge,
+  .jarvis-core-breathe,
+  .jarvis-core-charge,
+  .jarvis-core-pulse,
+  .jarvis-copper-breathe,
+  .jarvis-copper-charge,
+  .jarvis-ring-breathe,
+  .jarvis-ring-ignite,
+  .jarvis-sheen-slow,
+  .jarvis-sheen-fast,
+  .jarvis-particle-orbit,
   .jarvis-cyan-flash,
   .jarvis-boot-fade-out,
   .jarvis-shatter-ripple,

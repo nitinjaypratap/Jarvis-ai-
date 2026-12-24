@@ -9,7 +9,6 @@ import {
   LayoutGrid,
   Mic,
   Palette,
-  RotateCcw,
   Settings,
   Sparkles,
   Terminal,
@@ -27,7 +26,6 @@ interface SidebarNavProps {
   onCloseMobile: () => void;
   onOpenAi?: () => void;
   onOpenTerminal?: () => void;
-  onReplayIntro?: () => void;
   fxEnabled?: boolean;
   onToggleFx?: () => void;
   sfxMuted?: boolean;
@@ -54,7 +52,6 @@ export function SidebarNav({
   onCloseMobile,
   onOpenAi,
   onOpenTerminal,
-  onReplayIntro,
   fxEnabled = true,
   onToggleFx,
   sfxMuted = true,
@@ -122,23 +119,6 @@ export function SidebarNav({
             <span>JARVIS AI</span>
           </span>
           <span className="text-[11px] font-mono text-cyan-300">Swipe →</span>
-        </button>
-      )}
-      {onReplayIntro && (
-        <button
-          type="button"
-          data-testid="sidebar-replay-intro-btn"
-          onClick={() => {
-            onReplayIntro();
-            if (isMobile) onCloseMobile();
-          }}
-          className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-mono font-semibold text-[#e0fbff] bg-[#061830]/90 hover:bg-[#0b274d] border border-[#00f0ff]/40 rounded-lg transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-2">
-            <RotateCcw className="w-3.5 h-3.5 text-[#ffd700]" aria-hidden="true" />
-            <span>Replay Intro</span>
-          </span>
-          <span className="text-[10px] text-[#00f0ff]">HUD</span>
         </button>
       )}
       {(onToggleFx || onToggleSfxMute) && (

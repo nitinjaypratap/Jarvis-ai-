@@ -26,6 +26,8 @@ interface JarvisNeuralCoreProps {
   animationsEnabled?: boolean;
   vfxPhase?: SearchVfxPhase;
   pendingTaskCount?: number;
+  /** Phase 2 extension hook: downward invisible conduits / plasma travel overlay */
+  phase2ConduitOverlay?: React.ReactNode;
   onTap: () => void;
   onDoubleTap: () => void;
   onLongPress: () => void;
@@ -57,8 +59,8 @@ const STATE_VISUALS: Record<
     waveGradient: 'linear-gradient(180deg, #00f0ff 0%, #0070f3 52%, #a855f7 100%)',
   },
   listening: {
-    badge: 'LISTENING',
-    prompt: 'LISTENING...',
+    badge: 'TRANSMITTING',
+    prompt: 'TRANSMITTING',
     primary: '#00f0ff',
     secondary: '#0070f3',
     accent: '#38bdf8',
@@ -276,6 +278,7 @@ export function JarvisNeuralCore({
   animationsEnabled = true,
   vfxPhase = 'idle',
   pendingTaskCount = 0,
+  phase2ConduitOverlay,
   onTap,
   onDoubleTap,
   onLongPress,
@@ -284,6 +287,7 @@ export function JarvisNeuralCore({
     coreState ?? mapOrbStateToNeural(orbState, isListening, isSpeaking);
   const visual = STATE_VISUALS[effectiveState];
   const isChargingVfx = vfxPhase === 'charging';
+  const isTransmitting = effectiveState === 'listening' || isChargingVfx;
 
   // Live Web Audio API mic level bars + core pulse intensity
   const [liveBars, setLiveBars] = useState<number[] | null>(null);
@@ -479,10 +483,10 @@ export function JarvisNeuralCore({
 
   const sizeMap =
     orbSize === 'compact'
-      ? { wrap: 'w-32 h-32 sm:w-36 sm:h-36', core: 'w-28 h-28 sm:w-32 sm:h-32', icon: 'w-6 h-6', waveH: 26 }
+      ? { wrap: 'w-44 h-44 sm:w-48 sm:h-48', core: 'w-40 h-40 sm:w-44 sm:h-44', icon: 'w-6 h-6', waveH: 26 }
       : orbSize === 'large'
-        ? { wrap: 'w-44 h-44 sm:w-52 sm:h-52', core: 'w-36 h-36 sm:w-44 sm:h-44', icon: 'w-8 h-8', waveH: 40 }
-        : { wrap: 'w-36 h-36 sm:w-44 sm:h-44', core: 'w-32 h-32 sm:w-36 sm:h-36', icon: 'w-7 h-7', waveH: 34 };
+        ? { wrap: 'w-60 h-60 sm:w-72 sm:h-72', core: 'w-56 h-56 sm:w-64 sm:h-64', icon: 'w-8 h-8', waveH: 40 }
+        : { wrap: 'w-52 h-52 sm:w-60 sm:h-60', core: 'w-48 h-48 sm:w-56 sm:h-56', icon: 'w-7 h-7', waveH: 34 };
 
   const isBusy =
     effectiveState === 'listening' ||
@@ -491,7 +495,7 @@ export function JarvisNeuralCore({
     effectiveState === 'executing';
 
   const bars = useMemo(() => liveBars ?? SIDE_BARS, [liveBars]);
-  const reactiveScale = effectiveState === 'listening' ? 1 + micLevel * 0.12 : 1;
+  const reactiveScale = effectiveState === 'listening' ? 1 + micLevel * 0.06 : 1;
 
   const renderSideWaveform = (side: 'left' | 'right') => {
     const ordered = side === 'left' ? bars : [...bars].reverse();
@@ -534,7 +538,20 @@ export function JarvisNeuralCore({
   };
 
   const renderCoreCenter = () => {
-    // STATE 3: THINKING -> Glowing 3D-styled Holographic AI Brain
+    // Primary Ultra-Realistic Metallic & Copper Arc Reactor (always visible in 'arc' mode)
+    if (orbStyle === 'arc') {
+      return (
+        <div className="relative w-full h-full flex items-center justify-center">
+          <ArcReactorCoreVisual
+            size="full"
+            state={isChargingVfx ? 'charging' : effectiveState}
+            animationsEnabled={animationsEnabled}
+          />
+        </div>
+      );
+    }
+
+    // STATE 3: THINKING -> Glowing 3D-styled Holographic AI Brain (non-arc orb styles)
     if (effectiveState === 'thinking') {
       return <HolographicBrainCore active={animationsEnabled} />;
     }
@@ -609,20 +626,6 @@ export function JarvisNeuralCore({
       );
     }
 
-    // Metallic & Copper Arc Reactor Core (default in 'arc' style, including charging/idle/listening)
-    if (orbStyle === 'arc') {
-      return (
-        <div className="relative w-full h-full flex items-center justify-center">
-          <ArcReactorCoreVisual
-            size="full"
-            state={isChargingVfx ? 'charging' : effectiveState}
-            showPcbBackground
-            animationsEnabled={animationsEnabled}
-          />
-        </div>
-      );
-    }
-
     // Minimal / Pulse fallback modes
     return (
       <div className="flex flex-col items-center gap-1">
@@ -644,136 +647,83 @@ export function JarvisNeuralCore({
       data-testid="jarvis-neural-core"
       data-orb-state={effectiveState}
       data-phase={phaseLabel}
-      className="w-full flex flex-col items-center gap-1.5 sm:gap-2 select-none"
+      data-transmitting={isTransmitting ? 'true' : 'false'}
+      className="relative w-full flex flex-col items-center justify-center gap-2 sm:gap-2.5 select-none"
     >
       {/* Core + Left/Right Symmetric Waveforms */}
-      <div className="w-full flex items-center justify-center gap-3 sm:gap-6">
-        {effectiveState !== 'speaking' && renderSideWaveform('left')}
+      <div className="relative w-full flex items-center justify-center gap-3 sm:gap-6">
+        {renderSideWaveform('left')}
 
         <div
-          className={`relative ${
-            effectiveState === 'speaking' ? 'w-full max-w-[260px] h-20 sm:h-24' : sizeMap.wrap
-          } flex items-center justify-center shrink-0 transition-all duration-300`}
+          className={`relative ${sizeMap.wrap} max-w-[66vw] max-h-[66vw] flex items-center justify-center shrink-0 transition-all duration-300`}
         >
-          {/* Ambient radial aura behind reactor */}
+          {/* Ambient radial aura behind reactor (strictly bounded) */}
           <div
             aria-hidden="true"
-            className="absolute inset-1 rounded-full blur-2xl opacity-50 pointer-events-none"
+            className="absolute inset-0 rounded-full blur-2xl opacity-50 pointer-events-none"
             style={{
-              background: `radial-gradient(circle, ${visual.primary}5c 0%, ${visual.secondary}2e 54%, transparent 78%)`,
+              background: `radial-gradient(circle, ${visual.primary}52 0%, ${visual.secondary}26 52%, transparent 76%)`,
             }}
           />
 
-          {/* STATE 2 (LISTENING): 3 Concentric Neon-Cyan Expanding Ripple Waves */}
-          {animationsEnabled && effectiveState === 'listening' && (
+          {/* MIC ACTIVATION (TRANSMITTING): Sequential Concentric Power-On Ripples */}
+          {animationsEnabled && isTransmitting && (
             <>
               <span
                 aria-hidden="true"
-                className="absolute inset-0 rounded-full border-2 border-[#00f0ff]/85 animate-orb-ripple pointer-events-none"
+                className="absolute inset-1 rounded-full border-2 border-[#00f0ff]/85 animate-orb-ripple pointer-events-none"
               />
               <span
                 aria-hidden="true"
-                className="absolute inset-0 rounded-full border border-[#00f0ff]/60 animate-orb-ripple pointer-events-none"
-                style={{ animationDelay: '0.62s' }}
+                className="absolute inset-1 rounded-full border border-[#67e8f9]/65 animate-orb-ripple pointer-events-none"
+                style={{ animationDelay: '0.45s' }}
               />
               <span
                 aria-hidden="true"
-                className="absolute inset-0 rounded-full border border-[#0070f3]/65 animate-orb-ripple pointer-events-none"
-                style={{ animationDelay: '1.24s' }}
+                className="absolute inset-1 rounded-full border border-[#fbbf24]/55 animate-orb-ripple pointer-events-none"
+                style={{ animationDelay: '0.9s' }}
               />
             </>
           )}
 
           {/* Subtle ripple on busy non-listening states */}
-          {animationsEnabled && isBusy && effectiveState !== 'listening' && effectiveState !== 'speaking' && (
+          {animationsEnabled && isBusy && !isTransmitting && (
             <span
               aria-hidden="true"
-              className="absolute inset-0 rounded-full border-2 animate-orb-ripple pointer-events-none"
-              style={{ borderColor: `${visual.primary}75` }}
+              className="absolute inset-1 rounded-full border border-[#00f0ff]/55 animate-orb-ripple pointer-events-none"
             />
           )}
 
-          {/* Outer Segmented Dashed HUD Rings (Hidden only while full-width equalizer is expanded) */}
-          {orbStyle !== 'minimal' && effectiveState !== 'speaking' && (
-            <>
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 200 200"
-                className={`absolute inset-0 w-full h-full pointer-events-none ${
-                  animationsEnabled ? (isBusy ? 'animate-orb-spin-fast' : 'animate-orb-spin') : ''
-                }`}
-              >
-                <defs>
-                  <linearGradient id={`coreRingGrad-${effectiveState}`} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor={visual.primary} stopOpacity="0.98" />
-                    <stop offset="52%" stopColor={visual.secondary} stopOpacity="0.65" />
-                    <stop offset="100%" stopColor={visual.accent} stopOpacity="0.95" />
-                  </linearGradient>
-                </defs>
-                {/* Segmented Arc Track */}
-                <circle
-                  cx="100"
-                  cy="100"
-                  r="92"
-                  fill="none"
-                  stroke={`url(#coreRingGrad-${effectiveState})`}
-                  strokeWidth="3.6"
-                  strokeDasharray="66 18 28 14 54 18"
-                  strokeLinecap="round"
-                />
-                {/* Fine Dashed Tick Ring */}
-                <circle
-                  cx="100"
-                  cy="100"
-                  r="82"
-                  fill="none"
-                  stroke={visual.primary}
-                  strokeWidth="1.25"
-                  strokeDasharray="3 6.5"
-                  opacity="0.65"
-                />
-              </svg>
-
-              {/* Opposite-Direction Counter-Rotating Inner HUD Ring */}
-              {orbStyle === 'arc' && (
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 200 200"
-                  className={`absolute inset-2.5 w-[calc(100%-1.25rem)] h-[calc(100%-1.25rem)] pointer-events-none ${
-                    animationsEnabled
-                      ? isBusy
-                        ? 'animate-orb-spin-reverse-fast'
-                        : 'animate-orb-spin-reverse'
-                      : ''
-                  }`}
-                >
-                  <circle
-                    cx="100"
-                    cy="100"
-                    r="76"
-                    fill="none"
-                    stroke={visual.accent}
-                    strokeWidth="2.2"
-                    strokeDasharray="46 34 20 26"
-                    strokeLinecap="round"
-                    opacity="0.82"
-                  />
-                  <circle
-                    cx="100"
-                    cy="100"
-                    r="66"
-                    fill="none"
-                    stroke={visual.primary}
-                    strokeWidth="1.1"
-                    strokeDasharray="2 9"
-                    opacity="0.52"
-                  />
-                </svg>
-              )}
-            </>
+          {/* Outer Segmented Dashed HUD Rings (only for non-arc fallback styles; arc mode has its own precision concentric rings) */}
+          {orbStyle !== 'minimal' && orbStyle !== 'arc' && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 200 200"
+              className={`absolute inset-0 w-full h-full pointer-events-none ${
+                animationsEnabled ? (isBusy ? 'animate-orb-spin-fast' : 'animate-orb-spin') : ''
+              }`}
+            >
+              <defs>
+                <linearGradient id={`coreRingGrad-${effectiveState}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor={visual.primary} stopOpacity="0.98" />
+                  <stop offset="52%" stopColor={visual.secondary} stopOpacity="0.65" />
+                  <stop offset="100%" stopColor={visual.accent} stopOpacity="0.95" />
+                </linearGradient>
+              </defs>
+              <circle
+                cx="100"
+                cy="100"
+                r="92"
+                fill="none"
+                stroke={`url(#coreRingGrad-${effectiveState})`}
+                strokeWidth="3.6"
+                strokeDasharray="66 18 28 14 54 18"
+                strokeLinecap="round"
+              />
+            </svg>
           )}
 
-          {/* Central Interactive Arc Reactor / Brain / Equalizer / Checkmark */}
+          {/* Central Interactive Ultra-Realistic Arc Reactor Button */}
           <button
             type="button"
             data-testid="smart-orb-trigger"
@@ -786,22 +736,20 @@ export function JarvisNeuralCore({
               onLongPress();
             }}
             onClick={handleClick}
-            aria-label={`JARVIS Neural Core — ${isChargingVfx ? 'TRANSMITTING...' : visual.prompt}`}
-            className={`relative flex items-center justify-center transition-all duration-300 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${
-              effectiveState === 'speaking'
-                ? 'w-full h-16 sm:h-20 rounded-[999px] px-3 border-2'
-                : orbStyle === 'arc' && effectiveState !== 'thinking' && effectiveState !== 'completed'
-                  ? `${sizeMap.core} rounded-full bg-transparent border-0`
-                  : `${sizeMap.core} rounded-full border-2`
-            } ${animationsEnabled && effectiveState !== 'speaking' && orbStyle !== 'arc' ? 'animate-glow-pulse' : ''}`}
+            aria-label={`JARVIS Arc Reactor — ${isTransmitting ? 'TRANSMITTING' : visual.prompt}`}
+            className={`relative flex items-center justify-center transition-transform duration-300 hover:scale-[1.02] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer ${
+              orbStyle === 'arc'
+                ? `${sizeMap.core} max-w-full max-h-full rounded-full bg-transparent border-0`
+                : `${sizeMap.core} max-w-full max-h-full rounded-full border-2`
+            } ${animationsEnabled && orbStyle !== 'arc' ? 'animate-glow-pulse' : ''}`}
             style={
-              orbStyle === 'arc' && effectiveState !== 'speaking' && effectiveState !== 'thinking' && effectiveState !== 'completed'
+              orbStyle === 'arc'
                 ? {
                     transform:
                       effectiveState === 'listening'
                         ? `scale(${reactiveScale.toFixed(3)})`
                         : isChargingVfx
-                          ? 'scale(1.08)'
+                          ? 'scale(1.045)'
                           : undefined,
                   }
                 : {
@@ -815,57 +763,65 @@ export function JarvisNeuralCore({
             {renderCoreCenter()}
           </button>
 
+          {/* Phase 2 Conduit Anchor (ready for downward invisible conduits in Phase 2) */}
+          <div
+            data-testid="reactor-conduit-anchor"
+            data-conduit-origin="arc-reactor"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-0 flex justify-center"
+          >
+            {phase2ConduitOverlay}
+          </div>
+
           {/* Subtle glowing holographic pedestal ring beneath core */}
           <div
             aria-hidden="true"
-            className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-24 sm:w-32 h-2.5 rounded-[100%] blur-[1px] pointer-events-none opacity-80"
+            className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-28 sm:w-36 h-2.5 rounded-[100%] blur-[1px] pointer-events-none opacity-75"
             style={{
-              background: `radial-gradient(ellipse at center, ${visual.primary}cc 0%, ${visual.secondary}55 46%, transparent 78%)`,
+              background: `radial-gradient(ellipse at center, ${visual.primary}cc 0%, ${visual.secondary}4d 46%, transparent 78%)`,
             }}
           />
         </div>
 
-        {effectiveState !== 'speaking' && renderSideWaveform('right')}
+        {renderSideWaveform('right')}
       </div>
 
-      {/* Horizontal Cyan/Gold Waveform (Matches Iron Man Reference Mockup) */}
-      {effectiveState !== 'speaking' && (
-        <div
-          aria-hidden="true"
-          className="flex sm:hidden items-center justify-center gap-1 h-6 w-full max-w-[260px]"
-        >
-          {[...bars, ...[...bars].reverse().slice(1)].map((amp, i) => {
-            const isReactive = liveBars !== null;
-            const h = Math.max(4, Math.round(amp * (isChargingVfx ? 24 : 20)));
-            const isGoldEdge = i < 3 || i > 17;
-            return (
-              <span
-                key={`m-${i}`}
-                className={`w-[2.5px] rounded-full ${animationsEnabled && !isReactive ? 'animate-wave-bar' : ''}`}
-                style={{
-                  height: `${h}px`,
-                  background: isGoldEdge
-                    ? 'linear-gradient(180deg, #ffd700 0%, #f59e0b 100%)'
-                    : 'linear-gradient(180deg, #e0fbff 0%, #00f0ff 55%, #0ea5e9 100%)',
-                  boxShadow: isGoldEdge
-                    ? '0 0 8px rgba(255,215,0,0.65)'
-                    : '0 0 8px rgba(0,240,255,0.72)',
-                  opacity: isBusy || isChargingVfx ? 0.98 : 0.72,
-                  animationDelay: `${(i % 7) * 0.1}s`,
-                  animationDuration: isChargingVfx ? '0.62s' : '1.4s',
-                }}
-              />
-            );
-          })}
-        </div>
-      )}
+      {/* Horizontal Cyan/Gold Waveform (contained cleanly under reactor) */}
+      <div
+        aria-hidden="true"
+        className="flex sm:hidden items-center justify-center gap-1 h-5 w-full max-w-[240px]"
+      >
+        {[...bars, ...[...bars].reverse().slice(1)].map((amp, i) => {
+          const isReactive = liveBars !== null;
+          const h = Math.max(4, Math.round(amp * (isTransmitting ? 20 : 16)));
+          const isGoldEdge = i < 3 || i > 17;
+          return (
+            <span
+              key={`m-${i}`}
+              className={`w-[2.5px] rounded-full ${animationsEnabled && !isReactive ? 'animate-wave-bar' : ''}`}
+              style={{
+                height: `${h}px`,
+                background: isGoldEdge
+                  ? 'linear-gradient(180deg, #ffd700 0%, #f59e0b 100%)'
+                  : 'linear-gradient(180deg, #e0fbff 0%, #00f0ff 55%, #0ea5e9 100%)',
+                boxShadow: isGoldEdge
+                  ? '0 0 8px rgba(255,215,0,0.6)'
+                  : '0 0 8px rgba(0,240,255,0.68)',
+                opacity: isBusy || isTransmitting ? 0.96 : 0.65,
+                animationDelay: `${(i % 7) * 0.1}s`,
+                animationDuration: isTransmitting ? '0.62s' : '1.6s',
+              }}
+            />
+          );
+        })}
+      </div>
 
-      {/* Clean HUD Status Pill */}
+      {/* Clean HUD Status Pill — Shows TRANSMITTING immediately on mic activation */}
       <p
         data-testid="neural-core-status-label"
         className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border text-[10px] sm:text-[11px] font-mono font-semibold uppercase tracking-[0.2em] shadow-[0_0_16px_rgba(0,240,255,0.18)] ${
-          isChargingVfx
-            ? 'border-[#ffd700]/80 bg-[#0b1f38]/90 text-[#fef08a] animate-pulse'
+          isTransmitting
+            ? 'border-[#00f0ff]/85 bg-[#062038]/95 text-[#e0fbff]'
             : effectiveState === 'idle'
               ? 'border-[#00f0ff]/45 bg-[#061229]/85 text-cyan-100'
               : effectiveState === 'error'
@@ -876,20 +832,20 @@ export function JarvisNeuralCore({
         <span
           aria-hidden="true"
           className={`w-1.5 h-1.5 rounded-full ${
-            isChargingVfx
-              ? 'bg-[#ffd700] shadow-[0_0_8px_#ffd700] animate-pulse'
+            isTransmitting
+              ? 'bg-[#00f0ff] shadow-[0_0_10px_#00f0ff] animate-pulse'
               : effectiveState === 'error'
                 ? 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
                 : effectiveState === 'thinking'
-                  ? 'bg-violet-400 shadow-[0_0_8px_#a855f7] animate-pulse'
-                  : 'bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] animate-pulse'
+                  ? 'bg-sky-300 shadow-[0_0_8px_#7dd3fc] animate-pulse'
+                  : 'bg-[#00f0ff] shadow-[0_0_8px_#00f0ff]'
           }`}
         />
-        {isChargingVfx ? 'TRANSMITTING...' : visual.prompt}
+        {isTransmitting ? 'TRANSMITTING' : visual.prompt}
       </p>
 
-      {/* Concise Status Line (hidden during TRANSMITTING charging phase per spec) */}
-      {!isChargingVfx && (
+      {/* Concise Status Line */}
+      {!isTransmitting && (
         <p
           data-testid="neural-core-status-subline"
           className="text-[11px] sm:text-xs text-slate-300/90 tracking-wide text-center"

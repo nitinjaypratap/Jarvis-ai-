@@ -11,6 +11,8 @@ export type ArcReactorVisualState =
   | 'completed'
   | 'error';
 
+export type ReactorPowerMode = 'idle' | 'active' | 'processing' | 'alert';
+
 interface ArcReactorCoreVisualProps {
   size?: 'full' | 'mini';
   state?: ArcReactorVisualState;
@@ -19,254 +21,474 @@ interface ArcReactorCoreVisualProps {
   className?: string;
 }
 
-const STATE_TINT: Record<
-  ArcReactorVisualState,
-  { core: string; halo: string; circuit: string; gold: string; spinClass: string; brightness: string }
-> = {
+interface StateVisualConfig {
+  mode: ReactorPowerMode;
+  core: string;
+  coreHot: string;
+  halo: string;
+  haloOuter: string;
+  copperGlow: string;
+  ring: string;
+  imgFilter: string;
+  auraOpacity: number;
+  ringOpacity: number;
+  copperOpacity: number;
+}
+
+const STATE_CONFIG: Record<ArcReactorVisualState, StateVisualConfig> = {
   idle: {
+    mode: 'idle',
     core: '#00f0ff',
-    halo: 'rgba(0, 240, 255, 0.56)',
-    circuit: '#00f0ff',
-    gold: '#ffd700',
-    spinClass: 'animate-orb-spin',
-    brightness: 'brightness(1.04) contrast(1.06)',
-  },
-  charging: {
-    core: '#e0fbff',
-    halo: 'rgba(0, 240, 255, 0.96)',
-    circuit: '#38bdf8',
-    gold: '#fde047',
-    spinClass: 'animate-orb-spin-fast',
-    brightness: 'brightness(1.32) contrast(1.12) saturate(1.18)',
+    coreHot: '#e0fbff',
+    halo: 'rgba(0, 224, 255, 0.50)',
+    haloOuter: 'rgba(0, 112, 243, 0.22)',
+    copperGlow: 'rgba(245, 158, 11, 0.28)',
+    ring: '#38bdf8',
+    imgFilter: 'brightness(1.03) contrast(1.08) saturate(1.06)',
+    auraOpacity: 0.62,
+    ringOpacity: 0.48,
+    copperOpacity: 0.34,
   },
   listening: {
+    mode: 'active',
+    core: '#22d3ee',
+    coreHot: '#ffffff',
+    halo: 'rgba(0, 240, 255, 0.92)',
+    haloOuter: 'rgba(14, 165, 233, 0.48)',
+    copperGlow: 'rgba(251, 191, 36, 0.62)',
+    ring: '#67e8f9',
+    imgFilter: 'brightness(1.26) contrast(1.14) saturate(1.22)',
+    auraOpacity: 0.95,
+    ringOpacity: 0.96,
+    copperOpacity: 0.72,
+  },
+  charging: {
+    mode: 'active',
     core: '#67e8f9',
-    halo: 'rgba(0, 240, 255, 0.88)',
-    circuit: '#00f0ff',
-    gold: '#ffd700',
-    spinClass: 'animate-orb-spin-fast',
-    brightness: 'brightness(1.22) contrast(1.08)',
+    coreHot: '#ffffff',
+    halo: 'rgba(0, 240, 255, 0.96)',
+    haloOuter: 'rgba(56, 189, 248, 0.52)',
+    copperGlow: 'rgba(253, 224, 71, 0.68)',
+    ring: '#a5f3fc',
+    imgFilter: 'brightness(1.30) contrast(1.15) saturate(1.26)',
+    auraOpacity: 1,
+    ringOpacity: 1,
+    copperOpacity: 0.78,
   },
   thinking: {
-    core: '#c4b5fd',
-    halo: 'rgba(168, 85, 247, 0.78)',
-    circuit: '#a855f7',
-    gold: '#ffd700',
-    spinClass: 'animate-orb-spin-fast',
-    brightness: 'brightness(1.14) hue-rotate(28deg)',
+    mode: 'processing',
+    core: '#7dd3fc',
+    coreHot: '#f0f9ff',
+    halo: 'rgba(56, 189, 248, 0.78)',
+    haloOuter: 'rgba(99, 102, 241, 0.36)',
+    copperGlow: 'rgba(251, 191, 36, 0.48)',
+    ring: '#93c5fd',
+    imgFilter: 'brightness(1.16) contrast(1.1) saturate(1.14)',
+    auraOpacity: 0.84,
+    ringOpacity: 0.82,
+    copperOpacity: 0.54,
   },
   speaking: {
-    core: '#e0fbff',
-    halo: 'rgba(0, 240, 255, 0.85)',
-    circuit: '#00f0ff',
-    gold: '#fbbf24',
-    spinClass: 'animate-orb-spin-fast',
-    brightness: 'brightness(1.2) contrast(1.08)',
+    mode: 'active',
+    core: '#00f0ff',
+    coreHot: '#ffffff',
+    halo: 'rgba(0, 240, 255, 0.86)',
+    haloOuter: 'rgba(14, 165, 233, 0.42)',
+    copperGlow: 'rgba(251, 191, 36, 0.54)',
+    ring: '#67e8f9',
+    imgFilter: 'brightness(1.20) contrast(1.11) saturate(1.18)',
+    auraOpacity: 0.88,
+    ringOpacity: 0.88,
+    copperOpacity: 0.62,
   },
   executing: {
-    core: '#fef08a',
-    halo: 'rgba(255, 215, 0, 0.78)',
-    circuit: '#00f0ff',
-    gold: '#ffd700',
-    spinClass: 'animate-orb-spin-fast',
-    brightness: 'brightness(1.22) saturate(1.2)',
+    mode: 'processing',
+    core: '#38bdf8',
+    coreHot: '#fefce8',
+    halo: 'rgba(0, 240, 255, 0.84)',
+    haloOuter: 'rgba(245, 158, 11, 0.38)',
+    copperGlow: 'rgba(253, 224, 71, 0.72)',
+    ring: '#fde047',
+    imgFilter: 'brightness(1.22) contrast(1.12) saturate(1.22)',
+    auraOpacity: 0.9,
+    ringOpacity: 0.88,
+    copperOpacity: 0.76,
   },
   completed: {
-    core: '#a5f3fc',
-    halo: 'rgba(0, 240, 255, 0.9)',
-    circuit: '#22d3ee',
-    gold: '#ffd700',
-    spinClass: 'animate-orb-spin',
-    brightness: 'brightness(1.18) contrast(1.06)',
+    mode: 'idle',
+    core: '#22d3ee',
+    coreHot: '#ecfeff',
+    halo: 'rgba(0, 240, 255, 0.82)',
+    haloOuter: 'rgba(16, 185, 129, 0.28)',
+    copperGlow: 'rgba(251, 191, 36, 0.42)',
+    ring: '#67e8f9',
+    imgFilter: 'brightness(1.14) contrast(1.09) saturate(1.12)',
+    auraOpacity: 0.78,
+    ringOpacity: 0.72,
+    copperOpacity: 0.48,
   },
   error: {
-    core: '#fda4af',
-    halo: 'rgba(244, 63, 94, 0.78)',
-    circuit: '#fb7185',
-    gold: '#f59e0b',
-    spinClass: 'animate-orb-spin',
-    brightness: 'brightness(1.05) hue-rotate(155deg) saturate(1.25)',
+    mode: 'alert',
+    core: '#fb7185',
+    coreHot: '#ffe4e6',
+    halo: 'rgba(244, 63, 94, 0.72)',
+    haloOuter: 'rgba(225, 29, 72, 0.30)',
+    copperGlow: 'rgba(249, 115, 22, 0.42)',
+    ring: '#fda4af',
+    imgFilter: 'brightness(1.06) contrast(1.1) hue-rotate(148deg) saturate(1.2)',
+    auraOpacity: 0.76,
+    ringOpacity: 0.74,
+    copperOpacity: 0.44,
   },
 };
 
-const COIL_ANGLES = Array.from({ length: 12 }, (_, i) => i * 30);
+const COIL_ANGLES = Array.from({ length: 10 }, (_, i) => i * 36);
+const SLOT_ANGLES = Array.from({ length: 30 }, (_, i) => i * 12);
+
+const ENERGY_PARTICLES = [
+  { r: 104, size: 2.6, deg: 18, color: '#e0fbff', dur: '11s', delay: '0s' },
+  { r: 96, size: 2.0, deg: 94, color: '#00f0ff', dur: '14s', delay: '-3s' },
+  { r: 110, size: 2.4, deg: 162, color: '#fde047', dur: '16s', delay: '-6s' },
+  { r: 100, size: 1.9, deg: 230, color: '#67e8f9', dur: '12.5s', delay: '-2s' },
+  { r: 108, size: 2.2, deg: 308, color: '#00f0ff', dur: '15s', delay: '-8s' },
+  { r: 86, size: 1.8, deg: 58, color: '#ffffff', dur: '9.5s', delay: '-1.5s' },
+  { r: 92, size: 1.7, deg: 204, color: '#fbbf24', dur: '13s', delay: '-5s' },
+  { r: 102, size: 2.1, deg: 344, color: '#a5f3fc', dur: '10.5s', delay: '-4s' },
+];
 
 /**
- * Photorealistic Metallic-and-Copper Iron Man Arc Reactor.
- * Uses the high-resolution reactor render extracted directly from the user's
- * uploaded 720p Arc Reactor video (real machined steel chassis, wound copper coils,
- * concentric metal rings, blazing white-cyan plasma core & electrical arcs),
- * enhanced with breathing radial PCB circuit lines and reactive energy rings.
- * Falls back cleanly to a layered metallic SVG if the PNG fails to load.
+ * Ultra-Realistic Metallic-and-Copper Iron Man Arc Reactor (Phase 1).
+ *
+ * Layered strictly inside its own container (pointer-events: none overlays):
+ * 0. Soft blue atmospheric aura (~4.5s smooth breathe; expands on mic power-on)
+ * 1. Photorealistic machined silver/gunmetal/copper CGI render (circularly feathered)
+ * 2. Metallic specular sheen & warm copper coil reflection boost
+ * 3. Concentric thin cyan energy rings (illuminate sequentially when mic is active)
+ * 4. High-intensity central white-cyan plasma core bloom
+ * 5. Subtle orbiting energy particles (never rotate the metallic chassis itself)
+ * 6. Detailed multi-layered SVG fallback (metallic housing, 10 wound copper coils, 30 radial slots)
  */
 export function ArcReactorCoreVisual({
   size = 'full',
   state = 'idle',
-  showPcbBackground = false,
   animationsEnabled = true,
   className = '',
 }: ArcReactorCoreVisualProps) {
   const uid = useId().replace(/:/g, '');
   const [imgFailed, setImgFailed] = useState(false);
-  const tint = STATE_TINT[state];
+  const cfg = STATE_CONFIG[state];
   const isMini = size === 'mini';
-  const isEnergized = state === 'charging' || state === 'listening' || state === 'executing';
+  const isPowerOn = cfg.mode === 'active';
+  const isProcessing = cfg.mode === 'processing';
 
   return (
     <div
       aria-hidden="true"
+      data-reactor-mode={cfg.mode}
+      data-reactor-state={state}
       className={`relative flex items-center justify-center select-none ${
         isMini ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-full h-full'
       } ${className}`}
     >
-      {/* Always-Breathing Radial PCB Circuit Core Background (~4.5s smooth fade visible <-> invisible) */}
-      {showPcbBackground && !isMini && (
-        <svg
-          viewBox="0 0 440 260"
-          className={`pointer-events-none absolute -inset-x-24 sm:-inset-x-36 -inset-y-8 w-[calc(100%+12rem)] sm:w-[calc(100%+18rem)] h-[calc(100%+4rem)] ${
-            animationsEnabled ? 'jarvis-pcb-breathe' : 'opacity-60'
-          }`}
-        >
-          <defs>
-            <linearGradient id={`pcbL-${uid}`} x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor={tint.circuit} stopOpacity="0" />
-              <stop offset="45%" stopColor={tint.circuit} stopOpacity="0.88" />
-              <stop offset="100%" stopColor={tint.gold} stopOpacity="0.65" />
-            </linearGradient>
-            <linearGradient id={`pcbR-${uid}`} x1="100%" y1="0%" x2="0%" y2="0%">
-              <stop offset="0%" stopColor={tint.circuit} stopOpacity="0" />
-              <stop offset="45%" stopColor={tint.circuit} stopOpacity="0.88" />
-              <stop offset="100%" stopColor={tint.gold} stopOpacity="0.65" />
-            </linearGradient>
-          </defs>
-          <g fill="none" stroke={`url(#pcbL-${uid})`} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M160 112 H108 L86 90 H30" />
-            <path d="M158 128 H80 L64 112 H16" />
-            <path d="M156 144 H94 L72 166 H24" />
-            <path d="M164 162 H118 L92 188 H42" />
-            <path d="M180 96 L150 66 H94" stroke={tint.gold} strokeOpacity="0.72" />
-            <path d="M180 176 L150 206 H98" stroke={tint.gold} strokeOpacity="0.68" />
-          </g>
-          <g fill="none" stroke={`url(#pcbR-${uid})`} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M280 112 H332 L354 90 H410" />
-            <path d="M282 128 H360 L376 112 H424" />
-            <path d="M284 144 H346 L368 166 H416" />
-            <path d="M276 162 H322 L348 188 H398" />
-            <path d="M260 96 L290 66 H346" stroke={tint.gold} strokeOpacity="0.72" />
-            <path d="M260 176 L290 206 H342" stroke={tint.gold} strokeOpacity="0.68" />
-          </g>
-          {[
-            [30, 90, tint.circuit],
-            [16, 112, tint.circuit],
-            [24, 166, tint.gold],
-            [94, 66, tint.gold],
-            [410, 90, tint.circuit],
-            [424, 112, tint.circuit],
-            [416, 166, tint.gold],
-            [346, 66, tint.gold],
-          ].map(([cx, cy, color], idx) => (
-            <circle key={idx} cx={cx as number} cy={cy as number} r="3" fill={color as string} />
-          ))}
-        </svg>
-      )}
-
-      {/* Ambient Cyan Plasma Halo */}
+      {/* Layer 0: Soft Blue Atmospheric Glow (strictly bounded inside reactor container) */}
       <div
-        className={`pointer-events-none absolute -inset-2 rounded-full blur-xl transition-all duration-300 ${
-          animationsEnabled ? (isEnergized ? 'animate-pulse' : 'animate-glow-pulse') : ''
+        className={`pointer-events-none absolute -inset-[10%] rounded-full blur-2xl transition-all duration-500 ${
+          animationsEnabled
+            ? isPowerOn
+              ? 'jarvis-aura-charge'
+              : 'jarvis-aura-breathe'
+            : ''
         }`}
         style={{
-          background: `radial-gradient(circle, ${tint.halo} 0%, rgba(0, 112, 243, 0.24) 48%, transparent 74%)`,
-          opacity: isMini ? 0.55 : isEnergized ? 0.92 : 0.65,
+          background: `radial-gradient(circle, ${cfg.halo} 0%, ${cfg.haloOuter} 44%, transparent 72%)`,
+          opacity: isMini ? cfg.auraOpacity * 0.72 : cfg.auraOpacity,
         }}
       />
 
-      {/* Primary Photorealistic Arc Reactor Image (extracted cleanly from user's uploaded CGI video) */}
-      {!imgFailed ? (
-        <div
-          className={`relative w-full h-full rounded-full overflow-hidden flex items-center justify-center transition-transform duration-300 ${
-            animationsEnabled && state === 'idle' ? 'jarvis-reactor-breathe' : ''
-          }`}
-          style={{
-            filter: `drop-shadow(0 0 ${isMini ? '10px' : '22px'} ${tint.halo})`,
-          }}
-        >
+      {/* Layer 1–5: Photorealistic Reactor Housing + Precision Lighting Layers */}
+      <div
+        className={`relative w-full h-full rounded-full flex items-center justify-center transition-all duration-500 ${
+          !isMini && animationsEnabled && cfg.mode === 'idle' ? 'jarvis-reactor-breathe' : ''
+        }`}
+        style={{
+          filter: `drop-shadow(0 0 ${isMini ? '10px' : isPowerOn ? '32px' : '20px'} ${cfg.halo})`,
+        }}
+      >
+        {!imgFailed ? (
           <img
             src={ARC_REACTOR_IMAGE_URL}
             alt="Metallic silver and copper Arc Reactor core"
             draggable={false}
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-contain scale-[1.06] pointer-events-none transition-[filter] duration-300"
+            className="w-full h-full rounded-full object-contain pointer-events-none transition-[filter,transform] duration-500"
             style={{
-              filter: tint.brightness,
+              filter: cfg.imgFilter,
+              transform: isPowerOn ? 'scale(1.035)' : 'scale(1.02)',
+              WebkitMaskImage:
+                'radial-gradient(circle at 50% 50%, #000 58%, rgba(0,0,0,0.92) 66%, transparent 72%)',
+              maskImage:
+                'radial-gradient(circle at 50% 50%, #000 58%, rgba(0,0,0,0.92) 66%, transparent 72%)',
             }}
           />
-
-          {/* Subtle Dynamic Energy Arc Ring Overlay (screen-blended for seamless metallic realism) */}
+        ) : (
+          /* High-Detail Layered Metallic Silver + Gunmetal + Wound Copper SVG Fallback */
           <svg
-            viewBox="0 0 220 220"
-            className={`pointer-events-none absolute inset-0 w-full h-full ${
-              animationsEnabled ? tint.spinClass : ''
-            }`}
-            style={{ mixBlendMode: 'screen', opacity: isEnergized ? 0.9 : 0.42 }}
+            viewBox="0 0 240 240"
+            className="w-full h-full pointer-events-none"
           >
-            <circle
-              cx="110"
-              cy="110"
-              r="98"
-              fill="none"
-              stroke={tint.core}
-              strokeWidth={isMini ? '3.4' : '2.2'}
-              strokeDasharray="46 28 18 32"
-              strokeLinecap="round"
-            />
-            {isEnergized && (
-              <circle
-                cx="110"
-                cy="110"
-                r="82"
-                fill="none"
-                stroke={tint.gold}
-                strokeWidth="2"
-                strokeDasharray="20 44"
-                strokeLinecap="round"
+            <defs>
+              <radialGradient id={`silverShell-${uid}`} cx="38%" cy="32%" r="68%">
+                <stop offset="0%" stopColor="#cbd5e1" />
+                <stop offset="28%" stopColor="#64748b" />
+                <stop offset="68%" stopColor="#1e293b" />
+                <stop offset="100%" stopColor="#090f1a" />
+              </radialGradient>
+              <linearGradient id={`gunmetal-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#475569" />
+                <stop offset="50%" stopColor="#0f172a" />
+                <stop offset="100%" stopColor="#334155" />
+              </linearGradient>
+              <linearGradient id={`copperBlock-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#f59e0b" />
+                <stop offset="26%" stopColor="#b45309" />
+                <stop offset="54%" stopColor="#fbbf24" />
+                <stop offset="78%" stopColor="#92400e" />
+                <stop offset="100%" stopColor="#451a03" />
+              </linearGradient>
+              <radialGradient id={`corePlasma-${uid}`} cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="26%" stopColor={cfg.coreHot} />
+                <stop offset="58%" stopColor={cfg.core} />
+                <stop offset="100%" stopColor="#0369a1" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            {/* Outer thick metallic silver housing */}
+            <circle cx="120" cy="120" r="108" fill={`url(#silverShell-${uid})`} stroke="#94a3b8" strokeWidth="2.5" />
+            <circle cx="120" cy="120" r="99" fill={`url(#gunmetal-${uid})`} stroke="#334155" strokeWidth="1.5" />
+            {/* Dark gunmetal track */}
+            <circle cx="120" cy="120" r="88" fill="#070d18" stroke="#64748b" strokeWidth="2" />
+            {/* 10 wound copper electromagnetic coil blocks */}
+            {COIL_ANGLES.map((angle, i) => (
+              <g key={`c-${i}`} transform={`rotate(${angle} 120 120)`}>
+                <rect
+                  x="105"
+                  y="19"
+                  width="30"
+                  height="26"
+                  rx="3.5"
+                  fill={`url(#copperBlock-${uid})`}
+                  stroke="#0f172a"
+                  strokeWidth="1.8"
+                />
+                {/* Individual copper wire windings */}
+                {[109, 113, 117, 121, 125, 129, 133].map((wx) => (
+                  <line
+                    key={wx}
+                    x1={wx}
+                    y1="21"
+                    x2={wx}
+                    y2="43"
+                    stroke="#fef3c7"
+                    strokeOpacity="0.45"
+                    strokeWidth="1"
+                  />
+                ))}
+                {/* Steel clamp lug */}
+                <rect x="115" y="13" width="10" height="8" rx="1.5" fill="#94a3b8" stroke="#1e293b" strokeWidth="1" />
+              </g>
+            ))}
+            {/* Inner mechanical silver rings + 30 radial slots */}
+            <circle cx="120" cy="120" r="68" fill="#0a1628" stroke="#cbd5e1" strokeWidth="3.5" />
+            <circle cx="120" cy="120" r="61" fill="#030914" stroke={cfg.core} strokeWidth="2.5" opacity="0.9" />
+            {SLOT_ANGLES.map((angle, i) => (
+              <line
+                key={`s-${i}`}
+                x1="120"
+                y1="56"
+                x2="120"
+                y2="65"
+                stroke="#94a3b8"
+                strokeWidth="1.5"
+                transform={`rotate(${angle} 120 120)`}
               />
-            )}
+            ))}
+            <circle cx="120" cy="120" r="46" fill={`url(#corePlasma-${uid})`} />
+            <circle cx="120" cy="120" r="24" fill="#ffffff" opacity="0.94" />
           </svg>
-        </div>
-      ) : (
-        /* Graceful Layered Metallic SVG Fallback if image fails to load */
+        )}
+
+        {/* Layer 2: Copper Coil Reflection Boost + Silver Specular Rim (stays visible even at idle) */}
+        {!isMini && (
+          <div
+            className={`pointer-events-none absolute inset-[8%] rounded-full transition-opacity duration-500 ${
+              animationsEnabled
+                ? isPowerOn
+                  ? 'jarvis-copper-charge'
+                  : 'jarvis-copper-breathe'
+                : ''
+            }`}
+            style={{
+              background: `radial-gradient(circle, transparent 42%, ${cfg.copperGlow} 58%, transparent 74%)`,
+              mixBlendMode: 'screen',
+              opacity: cfg.copperOpacity,
+            }}
+          />
+        )}
+
+        {/* Layer 3: Concentric Thin Cyan Energy Rings (sequential illumination on mic power-on) */}
         <svg
-          viewBox="0 0 220 220"
-          className="relative w-full h-full overflow-visible"
-          style={{
-            filter: `drop-shadow(0 0 ${isMini ? '10px' : '20px'} ${tint.halo})`,
-          }}
+          viewBox="0 0 240 240"
+          className="pointer-events-none absolute inset-0 w-full h-full"
+          style={{ mixBlendMode: 'screen' }}
         >
-          <defs>
-            <radialGradient id={`plasma-${uid}`} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
-              <stop offset="32%" stopColor="#e0fbff" stopOpacity="0.96" />
-              <stop offset="60%" stopColor={tint.core} stopOpacity="0.88" />
-              <stop offset="100%" stopColor="#020617" stopOpacity="0" />
-            </radialGradient>
-            <linearGradient id={`copper-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#f59e0b" />
-              <stop offset="50%" stopColor="#b45309" />
-              <stop offset="100%" stopColor="#7c2d12" />
-            </linearGradient>
-          </defs>
-          <circle cx="110" cy="110" r="95" fill="#1e293b" stroke="#64748b" strokeWidth="2.5" />
-          <circle cx="110" cy="110" r="76" fill="none" stroke={tint.core} strokeWidth="8.5" opacity="0.86" />
-          {COIL_ANGLES.map((angle, i) => (
-            <g key={i} transform={`rotate(${angle} 110 110)`}>
-              <rect x="100" y="18" width="20" height="26" rx="3" fill={`url(#copper-${uid})`} stroke="#0f172a" strokeWidth="1.5" />
-            </g>
-          ))}
-          <circle cx="110" cy="110" r="58" fill="#071022" stroke="#475569" strokeWidth="3.5" />
-          <circle cx="110" cy="110" r="39" fill={`url(#plasma-${uid})`} />
+          {/* Ring 1 — Inner plasma containment ring (ignites first) */}
+          <circle
+            cx="120"
+            cy="120"
+            r="46"
+            fill="none"
+            stroke={cfg.coreHot}
+            strokeWidth={isMini ? '2.4' : isPowerOn ? '2.4' : '1.4'}
+            strokeOpacity={cfg.ringOpacity}
+            className={
+              animationsEnabled
+                ? isPowerOn || isProcessing
+                  ? 'jarvis-ring-ignite'
+                  : 'jarvis-ring-breathe'
+                : ''
+            }
+            style={{ animationDelay: isPowerOn ? '0ms' : '0s' }}
+          />
+          {/* Ring 2 — Mid mechanical divider energy ring (ignites 2nd) */}
+          <circle
+            cx="120"
+            cy="120"
+            r="72"
+            fill="none"
+            stroke={cfg.core}
+            strokeWidth={isMini ? '2' : isPowerOn ? '2' : '1.1'}
+            strokeDasharray="18 8 6 8"
+            strokeLinecap="round"
+            strokeOpacity={cfg.ringOpacity * 0.85}
+            className={
+              animationsEnabled
+                ? isPowerOn || isProcessing
+                  ? 'jarvis-ring-ignite'
+                  : 'jarvis-ring-breathe'
+                : ''
+            }
+            style={{ animationDelay: isPowerOn ? '160ms' : '0.45s' }}
+          />
+          {/* Ring 3 — Outer silver housing containment ring (ignites 3rd) */}
+          <circle
+            cx="120"
+            cy="120"
+            r="98"
+            fill="none"
+            stroke={cfg.ring}
+            strokeWidth={isMini ? '2.2' : isPowerOn ? '2.2' : '1.1'}
+            strokeDasharray={isPowerOn ? '42 12 18 12' : '30 16'}
+            strokeLinecap="round"
+            strokeOpacity={cfg.ringOpacity * 0.78}
+            className={
+              animationsEnabled
+                ? isPowerOn || isProcessing
+                  ? 'jarvis-ring-ignite'
+                  : 'jarvis-ring-breathe'
+                : ''
+            }
+            style={{ animationDelay: isPowerOn ? '320ms' : '0.9s' }}
+          />
+          {/* Ring 4 — Hairline outer atmospheric rim (ignites 4th on power-on) */}
+          {!isMini && (
+            <circle
+              cx="120"
+              cy="120"
+              r="112"
+              fill="none"
+              stroke={cfg.core}
+              strokeWidth={isPowerOn ? '1.6' : '0.9'}
+              strokeOpacity={isPowerOn ? 0.78 : 0.28}
+              className={
+                animationsEnabled
+                  ? isPowerOn
+                    ? 'jarvis-ring-ignite'
+                    : 'jarvis-ring-breathe'
+                  : ''
+              }
+              style={{ animationDelay: isPowerOn ? '460ms' : '1.35s' }}
+            />
+          )}
+          {/* Delicate slow metallic sheen arc along inner edge (does NOT rotate the reactor!) */}
+          {!isMini && (
+            <circle
+              cx="120"
+              cy="120"
+              r="60"
+              fill="none"
+              stroke="#e0fbff"
+              strokeWidth="1.2"
+              strokeDasharray="24 352"
+              strokeLinecap="round"
+              strokeOpacity={isPowerOn ? 0.85 : 0.35}
+              className={animationsEnabled ? (isPowerOn ? 'jarvis-sheen-fast' : 'jarvis-sheen-slow') : ''}
+            />
+          )}
         </svg>
-      )}
+
+        {/* Layer 4: Central White-Cyan Energy Core Bloom (strictly centered on honeycomb core) */}
+        <div
+          className={`pointer-events-none absolute w-[36%] h-[36%] rounded-full transition-all duration-500 ${
+            animationsEnabled
+              ? isPowerOn
+                ? 'jarvis-core-charge'
+                : isProcessing
+                  ? 'jarvis-core-pulse'
+                  : 'jarvis-core-breathe'
+              : ''
+          }`}
+          style={{
+            background: `radial-gradient(circle, #ffffff 0%, ${cfg.coreHot} 26%, ${cfg.core} 58%, transparent 80%)`,
+            mixBlendMode: 'screen',
+            opacity: isMini ? 0.72 : isPowerOn ? 0.96 : 0.62,
+          }}
+        />
+
+        {/* Layer 5: Subtle Orbiting Energy Particles (contained inside reactor bounds) */}
+        {!isMini && (
+          <svg
+            viewBox="0 0 240 240"
+            className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
+            aria-hidden="true"
+          >
+            {ENERGY_PARTICLES.map((p, idx) => {
+              const rad = (p.deg * Math.PI) / 180;
+              const cx = 120 + p.r * Math.cos(rad);
+              const cy = 120 + p.r * Math.sin(rad);
+              return (
+                <g
+                  key={idx}
+                  className={animationsEnabled ? 'jarvis-particle-orbit' : ''}
+                  style={{
+                    transformOrigin: '120px 120px',
+                    animationDuration: isPowerOn ? `${parseFloat(p.dur) * 0.45}s` : p.dur,
+                    animationDelay: p.delay,
+                  }}
+                >
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={isPowerOn ? p.size * 1.25 : p.size}
+                    fill={p.color}
+                    opacity={isPowerOn ? 0.92 : 0.62}
+                    style={{ filter: `drop-shadow(0 0 4px ${p.color})` }}
+                  />
+                </g>
+              );
+            })}
+          </svg>
+        )}
+      </div>
     </div>
   );
 }

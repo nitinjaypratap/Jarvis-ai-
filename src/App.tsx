@@ -147,11 +147,8 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
 import { SidebarNav } from './components/SidebarNav';
 import { CommandCenterView } from './components/CommandCenterView';
-import { HolographicBootSplash } from './components/HolographicBootSplash';
 import {
-  hasIntroPlayedThisSession,
   loadVfxSfxMuted,
-  markIntroPlayedThisSession,
   saveVfxSfxMuted,
 } from './utils/holographicTimeline';
 import { BrainCenterView } from './components/BrainCenterView';
@@ -392,9 +389,6 @@ function playGentleChime(): void {
 
 export function AppContent() {
   const [showChronosQuantum, setShowChronosQuantum] = useState(false);
-  const [showBootSplash, setShowBootSplash] = useState<boolean>(
-    () => !hasIntroPlayedThisSession(),
-  );
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => loadVfxSfxMuted());
   const toggleSfxMute = useCallback(() => {
     setSfxMuted((prev) => {
@@ -3669,7 +3663,6 @@ export function AppContent() {
           onCloseMobile={() => setMobileMenuOpen(false)}
           onOpenAi={() => navigateAppMode('ai')}
           onOpenTerminal={() => setTerminalOpen(true)}
-          onReplayIntro={() => setShowBootSplash(true)}
           fxEnabled={homeConfig.animationsEnabled}
           onToggleFx={() => {
             setHomeConfig((prev) => {
@@ -4782,16 +4775,6 @@ export function AppContent() {
           </button>
         </div>
       )}
-      <HolographicBootSplash
-        visible={showBootSplash}
-        muted={sfxMuted}
-        animationsEnabled={homeConfig.animationsEnabled}
-        onToggleMute={toggleSfxMute}
-        onComplete={() => {
-          markIntroPlayedThisSession();
-          setShowBootSplash(false);
-        }}
-      />
     </>
   );
 }

@@ -55,13 +55,7 @@ import {
 } from '../utils/v4Experience';
 import { loadActiveVoiceMood, type VoiceMoodId } from '../utils/voicePersona';
 import {
-  SEARCH_SHATTER_VIDEO_URL,
-  SEARCH_VFX_DURATION_SEC,
   formatSearchResultItems,
-  getSearchVfxMeta,
-  prefersReducedMotion,
-  resolveSearchVfxPhase,
-  type SearchVfxPhase,
 } from '../utils/holographicTimeline';
 import { ArcReactorCoreVisual } from './ArcReactorCoreVisual';
 import { ContactProfileCard } from './ContactProfileCard';
@@ -180,7 +174,6 @@ export function CommandCenterView({
   videoSettings,
   videoObjectUrl,
   videoPlaybackCommand,
-  sfxMuted = true,
   onOpenVoiceStudio,
   onStopSpeaking,
   onDismissLaunchAction,
@@ -208,10 +201,8 @@ export function CommandCenterView({
   const [justCompleted, setJustCompleted] = useState(false);
   const [responseRevealing, setResponseRevealing] = useState(false);
   const [decryptRetriggerKey, setDecryptRetriggerKey] = useState(0);
-  // Video 2 — Synced Search / Energy Shatter VFX state
-  const [vfxActive, setVfxActive] = useState(false);
-  const [vfxPhase, setVfxPhase] = useState<SearchVfxPhase>('idle');
-  const [vfxVideoFailed, setVfxVideoFailed] = useState(false);
+  // Phase 1 keeps command-bar shatter & full-screen conduits disabled (reserved for Phase 2)
+  const vfxPhase = 'idle' as const;
   const [resultPanelOpen, setResultPanelOpen] = useState(false);
   const [activeSearchQuery, setActiveSearchQuery] = useState('');
   const [copiedResult, setCopiedResult] = useState(false);
@@ -228,8 +219,6 @@ export function CommandCenterView({
   const [heartFlash, setHeartFlash] = useState<{ key: number; liked: boolean } | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const shatterVideoRef = useRef<HTMLVideoElement | null>(null);
-  const vfxFallbackTimersRef = useRef<number[]>([]);
   const greetedRef = useRef(false);
   const prevProcessingRef = useRef(isProcessing);
   const quoteLastTapRef = useRef(0);
@@ -237,81 +226,6 @@ export function CommandCenterView({
   const completedTimerRef = useRef<number | null>(null);
   const responseTimerRef = useRef<number | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
-
-  const clearVfxFallbackTimers = () => {
-    vfxFallbackTimersRef.current.forEach((id) => window.clearTimeout(id));
-    vfxFallbackTimersRef.current = [];
-  };
-
-  const finishSearchVfx = () => {
-    clearVfxFallbackTimers();
-    setVfxActive(false);
-    setVfxPhase('idle');
-    setResultPanelOpen(true);
-    try {
-      shatterVideoRef.current?.pause();
-    } catch {
-      // Ignore
-    }
-  };
-
-  const triggerSearchShatterVfx = (queryText: string) => {
-    clearVfxFallbackTimers();
-    setActiveSearchQuery(queryText);
-    const useFallback =
-      vfxVideoFailed || !homeConfig.animationsEnabled || prefersReducedMotion();
-
-    if (useFallback) {
-      // Seamless lightweight CSS/SVG timeline fallback when video errors or reduced motion is enabled
-      setVfxActive(true);
-      setVfxPhase('charging');
-      vfxFallbackTimersRef.current.push(
-        window.setTimeout(() => setVfxPhase('shattering'), 650),
-        window.setTimeout(() => {
-          setVfxPhase('result_docked');
-          setResultPanelOpen(true);
-        }, 1250),
-        window.setTimeout(() => setVfxPhase('reassembling'), 1850),
-        window.setTimeout(() => finishSearchVfx(), 2500),
-      );
-      return;
-    }
-
-    setResultPanelOpen(false);
-    setVfxActive(true);
-    setVfxPhase('charging');
-
-    const el = shatterVideoRef.current;
-    if (el) {
-      try {
-        el.currentTime = 0;
-        el.muted = sfxMuted;
-        void el.play().catch(() => {
-          el.muted = true;
-          void el.play().catch(() => {
-            setVfxVideoFailed(true);
-            clearVfxFallbackTimers();
-            vfxFallbackTimersRef.current.push(
-              window.setTimeout(() => setVfxPhase('shattering'), 650),
-              window.setTimeout(() => {
-                setVfxPhase('result_docked');
-                setResultPanelOpen(true);
-              }, 1250),
-              window.setTimeout(() => setVfxPhase('reassembling'), 1850),
-              window.setTimeout(() => finishSearchVfx(), 2500),
-            );
-          });
-        });
-      } catch {
-        setVfxVideoFailed(true);
-      }
-    }
-
-    // Hard safety cap at 10.6s so UI never stalls
-    vfxFallbackTimersRef.current.push(
-      window.setTimeout(() => finishSearchVfx(), (SEARCH_VFX_DURATION_SEC + 0.6) * 1000),
-    );
-  };
 
   // Pause decorative animations when tab/app is hidden (low CPU & battery)
   useEffect(() => {
@@ -347,19 +261,12 @@ export function CommandCenterView({
 
   useEffect(() => {
     return () => {
-      clearVfxFallbackTimers();
       if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
       if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
       if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
     };
   }, []);
-
-  // Keep Video 2 mute state synced when header toggle changes
-  useEffect(() => {
-    const el = shatterVideoRef.current;
-    if (el) el.muted = sfxMuted;
-  }, [sfxMuted]);
 
   // Live clock tick — updates greeting & time automatically without page reload
   useEffect(() => {
@@ -416,7 +323,7 @@ export function CommandCenterView({
       setIsListening(false);
       const transcript = detail?.text?.trim() ?? '';
       if (transcript) {
-        triggerSearchShatterVfx(transcript);
+        setActiveSearchQuery(transcript);
         void onSendCommand(transcript, { fromVoice: true });
       } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
         showNotice(`Microphone: ${detail.error}`);
@@ -490,7 +397,7 @@ export function CommandCenterView({
         const transcript = event.results[event.results.length - 1]?.[0]?.transcript?.trim() ?? '';
         setIsListening(false);
         if (transcript) {
-          triggerSearchShatterVfx(transcript);
+          setActiveSearchQuery(transcript);
           void onSendCommand(transcript, { fromVoice: true });
         }
       };
@@ -536,7 +443,7 @@ export function CommandCenterView({
     const trimmed = (overrideText ?? input).trim();
     if (!trimmed || isProcessing) return;
     setInput('');
-    triggerSearchShatterVfx(trimmed);
+    setActiveSearchQuery(trimmed);
     await onSendCommand(trimmed, { fromVoice: false });
   };
 
@@ -584,8 +491,7 @@ export function CommandCenterView({
   }, [messages]);
 
   const pendingTaskCount = useMemo(() => tasks.filter((t) => !t.completed).length, [tasks]);
-  const vfxMeta = useMemo(() => getSearchVfxMeta(vfxPhase), [vfxPhase]);
-  const showResultSurface = resultPanelOpen || vfxMeta.showResultPanel;
+  const showResultSurface = resultPanelOpen;
   const parsedResult = useMemo(
     () => formatSearchResultItems(latestJarvisReply || ''),
     [latestJarvisReply],
@@ -865,9 +771,7 @@ export function CommandCenterView({
                     onClick={handleOrbTap}
                     title="Tap Mini Arc Reactor for follow-up voice search"
                     aria-label="Follow-up voice search via Mini Arc Reactor"
-                    className={`rounded-full p-0.5 border border-[#00f0ff]/65 bg-[#040f24]/90 shadow-[0_0_18px_rgba(0,240,255,0.42)] hover:scale-105 active:scale-95 transition-transform cursor-pointer ${
-                      vfxActive ? 'jarvis-mini-reactor-dock' : ''
-                    }`}
+                    className="rounded-full p-0.5 border border-[#00f0ff]/65 bg-[#040f24]/90 shadow-[0_0_18px_rgba(0,240,255,0.42)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
                   >
                     <ArcReactorCoreVisual
                       size="mini"
@@ -878,17 +782,7 @@ export function CommandCenterView({
                   <button
                     type="button"
                     data-testid="close-result-panel-btn"
-                    onClick={() => {
-                      clearVfxFallbackTimers();
-                      setVfxActive(false);
-                      setVfxPhase('idle');
-                      setResultPanelOpen(false);
-                      try {
-                        shatterVideoRef.current?.pause();
-                      } catch {
-                        // Ignore
-                      }
-                    }}
+                    onClick={() => setResultPanelOpen(false)}
                     aria-label="Close search result panel"
                     className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/80 rounded-lg cursor-pointer"
                   >
@@ -1062,38 +956,6 @@ export function CommandCenterView({
           </div>
         </section>
       </div>
-
-      {/* Video 2 — Full-Screen Energy Shatter VFX Overlay (mix-blend-mode: screen, pointer-events-none) */}
-      {!vfxVideoFailed && (
-        <video
-          ref={shatterVideoRef}
-          src={SEARCH_SHATTER_VIDEO_URL}
-          preload="auto"
-          playsInline
-          muted={sfxMuted}
-          aria-hidden="true"
-          data-testid="search-shatter-vfx-video"
-          onError={() => {
-            setVfxVideoFailed(true);
-            if (vfxActive) finishSearchVfx();
-          }}
-          onTimeUpdate={(e) => {
-            if (!vfxActive) return;
-            const nextPhase = resolveSearchVfxPhase(e.currentTarget.currentTime, true);
-            setVfxPhase((prev) => (prev === nextPhase ? prev : nextPhase));
-            if (nextPhase === 'result_docked' || nextPhase === 'reassembling') {
-              setResultPanelOpen(true);
-            }
-          }}
-          onEnded={finishSearchVfx}
-          className="fixed inset-0 z-50 w-full h-full object-cover pointer-events-none transition-opacity duration-500"
-          style={{
-            mixBlendMode: 'screen',
-            opacity: vfxActive ? vfxMeta.videoOpacity : 0,
-            visibility: vfxActive ? 'visible' : 'hidden',
-          }}
-        />
-      )}
     </div>
   );
 }
