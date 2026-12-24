@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#04111c">
+  <meta name="description" content="JARVIS AI — a holographic mobile assistant interface">
+  <title>JARVIS AI</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- INTRO SPLASH -->
+    <section id="introScreen" class="intro-screen" aria-label="JARVIS boot sequence">
+      <video id="introVideo" class="intro-video" autoplay muted playsinline preload="auto" poster="assets/intro-poster.jpg">
+        <source src="assets/intro-boot.mp4" type="video/mp4">
+      </video>
+      <div class="intro-vignette"></div>
+      <div class="intro-brand"><span class="brand-chevron">›</span> JARVIS<span class="brand-star">✦</span></div>
+      <div class="intro-caption"><span class="live-dot"></span> SYSTEM BOOT SEQUENCE</div>
+      <div class="intro-actions">
+        <button id="introSound" class="icon-button intro-sound" aria-label="Unmute intro" title="Sound on/off">◖))</button>
+        <button id="skipIntro" class="skip-button">SKIP INTRO <span>›</span></button>
+      </div>
+      <div id="introProgress" class="intro-progress"><span></span></div>
+      <button id="startIntroFallback" class="start-intro-fallback" hidden>▶ START JARVIS</button>
+    </section>
+
+    <!-- LIVE APP -->
+    <div id="mainApp" class="main-app is-hidden" aria-hidden="true">
+      <header class="topbar">
+        <div class="brand-side">
+          <button id="menuToggle" class="hamburger" aria-label="Open menu"><i></i><i></i><i></i></button>
+          <div class="wordmark"><span class="wordmark-chevron">›</span> JARVIS<span class="wordmark-star">✦</span></div>
+        </div>
+        <nav class="quick-actions" aria-label="Quick actions">
+          <button class="cyber-tag active" data-mode="study">STUDY</button>
+          <button class="cyber-tag ai-tag" data-mode="ai"><span>✦</span> AI</button>
+          <button id="loginOpen" class="cyber-tag login-tag"><span class="user-dot">●</span> SYNC / LOGIN</button>
+        </nav>
+        <button id="headerSound" class="header-sound" aria-label="Unmute sound" title="Sound on/off">◖))</button>
+      </header>
+
+      <aside id="sideMenu" class="side-menu" aria-hidden="true">
+        <div class="menu-head"><span>JARVIS CONTROL</span><button id="menuClose" class="icon-button" aria-label="Close menu">×</button></div>
+        <button id="replayIntro" class="menu-item">↻ <span>Replay Intro</span></button>
+        <label class="menu-switch"><span>Reduced Motion / FX OFF</span><input id="reducedMotion" type="checkbox"><i></i></label>
+        <label class="menu-switch"><span>Sound effects</span><input id="soundToggle" type="checkbox"><i></i></label>
+        <div class="menu-note">LOCAL INTERFACE · API READY</div>
+      </aside>
+      <div id="menuScrim" class="menu-scrim"></div>
+
+      <main class="dashboard" id="dashboard">
+        <section class="hero-panel hud-frame">
+          <img class="cityscape" src="assets/cityscape.svg" alt="Neon city skyline at night">
+          <div class="hero-shade"></div>
+          <div class="hero-topline">
+            <span class="date-pill"><b class="live-dot"></b><span id="dateTime">Loading local time…</span></span>
+            <span class="hud-tag">JARVIS HUD</span>
+          </div>
+          <div class="hero-message">
+            <div class="crown" aria-hidden="true">♛</div>
+            <p class="greeting">GOOD MORNING,</p>
+            <h1>King Nitinjay Pratap</h1>
+            <p class="quote-pill">“Consistency turns ordinary days into extraordinary progress.”</p>
+          </div>
+          <span class="corner corner-tl"></span><span class="corner corner-tr"></span>
+          <span class="corner corner-bl"></span><span class="corner corner-br"></span>
+        </section>
+
+        <section class="core-card hud-frame" aria-label="Arc reactor status">
+          <div class="circuit-backdrop" aria-hidden="true"></div>
+          <div class="core-label"><span class="live-dot"></span> JARVIS CORE</div>
+          <div class="reactor-wrap" id="reactorWrap" role="button" tabindex="0" aria-label="Start voice search">
+            <div class="reactor-halo"></div>
+            <img class="reactor-art" src="assets/arc-reactor.svg" alt="Metallic cyan and copper arc reactor">
+          </div>
+          <div class="waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="online-pill"><span class="live-dot"></span><span id="coreStatus">ONLINE / READY</span></div>
+          <p class="core-subtitle" id="coreSubtitle">All systems online · Ready when you are.</p>
+        </section>
+
+        <section id="resultPanel" class="result-panel" aria-live="polite" aria-hidden="true">
+          <div class="result-head"><div><span class="eyebrow">JARVIS RESPONSE</span><h2 id="resultTitle">Search complete</h2></div><span class="result-state"><b class="live-dot"></b> RESULT READY</span></div>
+          <button id="miniReactor" class="mini-reactor" aria-label="Start a follow-up search" title="Follow-up search"><img src="assets/arc-reactor.svg" alt=""></button>
+          <p id="resultText" class="result-text">Your results will appear here.</p>
+          <div class="result-footer"><span id="resultMeta">LOCAL DEMO MODE</span><button id="copyResult" class="copy-button">COPY RESPONSE</button></div>
+        </section>
+      </main>
+
+      <div id="askDock" class="ask-dock">
+        <div class="askbar" id="askBar">
+          <div class="ask-circuit" aria-hidden="true"></div>
+          <span class="sparkle" aria-hidden="true">✧</span>
+          <form id="askForm" autocomplete="off">
+            <label class="sr-only" for="askInput">Ask JARVIS</label>
+            <input id="askInput" type="text" placeholder="Ask JARVIS…" enterkeyhint="send" maxlength="500">
+            <span id="askStatus" class="ask-status">READY</span>
+            <div class="ask-tools">
+              <button id="micButton" type="button" class="tool-button" aria-label="Voice search" title="Voice search">♩</button>
+              <button id="speakerButton" type="button" class="tool-button" aria-label="Toggle sound" title="Sound on/off">◖))</button>
+              <button type="submit" class="send-button" aria-label="Send search" title="Send"><span>➤</span></button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <video id="searchVideo" class="search-vfx" muted playsinline preload="auto" aria-hidden="true">
+        <source src="assets/search-impact.mp4" type="video/mp4">
+      </video>
+      <div id="cyanFlash" class="cyan-flash" aria-hidden="true"></div>
+      <div id="toast" class="toast" role="status"></div>
+
+      <section id="loginModal" class="modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+        <div class="modal-card"><button id="loginClose" class="modal-close" aria-label="Close">×</button><span class="eyebrow">SECURE CONNECTION</span><h2 id="loginTitle">Sync your JARVIS</h2><p>Connect an account provider to enable real cloud sync.</p><form id="loginForm"><input type="text" id="loginName" placeholder="Display name" autocomplete="name"><input type="email" id="loginEmail" placeholder="Email address" autocomplete="email"><button class="primary-button" type="submit">SAVE LOCAL PROFILE</button></form><small>This demo stores no credentials and does not authenticate.</small></div>
+      </section>
+    </div>
+  </div>
+  <script src="app.js" defer></script>
+</body>
+</html>

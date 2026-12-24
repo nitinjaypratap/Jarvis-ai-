@@ -149,7 +149,9 @@ import { SidebarNav } from './components/SidebarNav';
 import { CommandCenterView } from './components/CommandCenterView';
 import { HolographicBootSplash } from './components/HolographicBootSplash';
 import {
+  hasIntroPlayedThisSession,
   loadVfxSfxMuted,
+  markIntroPlayedThisSession,
   saveVfxSfxMuted,
 } from './utils/holographicTimeline';
 import { BrainCenterView } from './components/BrainCenterView';
@@ -390,7 +392,9 @@ function playGentleChime(): void {
 
 export function AppContent() {
   const [showChronosQuantum, setShowChronosQuantum] = useState(false);
-  const [showBootSplash, setShowBootSplash] = useState(true);
+  const [showBootSplash, setShowBootSplash] = useState<boolean>(
+    () => !hasIntroPlayedThisSession(),
+  );
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => loadVfxSfxMuted());
   const toggleSfxMute = useCallback(() => {
     setSfxMuted((prev) => {
@@ -3666,6 +3670,16 @@ export function AppContent() {
           onOpenAi={() => navigateAppMode('ai')}
           onOpenTerminal={() => setTerminalOpen(true)}
           onReplayIntro={() => setShowBootSplash(true)}
+          fxEnabled={homeConfig.animationsEnabled}
+          onToggleFx={() => {
+            setHomeConfig((prev) => {
+              const next = { ...prev, animationsEnabled: !prev.animationsEnabled };
+              saveHomeStudioConfig(next);
+              return next;
+            });
+          }}
+          sfxMuted={sfxMuted}
+          onToggleSfxMute={toggleSfxMute}
           unreadNotifications={unreadNotifCount}
           unreadWhatsapp={unreadWhatsappCount}
           offlineMode={settings.offlineModeForced || !brainTelemetry.online}
@@ -4773,7 +4787,10 @@ export function AppContent() {
         muted={sfxMuted}
         animationsEnabled={homeConfig.animationsEnabled}
         onToggleMute={toggleSfxMute}
-        onComplete={() => setShowBootSplash(false)}
+        onComplete={() => {
+          markIntroPlayedThisSession();
+          setShowBootSplash(false);
+        }}
       />
     </>
   );

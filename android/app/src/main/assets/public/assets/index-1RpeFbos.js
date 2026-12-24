@@ -59911,7 +59911,7 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenStud
 	});
 }
 // src/components/SidebarNav.tsx
-function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, onOpenAi, onOpenTerminal, onReplayIntro, unreadNotifications, unreadWhatsapp, offlineMode }) {
+function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, onOpenAi, onOpenTerminal, onReplayIntro, fxEnabled = true, onToggleFx, sfxMuted = true, onToggleSfxMute, unreadNotifications, unreadWhatsapp, offlineMode }) {
 	const groups = [
 		{
 			title: "Core OS",
@@ -60045,6 +60045,32 @@ function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, onOpenA
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					className: "text-[10px] text-[#00f0ff]",
 					children: "HUD"
+				})]
+			}),
+			(onToggleFx || onToggleSfxMute) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "space-y-1.5 rounded-xl border border-slate-800/80 bg-slate-900/55 px-3 py-2.5",
+				children: [onToggleFx && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					"data-testid": "sidebar-fx-toggle",
+					onClick: onToggleFx,
+					role: "switch",
+					"aria-checked": !fxEnabled,
+					className: "w-full flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Reduced Motion / FX OFF" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: `relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${!fxEnabled ? "bg-cyan-500/35 border-[#00f0ff]" : "bg-slate-800 border-slate-600"}`,
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${!fxEnabled ? "translate-x-4" : "translate-x-0.5"}` })
+					})]
+				}), onToggleSfxMute && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					"data-testid": "sidebar-sound-toggle",
+					onClick: onToggleSfxMute,
+					role: "switch",
+					"aria-checked": !sfxMuted,
+					className: "w-full flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer pt-1 border-t border-slate-800/80",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Sound effects" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: `relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${!sfxMuted ? "bg-cyan-500/35 border-[#00f0ff]" : "bg-slate-800 border-slate-600"}`,
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${!sfxMuted ? "translate-x-4" : "translate-x-0.5"}` })
+					})]
 				})]
 			}),
 			onOpenTerminal && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -61100,7 +61126,24 @@ function buildSubPresetDirective(preset) {
 }
 // src/utils/holographicTimeline.ts
 var BOOT_INTRO_VIDEO_URL = "/assets/aistudio/Arc_Reactor_igniting_plasma_core_307c9b53_4ca8ea6b.mp4";
+var INTRO_POSTER_URL = "/assets/jarvis/intro-poster.jpg";
+var ARC_REACTOR_IMAGE_URL = "/assets/jarvis/arc-reactor.png";
 var VFX_SFX_MUTED_STORAGE_KEY = "jarvis_vfx_sfx_muted_v1";
+var INTRO_SESSION_PLAYED_KEY = "jarvis_intro_played_session_v1";
+function hasIntroPlayedThisSession() {
+	if (typeof sessionStorage === "undefined") return false;
+	try {
+		return sessionStorage.getItem(INTRO_SESSION_PLAYED_KEY) === "true";
+	} catch {
+		return false;
+	}
+}
+function markIntroPlayedThisSession() {
+	if (typeof sessionStorage === "undefined") return;
+	try {
+		sessionStorage.setItem(INTRO_SESSION_PLAYED_KEY, "true");
+	} catch {}
+}
 /**
 * Resolves the exact synchronized VFX phase for Video 2 ("1000236564.mp4"):
 * - 0.0s – 2.5s: Arc Reactor charges & lightning conduits ignite ("TRANSMITTING...")
@@ -61236,230 +61279,287 @@ function formatSearchResultItems(replyText) {
 	};
 }
 // src/components/ArcReactorCoreVisual.tsx
-var COIL_COUNT = 12;
-var COIL_ANGLES = Array.from({ length: COIL_COUNT }, (_, i) => i * (360 / COIL_COUNT));
 var STATE_TINT = {
 	idle: {
 		core: "#00f0ff",
-		halo: "rgba(0, 240, 255, 0.55)",
+		halo: "rgba(0, 240, 255, 0.56)",
 		circuit: "#00f0ff",
 		gold: "#ffd700",
-		spinClass: "animate-orb-spin"
+		spinClass: "animate-orb-spin",
+		brightness: "brightness(1.04) contrast(1.06)"
 	},
 	charging: {
 		core: "#e0fbff",
-		halo: "rgba(0, 240, 255, 0.92)",
+		halo: "rgba(0, 240, 255, 0.96)",
 		circuit: "#38bdf8",
 		gold: "#fde047",
-		spinClass: "animate-orb-spin-fast"
+		spinClass: "animate-orb-spin-fast",
+		brightness: "brightness(1.32) contrast(1.12) saturate(1.18)"
 	},
 	listening: {
 		core: "#67e8f9",
-		halo: "rgba(0, 240, 255, 0.85)",
+		halo: "rgba(0, 240, 255, 0.88)",
 		circuit: "#00f0ff",
 		gold: "#ffd700",
-		spinClass: "animate-orb-spin-fast"
+		spinClass: "animate-orb-spin-fast",
+		brightness: "brightness(1.22) contrast(1.08)"
 	},
 	thinking: {
 		core: "#c4b5fd",
-		halo: "rgba(168, 85, 247, 0.72)",
+		halo: "rgba(168, 85, 247, 0.78)",
 		circuit: "#a855f7",
 		gold: "#ffd700",
-		spinClass: "animate-orb-spin-fast"
+		spinClass: "animate-orb-spin-fast",
+		brightness: "brightness(1.14) hue-rotate(28deg)"
 	},
 	speaking: {
 		core: "#e0fbff",
-		halo: "rgba(0, 240, 255, 0.82)",
+		halo: "rgba(0, 240, 255, 0.85)",
 		circuit: "#00f0ff",
 		gold: "#fbbf24",
-		spinClass: "animate-orb-spin-fast"
+		spinClass: "animate-orb-spin-fast",
+		brightness: "brightness(1.2) contrast(1.08)"
 	},
 	executing: {
 		core: "#fef08a",
-		halo: "rgba(255, 215, 0, 0.72)",
+		halo: "rgba(255, 215, 0, 0.78)",
 		circuit: "#00f0ff",
 		gold: "#ffd700",
-		spinClass: "animate-orb-spin-fast"
+		spinClass: "animate-orb-spin-fast",
+		brightness: "brightness(1.22) saturate(1.2)"
 	},
 	completed: {
 		core: "#a5f3fc",
-		halo: "rgba(0, 240, 255, 0.88)",
+		halo: "rgba(0, 240, 255, 0.9)",
 		circuit: "#22d3ee",
 		gold: "#ffd700",
-		spinClass: "animate-orb-spin"
+		spinClass: "animate-orb-spin",
+		brightness: "brightness(1.18) contrast(1.06)"
 	},
 	error: {
 		core: "#fda4af",
-		halo: "rgba(244, 63, 94, 0.72)",
+		halo: "rgba(244, 63, 94, 0.78)",
 		circuit: "#fb7185",
 		gold: "#f59e0b",
-		spinClass: "animate-orb-spin"
+		spinClass: "animate-orb-spin",
+		brightness: "brightness(1.05) hue-rotate(155deg) saturate(1.25)"
 	}
 };
+var COIL_ANGLES = Array.from({ length: 12 }, (_, i) => i * 30);
 /**
-* Metallic-and-copper Iron Man Arc Reactor rendered cleanly in layered SVG.
-* Matches the reference mockup (gunmetal housing, 12 copper coil windings,
-* glowing cyan/white inner plasma reticle, optional always-breathing radial PCB circuit core).
+* Photorealistic Metallic-and-Copper Iron Man Arc Reactor.
+* Uses the high-resolution reactor render extracted directly from the user's
+* uploaded 720p Arc Reactor video (real machined steel chassis, wound copper coils,
+* concentric metal rings, blazing white-cyan plasma core & electrical arcs),
+* enhanced with breathing radial PCB circuit lines and reactive energy rings.
+* Falls back cleanly to a layered metallic SVG if the PNG fails to load.
 */
 function ArcReactorCoreVisual({ size = "full", state = "idle", showPcbBackground = false, animationsEnabled = true, className = "" }) {
 	const uid = (0, import_react.useId)().replace(/:/g, "");
+	const [imgFailed, setImgFailed] = (0, import_react.useState)(false);
 	const tint = STATE_TINT[state];
 	const isMini = size === "mini";
+	const isEnergized = state === "charging" || state === "listening" || state === "executing";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		"aria-hidden": "true",
 		className: `relative flex items-center justify-center select-none ${isMini ? "w-12 h-12 sm:w-14 sm:h-14" : "w-full h-full"} ${className}`,
-		children: [showPcbBackground && !isMini && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
-			viewBox: "0 0 420 260",
-			className: `pointer-events-none absolute -inset-x-24 sm:-inset-x-36 -inset-y-10 w-[calc(100%+12rem)] sm:w-[calc(100%+18rem)] h-[calc(100%+5rem)] ${animationsEnabled ? "jarvis-pcb-breathe" : "opacity-65"}`,
-			children: [
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("defs", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
-					id: `pcbL-${uid}`,
-					x1: "0%",
-					y1: "0%",
-					x2: "100%",
-					y2: "0%",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-							offset: "0%",
-							stopColor: tint.circuit,
-							stopOpacity: "0"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-							offset: "45%",
-							stopColor: tint.circuit,
-							stopOpacity: "0.85"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-							offset: "100%",
-							stopColor: tint.gold,
-							stopOpacity: "0.6"
-						})
-					]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
-					id: `pcbR-${uid}`,
-					x1: "100%",
-					y1: "0%",
-					x2: "0%",
-					y2: "0%",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-							offset: "0%",
-							stopColor: tint.circuit,
-							stopOpacity: "0"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-							offset: "45%",
-							stopColor: tint.circuit,
-							stopOpacity: "0.85"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-							offset: "100%",
-							stopColor: tint.gold,
-							stopOpacity: "0.6"
-						})
-					]
-				})] }),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("g", {
-					fill: "none",
-					stroke: `url(#pcbL-${uid})`,
-					strokeWidth: "1.6",
-					strokeLinecap: "round",
-					strokeLinejoin: "round",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M150 112 H102 L82 92 H34" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M148 128 H76 L62 114 H18" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M146 142 H90 L70 162 H26" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M154 158 H112 L88 182 H44" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
-							d: "M170 96 L142 68 H92",
-							stroke: tint.gold,
-							strokeOpacity: "0.72"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
-							d: "M170 174 L142 202 H96",
-							stroke: tint.gold,
-							strokeOpacity: "0.65"
-						})
-					]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("g", {
-					fill: "none",
-					stroke: `url(#pcbR-${uid})`,
-					strokeWidth: "1.6",
-					strokeLinecap: "round",
-					strokeLinejoin: "round",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M270 112 H318 L338 92 H386" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M272 128 H344 L358 114 H402" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M274 142 H330 L350 162 H394" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M266 158 H308 L332 182 H376" }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
-							d: "M250 96 L278 68 H328",
-							stroke: tint.gold,
-							strokeOpacity: "0.72"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
-							d: "M250 174 L278 202 H324",
-							stroke: tint.gold,
-							strokeOpacity: "0.65"
-						})
-					]
-				}),
-				[
+		children: [
+			showPcbBackground && !isMini && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+				viewBox: "0 0 440 260",
+				className: `pointer-events-none absolute -inset-x-24 sm:-inset-x-36 -inset-y-8 w-[calc(100%+12rem)] sm:w-[calc(100%+18rem)] h-[calc(100%+4rem)] ${animationsEnabled ? "jarvis-pcb-breathe" : "opacity-60"}`,
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("defs", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
+						id: `pcbL-${uid}`,
+						x1: "0%",
+						y1: "0%",
+						x2: "100%",
+						y2: "0%",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "0%",
+								stopColor: tint.circuit,
+								stopOpacity: "0"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "45%",
+								stopColor: tint.circuit,
+								stopOpacity: "0.88"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "100%",
+								stopColor: tint.gold,
+								stopOpacity: "0.65"
+							})
+						]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
+						id: `pcbR-${uid}`,
+						x1: "100%",
+						y1: "0%",
+						x2: "0%",
+						y2: "0%",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "0%",
+								stopColor: tint.circuit,
+								stopOpacity: "0"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "45%",
+								stopColor: tint.circuit,
+								stopOpacity: "0.88"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
+								offset: "100%",
+								stopColor: tint.gold,
+								stopOpacity: "0.65"
+							})
+						]
+					})] }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("g", {
+						fill: "none",
+						stroke: `url(#pcbL-${uid})`,
+						strokeWidth: "1.6",
+						strokeLinecap: "round",
+						strokeLinejoin: "round",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M160 112 H108 L86 90 H30" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M158 128 H80 L64 112 H16" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M156 144 H94 L72 166 H24" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M164 162 H118 L92 188 H42" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
+								d: "M180 96 L150 66 H94",
+								stroke: tint.gold,
+								strokeOpacity: "0.72"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
+								d: "M180 176 L150 206 H98",
+								stroke: tint.gold,
+								strokeOpacity: "0.68"
+							})
+						]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("g", {
+						fill: "none",
+						stroke: `url(#pcbR-${uid})`,
+						strokeWidth: "1.6",
+						strokeLinecap: "round",
+						strokeLinejoin: "round",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M280 112 H332 L354 90 H410" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M282 128 H360 L376 112 H424" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M284 144 H346 L368 166 H416" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M276 162 H322 L348 188 H398" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
+								d: "M260 96 L290 66 H346",
+								stroke: tint.gold,
+								strokeOpacity: "0.72"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", {
+								d: "M260 176 L290 206 H342",
+								stroke: tint.gold,
+								strokeOpacity: "0.68"
+							})
+						]
+					}),
 					[
-						34,
-						92,
-						tint.circuit
-					],
-					[
-						18,
-						114,
-						tint.circuit
-					],
-					[
-						26,
-						162,
-						tint.gold
-					],
-					[
-						92,
-						68,
-						tint.gold
-					],
-					[
-						386,
-						92,
-						tint.circuit
-					],
-					[
-						402,
-						114,
-						tint.circuit
-					],
-					[
-						394,
-						162,
-						tint.gold
-					],
-					[
-						328,
-						68,
-						tint.gold
-					]
-				].map(([cx, cy, color], idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx,
-					cy,
-					r: "3",
-					fill: color
-				}, idx))
-			]
-		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
-			viewBox: "0 0 220 220",
-			className: "relative w-full h-full overflow-visible",
-			style: { filter: isMini ? `drop-shadow(0 0 10px ${tint.halo})` : `drop-shadow(0 0 20px ${tint.halo})` },
-			children: [
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("defs", { children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("radialGradient", {
+						[
+							30,
+							90,
+							tint.circuit
+						],
+						[
+							16,
+							112,
+							tint.circuit
+						],
+						[
+							24,
+							166,
+							tint.gold
+						],
+						[
+							94,
+							66,
+							tint.gold
+						],
+						[
+							410,
+							90,
+							tint.circuit
+						],
+						[
+							424,
+							112,
+							tint.circuit
+						],
+						[
+							416,
+							166,
+							tint.gold
+						],
+						[
+							346,
+							66,
+							tint.gold
+						]
+					].map(([cx, cy, color], idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx,
+						cy,
+						r: "3",
+						fill: color
+					}, idx))
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: `pointer-events-none absolute -inset-2 rounded-full blur-xl transition-all duration-300 ${animationsEnabled ? isEnergized ? "animate-pulse" : "animate-glow-pulse" : ""}`,
+				style: {
+					background: `radial-gradient(circle, ${tint.halo} 0%, rgba(0, 112, 243, 0.24) 48%, transparent 74%)`,
+					opacity: isMini ? .55 : isEnergized ? .92 : .65
+				}
+			}),
+			!imgFailed ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: `relative w-full h-full rounded-full overflow-hidden flex items-center justify-center transition-transform duration-300 ${animationsEnabled && state === "idle" ? "jarvis-reactor-breathe" : ""}`,
+				style: { filter: `drop-shadow(0 0 ${isMini ? "10px" : "22px"} ${tint.halo})` },
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+					src: ARC_REACTOR_IMAGE_URL,
+					alt: "Metallic silver and copper Arc Reactor core",
+					draggable: false,
+					onError: () => setImgFailed(true),
+					className: "w-full h-full object-contain scale-[1.06] pointer-events-none transition-[filter] duration-300",
+					style: { filter: tint.brightness }
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+					viewBox: "0 0 220 220",
+					className: `pointer-events-none absolute inset-0 w-full h-full ${animationsEnabled ? tint.spinClass : ""}`,
+					style: {
+						mixBlendMode: "screen",
+						opacity: isEnergized ? .9 : .42
+					},
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx: "110",
+						cy: "110",
+						r: "98",
+						fill: "none",
+						stroke: tint.core,
+						strokeWidth: isMini ? "3.4" : "2.2",
+						strokeDasharray: "46 28 18 32",
+						strokeLinecap: "round"
+					}), isEnergized && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx: "110",
+						cy: "110",
+						r: "82",
+						fill: "none",
+						stroke: tint.gold,
+						strokeWidth: "2",
+						strokeDasharray: "20 44",
+						strokeLinecap: "round"
+					})]
+				})]
+			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+				viewBox: "0 0 220 220",
+				className: "relative w-full h-full overflow-visible",
+				style: { filter: `drop-shadow(0 0 ${isMini ? "10px" : "20px"} ${tint.halo})` },
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("defs", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("radialGradient", {
 						id: `plasma-${uid}`,
 						cx: "50%",
 						cy: "50%",
@@ -61471,19 +61571,14 @@ function ArcReactorCoreVisual({ size = "full", state = "idle", showPcbBackground
 								stopOpacity: "1"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "28%",
+								offset: "32%",
 								stopColor: "#e0fbff",
-								stopOpacity: "0.98"
+								stopOpacity: "0.96"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "56%",
+								offset: "60%",
 								stopColor: tint.core,
-								stopOpacity: "0.9"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "82%",
-								stopColor: "#0070f3",
-								stopOpacity: "0.55"
+								stopOpacity: "0.88"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
 								offset: "100%",
@@ -61491,33 +61586,7 @@ function ArcReactorCoreVisual({ size = "full", state = "idle", showPcbBackground
 								stopOpacity: "0"
 							})
 						]
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
-						id: `gunmetal-${uid}`,
-						x1: "0%",
-						y1: "0%",
-						x2: "100%",
-						y2: "100%",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "0%",
-								stopColor: "#475569"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "35%",
-								stopColor: "#1e293b"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "68%",
-								stopColor: "#0f172a"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "100%",
-								stopColor: "#334155"
-							})
-						]
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
 						id: `copper-${uid}`,
 						x1: "0%",
 						y1: "0%",
@@ -61529,90 +61598,35 @@ function ArcReactorCoreVisual({ size = "full", state = "idle", showPcbBackground
 								stopColor: "#f59e0b"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "36%",
+								offset: "50%",
 								stopColor: "#b45309"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "65%",
-								stopColor: "#fdba74"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
 								offset: "100%",
 								stopColor: "#7c2d12"
 							})
 						]
+					})] }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx: "110",
+						cy: "110",
+						r: "95",
+						fill: "#1e293b",
+						stroke: "#64748b",
+						strokeWidth: "2.5"
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("linearGradient", {
-						id: `rim-${uid}`,
-						x1: "0%",
-						y1: "0%",
-						x2: "100%",
-						y2: "0%",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "0%",
-								stopColor: tint.circuit,
-								stopOpacity: "0.95"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "50%",
-								stopColor: "#ffffff",
-								stopOpacity: "0.8"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("stop", {
-								offset: "100%",
-								stopColor: tint.gold,
-								stopOpacity: "0.85"
-							})
-						]
-					})
-				] }),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "102",
-					fill: `url(#plasma-${uid})`,
-					opacity: state === "charging" ? .52 : .28
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "95",
-					fill: `url(#gunmetal-${uid})`,
-					stroke: "#64748b",
-					strokeWidth: "2.4"
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "88",
-					fill: "#060c1a",
-					stroke: `url(#rim-${uid})`,
-					strokeWidth: "1.5",
-					strokeOpacity: "0.8"
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "76",
-					fill: "none",
-					stroke: tint.core,
-					strokeWidth: isMini ? "10" : "8.5",
-					opacity: state === "charging" ? .96 : .78
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "76",
-					fill: "none",
-					stroke: "#ffffff",
-					strokeWidth: "2",
-					opacity: "0.72"
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("g", { children: COIL_ANGLES.map((angle, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("g", {
-					transform: `rotate(${angle} 110 110)`,
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						cx: "110",
+						cy: "110",
+						r: "76",
+						fill: "none",
+						stroke: tint.core,
+						strokeWidth: "8.5",
+						opacity: "0.86"
+					}),
+					COIL_ANGLES.map((angle, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("g", {
+						transform: `rotate(${angle} 110 110)`,
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
 							x: "100",
 							y: "18",
 							width: "20",
@@ -61620,160 +61634,26 @@ function ArcReactorCoreVisual({ size = "full", state = "idle", showPcbBackground
 							rx: "3",
 							fill: `url(#copper-${uid})`,
 							stroke: "#0f172a",
-							strokeWidth: "1.6"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-							x1: "104",
-							y1: "19",
-							x2: "104",
-							y2: "43",
-							stroke: "#451a03",
-							strokeWidth: "1.1",
-							opacity: "0.65"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-							x1: "108",
-							y1: "19",
-							x2: "108",
-							y2: "43",
-							stroke: "#451a03",
-							strokeWidth: "1.1",
-							opacity: "0.65"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-							x1: "112",
-							y1: "19",
-							x2: "112",
-							y2: "43",
-							stroke: "#451a03",
-							strokeWidth: "1.1",
-							opacity: "0.65"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", {
-							x1: "116",
-							y1: "19",
-							x2: "116",
-							y2: "43",
-							stroke: "#451a03",
-							strokeWidth: "1.1",
-							opacity: "0.65"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
-							x: "97",
-							y: "16",
-							width: "26",
-							height: "5",
-							rx: "1.5",
-							fill: "#334155",
-							stroke: "#94a3b8",
-							strokeWidth: "0.7"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
-							x: "106",
-							y: "44",
-							width: "8",
-							height: "10",
-							rx: "1",
-							fill: "#1e293b",
-							stroke: tint.core,
-							strokeWidth: "0.9",
-							opacity: "0.9"
+							strokeWidth: "1.5"
 						})
-					]
-				}, i)) }),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "61",
-					fill: "#071022",
-					stroke: "#475569",
-					strokeWidth: "4"
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("g", {
-					className: animationsEnabled ? tint.spinClass : "",
-					style: { transformOrigin: "110px 110px" },
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+					}, i)),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
 						cx: "110",
 						cy: "110",
-						r: "53",
-						fill: "none",
-						stroke: tint.core,
-						strokeWidth: "2.8",
-						strokeDasharray: "24 12 10 12",
-						strokeLinecap: "round",
-						opacity: "0.92"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
+						r: "58",
+						fill: "#071022",
+						stroke: "#475569",
+						strokeWidth: "3.5"
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
 						cx: "110",
 						cy: "110",
-						r: "46",
-						fill: "none",
-						stroke: "#e0fbff",
-						strokeWidth: "1.4",
-						strokeDasharray: "4 6",
-						opacity: "0.82"
-					})]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("g", {
-					className: animationsEnabled ? "animate-orb-spin-reverse" : "",
-					style: { transformOrigin: "110px 110px" },
-					children: [
-						0,
-						120,
-						240
-					].map((deg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("g", {
-						transform: `rotate(${deg} 110 110)`,
-						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", {
-							x: "107",
-							y: "62",
-							width: "6",
-							height: "16",
-							rx: "1",
-							fill: "#334155",
-							stroke: tint.core,
-							strokeWidth: "0.8"
-						})
-					}, deg))
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "39",
-					fill: `url(#plasma-${uid})`
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-					cx: "110",
-					cy: "110",
-					r: "26",
-					fill: "none",
-					stroke: "#ffffff",
-					strokeWidth: "2.2",
-					opacity: "0.88"
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("g", {
-					opacity: "0.58",
-					fill: tint.core,
-					children: [
-						[110, 110],
-						[101, 110],
-						[119, 110],
-						[105, 102],
-						[115, 102],
-						[105, 118],
-						[115, 118],
-						[97, 102],
-						[123, 102],
-						[97, 118],
-						[123, 118],
-						[110, 95],
-						[110, 125]
-					].map(([cx, cy], idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", {
-						cx,
-						cy,
-						r: "2"
-					}, idx))
-				})
-			]
-		})]
+						r: "39",
+						fill: `url(#plasma-${uid})`
+					})
+				]
+			})
+		]
 	});
 }
 // src/components/ContactProfileCard.tsx
@@ -62294,7 +62174,7 @@ function AnimatedOperatorIdentity({ operatorTitle, operatorName, sharedAnimation
 			periodLabel && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 				"data-testid": "operator-greeting-line",
 				className: `${compact ? "text-[11px] sm:text-xs" : "text-xs sm:text-sm"} font-display font-bold uppercase tracking-[0.22em] text-slate-100 drop-shadow-[0_2px_10px_rgba(0,112,243,0.55)]`,
-				children: [periodLabel.toUpperCase(), ","]
+				children: [periodLabel.toUpperCase(), ", BOSS."]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
 				"data-testid": testId,
@@ -62303,12 +62183,12 @@ function AnimatedOperatorIdentity({ operatorTitle, operatorName, sharedAnimation
 					setLocalReplay((k) => k + 1);
 					onClickName?.();
 				},
-				className: `${compact ? "mt-0.5" : "mt-1"} inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold tracking-tight leading-tight cursor-pointer select-none break-words`,
-				style: { fontSize: compact ? "clamp(1.28rem, 4.8vw, 1.95rem)" : "clamp(1.65rem, 4.6vw, 3.1rem)" },
+				className: `${compact ? "mt-0.5" : "mt-1"} inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold uppercase tracking-tight leading-tight cursor-pointer select-none break-words`,
+				style: { fontSize: compact ? "clamp(1.22rem, 4.6vw, 1.9rem)" : "clamp(1.6rem, 4.5vw, 3rem)" },
 				children: crownStyle === "royal_gold" && !videoTextureActive ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					"data-testid": `${testId}-tag`,
 					className: "jarvis-gold-title",
-					children: fullLabel
+					children: fullLabel.toUpperCase()
 				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedTextTag, {
 					text: fullLabel,
 					target: "operator_name",
@@ -64264,7 +64144,7 @@ function NeonCommandBar({ value, onChangeValue, onSubmit, onStopProcessing, isPr
 	});
 }
 // src/components/CommandCenterView.tsx
-function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, isProcessing, voiceOutputEnabled, orbState, feelPhase, launchAction, homeConfig = DEFAULT_HOME_STUDIO_CONFIG, bannerWallpaper, nameAnimationConfig, sharedAnimationSettings, videoSettings, videoObjectUrl, videoPlaybackCommand, sfxMuted = true, onOpenVoiceStudio, onStopSpeaking, onDismissLaunchAction, onToggleVoiceOutput, onListeningChange, onNavigateTab, onSendCommand, onSelectConfirmContact, onSelectConfirmPhone, onConfirmInlineAction, onCancelInlineAction, onDirectCallFromCard, onDirectWhatsAppCallFromCard, onDirectVideoFromCard, onDirectMessageFromCard, onCallControl }) {
+function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, isProcessing, voiceOutputEnabled, orbState, feelPhase, activeProviderLabel, launchAction, online = true, offlineModeForced = false, homeConfig = DEFAULT_HOME_STUDIO_CONFIG, bannerWallpaper, nameAnimationConfig, sharedAnimationSettings, videoSettings, videoObjectUrl, videoPlaybackCommand, sfxMuted = true, onOpenVoiceStudio, onStopSpeaking, onDismissLaunchAction, onToggleVoiceOutput, onListeningChange, onNavigateTab, onSendCommand, onSelectConfirmContact, onSelectConfirmPhone, onConfirmInlineAction, onCancelInlineAction, onDirectCallFromCard, onDirectWhatsAppCallFromCard, onDirectVideoFromCard, onDirectMessageFromCard, onCallControl }) {
 	const [now, setNow] = (0, import_react.useState)(() => /* @__PURE__ */ new Date());
 	const [activePersonaId, setActivePersonaId] = (0, import_react.useState)(() => loadActiveVoiceMood());
 	const [input, setInput] = (0, import_react.useState)("");
@@ -64280,6 +64160,7 @@ function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, is
 	const [vfxVideoFailed, setVfxVideoFailed] = (0, import_react.useState)(false);
 	const [resultPanelOpen, setResultPanelOpen] = (0, import_react.useState)(false);
 	const [activeSearchQuery, setActiveSearchQuery] = (0, import_react.useState)("");
+	const [copiedResult, setCopiedResult] = (0, import_react.useState)(false);
 	const [quoteBundle] = (0, import_react.useState)(() => {
 		const last = loadLastQuoteState();
 		const quote = pickFreshQuote(V4_OFFLINE_QUOTES, last.quoteId);
@@ -64301,6 +64182,7 @@ function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, is
 	const heartTimerRef = (0, import_react.useRef)(null);
 	const completedTimerRef = (0, import_react.useRef)(null);
 	const responseTimerRef = (0, import_react.useRef)(null);
+	const copiedTimerRef = (0, import_react.useRef)(null);
 	const clearVfxFallbackTimers = () => {
 		vfxFallbackTimersRef.current.forEach((id) => window.clearTimeout(id));
 		vfxFallbackTimersRef.current = [];
@@ -64381,6 +64263,7 @@ function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, is
 			if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
 			if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
 			if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+			if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
 		};
 	}, []);
 	(0, import_react.useEffect)(() => {
@@ -64390,7 +64273,7 @@ function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, is
 	(0, import_react.useEffect)(() => {
 		const timer = window.setInterval(() => {
 			setNow(/* @__PURE__ */ new Date());
-		}, 3e4);
+		}, 15e3);
 		return () => window.clearInterval(timer);
 	}, []);
 	(0, import_react.useEffect)(() => {
@@ -64762,98 +64645,134 @@ function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, is
 							showResultSurface ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-testid": "ai-search-result-panel",
 								className: "relative z-10 flex-1 min-h-0 w-full flex flex-col justify-between gap-2 jarvis-result-reveal overflow-y-auto pr-0.5",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#071630]/85 border border-[#00f0ff]/45 shadow-[0_0_18px_rgba(0,240,255,0.16)]",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "min-w-0 flex-1",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#071630]/85 border border-[#00f0ff]/45 shadow-[0_0_18px_rgba(0,240,255,0.16)]",
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-[#e0fbff]",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "w-2 h-2 rounded-full bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] shrink-0",
-												"aria-hidden": "true"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "truncate",
-												children: isProcessing ? "Synthesizing Neural Result..." : `RESULT READY • ${pendingTaskCount} pending tasks`
-											})]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-											className: "mt-0.5 text-[11px] text-slate-300 truncate",
-											children: activeSearchQuery ? `Query: “${activeSearchQuery}”` : parsedResult.headline
-										})]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-1 shrink-0",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											"data-testid": "docked-mini-arc-reactor",
-											onClick: handleOrbTap,
-											title: "Tap Mini Arc Reactor for follow-up voice search",
-											"aria-label": "Follow-up voice search via Mini Arc Reactor",
-											className: `rounded-full p-0.5 border border-[#00f0ff]/65 bg-[#040f24]/90 shadow-[0_0_18px_rgba(0,240,255,0.42)] hover:scale-105 active:scale-95 transition-transform cursor-pointer ${vfxActive ? "jarvis-mini-reactor-dock" : ""}`,
-											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArcReactorCoreVisual, {
-												size: "mini",
-												state: isListening ? "listening" : isProcessing ? "charging" : "idle",
-												animationsEnabled: homeConfig.animationsEnabled && !docHidden
-											})
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											"data-testid": "close-result-panel-btn",
-											onClick: () => {
-												clearVfxFallbackTimers();
-												setVfxActive(false);
-												setVfxPhase("idle");
-												setResultPanelOpen(false);
-												try {
-													shatterVideoRef.current?.pause();
-												} catch {}
-											},
-											"aria-label": "Close search result panel",
-											className: "p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/80 rounded-lg cursor-pointer",
-											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
-												className: "w-4 h-4",
-												"aria-hidden": "true"
-											})
-										})]
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex-1 min-h-0 overflow-y-auto space-y-2 py-0.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-										className: "px-1 text-[10px] font-mono uppercase tracking-[0.18em] text-[#7dd3fc]",
-										children: ["Search Summary • ", isProcessing ? "Streaming Live Output" : "Response Ready"]
-									}), isProcessing && !latestJarvisReply ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-										className: "p-3 rounded-xl bg-[#07142b]/80 border border-[#00f0ff]/30 text-xs text-cyan-100 animate-pulse",
-										children: "Processing your instruction through JARVIS neural core…"
-									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "px-3 py-2.5 rounded-xl bg-[#07152e]/85 border border-[#00f0ff]/35",
-											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												className: "text-xs sm:text-sm font-medium text-slate-50 leading-relaxed",
-												children: parsedResult.headline
-											})
-										}),
-										parsedResult.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: `px-3 py-2 rounded-xl border ${item.accent === "gold" ? "bg-[#1a1506]/75 border-[#ffd700]/45" : "bg-[#061830]/80 border-[#00f0ff]/35"}`,
+											className: "min-w-0 flex-1",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center justify-between gap-2",
+												className: "flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-[#e0fbff]",
 												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: `text-[11px] font-mono font-bold uppercase tracking-wider ${item.accent === "gold" ? "text-[#fde047]" : "text-[#7dd3fc]"}`,
-													children: item.title
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: `w-10 h-1.5 rounded-full ${item.accent === "gold" ? "bg-[#ffd700]/80" : "bg-[#00f0ff]/80"}`,
+													className: "w-2 h-2 rounded-full bg-[#00f0ff] shadow-[0_0_8px_#00f0ff] shrink-0",
 													"aria-hidden": "true"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "truncate",
+													children: isProcessing ? "Synthesizing Neural Result..." : `RESULT READY • ${pendingTaskCount} pending tasks`
 												})]
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												className: "mt-1 text-xs text-slate-200 leading-snug",
-												children: item.detail
+												className: "mt-0.5 text-[11px] text-slate-300 truncate",
+												children: activeSearchQuery ? `Query: “${activeSearchQuery}”` : parsedResult.headline
 											})]
-										}, item.id)),
-										parsedResult.insight && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "px-3 py-2 rounded-xl bg-[#041022]/85 border border-slate-700/70 text-[11px] text-slate-300 leading-snug",
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-1 shrink-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "docked-mini-arc-reactor",
+												onClick: handleOrbTap,
+												title: "Tap Mini Arc Reactor for follow-up voice search",
+												"aria-label": "Follow-up voice search via Mini Arc Reactor",
+												className: `rounded-full p-0.5 border border-[#00f0ff]/65 bg-[#040f24]/90 shadow-[0_0_18px_rgba(0,240,255,0.42)] hover:scale-105 active:scale-95 transition-transform cursor-pointer ${vfxActive ? "jarvis-mini-reactor-dock" : ""}`,
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArcReactorCoreVisual, {
+													size: "mini",
+													state: isListening ? "listening" : isProcessing ? "charging" : "idle",
+													animationsEnabled: homeConfig.animationsEnabled && !docHidden
+												})
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "close-result-panel-btn",
+												onClick: () => {
+													clearVfxFallbackTimers();
+													setVfxActive(false);
+													setVfxPhase("idle");
+													setResultPanelOpen(false);
+													try {
+														shatterVideoRef.current?.pause();
+													} catch {}
+												},
+												"aria-label": "Close search result panel",
+												className: "p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/80 rounded-lg cursor-pointer",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+													className: "w-4 h-4",
+													"aria-hidden": "true"
+												})
+											})]
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex-1 min-h-0 overflow-y-auto space-y-2 py-0.5",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+											className: "px-1 text-[10px] font-mono uppercase tracking-[0.18em] text-[#7dd3fc]",
+											children: ["Search Summary • ", isProcessing ? "Streaming Live Output" : "Response Ready"]
+										}), isProcessing && !latestJarvisReply ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "p-3 rounded-xl bg-[#07142b]/80 border border-[#00f0ff]/30 text-xs text-cyan-100 animate-pulse",
+											children: "Processing your instruction through JARVIS neural core…"
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+												className: "px-3 py-2.5 rounded-xl bg-[#07152e]/85 border border-[#00f0ff]/35",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "text-xs sm:text-sm font-medium text-slate-50 leading-relaxed",
+													children: parsedResult.headline
+												})
+											}),
+											parsedResult.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: `px-3 py-2 rounded-xl border ${item.accent === "gold" ? "bg-[#1a1506]/75 border-[#ffd700]/45" : "bg-[#061830]/80 border-[#00f0ff]/35"}`,
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-between gap-2",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: `text-[11px] font-mono font-bold uppercase tracking-wider ${item.accent === "gold" ? "text-[#fde047]" : "text-[#7dd3fc]"}`,
+														children: item.title
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: `w-10 h-1.5 rounded-full ${item.accent === "gold" ? "bg-[#ffd700]/80" : "bg-[#00f0ff]/80"}`,
+														"aria-hidden": "true"
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "mt-1 text-xs text-slate-200 leading-snug",
+													children: item.detail
+												})]
+											}, item.id)),
+											parsedResult.insight && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "px-3 py-2 rounded-xl bg-[#041022]/85 border border-slate-700/70 text-[11px] text-slate-300 leading-snug",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "font-semibold text-[#00f0ff]",
+													children: "AI Insights: "
+												}), parsedResult.insight]
+											})
+										] })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "shrink-0 pt-1.5 border-t border-[#00f0ff]/20 flex items-center justify-between gap-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											"data-testid": "result-mode-badge",
+											className: `inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono font-semibold uppercase tracking-[0.12em] border ${online && !offlineModeForced ? "bg-[#00f0ff]/10 border-[#00f0ff]/40 text-[#a5f3fc]" : "bg-amber-500/10 border-amber-400/40 text-amber-200"}`,
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "font-semibold text-[#00f0ff]",
-												children: "AI Insights: "
-											}), parsedResult.insight]
-										})
-									] })]
-								})]
+												"aria-hidden": "true",
+												className: `w-1.5 h-1.5 rounded-full ${online && !offlineModeForced ? "bg-[#00f0ff]" : "bg-amber-400"}`
+											}), online && !offlineModeForced ? activeProviderLabel : "LOCAL / DEMO MODE"]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											"data-testid": "copy-result-btn",
+											disabled: !latestJarvisReply,
+											onClick: () => {
+												if (!latestJarvisReply) return;
+												const markCopied = () => {
+													setCopiedResult(true);
+													if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+													copiedTimerRef.current = window.setTimeout(() => setCopiedResult(false), 1800);
+												};
+												if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) navigator.clipboard.writeText(latestJarvisReply).then(markCopied).catch(() => showNotice("Clipboard unavailable. Select text to copy."));
+												else showNotice("Clipboard unavailable. Select text to copy.");
+											},
+											className: "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#071630]/85 hover:bg-[#0b2349] border border-[#00f0ff]/35 text-[10px] font-mono font-semibold uppercase tracking-wider text-cyan-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors",
+											children: copiedResult ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+												className: "w-3 h-3 text-emerald-300",
+												"aria-hidden": "true"
+											}), "Copied"] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Copy, {
+												className: "w-3 h-3",
+												"aria-hidden": "true"
+											}), "Copy Response"] })
+										})]
+									})
+								]
 							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "relative z-10 flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-1.5 sm:gap-2",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(JarvisNeuralCore, {
@@ -64936,9 +64855,10 @@ function CommandCenterView({ messages, tasks, activeCall, inlineConfirmation, is
 }
 // src/components/HolographicBootSplash.tsx
 /**
-* Video 1 — Full-screen 9:16 Iron Man holographic boot splash ("1000236563.mp4").
-* Plays muted by default with an unmute button and sleek top-right SKIP INTRO button.
-* Ends with a smooth 600ms cyan flash crossfade directly into the live Front Page.
+* Video 1 — Full-screen 9:16 Iron Man Arc Reactor boot intro ("1000236563.mp4").
+* Plays muted by default with poster frame (never blank), progress line, sound toggle,
+* and top-right SKIP INTRO button. Transitions via a 600ms cyan energy flash crossfade
+* straight into the live pre-rendered JARVIS Home Dashboard.
 */
 function HolographicBootSplash({ visible, muted, animationsEnabled = true, onToggleMute, onComplete }) {
 	const videoRef = (0, import_react.useRef)(null);
@@ -64947,10 +64867,12 @@ function HolographicBootSplash({ visible, muted, animationsEnabled = true, onTog
 	const safetyTimerRef = (0, import_react.useRef)(null);
 	const [isCrossfading, setIsCrossfading] = (0, import_react.useState)(false);
 	const [videoFailed, setVideoFailed] = (0, import_react.useState)(false);
+	const [progressPct, setProgressPct] = (0, import_react.useState)(0);
 	const reducedMotion = prefersReducedMotion() || !animationsEnabled;
 	const triggerExit = (0, import_react.useCallback)(() => {
 		if (finishedRef.current) return;
 		finishedRef.current = true;
+		setProgressPct(100);
 		if (safetyTimerRef.current !== null) {
 			window.clearTimeout(safetyTimerRef.current);
 			safetyTimerRef.current = null;
@@ -64970,6 +64892,7 @@ function HolographicBootSplash({ visible, muted, animationsEnabled = true, onTog
 			finishedRef.current = false;
 			setIsCrossfading(false);
 			setVideoFailed(false);
+			setProgressPct(0);
 			if (crossfadeTimerRef.current !== null) {
 				window.clearTimeout(crossfadeTimerRef.current);
 				crossfadeTimerRef.current = null;
@@ -64982,6 +64905,7 @@ function HolographicBootSplash({ visible, muted, animationsEnabled = true, onTog
 		}
 		finishedRef.current = false;
 		setIsCrossfading(false);
+		setProgressPct(0);
 		if (reducedMotion || videoFailed) {
 			const quickTimer = window.setTimeout(triggerExit, 550);
 			return () => window.clearTimeout(quickTimer);
@@ -65028,26 +64952,34 @@ function HolographicBootSplash({ visible, muted, animationsEnabled = true, onTog
 		role: "dialog",
 		"aria-modal": "true",
 		"aria-label": "JARVIS Holographic Boot Sequence",
-		className: `fixed inset-0 z-[100] bg-[#020612] flex items-center justify-center overflow-hidden ${isCrossfading ? "jarvis-boot-fade-out" : "opacity-100"}`,
+		className: `fixed inset-0 z-[100] bg-[#02070d] flex items-center justify-center overflow-hidden ${isCrossfading ? "jarvis-boot-fade-out" : "opacity-100"}`,
 		children: [
 			!reducedMotion && !videoFailed ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("video", {
 				ref: videoRef,
 				src: BOOT_INTRO_VIDEO_URL,
+				poster: INTRO_POSTER_URL,
 				preload: "auto",
 				playsInline: true,
 				autoPlay: true,
 				muted,
+				onTimeUpdate: (e) => {
+					const vid = e.currentTarget;
+					if (vid.duration && Number.isFinite(vid.duration)) setProgressPct(Math.min(100, vid.currentTime / vid.duration * 100));
+				},
 				onEnded: triggerExit,
 				onError: () => setVideoFailed(true),
-				className: "absolute inset-0 w-full h-full object-cover bg-[#020612]"
+				className: "absolute inset-0 w-full h-full object-cover bg-[#02070d]"
 			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				"data-testid": "boot-splash-fallback",
-				className: "relative flex flex-col items-center justify-center gap-4 px-6 text-center",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArcReactorCoreVisual, {
-					size: "full",
-					state: "charging",
-					showPcbBackground: true,
-					animationsEnabled
+				className: "relative flex flex-col items-center justify-center gap-5 px-6 text-center",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "w-48 h-48",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArcReactorCoreVisual, {
+						size: "full",
+						state: "charging",
+						showPcbBackground: true,
+						animationsEnabled
+					})
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 					className: "font-mono text-xs uppercase tracking-[0.28em] text-[#00f0ff]",
 					children: "Initializing JARVIS HUD…"
@@ -65055,33 +64987,64 @@ function HolographicBootSplash({ visible, muted, animationsEnabled = true, onTog
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				"aria-hidden": "true",
-				className: "pointer-events-none absolute inset-0 bg-gradient-to-b from-[#020612]/55 via-transparent to-[#020612]/65"
+				className: "pointer-events-none absolute inset-0 bg-gradient-to-b from-[#01080e]/70 via-transparent to-[#01080e]/72"
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "fixed top-[max(1rem,env(safe-area-inset-top))] right-4 left-4 z-20 flex items-center justify-between gap-3",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-					type: "button",
-					"data-testid": "boot-mute-toggle",
-					onClick: onToggleMute,
-					"aria-label": muted ? "Unmute intro audio" : "Mute intro audio",
-					className: "inline-flex items-center gap-1.5 px-3 py-2 text-[11px] font-mono uppercase tracking-[0.16em] text-cyan-100 bg-[#050f24]/75 hover:bg-[#081a38]/90 border border-[#00f0ff]/45 backdrop-blur-md jarvis-chamfer-sm cursor-pointer transition-all shadow-[0_0_16px_rgba(0,240,255,0.2)]",
-					children: [muted ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VolumeX, {
-						className: "w-4 h-4 text-slate-300",
-						"aria-hidden": "true"
-					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Volume2, {
-						className: "w-4 h-4 text-[#00f0ff]",
-						"aria-hidden": "true"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: muted ? "Sound Off" : "Sound On" })]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-					type: "button",
-					"data-testid": "boot-skip-intro-btn",
-					onClick: triggerExit,
-					className: "inline-flex items-center gap-2 px-4 py-2 text-[11px] font-mono font-semibold uppercase tracking-[0.2em] text-[#e0fbff] bg-[#04142b]/80 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/75 backdrop-blur-md jarvis-chamfer-sm cursor-pointer transition-all shadow-[0_0_20px_rgba(0,240,255,0.34)]",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: "w-1.5 h-1.5 rounded-full bg-[#ffd700] shadow-[0_0_8px_#ffd700]",
-						"aria-hidden": "true"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Skip Intro" })]
+				className: "fixed top-[max(1rem,env(safe-area-inset-top))] right-4 left-4 z-20 flex items-center justify-between gap-2",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "font-display text-lg sm:text-xl font-black tracking-[0.08em] text-[#42e6ff] drop-shadow-[0_0_16px_rgba(66,230,255,0.85)] select-none",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "mr-1 text-[#00f0ff]",
+							children: "›"
+						}),
+						"JARVIS",
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "ml-1 text-white",
+							children: "✦"
+						})
+					]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-2",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						"data-testid": "boot-mute-toggle",
+						onClick: onToggleMute,
+						"aria-label": muted ? "Unmute intro audio" : "Mute intro audio",
+						className: "inline-flex items-center justify-center w-9 h-9 text-cyan-100 bg-[#03131e]/75 hover:bg-[#081f38]/90 border border-[#00f0ff]/60 backdrop-blur-md jarvis-chamfer-sm cursor-pointer transition-all shadow-[0_0_16px_rgba(0,240,255,0.2)]",
+						children: muted ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VolumeX, {
+							className: "w-4 h-4 text-slate-300",
+							"aria-hidden": "true"
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Volume2, {
+							className: "w-4 h-4 text-[#00f0ff]",
+							"aria-hidden": "true"
+						})
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						"data-testid": "boot-skip-intro-btn",
+						onClick: triggerExit,
+						className: "inline-flex items-center gap-1.5 px-3.5 py-2 text-[11px] font-mono font-bold uppercase tracking-[0.16em] text-[#e0fbff] bg-[#03131e]/82 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/75 backdrop-blur-md jarvis-chamfer-sm cursor-pointer transition-all shadow-[0_0_20px_rgba(0,240,255,0.34)]",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Skip Intro" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#00f0ff] text-sm leading-none",
+							"aria-hidden": "true",
+							children: "›"
+						})]
+					})]
 				})]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "pointer-events-none fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-5 z-20 flex items-center gap-2.5 text-[10px] sm:text-[11px] font-mono uppercase tracking-[0.22em] text-[#c7f7ff]",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: "w-2 h-2 rounded-full bg-[#00f0ff] shadow-[0_0_10px_#00f0ff] animate-pulse",
+					"aria-hidden": "true"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "System Boot Sequence" })]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "pointer-events-none fixed bottom-0 left-0 right-0 h-[3px] bg-white/10 z-20",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "h-full bg-gradient-to-r from-[#00f0ff] via-[#38bdf8] to-[#ffd700] shadow-[0_0_12px_#00f0ff] transition-[width] duration-150 ease-linear",
+					style: { width: `${progressPct}%` }
+				})
 			}),
 			isCrossfading && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				"aria-hidden": "true",
@@ -94258,7 +94221,7 @@ function playGentleChime() {
 }
 function AppContent() {
 	const [showChronosQuantum, setShowChronosQuantum] = (0, import_react.useState)(false);
-	const [showBootSplash, setShowBootSplash] = (0, import_react.useState)(true);
+	const [showBootSplash, setShowBootSplash] = (0, import_react.useState)(() => !hasIntroPlayedThisSession());
 	const [sfxMuted, setSfxMuted] = (0, import_react.useState)(() => loadVfxSfxMuted());
 	const toggleSfxMute = (0, import_react.useCallback)(() => {
 		setSfxMuted((prev) => {
@@ -96978,6 +96941,19 @@ function AppContent() {
 					onOpenAi: () => navigateAppMode("ai"),
 					onOpenTerminal: () => setTerminalOpen(true),
 					onReplayIntro: () => setShowBootSplash(true),
+					fxEnabled: homeConfig.animationsEnabled,
+					onToggleFx: () => {
+						setHomeConfig((prev) => {
+							const next = {
+								...prev,
+								animationsEnabled: !prev.animationsEnabled
+							};
+							saveHomeStudioConfig(next);
+							return next;
+						});
+					},
+					sfxMuted,
+					onToggleSfxMute: toggleSfxMute,
 					unreadNotifications: unreadNotifCount,
 					unreadWhatsapp: unreadWhatsappCount,
 					offlineMode: settings.offlineModeForced || !brainTelemetry.online
@@ -97939,7 +97915,10 @@ function AppContent() {
 			muted: sfxMuted,
 			animationsEnabled: homeConfig.animationsEnabled,
 			onToggleMute: toggleSfxMute,
-			onComplete: () => setShowBootSplash(false)
+			onComplete: () => {
+				markIntroPlayedThisSession();
+				setShowBootSplash(false);
+			}
 		})
 	] });
 }

@@ -4,10 +4,32 @@ export const BOOT_INTRO_VIDEO_URL =
 export const SEARCH_SHATTER_VIDEO_URL =
   '/assets/aistudio/Arc_reactor_powers_circuit_bar_7ed09872_c9bfb69e.mp4';
 
+export const INTRO_POSTER_URL = '/assets/jarvis/intro-poster.jpg';
+export const ARC_REACTOR_IMAGE_URL = '/assets/jarvis/arc-reactor.png';
+
 export const BOOT_CROSSFADE_MS = 600;
 export const SEARCH_VFX_DURATION_SEC = 10.0;
 
 export const VFX_SFX_MUTED_STORAGE_KEY = 'jarvis_vfx_sfx_muted_v1';
+export const INTRO_SESSION_PLAYED_KEY = 'jarvis_intro_played_session_v1';
+
+export function hasIntroPlayedThisSession(): boolean {
+  if (typeof sessionStorage === 'undefined') return false;
+  try {
+    return sessionStorage.getItem(INTRO_SESSION_PLAYED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function markIntroPlayedThisSession(): void {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(INTRO_SESSION_PLAYED_KEY, 'true');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export type SearchVfxPhase =
   | 'idle'

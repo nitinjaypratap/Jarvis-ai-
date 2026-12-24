@@ -1,14 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ARC_REACTOR_IMAGE_URL,
   BOOT_INTRO_VIDEO_URL,
+  INTRO_POSTER_URL,
+  INTRO_SESSION_PLAYED_KEY,
   SEARCH_SHATTER_VIDEO_URL,
   formatSearchResultItems,
   getSearchVfxMeta,
+  hasIntroPlayedThisSession,
+  markIntroPlayedThisSession,
   resolveSearchVfxPhase,
 } from './holographicTimeline';
 
-test('video asset constants point to bundled public/assets/aistudio mp4 files', () => {
+test('video and photorealistic image asset constants point to bundled public assets', () => {
   assert.equal(
     BOOT_INTRO_VIDEO_URL,
     '/assets/aistudio/Arc_Reactor_igniting_plasma_core_307c9b53_4ca8ea6b.mp4',
@@ -17,6 +22,42 @@ test('video asset constants point to bundled public/assets/aistudio mp4 files', 
     SEARCH_SHATTER_VIDEO_URL,
     '/assets/aistudio/Arc_reactor_powers_circuit_bar_7ed09872_c9bfb69e.mp4',
   );
+  assert.equal(INTRO_POSTER_URL, '/assets/jarvis/intro-poster.jpg');
+  assert.equal(ARC_REACTOR_IMAGE_URL, '/assets/jarvis/arc-reactor.png');
+});
+
+test('hasIntroPlayedThisSession and markIntroPlayedThisSession persist per session', () => {
+  const store = new Map<string, string>();
+  const original = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => store.clear(),
+    key: () => null,
+    length: 0,
+  } as Storage;
+
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: mockStorage,
+  });
+
+  try {
+    assert.equal(hasIntroPlayedThisSession(), false);
+    markIntroPlayedThisSession();
+    assert.equal(store.get(INTRO_SESSION_PLAYED_KEY), 'true');
+    assert.equal(hasIntroPlayedThisSession(), true);
+  } finally {
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: original,
+    });
+  }
 });
 
 test('resolveSearchVfxPhase maps exact Video 2 timeline boundaries (0-2.5, 2.5-4.0, 4.0-6.5, 6.5-10.0)', () => {

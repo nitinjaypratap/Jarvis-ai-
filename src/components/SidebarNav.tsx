@@ -28,6 +28,10 @@ interface SidebarNavProps {
   onOpenAi?: () => void;
   onOpenTerminal?: () => void;
   onReplayIntro?: () => void;
+  fxEnabled?: boolean;
+  onToggleFx?: () => void;
+  sfxMuted?: boolean;
+  onToggleSfxMute?: () => void;
   unreadNotifications: number;
   unreadWhatsapp: number;
   offlineMode: boolean;
@@ -51,6 +55,10 @@ export function SidebarNav({
   onOpenAi,
   onOpenTerminal,
   onReplayIntro,
+  fxEnabled = true,
+  onToggleFx,
+  sfxMuted = true,
+  onToggleSfxMute,
   unreadNotifications,
   unreadWhatsapp,
   offlineMode,
@@ -132,6 +140,60 @@ export function SidebarNav({
           </span>
           <span className="text-[10px] text-[#00f0ff]">HUD</span>
         </button>
+      )}
+      {(onToggleFx || onToggleSfxMute) && (
+        <div className="space-y-1.5 rounded-xl border border-slate-800/80 bg-slate-900/55 px-3 py-2.5">
+          {onToggleFx && (
+            <button
+              type="button"
+              data-testid="sidebar-fx-toggle"
+              onClick={onToggleFx}
+              role="switch"
+              aria-checked={!fxEnabled}
+              className="w-full flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer"
+            >
+              <span>Reduced Motion / FX OFF</span>
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                  !fxEnabled
+                    ? 'bg-cyan-500/35 border-[#00f0ff]'
+                    : 'bg-slate-800 border-slate-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                    !fxEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </button>
+          )}
+          {onToggleSfxMute && (
+            <button
+              type="button"
+              data-testid="sidebar-sound-toggle"
+              onClick={onToggleSfxMute}
+              role="switch"
+              aria-checked={!sfxMuted}
+              className="w-full flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer pt-1 border-t border-slate-800/80"
+            >
+              <span>Sound effects</span>
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                  !sfxMuted
+                    ? 'bg-cyan-500/35 border-[#00f0ff]'
+                    : 'bg-slate-800 border-slate-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                    !sfxMuted ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </button>
+          )}
+        </div>
       )}
       {onOpenTerminal && (
         <button

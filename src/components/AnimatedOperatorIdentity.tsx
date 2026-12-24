@@ -149,7 +149,7 @@ export function AnimatedOperatorIdentity({
             compact ? 'text-[11px] sm:text-xs' : 'text-xs sm:text-sm'
           } font-display font-bold uppercase tracking-[0.22em] text-slate-100 drop-shadow-[0_2px_10px_rgba(0,112,243,0.55)]`}
         >
-          {periodLabel.toUpperCase()},
+          {periodLabel.toUpperCase()}, BOSS.
         </p>
       )}
 
@@ -161,14 +161,14 @@ export function AnimatedOperatorIdentity({
           setLocalReplay((k) => k + 1);
           onClickName?.();
         }}
-        className={`${compact ? 'mt-0.5' : 'mt-1'} inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold tracking-tight leading-tight cursor-pointer select-none break-words`}
+        className={`${compact ? 'mt-0.5' : 'mt-1'} inline-flex items-center justify-center flex-wrap max-w-full font-display font-extrabold uppercase tracking-tight leading-tight cursor-pointer select-none break-words`}
         style={{
-          fontSize: compact ? 'clamp(1.28rem, 4.8vw, 1.95rem)' : 'clamp(1.65rem, 4.6vw, 3.1rem)',
+          fontSize: compact ? 'clamp(1.22rem, 4.6vw, 1.9rem)' : 'clamp(1.6rem, 4.5vw, 3rem)',
         }}
       >
         {crownStyle === 'royal_gold' && !videoTextureActive ? (
           <span data-testid={`${testId}-tag`} className="jarvis-gold-title">
-            {fullLabel}
+            {fullLabel.toUpperCase()}
           </span>
         ) : (
           <AnimatedTextTag

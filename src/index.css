@@ -960,10 +960,26 @@
   filter: drop-shadow(0 0 14px rgba(255, 215, 0, 0.65)) drop-shadow(0 2px 6px rgba(245, 158, 11, 0.45));
 }
 
+@keyframes jarvisReactorBreathe {
+  0%, 100% {
+    transform: scale(0.985);
+    filter: brightness(0.96);
+  }
+  50% {
+    transform: scale(1.03);
+    filter: brightness(1.16);
+  }
+}
+
+.jarvis-reactor-breathe {
+  animation: jarvisReactorBreathe 4.5s ease-in-out infinite;
+}
+
 .jarvis-paused .jarvis-pcb-breathe,
 .jarvis-paused .jarvis-trace-cyan,
 .jarvis-paused .jarvis-trace-gold,
-.jarvis-paused .jarvis-trace-fast {
+.jarvis-paused .jarvis-trace-fast,
+.jarvis-paused .jarvis-reactor-breathe {
   animation-play-state: paused !important;
 }
 
@@ -972,6 +988,7 @@
   .jarvis-trace-cyan,
   .jarvis-trace-gold,
   .jarvis-trace-fast,
+  .jarvis-reactor-breathe,
   .jarvis-cyan-flash,
   .jarvis-boot-fade-out,
   .jarvis-shatter-ripple,

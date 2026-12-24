@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  Copy,
   ExternalLink,
   X,
 } from 'lucide-react';
@@ -167,7 +169,10 @@ export function CommandCenterView({
   voiceOutputEnabled,
   orbState,
   feelPhase,
+  activeProviderLabel,
   launchAction,
+  online = true,
+  offlineModeForced = false,
   homeConfig = DEFAULT_HOME_STUDIO_CONFIG,
   bannerWallpaper,
   nameAnimationConfig,
@@ -209,6 +214,7 @@ export function CommandCenterView({
   const [vfxVideoFailed, setVfxVideoFailed] = useState(false);
   const [resultPanelOpen, setResultPanelOpen] = useState(false);
   const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const [copiedResult, setCopiedResult] = useState(false);
 
   // V4 Fresh Quote + Typography variation on every open/refresh (no immediate repeat)
   const [quoteBundle] = useState<{ quote: V4Quote; style: QuoteTypographyStyle }>(() => {
@@ -230,6 +236,7 @@ export function CommandCenterView({
   const heartTimerRef = useRef<number | null>(null);
   const completedTimerRef = useRef<number | null>(null);
   const responseTimerRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
 
   const clearVfxFallbackTimers = () => {
     vfxFallbackTimersRef.current.forEach((id) => window.clearTimeout(id));
@@ -344,6 +351,7 @@ export function CommandCenterView({
       if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
       if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
       if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
     };
   }, []);
 
@@ -357,7 +365,7 @@ export function CommandCenterView({
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNow(new Date());
-    }, 30_000);
+    }, 15_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -943,6 +951,61 @@ export function CommandCenterView({
                     )}
                   </>
                 )}
+              </div>
+
+              {/* Result Panel Footer: Honest Mode Badge + Copy Response */}
+              <div className="shrink-0 pt-1.5 border-t border-[#00f0ff]/20 flex items-center justify-between gap-2">
+                <span
+                  data-testid="result-mode-badge"
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-mono font-semibold uppercase tracking-[0.12em] border ${
+                    online && !offlineModeForced
+                      ? 'bg-[#00f0ff]/10 border-[#00f0ff]/40 text-[#a5f3fc]'
+                      : 'bg-amber-500/10 border-amber-400/40 text-amber-200'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      online && !offlineModeForced ? 'bg-[#00f0ff]' : 'bg-amber-400'
+                    }`}
+                  />
+                  {online && !offlineModeForced ? activeProviderLabel : 'LOCAL / DEMO MODE'}
+                </span>
+
+                <button
+                  type="button"
+                  data-testid="copy-result-btn"
+                  disabled={!latestJarvisReply}
+                  onClick={() => {
+                    if (!latestJarvisReply) return;
+                    const markCopied = () => {
+                      setCopiedResult(true);
+                      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+                      copiedTimerRef.current = window.setTimeout(() => setCopiedResult(false), 1800);
+                    };
+                    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                      void navigator.clipboard
+                        .writeText(latestJarvisReply)
+                        .then(markCopied)
+                        .catch(() => showNotice('Clipboard unavailable. Select text to copy.'));
+                    } else {
+                      showNotice('Clipboard unavailable. Select text to copy.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#071630]/85 hover:bg-[#0b2349] border border-[#00f0ff]/35 text-[10px] font-mono font-semibold uppercase tracking-wider text-cyan-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  {copiedResult ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-300" aria-hidden="true" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      Copy Response
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           ) : (
