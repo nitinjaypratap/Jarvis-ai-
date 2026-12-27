@@ -29,6 +29,11 @@ import {
 } from './quantumArMath';
 import { formatQuantumNumber } from './quantumMath';
 import { soundEngine } from './soundEngine';
+import { resolveApiUrl } from '../lib/api';
+import {
+  getQuantumCapabilities,
+  type QuantumHardwareCapabilities,
+} from '../lib/nativeBridge';
 import type {
   AngleMode,
   ArToolId,
@@ -51,6 +56,7 @@ interface QuantumArHudProps {
     addToHistory?: boolean;
   }) => void;
   onSendValueToMemory: (value: number, label: string) => void;
+  onCapabilitiesLoaded?: (capabilities: QuantumHardwareCapabilities) => void;
   onToast: (message: string) => void;
 }
 
@@ -63,6 +69,7 @@ export function QuantumArHud({
   onChangeTool,
   onSendValueToCalc,
   onSendValueToMemory,
+  onCapabilitiesLoaded,
   onToast,
 }: QuantumArHudProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -122,6 +129,17 @@ export function QuantumArHud({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+  }, []);
+
+  // Safe Phase 03 capability probe (never starts an AR session or touches the camera stream)
+  const onCapabilitiesLoadedRef = useRef(onCapabilitiesLoaded);
+  onCapabilitiesLoadedRef.current = onCapabilitiesLoaded;
+  const quantumCapsRef = useRef<QuantumHardwareCapabilities | null>(null);
+
+  useEffect(() => {
+    const caps = getQuantumCapabilities();
+    quantumCapsRef.current = caps;
+    onCapabilitiesLoadedRef.current?.(caps);
   }, []);
 
   // Acquire rear camera stream only while QuantumArHud is mounted
@@ -432,7 +450,7 @@ export function QuantumArHud({
     setOcrScanning(true);
 
     try {
-      const response = await fetch('/api/jarvis/math-ocr', {
+      const response = await fetch(resolveApiUrl('/api/jarvis/math-ocr'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageDataUrl: dataUrl, angleMode }),

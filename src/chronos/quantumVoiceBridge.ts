@@ -109,6 +109,57 @@ const UNIT_ALIAS_MAP: Record<string, { category: UnitCategoryId; unitId: string;
   mb: { category: 'storage', unitId: 'mb', spoken: 'megabytes' },
   gb: { category: 'storage', unitId: 'gb', spoken: 'gigabytes' },
   tb: { category: 'storage', unitId: 'tb', spoken: 'terabytes' },
+  // Area
+  mm2: { category: 'area', unitId: 'mm2', spoken: 'square millimeters' },
+  'mm²': { category: 'area', unitId: 'mm2', spoken: 'square millimeters' },
+  'sq mm': { category: 'area', unitId: 'mm2', spoken: 'square millimeters' },
+  cm2: { category: 'area', unitId: 'cm2', spoken: 'square centimeters' },
+  'cm²': { category: 'area', unitId: 'cm2', spoken: 'square centimeters' },
+  'sq cm': { category: 'area', unitId: 'cm2', spoken: 'square centimeters' },
+  m2: { category: 'area', unitId: 'm2', spoken: 'square meters' },
+  'm²': { category: 'area', unitId: 'm2', spoken: 'square meters' },
+  sqm: { category: 'area', unitId: 'm2', spoken: 'square meters' },
+  'sq m': { category: 'area', unitId: 'm2', spoken: 'square meters' },
+  km2: { category: 'area', unitId: 'km2', spoken: 'square kilometers' },
+  'km²': { category: 'area', unitId: 'km2', spoken: 'square kilometers' },
+  'sq km': { category: 'area', unitId: 'km2', spoken: 'square kilometers' },
+  ha: { category: 'area', unitId: 'ha', spoken: 'hectares' },
+  hectare: { category: 'area', unitId: 'ha', spoken: 'hectares' },
+  hectares: { category: 'area', unitId: 'ha', spoken: 'hectares' },
+  ac: { category: 'area', unitId: 'ac', spoken: 'acres' },
+  acre: { category: 'area', unitId: 'ac', spoken: 'acres' },
+  acres: { category: 'area', unitId: 'ac', spoken: 'acres' },
+  ft2: { category: 'area', unitId: 'ft2', spoken: 'square feet' },
+  'ft²': { category: 'area', unitId: 'ft2', spoken: 'square feet' },
+  sqft: { category: 'area', unitId: 'ft2', spoken: 'square feet' },
+  'sq ft': { category: 'area', unitId: 'ft2', spoken: 'square feet' },
+  // Volume
+  mm3: { category: 'volume', unitId: 'mm3', spoken: 'cubic millimeters' },
+  'mm³': { category: 'volume', unitId: 'mm3', spoken: 'cubic millimeters' },
+  cm3: { category: 'volume', unitId: 'cm3', spoken: 'cubic centimeters' },
+  'cm³': { category: 'volume', unitId: 'cm3', spoken: 'cubic centimeters' },
+  cc: { category: 'volume', unitId: 'cm3', spoken: 'cubic centimeters' },
+  m3: { category: 'volume', unitId: 'm3', spoken: 'cubic meters' },
+  'm³': { category: 'volume', unitId: 'm3', spoken: 'cubic meters' },
+  l: { category: 'volume', unitId: 'L', spoken: 'litres' },
+  litre: { category: 'volume', unitId: 'L', spoken: 'litres' },
+  litres: { category: 'volume', unitId: 'L', spoken: 'litres' },
+  liter: { category: 'volume', unitId: 'L', spoken: 'litres' },
+  liters: { category: 'volume', unitId: 'L', spoken: 'litres' },
+  ml: { category: 'volume', unitId: 'mL', spoken: 'millilitres' },
+  millilitre: { category: 'volume', unitId: 'mL', spoken: 'millilitres' },
+  millilitres: { category: 'volume', unitId: 'mL', spoken: 'millilitres' },
+  milliliter: { category: 'volume', unitId: 'mL', spoken: 'millilitres' },
+  milliliters: { category: 'volume', unitId: 'mL', spoken: 'millilitres' },
+  gal: { category: 'volume', unitId: 'gal_us', spoken: 'US gallons' },
+  gallon: { category: 'volume', unitId: 'gal_us', spoken: 'US gallons' },
+  gallons: { category: 'volume', unitId: 'gal_us', spoken: 'US gallons' },
+  'us gallon': { category: 'volume', unitId: 'gal_us', spoken: 'US gallons' },
+  'us gallons': { category: 'volume', unitId: 'gal_us', spoken: 'US gallons' },
+  ft3: { category: 'volume', unitId: 'ft3', spoken: 'cubic feet' },
+  'ft³': { category: 'volume', unitId: 'ft3', spoken: 'cubic feet' },
+  cuft: { category: 'volume', unitId: 'ft3', spoken: 'cubic feet' },
+  'cu ft': { category: 'volume', unitId: 'ft3', spoken: 'cubic feet' },
 };
 
 function resolveUnitAlias(raw: string): { category: UnitCategoryId; unitId: string; spoken: string } | null {
@@ -196,9 +247,9 @@ export function parseQuantumVoiceCommand(
     };
   }
 
-  // Unit Conversion: "convert 120 km/h to m/s"
+  // Unit Conversion: "convert 120 km/h to m/s", "convert 2 m² to ft²"
   const convertMatch = cleaned.match(
-    /(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([a-zA-Z°/ ]+?)\s+(?:to|into|in)\s+([a-zA-Z°/ ]+)$/i,
+    /(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([a-zA-Z0-9°²³/ ]+?)\s+(?:to|into|in)\s+([a-zA-Z0-9°²³/ ]+)$/i,
   );
   if (convertMatch) {
     const val = Number(convertMatch[1]);

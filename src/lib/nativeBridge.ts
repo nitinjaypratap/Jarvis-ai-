@@ -106,6 +106,11 @@ interface JarvisNativeInterface {
   cancelGeminiDirectRequest?: (requestId: string) => void;
   releaseWebMicrophone?: () => void;
   getMicrophoneState?: () => string;
+  getQuantumCapabilities?: () => string;
+  getQuantumCameraIntrinsics?: (cameraId: string) => string;
+  getQuantumAvailableSensors?: () => string;
+  startQuantumSensorStream?: (optionsJson: string) => string;
+  stopQuantumSensorStream?: () => string;
 }
 
 declare global {
@@ -878,3 +883,770 @@ export async function collectHardwareSnapshot(
     notificationsPaused: currentState.notificationsPaused,
   };
 }
+
+// =====================================================================
+// PHASE 03: JARVIS QUANTUM NATIVE HARDWARE, CAMERA2 & SENSOR BRIDGE
+// =====================================================================
+
+export type QuantumSupportState =
+  | 'supported'
+  | 'unsupported'
+  | 'requires_installation'
+  | 'permission_denied'
+  | 'unavailable'
+  | 'error';
+
+export type QuantumArCoreInstallStatus =
+  | 'installed'
+  | 'not_installed'
+  | 'update_required'
+  | 'unsupported'
+  | 'unknown'
+  | 'error';
+
+export type QuantumSensorType =
+  | 'gyroscope'
+  | 'rotationVector'
+  | 'accelerometer'
+  | 'linearAcceleration';
+
+export type QuantumCameraHardwareLevel =
+  | 'legacy'
+  | 'limited'
+  | 'full'
+  | 'level_3'
+  | 'external'
+  | 'unavailable';
+
+export interface QuantumSensorInfo {
+  readonly available: boolean;
+  readonly status: QuantumSupportState;
+  readonly name?: string;
+  readonly vendor?: string;
+  readonly resolution?: number;
+  readonly maximumRange?: number;
+  readonly minDelayUs?: number;
+  readonly maxDelayUs?: number;
+  readonly powerMa?: number;
+  readonly units: string;
+  readonly includesGravity: boolean;
+  readonly note?: string;
+}
+
+export interface QuantumAvailableSensorsMap {
+  readonly gyroscope: QuantumSensorInfo;
+  readonly rotationVector: QuantumSensorInfo;
+  readonly accelerometer: QuantumSensorInfo;
+  readonly linearAcceleration: QuantumSensorInfo;
+}
+
+export interface QuantumAvailableSensorsResponse {
+  readonly ok: boolean;
+  readonly status: QuantumSupportState;
+  readonly coordinateSystem: string;
+  readonly streaming: boolean;
+  readonly sensors: QuantumAvailableSensorsMap;
+  readonly error?: string;
+}
+
+export interface QuantumSamplingOptions {
+  readonly minIntervalMs: number;
+  readonly maxIntervalMs: number;
+  readonly defaultIntervalMs: number;
+  readonly highSamplingRatePermissionRequired: boolean;
+  readonly supportedDelays: readonly string[];
+}
+
+export interface QuantumHardwareCapabilities {
+  readonly ok: boolean;
+  readonly platform: 'android' | 'web';
+  readonly androidSdk: number | null;
+  readonly deviceManufacturer: string | null;
+  readonly deviceModel: string | null;
+  readonly camera2Status: QuantumSupportState;
+  readonly availableCameraIds: readonly string[];
+  readonly primaryBackCameraId: string | null;
+  readonly cameraHardwareLevel: QuantumCameraHardwareLevel;
+  readonly arCoreAvailability: QuantumSupportState;
+  readonly arCoreInstallStatus: QuantumArCoreInstallStatus;
+  readonly arCoreRawAvailability: string;
+  readonly depthApiStatus: QuantumSupportState;
+  readonly rawDepthApiStatus: QuantumSupportState;
+  /** Always false in Phase 03: capability probe never activates an AR session. */
+  readonly depthApiActive: boolean;
+  readonly depthApiNote?: string;
+  readonly availableSensors: QuantumAvailableSensorsMap;
+  readonly samplingOptions: QuantumSamplingOptions | null;
+  readonly error?: string;
+}
+
+export interface QuantumRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface QuantumSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface QuantumPhysicalSizeMm {
+  readonly widthMm: number;
+  readonly heightMm: number;
+}
+
+export interface QuantumZoomRange {
+  readonly min: number;
+  readonly max: number;
+}
+
+export interface QuantumCameraIntrinsicsResponse {
+  readonly ok: boolean;
+  readonly status: QuantumSupportState;
+  readonly cameraId: string | null;
+  readonly lensFacing: 'back' | 'front' | 'external' | 'unknown';
+  readonly sensorOrientationDeg: number | null;
+  readonly hardwareLevel: QuantumCameraHardwareLevel;
+  readonly focalLengthMm: number | null;
+  readonly availableFocalLengthsMm: readonly number[];
+  readonly availableApertures: readonly number[] | null;
+  readonly maxDigitalZoom: number | null;
+  readonly zoomRatioRange: QuantumZoomRange | null;
+  readonly activeArraySize: QuantumRect | null;
+  readonly pixelArraySize: QuantumSize | null;
+  readonly physicalSizeMm: QuantumPhysicalSizeMm | null;
+  readonly intrinsicCalibrationStatus: 'supported' | 'unavailable';
+  readonly intrinsicCalibration: readonly number[] | null;
+  readonly intrinsicCalibrationMatrix: readonly (readonly number[])[] | null;
+  readonly lensDistortionStatus: 'supported' | 'unavailable';
+  readonly lensDistortionSource: string;
+  readonly lensDistortion: readonly number[] | null;
+  readonly coordinateSystemNote?: string;
+  readonly error?: string;
+}
+
+export interface QuantumSensorEvent {
+  readonly sensor: QuantumSensorType;
+  readonly timestampNs: number;
+  readonly timestampNsExact: string;
+  readonly values: readonly number[];
+  readonly accuracy: number;
+  readonly accuracyLabel: 'unreliable' | 'low' | 'medium' | 'high' | 'unknown';
+  readonly units: string;
+  readonly includesGravity: boolean;
+  readonly coordinateSystem: string;
+  readonly actualIntervalMs: number;
+  readonly samplingPeriodUs: number;
+}
+
+export interface QuantumSensorStreamOptions {
+  readonly intervalMs?: number;
+  readonly sensors?: readonly QuantumSensorType[];
+}
+
+export interface QuantumSensorStreamResult {
+  readonly ok: boolean;
+  readonly streaming: boolean;
+  readonly status?: QuantumSupportState;
+  readonly registeredSensors: readonly QuantumSensorType[];
+  readonly unavailableSensors: readonly string[];
+  readonly actualIntervalMs: number | null;
+  readonly samplingPeriodUs: number | null;
+  readonly coordinateSystem?: string;
+  readonly error?: string;
+}
+
+const VALID_SUPPORT_STATES: readonly QuantumSupportState[] = [
+  'supported',
+  'unsupported',
+  'requires_installation',
+  'permission_denied',
+  'unavailable',
+  'error',
+];
+
+const VALID_INSTALL_STATUSES: readonly QuantumArCoreInstallStatus[] = [
+  'installed',
+  'not_installed',
+  'update_required',
+  'unsupported',
+  'unknown',
+  'error',
+];
+
+const VALID_HARDWARE_LEVELS: readonly QuantumCameraHardwareLevel[] = [
+  'legacy',
+  'limited',
+  'full',
+  'level_3',
+  'external',
+  'unavailable',
+];
+
+const VALID_SENSOR_TYPES: readonly QuantumSensorType[] = [
+  'gyroscope',
+  'rotationVector',
+  'accelerometer',
+  'linearAcceleration',
+];
+
+const VALID_ACCURACY_LABELS: readonly QuantumSensorEvent['accuracyLabel'][] = [
+  'unreliable',
+  'low',
+  'medium',
+  'high',
+  'unknown',
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asSupportState(value: unknown, fallback: QuantumSupportState = 'unavailable'): QuantumSupportState {
+  return typeof value === 'string' && (VALID_SUPPORT_STATES as readonly string[]).includes(value)
+    ? (value as QuantumSupportState)
+    : fallback;
+}
+
+function asInstallStatus(value: unknown, fallback: QuantumArCoreInstallStatus = 'unknown'): QuantumArCoreInstallStatus {
+  return typeof value === 'string' && (VALID_INSTALL_STATUSES as readonly string[]).includes(value)
+    ? (value as QuantumArCoreInstallStatus)
+    : fallback;
+}
+
+function asHardwareLevel(value: unknown): QuantumCameraHardwareLevel {
+  return typeof value === 'string' && (VALID_HARDWARE_LEVELS as readonly string[]).includes(value)
+    ? (value as QuantumCameraHardwareLevel)
+    : 'unavailable';
+}
+
+function asFiniteNumberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function asStringOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function asFiniteNumberArray(value: unknown): number[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: number[] = [];
+  for (const item of value) {
+    if (typeof item !== 'number' || !Number.isFinite(item)) return null;
+    out.push(item);
+  }
+  return out;
+}
+
+function buildUnavailableSensorInfo(units: string, includesGravity: boolean, status: QuantumSupportState = 'unavailable'): QuantumSensorInfo {
+  return {
+    available: false,
+    status,
+    units,
+    includesGravity,
+  };
+}
+
+function buildUnavailableSensorsMap(status: QuantumSupportState = 'unavailable'): QuantumAvailableSensorsMap {
+  return {
+    gyroscope: buildUnavailableSensorInfo('rad/s', false, status),
+    rotationVector: buildUnavailableSensorInfo('unitless_quaternion', false, status),
+    accelerometer: buildUnavailableSensorInfo('m/s^2', true, status),
+    linearAcceleration: buildUnavailableSensorInfo('m/s^2', false, status),
+  };
+}
+
+function parseSensorInfo(raw: unknown, defaultUnits: string, defaultIncludesGravity: boolean): QuantumSensorInfo {
+  if (!isRecord(raw)) {
+    return buildUnavailableSensorInfo(defaultUnits, defaultIncludesGravity, 'unavailable');
+  }
+  const available = Boolean(raw.available);
+  const status = asSupportState(raw.status, available ? 'supported' : 'unsupported');
+  return {
+    available,
+    status,
+    name: typeof raw.name === 'string' ? raw.name : undefined,
+    vendor: typeof raw.vendor === 'string' ? raw.vendor : undefined,
+    resolution: asFiniteNumberOrNull(raw.resolution) ?? undefined,
+    maximumRange: asFiniteNumberOrNull(raw.maximumRange) ?? undefined,
+    minDelayUs: asFiniteNumberOrNull(raw.minDelayUs) ?? undefined,
+    maxDelayUs: asFiniteNumberOrNull(raw.maxDelayUs) ?? undefined,
+    powerMa: asFiniteNumberOrNull(raw.powerMa) ?? undefined,
+    units: typeof raw.units === 'string' ? raw.units : defaultUnits,
+    includesGravity: typeof raw.includesGravity === 'boolean' ? raw.includesGravity : defaultIncludesGravity,
+    note: typeof raw.note === 'string' ? raw.note : undefined,
+  };
+}
+
+function parseSensorsMap(raw: unknown): QuantumAvailableSensorsMap {
+  if (!isRecord(raw)) return buildUnavailableSensorsMap('unavailable');
+  return {
+    gyroscope: parseSensorInfo(raw.gyroscope, 'rad/s', false),
+    rotationVector: parseSensorInfo(raw.rotationVector, 'unitless_quaternion', false),
+    accelerometer: parseSensorInfo(raw.accelerometer, 'm/s^2', true),
+    linearAcceleration: parseSensorInfo(raw.linearAcceleration, 'm/s^2', false),
+  };
+}
+
+function safeJsonParse(raw: string): unknown | null {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+export function createUnavailableQuantumCapabilities(error = 'Native Android hardware bridge is unavailable in web mode.'): QuantumHardwareCapabilities {
+  return {
+    ok: false,
+    platform: 'web',
+    androidSdk: null,
+    deviceManufacturer: null,
+    deviceModel: null,
+    camera2Status: 'unavailable',
+    availableCameraIds: [],
+    primaryBackCameraId: null,
+    cameraHardwareLevel: 'unavailable',
+    arCoreAvailability: 'unavailable',
+    arCoreInstallStatus: 'unknown',
+    arCoreRawAvailability: 'UNAVAILABLE_WEB_MODE',
+    depthApiStatus: 'unavailable',
+    rawDepthApiStatus: 'unavailable',
+    depthApiActive: false,
+    availableSensors: buildUnavailableSensorsMap('unavailable'),
+    samplingOptions: null,
+    error,
+  };
+}
+
+export function parseQuantumCapabilitiesResponse(raw: string): QuantumHardwareCapabilities {
+  const parsed = safeJsonParse(raw);
+  if (!isRecord(parsed)) {
+    return {
+      ...createUnavailableQuantumCapabilities('Malformed native Quantum capabilities response.'),
+      platform: 'android',
+      arCoreAvailability: 'error',
+      arCoreInstallStatus: 'error',
+      camera2Status: 'error',
+      depthApiStatus: 'error',
+      rawDepthApiStatus: 'error',
+    };
+  }
+  if (parsed.ok === false && typeof parsed.error === 'string' && !('arCoreAvailability' in parsed)) {
+    return {
+      ...createUnavailableQuantumCapabilities(parsed.error),
+      platform: 'android',
+      camera2Status: asSupportState(parsed.status, 'error'),
+      arCoreAvailability: asSupportState(parsed.status, 'error'),
+      depthApiStatus: asSupportState(parsed.status, 'error'),
+      rawDepthApiStatus: asSupportState(parsed.status, 'error'),
+    };
+  }
+
+  const samplingRaw = isRecord(parsed.samplingOptions) ? parsed.samplingOptions : null;
+  const samplingOptions: QuantumSamplingOptions | null = samplingRaw
+    ? {
+        minIntervalMs: asFiniteNumberOrNull(samplingRaw.minIntervalMs) ?? 10,
+        maxIntervalMs: asFiniteNumberOrNull(samplingRaw.maxIntervalMs) ?? 1000,
+        defaultIntervalMs: asFiniteNumberOrNull(samplingRaw.defaultIntervalMs) ?? 50,
+        highSamplingRatePermissionRequired: Boolean(samplingRaw.highSamplingRatePermissionRequired),
+        supportedDelays: Array.isArray(samplingRaw.supportedDelays)
+          ? samplingRaw.supportedDelays.filter((x): x is string => typeof x === 'string')
+          : [],
+      }
+    : null;
+
+  return {
+    ok: parsed.ok !== false,
+    platform: 'android',
+    androidSdk: asFiniteNumberOrNull(parsed.androidSdk),
+    deviceManufacturer: asStringOrNull(parsed.deviceManufacturer),
+    deviceModel: asStringOrNull(parsed.deviceModel),
+    camera2Status: asSupportState(parsed.camera2Status, 'unavailable'),
+    availableCameraIds: Array.isArray(parsed.availableCameraIds)
+      ? parsed.availableCameraIds.filter((x): x is string => typeof x === 'string')
+      : [],
+    primaryBackCameraId: asStringOrNull(parsed.primaryBackCameraId),
+    cameraHardwareLevel: asHardwareLevel(parsed.cameraHardwareLevel),
+    arCoreAvailability: asSupportState(parsed.arCoreAvailability, 'unavailable'),
+    arCoreInstallStatus: asInstallStatus(parsed.arCoreInstallStatus, 'unknown'),
+    arCoreRawAvailability:
+      typeof parsed.arCoreRawAvailability === 'string' ? parsed.arCoreRawAvailability : 'UNKNOWN_ERROR',
+    depthApiStatus: asSupportState(parsed.depthApiStatus, 'unavailable'),
+    rawDepthApiStatus: asSupportState(parsed.rawDepthApiStatus, 'unavailable'),
+    // Phase 03 strictly never activates a live AR session
+    depthApiActive: false,
+    depthApiNote: typeof parsed.depthApiNote === 'string' ? parsed.depthApiNote : undefined,
+    availableSensors: parseSensorsMap(parsed.availableSensors),
+    samplingOptions,
+    error: typeof parsed.error === 'string' ? parsed.error : undefined,
+  };
+}
+
+export function createUnavailableCameraIntrinsics(
+  error = 'Native Camera2 intrinsics are unavailable in web mode.',
+  status: QuantumSupportState = 'unavailable',
+): QuantumCameraIntrinsicsResponse {
+  return {
+    ok: false,
+    status,
+    cameraId: null,
+    lensFacing: 'unknown',
+    sensorOrientationDeg: null,
+    hardwareLevel: 'unavailable',
+    focalLengthMm: null,
+    availableFocalLengthsMm: [],
+    availableApertures: null,
+    maxDigitalZoom: null,
+    zoomRatioRange: null,
+    activeArraySize: null,
+    pixelArraySize: null,
+    physicalSizeMm: null,
+    intrinsicCalibrationStatus: 'unavailable',
+    intrinsicCalibration: null,
+    intrinsicCalibrationMatrix: null,
+    lensDistortionStatus: 'unavailable',
+    lensDistortionSource: 'unavailable',
+    lensDistortion: null,
+    error,
+  };
+}
+
+export function parseQuantumCameraIntrinsicsResponse(raw: string): QuantumCameraIntrinsicsResponse {
+  const parsed = safeJsonParse(raw);
+  if (!isRecord(parsed)) {
+    return createUnavailableCameraIntrinsics('Malformed native Camera2 intrinsics response.', 'error');
+  }
+  if (parsed.ok === false) {
+    return createUnavailableCameraIntrinsics(
+      typeof parsed.error === 'string' ? parsed.error : 'Camera2 intrinsics unavailable.',
+      asSupportState(parsed.status, 'unavailable'),
+    );
+  }
+
+  const facingRaw = parsed.lensFacing;
+  const lensFacing: QuantumCameraIntrinsicsResponse['lensFacing'] =
+    facingRaw === 'back' || facingRaw === 'front' || facingRaw === 'external' ? facingRaw : 'unknown';
+
+  const activeRaw = isRecord(parsed.activeArraySize) ? parsed.activeArraySize : null;
+  const activeArraySize: QuantumRect | null =
+    activeRaw &&
+    asFiniteNumberOrNull(activeRaw.left) !== null &&
+    asFiniteNumberOrNull(activeRaw.top) !== null &&
+    asFiniteNumberOrNull(activeRaw.right) !== null &&
+    asFiniteNumberOrNull(activeRaw.bottom) !== null &&
+    asFiniteNumberOrNull(activeRaw.width) !== null &&
+    asFiniteNumberOrNull(activeRaw.height) !== null
+      ? {
+          left: activeRaw.left as number,
+          top: activeRaw.top as number,
+          right: activeRaw.right as number,
+          bottom: activeRaw.bottom as number,
+          width: activeRaw.width as number,
+          height: activeRaw.height as number,
+        }
+      : null;
+
+  const pixelRaw = isRecord(parsed.pixelArraySize) ? parsed.pixelArraySize : null;
+  const pixelArraySize: QuantumSize | null =
+    pixelRaw &&
+    asFiniteNumberOrNull(pixelRaw.width) !== null &&
+    asFiniteNumberOrNull(pixelRaw.height) !== null
+      ? { width: pixelRaw.width as number, height: pixelRaw.height as number }
+      : null;
+
+  const physRaw = isRecord(parsed.physicalSizeMm) ? parsed.physicalSizeMm : null;
+  const physicalSizeMm: QuantumPhysicalSizeMm | null =
+    physRaw &&
+    asFiniteNumberOrNull(physRaw.widthMm) !== null &&
+    asFiniteNumberOrNull(physRaw.heightMm) !== null
+      ? { widthMm: physRaw.widthMm as number, heightMm: physRaw.heightMm as number }
+      : null;
+
+  const zoomRaw = isRecord(parsed.zoomRatioRange) ? parsed.zoomRatioRange : null;
+  const zoomRatioRange: QuantumZoomRange | null =
+    zoomRaw &&
+    asFiniteNumberOrNull(zoomRaw.min) !== null &&
+    asFiniteNumberOrNull(zoomRaw.max) !== null
+      ? { min: zoomRaw.min as number, max: zoomRaw.max as number }
+      : null;
+
+  const intrinsicCalibration = asFiniteNumberArray(parsed.intrinsicCalibration);
+  let intrinsicCalibrationMatrix: number[][] | null = null;
+  if (Array.isArray(parsed.intrinsicCalibrationMatrix) && parsed.intrinsicCalibrationMatrix.length === 3) {
+    const rows: number[][] = [];
+    for (const r of parsed.intrinsicCalibrationMatrix) {
+      const numRow = asFiniteNumberArray(r);
+      if (numRow && numRow.length === 3) rows.push(numRow);
+    }
+    if (rows.length === 3) intrinsicCalibrationMatrix = rows;
+  }
+
+  const lensDistortion = asFiniteNumberArray(parsed.lensDistortion);
+
+  return {
+    ok: true,
+    status: asSupportState(parsed.status, 'supported'),
+    cameraId: asStringOrNull(parsed.cameraId),
+    lensFacing,
+    sensorOrientationDeg: asFiniteNumberOrNull(parsed.sensorOrientationDeg),
+    hardwareLevel: asHardwareLevel(parsed.hardwareLevel),
+    focalLengthMm: asFiniteNumberOrNull(parsed.focalLengthMm),
+    availableFocalLengthsMm: asFiniteNumberArray(parsed.availableFocalLengthsMm) ?? [],
+    availableApertures: asFiniteNumberArray(parsed.availableApertures),
+    maxDigitalZoom: asFiniteNumberOrNull(parsed.maxDigitalZoom),
+    zoomRatioRange,
+    activeArraySize,
+    pixelArraySize,
+    physicalSizeMm,
+    intrinsicCalibrationStatus:
+      intrinsicCalibration && intrinsicCalibration.length >= 5 ? 'supported' : 'unavailable',
+    intrinsicCalibration:
+      intrinsicCalibration && intrinsicCalibration.length >= 5 ? intrinsicCalibration : null,
+    intrinsicCalibrationMatrix:
+      intrinsicCalibration && intrinsicCalibration.length >= 5 ? intrinsicCalibrationMatrix : null,
+    lensDistortionStatus: lensDistortion && lensDistortion.length > 0 ? 'supported' : 'unavailable',
+    lensDistortionSource:
+      lensDistortion && lensDistortion.length > 0 && typeof parsed.lensDistortionSource === 'string'
+        ? parsed.lensDistortionSource
+        : 'unavailable',
+    lensDistortion: lensDistortion && lensDistortion.length > 0 ? lensDistortion : null,
+    coordinateSystemNote:
+      typeof parsed.coordinateSystemNote === 'string' ? parsed.coordinateSystemNote : undefined,
+  };
+}
+
+export function parseQuantumAvailableSensorsResponse(raw: string): QuantumAvailableSensorsResponse {
+  const parsed = safeJsonParse(raw);
+  if (!isRecord(parsed)) {
+    return {
+      ok: false,
+      status: 'error',
+      coordinateSystem: 'unknown',
+      streaming: false,
+      sensors: buildUnavailableSensorsMap('error'),
+      error: 'Malformed native sensor availability response.',
+    };
+  }
+  return {
+    ok: parsed.ok !== false,
+    status: asSupportState(parsed.status, 'unavailable'),
+    coordinateSystem: typeof parsed.coordinateSystem === 'string' ? parsed.coordinateSystem : 'unknown',
+    streaming: Boolean(parsed.streaming),
+    sensors: parseSensorsMap(parsed.sensors),
+    error: typeof parsed.error === 'string' ? parsed.error : undefined,
+  };
+}
+
+export function parseQuantumSensorEvent(detail: unknown): QuantumSensorEvent | null {
+  if (!isRecord(detail)) return null;
+  const sensor = detail.sensor;
+  if (typeof sensor !== 'string' || !(VALID_SENSOR_TYPES as readonly string[]).includes(sensor)) {
+    return null;
+  }
+  const timestampNs = asFiniteNumberOrNull(detail.timestampNs);
+  const values = asFiniteNumberArray(detail.values);
+  if (timestampNs === null || !values || values.length === 0) return null;
+
+  const accuracyLabel =
+    typeof detail.accuracyLabel === 'string' &&
+    (VALID_ACCURACY_LABELS as readonly string[]).includes(detail.accuracyLabel)
+      ? (detail.accuracyLabel as QuantumSensorEvent['accuracyLabel'])
+      : 'unknown';
+
+  return {
+    sensor: sensor as QuantumSensorType,
+    timestampNs,
+    timestampNsExact:
+      typeof detail.timestampNsExact === 'string' && detail.timestampNsExact.length > 0
+        ? detail.timestampNsExact
+        : String(Math.trunc(timestampNs)),
+    values,
+    accuracy: asFiniteNumberOrNull(detail.accuracy) ?? -1,
+    accuracyLabel,
+    units: typeof detail.units === 'string' ? detail.units : 'unknown',
+    includesGravity: Boolean(detail.includesGravity),
+    coordinateSystem: typeof detail.coordinateSystem === 'string' ? detail.coordinateSystem : 'unknown',
+    actualIntervalMs: asFiniteNumberOrNull(detail.actualIntervalMs) ?? 0,
+    samplingPeriodUs: asFiniteNumberOrNull(detail.samplingPeriodUs) ?? 0,
+  };
+}
+
+export function getQuantumCapabilities(): QuantumHardwareCapabilities {
+  if (typeof window === 'undefined' || !window.JarvisNative?.getQuantumCapabilities) {
+    return createUnavailableQuantumCapabilities();
+  }
+  try {
+    return parseQuantumCapabilitiesResponse(window.JarvisNative.getQuantumCapabilities());
+  } catch (err) {
+    return {
+      ...createUnavailableQuantumCapabilities(
+        err instanceof Error ? err.message : 'Failed to query native Quantum capabilities.',
+      ),
+      platform: 'android',
+      camera2Status: 'error',
+      arCoreAvailability: 'error',
+      arCoreInstallStatus: 'error',
+      depthApiStatus: 'error',
+      rawDepthApiStatus: 'error',
+    };
+  }
+}
+
+export function getQuantumCameraIntrinsics(cameraId?: string): QuantumCameraIntrinsicsResponse {
+  if (typeof window === 'undefined' || !window.JarvisNative?.getQuantumCameraIntrinsics) {
+    return createUnavailableCameraIntrinsics();
+  }
+  try {
+    return parseQuantumCameraIntrinsicsResponse(
+      window.JarvisNative.getQuantumCameraIntrinsics(cameraId ?? ''),
+    );
+  } catch (err) {
+    return createUnavailableCameraIntrinsics(
+      err instanceof Error ? err.message : 'Failed to query native Camera2 intrinsics.',
+      'error',
+    );
+  }
+}
+
+export function getQuantumAvailableSensors(): QuantumAvailableSensorsResponse {
+  if (typeof window === 'undefined' || !window.JarvisNative?.getQuantumAvailableSensors) {
+    return {
+      ok: false,
+      status: 'unavailable',
+      coordinateSystem: 'unknown',
+      streaming: false,
+      sensors: buildUnavailableSensorsMap('unavailable'),
+      error: 'Native Android sensor bridge is unavailable in web mode.',
+    };
+  }
+  try {
+    return parseQuantumAvailableSensorsResponse(window.JarvisNative.getQuantumAvailableSensors());
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'error',
+      coordinateSystem: 'unknown',
+      streaming: false,
+      sensors: buildUnavailableSensorsMap('error'),
+      error: err instanceof Error ? err.message : 'Failed to query native motion sensors.',
+    };
+  }
+}
+
+export function startQuantumSensorStream(
+  options: QuantumSensorStreamOptions = {},
+): QuantumSensorStreamResult {
+  if (typeof window === 'undefined' || !window.JarvisNative?.startQuantumSensorStream) {
+    return {
+      ok: false,
+      streaming: false,
+      status: 'unavailable',
+      registeredSensors: [],
+      unavailableSensors: [],
+      actualIntervalMs: null,
+      samplingPeriodUs: null,
+      error: 'Native Android sensor streaming is unavailable in web mode.',
+    };
+  }
+  const clampedIntervalMs =
+    typeof options.intervalMs === 'number' && Number.isFinite(options.intervalMs)
+      ? Math.max(10, Math.min(1000, Math.round(options.intervalMs)))
+      : 50;
+  const payload = JSON.stringify({
+    intervalMs: clampedIntervalMs,
+    ...(options.sensors && options.sensors.length > 0 ? { sensors: options.sensors } : {}),
+  });
+  try {
+    const parsed = safeJsonParse(window.JarvisNative.startQuantumSensorStream(payload));
+    if (!isRecord(parsed)) {
+      return {
+        ok: false,
+        streaming: false,
+        status: 'error',
+        registeredSensors: [],
+        unavailableSensors: [],
+        actualIntervalMs: null,
+        samplingPeriodUs: null,
+        error: 'Malformed native sensor stream response.',
+      };
+    }
+    const registered = Array.isArray(parsed.registeredSensors)
+      ? parsed.registeredSensors.filter(
+          (x): x is QuantumSensorType =>
+            typeof x === 'string' && (VALID_SENSOR_TYPES as readonly string[]).includes(x),
+        )
+      : [];
+    const unavailable = Array.isArray(parsed.unavailableSensors)
+      ? parsed.unavailableSensors.filter((x): x is string => typeof x === 'string')
+      : [];
+    return {
+      ok: Boolean(parsed.ok),
+      streaming: Boolean(parsed.streaming),
+      status: parsed.ok === false ? asSupportState(parsed.status, 'error') : 'supported',
+      registeredSensors: registered,
+      unavailableSensors: unavailable,
+      actualIntervalMs: asFiniteNumberOrNull(parsed.actualIntervalMs),
+      samplingPeriodUs: asFiniteNumberOrNull(parsed.samplingPeriodUs),
+      coordinateSystem: typeof parsed.coordinateSystem === 'string' ? parsed.coordinateSystem : undefined,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      streaming: false,
+      status: 'error',
+      registeredSensors: [],
+      unavailableSensors: [],
+      actualIntervalMs: null,
+      samplingPeriodUs: null,
+      error: err instanceof Error ? err.message : 'Failed to start native sensor stream.',
+    };
+  }
+}
+
+export function stopQuantumSensorStream(): { ok: boolean; streaming: boolean } {
+  if (typeof window === 'undefined' || !window.JarvisNative?.stopQuantumSensorStream) {
+    return { ok: true, streaming: false };
+  }
+  try {
+    const parsed = safeJsonParse(window.JarvisNative.stopQuantumSensorStream());
+    if (isRecord(parsed)) {
+      return { ok: Boolean(parsed.ok), streaming: Boolean(parsed.streaming) };
+    }
+    return { ok: false, streaming: false };
+  } catch {
+    return { ok: false, streaming: false };
+  }
+}
+
+/**
+ * Subscribes to native Android IMU sensor events dispatched on
+ * `window` as `CustomEvent('jarvis-quantum-sensor', { detail })`.
+ * Malformed payloads are ignored safely. Returns an unsubscribe cleanup function.
+ */
+export function subscribeQuantumSensorEvents(
+  listener: (event: QuantumSensorEvent) => void,
+): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {
+      // No-op in non-browser runtimes
+    };
+  }
+  const handler = (ev: Event) => {
+    const detail = (ev as CustomEvent<unknown>).detail;
+    const parsed = parseQuantumSensorEvent(detail);
+    if (parsed) {
+      listener(parsed);
+    }
+  };
+  window.addEventListener('jarvis-quantum-sensor', handler);
+  return () => {
+    window.removeEventListener('jarvis-quantum-sensor', handler);
+  };
+}
+

@@ -97,6 +97,7 @@ public class MainActivity extends BridgeActivity {
     private final Runnable stopAlarmRunnable = this::stopAlarmInternal;
     private SettingsRepository settingsRepository;
     private GeminiService geminiService;
+    private JarvisQuantumHardware quantumHardware;
     private final MicrophoneStateManager micManager = new MicrophoneStateManager();
     private final ScreenCoachState.Listener screenCoachListener = snapshot -> {
         JSONObject payload = buildScreenCoachPayload(snapshot);
@@ -370,6 +371,10 @@ public class MainActivity extends BridgeActivity {
 
         settingsRepository = SettingsRepository.getInstance(this);
         geminiService = new GeminiService(this);
+        quantumHardware = new JarvisQuantumHardware(
+            this,
+            payload -> dispatchLocalLlmEvent("jarvis-quantum-sensor", payload)
+        );
         micManager.registerWebMicReleaser(() -> dispatchSimpleEvent("jarvis-release-web-mic"));
         ScreenCoachService.attachMicManager(micManager);
         LiveScreenAgentService.attachMicManager(micManager);
@@ -858,6 +863,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        if (quantumHardware != null) {
+            quantumHardware.stopSensorStream();
+        }
         micManager.releaseAll();
         draftSpeechRecognizer = null;
         if (textToSpeech != null) {
@@ -872,6 +880,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (quantumHardware != null) {
+            quantumHardware.release();
+            quantumHardware = null;
+        }
         JarvisNotificationListenerService.setCallback(null);
         JarvisNotificationListenerService.setCallCallback(null);
         ScreenCoachService.setScreenClipListener(null);
@@ -2358,6 +2370,46 @@ public class MainActivity extends BridgeActivity {
                 ? settingsRepository
                 : SettingsRepository.getInstance(MainActivity.this);
             repo.clearLocalAgentMemory();
+        }
+
+        @JavascriptInterface
+        public String getQuantumCapabilities() {
+            if (quantumHardware == null) {
+                return "{\"ok\":false,\"status\":\"unavailable\",\"error\":\"Quantum hardware bridge not initialized.\"}";
+            }
+            return quantumHardware.getCapabilitiesJson();
+        }
+
+        @JavascriptInterface
+        public String getQuantumCameraIntrinsics(String cameraId) {
+            if (quantumHardware == null) {
+                return "{\"ok\":false,\"status\":\"unavailable\",\"error\":\"Quantum hardware bridge not initialized.\"}";
+            }
+            return quantumHardware.getCameraIntrinsicsJson(cameraId);
+        }
+
+        @JavascriptInterface
+        public String getQuantumAvailableSensors() {
+            if (quantumHardware == null) {
+                return "{\"ok\":false,\"status\":\"unavailable\",\"error\":\"Quantum hardware bridge not initialized.\"}";
+            }
+            return quantumHardware.getAvailableSensorsJson();
+        }
+
+        @JavascriptInterface
+        public String startQuantumSensorStream(String optionsJson) {
+            if (quantumHardware == null) {
+                return "{\"ok\":false,\"status\":\"unavailable\",\"error\":\"Quantum hardware bridge not initialized.\"}";
+            }
+            return quantumHardware.startSensorStreamJson(optionsJson);
+        }
+
+        @JavascriptInterface
+        public String stopQuantumSensorStream() {
+            if (quantumHardware == null) {
+                return "{\"ok\":true,\"streaming\":false}";
+            }
+            return quantumHardware.stopSensorStreamJson();
         }
     }
 

@@ -8,7 +8,7 @@ export type ArToolId = 'distance' | 'speed' | 'ocr';
 export type DistanceUnitId = 'cm' | 'm' | 'in' | 'ft';
 export type SpeedUnitId = 'kmh' | 'ms' | 'mph';
 export type AngleMode = 'DEG' | 'RAD';
-export type UnitCategoryId = 'length' | 'weight' | 'temperature' | 'speed' | 'storage';
+export type UnitCategoryId = 'length' | 'weight' | 'temperature' | 'speed' | 'storage' | 'area' | 'volume';
 
 export interface MathOcrResult {
   expression: string;

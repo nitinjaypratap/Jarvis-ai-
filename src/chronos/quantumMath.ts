@@ -1,3 +1,9 @@
+import {
+  AREA_UNIT_DEFS,
+  VOLUME_UNIT_DEFS,
+  convertAreaUnit,
+  convertVolumeUnit,
+} from './quantumGeometry';
 import type { AngleMode, UnitCategoryId } from './types';
 
 // =====================================================================
@@ -285,7 +291,7 @@ export function formatQuantumNumber(value: number): string {
 }
 
 // =====================================================================
-// UNIT CONVERTER MATRIX (Length, Weight, Temperature, Speed, Storage)
+// UNIT CONVERTER MATRIX (Length, Weight, Temperature, Speed, Storage, Area, Volume)
 // =====================================================================
 
 export interface UnitDef {
@@ -298,7 +304,7 @@ export interface UnitDef {
 export interface UnitCategoryDef {
   id: UnitCategoryId;
   label: string;
-  units: UnitDef[];
+  units: readonly UnitDef[];
 }
 
 export const UNIT_CATEGORIES: readonly UnitCategoryDef[] = [
@@ -356,6 +362,16 @@ export const UNIT_CATEGORIES: readonly UnitCategoryDef[] = [
       { id: 'TB', label: 'Terabytes', symbol: 'TB', toBase: 1024 ** 4 },
     ],
   },
+  {
+    id: 'area',
+    label: 'Area',
+    units: AREA_UNIT_DEFS,
+  },
+  {
+    id: 'volume',
+    label: 'Volume',
+    units: VOLUME_UNIT_DEFS,
+  },
 ] as const;
 
 export function convertUnitValue(
@@ -365,6 +381,14 @@ export function convertUnitValue(
   toUnitId: string,
 ): number {
   if (!Number.isFinite(value)) return NaN;
+  if (category === 'area') {
+    const res = convertAreaUnit(value, fromUnitId, toUnitId);
+    return res.ok ? res.value : NaN;
+  }
+  if (category === 'volume') {
+    const res = convertVolumeUnit(value, fromUnitId, toUnitId);
+    return res.ok ? res.value : NaN;
+  }
   if (fromUnitId === toUnitId) return value;
 
   if (category === 'temperature') {
