@@ -52,6 +52,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -373,7 +374,8 @@ public class MainActivity extends BridgeActivity {
         geminiService = new GeminiService(this);
         quantumHardware = new JarvisQuantumHardware(
             this,
-            payload -> dispatchLocalLlmEvent("jarvis-quantum-sensor", payload)
+            payload -> dispatchLocalLlmEvent("jarvis-quantum-sensor", payload),
+            capsPayload -> dispatchLocalLlmEvent("jarvis-quantum-capabilities", capsPayload)
         );
         micManager.registerWebMicReleaser(() -> dispatchSimpleEvent("jarvis-release-web-mic"));
         ScreenCoachService.attachMicManager(micManager);
@@ -515,9 +517,15 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void dispatchLocalLlmEvent(String eventName, JSONObject payload) {
-        if (getBridge() == null || getBridge().getWebView() == null || payload == null) return;
+        if (eventName == null || payload == null) return;
         final String script = "window.dispatchEvent(new CustomEvent('" + eventName + "', { detail: " + payload.toString() + " }));";
-        runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+        runOnUiThread(() -> {
+            Bridge bridge = getBridge();
+            WebView webView = bridge != null ? bridge.getWebView() : null;
+            if (webView != null) {
+                webView.evaluateJavascript(script, null);
+            }
+        });
     }
 
     private void dispatchSimpleEvent(String eventName) {
@@ -863,8 +871,15 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
-        if (quantumHardware != null) {
-            quantumHardware.stopSensorStream();
+        if (quantumHardware != null && quantumHardware.pauseForLifecycle()) {
+            try {
+                JSONObject state = new JSONObject();
+                state.put("streaming", false);
+                state.put("reason", "paused");
+                dispatchLocalLlmEvent("jarvis-quantum-sensor-state", state);
+            } catch (Exception ignored) {
+                // Best-effort lifecycle notification
+            }
         }
         micManager.releaseAll();
         draftSpeechRecognizer = null;
@@ -876,6 +891,21 @@ public class MainActivity extends BridgeActivity {
             }
         }
         super.onPause();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (quantumHardware != null && quantumHardware.resumeAfterLifecycle()) {
+            try {
+                JSONObject state = new JSONObject();
+                state.put("streaming", true);
+                state.put("reason", "resumed");
+                dispatchLocalLlmEvent("jarvis-quantum-sensor-state", state);
+            } catch (Exception ignored) {
+                // Best-effort lifecycle notification
+            }
+        }
     }
 
     @Override

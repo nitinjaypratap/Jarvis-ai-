@@ -1,3 +1,4 @@
+import { computeTiltGroundDistanceFromEuler } from './quantumCameraProjection';
 import type { DistanceUnitId, SpeedUnitId } from './types';
 
 // =====================================================================
@@ -39,10 +40,14 @@ export const SPEED_UNITS: readonly { id: SpeedUnitId; label: string; symbol: str
  * Estimates target distance using pinhole camera geometry:
  *   D = (H_real * f_px) / h_px
  * where f_px = (frameHeightPx / 2) / tan(verticalFovDeg / 2).
+ *
+ * IMPORTANT: Callers should pass real Camera2-derived `verticalFovDeg` when available.
+ * The default `54°` exists purely as a backward-compatible manual reference fallback
+ * and MUST be labeled `APPROXIMATE` / `UNCALIBRATED` in the UI — never calibrated.
  */
 export function estimateDistanceFromPinholeMeters(params: {
   realHeightCm: number;
-  apparentFraction: number; // fraction of viewfinder height occupied by object (0..1)
+  apparentFraction: number; // fraction of visible preview height occupied by upright target (0..1)
   verticalFovDeg?: number;
 }): number | null {
   const { realHeightCm, apparentFraction, verticalFovDeg = 54 } = params;
@@ -59,24 +64,28 @@ export function estimateDistanceFromPinholeMeters(params: {
 }
 
 /**
- * Estimates horizontal ground-plane distance using device camera pitch tilt:
- *   D = eyeHeight * tan(tiltFromVerticalRad)
- * DeviceOrientationEvent.beta: 0 = flat face-up, 90 = upright pointing at horizon.
- * Depression angle below horizon = 90 - beta.
+ * Estimates horizontal ground-plane distance using device camera pitch (`beta`)
+ * and optional sideways roll (`gamma`) in degrees:
+ *   - beta = 0°: flat face-up, rear camera pointing straight down at the floor.
+ *   - beta = 90°: upright pointing horizontally at the horizon.
+ *   - Depression angle below horizon: alpha = asin(cos(beta) * cos(gamma)).
+ *   - Ground distance: D = cameraHeightMeters * sqrt(1 - rz^2) / (-rz),
+ *     where rz = -cos(beta) * cos(gamma).
+ *   When gamma = 0°, this reduces identically to cameraHeightMeters * tan(beta).
  */
 export function estimateDistanceFromTiltMeters(params: {
   cameraHeightMeters: number;
   betaDeg: number;
+  gammaDeg?: number;
 }): number | null {
-  const { cameraHeightMeters, betaDeg } = params;
-  if (!Number.isFinite(cameraHeightMeters) || cameraHeightMeters <= 0.1) return null;
-  if (!Number.isFinite(betaDeg)) return null;
-  // Only valid when phone is tilted downward toward the floor (0 < beta < 88)
-  const clampedBeta = Math.max(3, Math.min(88, betaDeg));
-  const betaRad = (clampedBeta * Math.PI) / 180;
-  const distanceM = cameraHeightMeters * Math.tan(betaRad);
-  if (!Number.isFinite(distanceM) || distanceM <= 0) return null;
-  return Math.max(0.1, Math.min(150, distanceM));
+  const { cameraHeightMeters, betaDeg, gammaDeg = 0 } = params;
+  const res = computeTiltGroundDistanceFromEuler({
+    cameraHeightMeters,
+    betaDeg,
+    gammaDeg,
+    source: 'device_orientation',
+  });
+  return res.distanceM;
 }
 
 export function convertDistanceFromMeters(meters: number, unit: DistanceUnitId): number {
@@ -98,14 +107,16 @@ export function formatDistanceFromMeters(meters: number | null, unit: DistanceUn
 
 export interface MotionAnalysis {
   motionEnergy: number; // 0..1 fraction of pixels changed above threshold
-  centroidX: number; // normalized 0..1
-  centroidY: number; // normalized 0..1
+  centroidX: number; // normalized 0..1 (only meaningful when hasValidMotion is true)
+  centroidY: number; // normalized 0..1 (only meaningful when hasValidMotion is true)
   changedPixels: number;
+  hasValidMotion: boolean;
 }
 
 /**
  * Computes frame-to-frame grayscale difference energy and motion centroid
  * from two RGBA ImageData buffers of equal dimensions.
+ * Consumers MUST check `hasValidMotion` before updating any previous centroid state.
  */
 export function computeFrameMotionDelta(
   prevRgba: Uint8ClampedArray,
@@ -116,7 +127,7 @@ export function computeFrameMotionDelta(
 ): MotionAnalysis {
   const totalPixels = width * height;
   if (totalPixels <= 0 || prevRgba.length !== currRgba.length) {
-    return { motionEnergy: 0, centroidX: 0.5, centroidY: 0.5, changedPixels: 0 };
+    return { motionEnergy: 0, centroidX: 0.5, centroidY: 0.5, changedPixels: 0, hasValidMotion: false };
   }
 
   let changed = 0;
@@ -141,7 +152,7 @@ export function computeFrameMotionDelta(
   }
 
   if (weightSum <= 0 || changed === 0) {
-    return { motionEnergy: 0, centroidX: 0.5, centroidY: 0.5, changedPixels: 0 };
+    return { motionEnergy: 0, centroidX: 0.5, centroidY: 0.5, changedPixels: 0, hasValidMotion: false };
   }
 
   return {
@@ -149,13 +160,16 @@ export function computeFrameMotionDelta(
     centroidX: sumX / weightSum / width,
     centroidY: sumY / weightSum / height,
     changedPixels: changed,
+    hasValidMotion: true,
   };
 }
 
 /**
- * Estimates real-world transverse velocity (m/s) from normalized centroid displacement:
+ * Estimates real-world transverse velocity (m/s) from normalized centroid displacement,
+ * scaling horizontal and vertical displacement separately to prevent aspect-ratio distortion:
  *   horizontalSpanM = 2 * planeDistanceM * tan(horizontalFovDeg / 2)
- *   v = (deltaNorm * horizontalSpanM) / deltaSec
+ *   verticalSpanM   = 2 * planeDistanceM * tan(verticalFovDeg / 2)   (or horizontalSpanM / aspectRatio)
+ *   v = hypot(deltaNormX * horizontalSpanM, deltaNormY * verticalSpanM) / deltaSec
  */
 export function estimateVelocityMps(params: {
   deltaNormX: number;
@@ -163,6 +177,8 @@ export function estimateVelocityMps(params: {
   deltaSec: number;
   planeDistanceM: number;
   horizontalFovDeg?: number;
+  verticalFovDeg?: number;
+  aspectRatio?: number;
   motionEnergy: number;
   minEnergy?: number;
 }): number {
@@ -172,6 +188,8 @@ export function estimateVelocityMps(params: {
     deltaSec,
     planeDistanceM,
     horizontalFovDeg = 68,
+    verticalFovDeg,
+    aspectRatio = 16 / 9,
     motionEnergy,
     minEnergy = 0.012,
   } = params;
@@ -183,9 +201,16 @@ export function estimateVelocityMps(params: {
   // Deadzone suppresses sensor noise jitter
   if (deltaNorm < 0.008) return 0;
 
-  const fovRad = (Math.max(25, Math.min(120, horizontalFovDeg)) * Math.PI) / 180;
-  const horizontalSpanM = 2 * planeDistanceM * Math.tan(fovRad / 2);
-  const metersMoved = deltaNorm * horizontalSpanM;
+  const hFovRad = (Math.max(25, Math.min(120, horizontalFovDeg)) * Math.PI) / 180;
+  const horizontalSpanM = 2 * planeDistanceM * Math.tan(hFovRad / 2);
+
+  const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
+  const verticalSpanM =
+    typeof verticalFovDeg === 'number' && Number.isFinite(verticalFovDeg) && verticalFovDeg > 5
+      ? 2 * planeDistanceM * Math.tan((Math.max(15, Math.min(120, verticalFovDeg)) * Math.PI) / 180 / 2)
+      : horizontalSpanM / safeAspect;
+
+  const metersMoved = Math.hypot(deltaNormX * horizontalSpanM, deltaNormY * verticalSpanM);
   const mps = metersMoved / deltaSec;
   if (!Number.isFinite(mps) || mps < 0) return 0;
   return Math.min(250, mps);

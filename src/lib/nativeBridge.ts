@@ -1650,3 +1650,48 @@ export function subscribeQuantumSensorEvents(
   };
 }
 
+export interface QuantumSensorStateEvent {
+  readonly streaming: boolean;
+  readonly reason: 'paused' | 'resumed' | 'stopped' | 'error' | 'unknown';
+}
+
+export function parseQuantumSensorStateEvent(detail: unknown): QuantumSensorStateEvent | null {
+  if (!isRecord(detail) || typeof detail.streaming !== 'boolean') return null;
+  const rawReason = detail.reason;
+  const reason: QuantumSensorStateEvent['reason'] =
+    rawReason === 'paused' ||
+    rawReason === 'resumed' ||
+    rawReason === 'stopped' ||
+    rawReason === 'error'
+      ? rawReason
+      : 'unknown';
+  return {
+    streaming: detail.streaming,
+    reason,
+  };
+}
+
+/**
+ * Subscribes to native Android Quantum sensor lifecycle events dispatched on
+ * `window` as `CustomEvent('jarvis-quantum-sensor-state', { detail })`.
+ */
+export function subscribeQuantumSensorStateEvents(
+  listener: (event: QuantumSensorStateEvent) => void,
+): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {
+      // No-op in non-browser runtimes
+    };
+  }
+  const handler = (ev: Event) => {
+    const detail = (ev as CustomEvent<unknown>).detail;
+    const parsed = parseQuantumSensorStateEvent(detail);
+    if (parsed) {
+      listener(parsed);
+    }
+  };
+  window.addEventListener('jarvis-quantum-sensor-state', handler);
+  return () => {
+    window.removeEventListener('jarvis-quantum-sensor-state', handler);
+  };
+}

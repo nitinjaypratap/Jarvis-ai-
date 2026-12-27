@@ -27,11 +27,30 @@ import {
   formatDistanceFromMeters,
   formatSpeedFromMps,
 } from './quantumArMath';
+import {
+  computeAnalysisDimensions,
+  computeObjectCoverCrop,
+  computeTiltGroundDistanceFromEuler,
+  computeTiltGroundDistanceFromRotationVector,
+  deriveCalibratedPreviewFov,
+  mapAnalysisToOverlay,
+  MotionBaselineTracker,
+  type MeasurementCalibrationStatus,
+  type SpeedBaselineStatus,
+  type TiltGroundDistanceResult,
+} from './quantumCameraProjection';
 import { formatQuantumNumber } from './quantumMath';
 import { soundEngine } from './soundEngine';
 import { resolveApiUrl } from '../lib/api';
 import {
+  getQuantumCameraIntrinsics,
   getQuantumCapabilities,
+  parseQuantumCapabilitiesResponse,
+  startQuantumSensorStream,
+  stopQuantumSensorStream,
+  subscribeQuantumSensorEvents,
+  subscribeQuantumSensorStateEvents,
+  type QuantumCameraIntrinsicsResponse,
   type QuantumHardwareCapabilities,
 } from '../lib/nativeBridge';
 import type {
@@ -42,6 +61,33 @@ import type {
   SpeedUnitId,
   SuiteThemeDef,
 } from './types';
+
+interface VideoFrameCallbackMetadataLike {
+  mediaTime?: number;
+  presentedFrames?: number;
+}
+
+interface VideoWithOptionalRvfc {
+  requestVideoFrameCallback?: (
+    callback: (now: number, metadata: VideoFrameCallbackMetadataLike) => void,
+  ) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
+}
+
+interface MediaTrackSettingsWithZoom extends MediaTrackSettings {
+  zoom?: number;
+}
+
+const SENSOR_STALE_TIMEOUT_MS = 2000;
+const MANUAL_PINHOLE_FALLBACK_VFOV_DEG = 54;
+
+function formatCalibrationBadge(status: MeasurementCalibrationStatus): string {
+  return status;
+}
+
+function formatSpeedStatusLabel(status: SpeedBaselineStatus): string {
+  return status.replace(/_/g, ' ');
+}
 
 interface QuantumArHudProps {
   theme: SuiteThemeDef;
@@ -73,27 +119,52 @@ export function QuantumArHud({
   onToast,
 }: QuantumArHudProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const analysisCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevFrameRef = useRef<Uint8ClampedArray | null>(null);
-  const prevCentroidRef = useRef<{ x: number; y: number; timeMs: number } | null>(null);
+  const motionTrackerRef = useRef<MotionBaselineTracker>(new MotionBaselineTracker());
+  const prevCentroidVisualRef = useRef<{ x: number; y: number } | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSensorSampleMsRef = useRef<number>(0);
+  const gyroRateRef = useRef<{ magRadPerSec: number; timestampMs: number } | null>(null);
+  const lastNativeRotationRef = useRef<readonly number[] | null>(null);
+  const lastNativeRotationAccuracyRef = useRef<string>('unknown');
+  const nativeStreamOwnerRef = useRef<'none' | 'tilt' | 'speed'>('none');
 
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('initializing');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
 
+  // Actual preview/video dimensions & zoom (never hardcoded 1280x720 or 16:9)
+  const [videoSize, setVideoSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const [trackZoomRatio, setTrackZoomRatio] = useState<number>(1);
+  const [cameraIntrinsics, setCameraIntrinsics] = useState<QuantumCameraIntrinsicsResponse | null>(
+    null,
+  );
+  const [quantumCaps, setQuantumCaps] = useState<QuantumHardwareCapabilities | null>(null);
+
   // Spatial Caliper (Distance) state
   const [distanceMethod, setDistanceMethod] = useState<'pinhole' | 'tilt'>('pinhole');
   const [presetId, setPresetId] = useState<string>('a4');
   const [customHeightCm, setCustomHeightCm] = useState<string>('29.7');
-  const [bracketPercent, setBracketPercent] = useState<number>(36); // apparent % of viewfinder height
+  const [bracketPercent, setBracketPercent] = useState<number>(36); // apparent % of visible preview height
   const [cameraHeightM, setCameraHeightM] = useState<number>(1.35);
   const [distanceUnit, setDistanceUnit] = useState<DistanceUnitId>('m');
+  const [tiltControlMode, setTiltControlMode] = useState<'sensor' | 'manual'>('sensor');
   const [tiltBeta, setTiltBeta] = useState<number>(48);
   const [tiltGamma, setTiltGamma] = useState<number>(0);
+  const [nativeTiltResult, setNativeTiltResult] = useState<TiltGroundDistanceResult | null>(null);
   const [sensorLive, setSensorLive] = useState<boolean>(false);
+  const [sensorSourceLabel, setSensorSourceLabel] = useState<'rotationVector' | 'deviceOrientation' | 'none'>('none');
   const [needsIosSensorPermission, setNeedsIosSensorPermission] = useState<boolean>(false);
   const [lockedDistanceM, setLockedDistanceM] = useState<number | null>(null);
 
@@ -103,6 +174,7 @@ export function QuantumArHud({
   const [liveSpeedMps, setLiveSpeedMps] = useState<number>(0);
   const [peakSpeedMps, setPeakSpeedMps] = useState<number>(0);
   const [motionEnergy, setMotionEnergy] = useState<number>(0);
+  const [speedStatus, setSpeedStatus] = useState<SpeedBaselineStatus>('WAITING_FOR_FRAMES');
   const [manualSpeedMps, setManualSpeedMps] = useState<number>(0);
   const [massKgInput, setMassKgInput] = useState<string>('1.5');
   const [trackingPaused, setTrackingPaused] = useState<boolean>(false);
@@ -112,6 +184,117 @@ export function QuantumArHud({
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [ocrResult, setOcrResult] = useState<MathOcrResult | null>(null);
   const [ocrPreviewUrl, setOcrPreviewUrl] = useState<string | null>(null);
+
+  // Exact object-cover visible crop calculation shared by analysis and overlay canvases
+  const coverCrop = useMemo(
+    () =>
+      computeObjectCoverCrop(
+        videoSize.width,
+        videoSize.height,
+        containerSize.width,
+        containerSize.height,
+      ),
+    [videoSize.width, videoSize.height, containerSize.width, containerSize.height],
+  );
+
+  // Real Camera2 preview FOV (never fabricates missing intrinsics/FOV)
+  const previewFov = useMemo(
+    () =>
+      deriveCalibratedPreviewFov({
+        intrinsics: cameraIntrinsics,
+        crop: coverCrop,
+        zoomRatio: trackZoomRatio,
+      }),
+    [cameraIntrinsics, coverCrop, trackZoomRatio],
+  );
+
+  // Refs for loop values so slider changes NEVER tear down or reset the tracking loop
+  const planeDistanceRef = useRef(planeDistanceM);
+  planeDistanceRef.current = planeDistanceM;
+  const coverCropRef = useRef(coverCrop);
+  coverCropRef.current = coverCrop;
+  const previewFovRef = useRef(previewFov);
+  previewFovRef.current = previewFov;
+  const themeHexRef = useRef(theme.hex);
+  themeHexRef.current = theme.hex;
+  const tiltControlModeRef = useRef(tiltControlMode);
+  tiltControlModeRef.current = tiltControlMode;
+  const cameraHeightMRef = useRef(cameraHeightM);
+  cameraHeightMRef.current = cameraHeightM;
+
+  // Read live video track zoom & actual frame dimensions safely
+  const syncVideoMetrics = useCallback(() => {
+    const video = videoRef.current;
+    if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+      setVideoSize((prev) =>
+        prev.width === video.videoWidth && prev.height === video.videoHeight
+          ? prev
+          : { width: video.videoWidth, height: video.videoHeight },
+      );
+    }
+    const stream = streamRef.current;
+    const videoTrack = stream?.getVideoTracks?.()[0];
+    if (videoTrack && typeof videoTrack.getSettings === 'function') {
+      try {
+        const settings = videoTrack.getSettings() as MediaTrackSettingsWithZoom;
+        if (typeof settings.zoom === 'number' && Number.isFinite(settings.zoom) && settings.zoom >= 1) {
+          setTrackZoomRatio(settings.zoom);
+        } else {
+          setTrackZoomRatio(1);
+        }
+      } catch {
+        setTrackZoomRatio(1);
+      }
+    }
+  }, []);
+
+  // Track preview container dimensions across resize & orientation changes
+  useEffect(() => {
+    const el = previewContainerRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(0, Math.round(rect.width));
+      const h = Math.max(0, Math.round(rect.height));
+      setContainerSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      syncVideoMetrics();
+    };
+
+    updateSize();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        updateSize();
+      });
+      ro.observe(el);
+    }
+    window.addEventListener('resize', updateSize);
+    window.addEventListener('orientationchange', updateSize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSize);
+      window.removeEventListener('orientationchange', updateSize);
+    };
+  }, [syncVideoMetrics]);
+
+  // Keep overlay canvas backing store synced to actual visible preview aspect ratio
+  useEffect(() => {
+    const overlay = overlayCanvasRef.current;
+    if (!overlay || containerSize.width <= 0 || containerSize.height <= 0) return;
+    const maxEdge = 1280;
+    const scale =
+      Math.max(containerSize.width, containerSize.height) > maxEdge
+        ? maxEdge / Math.max(containerSize.width, containerSize.height)
+        : 1;
+    const targetW = Math.max(1, Math.round(containerSize.width * scale));
+    const targetH = Math.max(1, Math.round(containerSize.height * scale));
+    if (overlay.width !== targetW || overlay.height !== targetH) {
+      overlay.width = targetW;
+      overlay.height = targetH;
+    }
+  }, [containerSize.width, containerSize.height]);
 
   // Bulletproof hardware camera cleanup helper
   const stopCameraHardware = useCallback(() => {
@@ -129,9 +312,11 @@ export function QuantumArHud({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setVideoSize({ width: 0, height: 0 });
+    setTrackZoomRatio(1);
   }, []);
 
-  // Safe Phase 03 capability probe (never starts an AR session or touches the camera stream)
+  // Safe Phase 03/03.1 capability + Camera2 intrinsics probe (never starts an AR session)
   const onCapabilitiesLoadedRef = useRef(onCapabilitiesLoaded);
   onCapabilitiesLoadedRef.current = onCapabilitiesLoaded;
   const quantumCapsRef = useRef<QuantumHardwareCapabilities | null>(null);
@@ -139,8 +324,43 @@ export function QuantumArHud({
   useEffect(() => {
     const caps = getQuantumCapabilities();
     quantumCapsRef.current = caps;
+    setQuantumCaps(caps);
     onCapabilitiesLoadedRef.current?.(caps);
+
+    if (caps.platform === 'android' && caps.camera2Status === 'supported') {
+      const intrinsics = getQuantumCameraIntrinsics(caps.primaryBackCameraId ?? undefined);
+      setCameraIntrinsics(intrinsics);
+    } else {
+      setCameraIntrinsics(null);
+    }
+
+    const onCapsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<unknown>).detail;
+      if (detail && typeof detail === 'object') {
+        const parsed = parseQuantumCapabilitiesResponse(JSON.stringify(detail));
+        quantumCapsRef.current = parsed;
+        setQuantumCaps(parsed);
+        onCapabilitiesLoadedRef.current?.(parsed);
+      }
+    };
+    window.addEventListener('jarvis-quantum-capabilities', onCapsUpdated);
+    return () => {
+      window.removeEventListener('jarvis-quantum-capabilities', onCapsUpdated);
+    };
   }, []);
+
+  // Listen for native Android pause/resume sensor lifecycle events
+  useEffect(() => {
+    return subscribeQuantumSensorStateEvents((ev) => {
+      if (!ev.streaming && ev.reason === 'paused') {
+        setSensorLive(false);
+        gyroRateRef.current = null;
+        if (activeTool === 'speed') {
+          setSpeedStatus('PAUSED');
+        }
+      }
+    });
+  }, [activeTool]);
 
   // Acquire rear camera stream only while QuantumArHud is mounted
   useEffect(() => {
@@ -177,6 +397,7 @@ export function QuantumArHud({
             // Autoplay may wait briefly
           }
         }
+        syncVideoMetrics();
         setCameraStatus('live');
       })
       .catch((err: unknown) => {
@@ -195,10 +416,164 @@ export function QuantumArHud({
       cancelled = true;
       stopCameraHardware();
     };
-  }, [retryToken, stopCameraHardware]);
+  }, [retryToken, stopCameraHardware, syncVideoMetrics]);
 
-  // DeviceOrientation tilt sensor listener (for Spatial Caliper)
+  // Native Android TYPE_ROTATION_VECTOR stream when Tilt Ground Plane is in Sensor mode
   useEffect(() => {
+    const nativeHasRotation =
+      quantumCaps?.platform === 'android' && quantumCaps.availableSensors.rotationVector.available;
+    const shouldStreamRotation =
+      activeTool === 'distance' &&
+      distanceMethod === 'tilt' &&
+      tiltControlMode === 'sensor' &&
+      nativeHasRotation;
+
+    if (!shouldStreamRotation) {
+      if (nativeStreamOwnerRef.current === 'tilt') {
+        stopQuantumSensorStream();
+        nativeStreamOwnerRef.current = 'none';
+      }
+      setNativeTiltResult(null);
+      return;
+    }
+
+    const res = startQuantumSensorStream({ intervalMs: 50, sensors: ['rotationVector'] });
+    if (!res.ok || !res.streaming) {
+      setNativeTiltResult(null);
+      return;
+    }
+    nativeStreamOwnerRef.current = 'tilt';
+    setSensorSourceLabel('rotationVector');
+
+    const unsubscribe = subscribeQuantumSensorEvents((ev) => {
+      if (ev.sensor !== 'rotationVector') return;
+      if (tiltControlModeRef.current !== 'sensor') return;
+
+      lastNativeRotationRef.current = ev.values;
+      lastNativeRotationAccuracyRef.current = ev.accuracyLabel;
+      if (ev.accuracyLabel === 'unreliable') {
+        setSensorLive(false);
+        setNativeTiltResult({
+          distanceM: null,
+          depressionAngleDeg: null,
+          rollDeg: null,
+          status: 'UNAVAILABLE',
+          source: 'native_rotation_vector',
+          reason: 'Rotation vector reports unreliable accuracy.',
+        });
+        return;
+      }
+
+      const computed = computeTiltGroundDistanceFromRotationVector({
+        rotationVector: ev.values,
+        cameraHeightMeters: cameraHeightMRef.current,
+      });
+      lastSensorSampleMsRef.current = Date.now();
+      setSensorLive(true);
+      setNativeTiltResult(computed);
+      if (computed.depressionAngleDeg !== null) {
+        setTiltBeta(Math.max(0, Math.min(90, 90 - computed.depressionAngleDeg)));
+      }
+      if (computed.rollDeg !== null) {
+        setTiltGamma(computed.rollDeg);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      if (nativeStreamOwnerRef.current === 'tilt') {
+        stopQuantumSensorStream();
+        nativeStreamOwnerRef.current = 'none';
+      }
+    };
+  }, [activeTool, distanceMethod, tiltControlMode, quantumCaps]);
+
+  // Native Android gyroscope listener ONLY for flagging CAMERA_MOVING_UNCOMPENSATED in Speed mode
+  // (No rotational flow subtraction — strictly Phase 03.1 honest warning.)
+  useEffect(() => {
+    const nativeHasGyro =
+      quantumCaps?.platform === 'android' && quantumCaps.availableSensors.gyroscope.available;
+    const shouldStreamGyro =
+      activeTool === 'speed' && cameraStatus === 'live' && !trackingPaused && nativeHasGyro;
+
+    if (!shouldStreamGyro) {
+      gyroRateRef.current = null;
+      if (nativeStreamOwnerRef.current === 'speed') {
+        stopQuantumSensorStream();
+        nativeStreamOwnerRef.current = 'none';
+      }
+      return;
+    }
+
+    const res = startQuantumSensorStream({ intervalMs: 50, sensors: ['gyroscope'] });
+    if (!res.ok || !res.streaming) {
+      gyroRateRef.current = null;
+      return;
+    }
+    nativeStreamOwnerRef.current = 'speed';
+
+    const unsubscribe = subscribeQuantumSensorEvents((ev) => {
+      if (ev.sensor !== 'gyroscope' || ev.values.length < 3) return;
+      if (ev.accuracyLabel === 'unreliable') {
+        gyroRateRef.current = null;
+        return;
+      }
+      const mag = Math.hypot(ev.values[0], ev.values[1], ev.values[2]);
+      gyroRateRef.current = Number.isFinite(mag)
+        ? { magRadPerSec: mag, timestampMs: Date.now() }
+        : null;
+    });
+
+    return () => {
+      unsubscribe();
+      gyroRateRef.current = null;
+      if (nativeStreamOwnerRef.current === 'speed') {
+        stopQuantumSensorStream();
+        nativeStreamOwnerRef.current = 'none';
+      }
+    };
+  }, [activeTool, cameraStatus, trackingPaused, quantumCaps]);
+
+  // Recompute native tilt distance cleanly when camera height slider moves in sensor mode
+  useEffect(() => {
+    if (tiltControlMode !== 'sensor' || !lastNativeRotationRef.current) return;
+    if (lastNativeRotationAccuracyRef.current === 'unreliable') return;
+    if (sensorSourceLabel !== 'rotationVector') return;
+    setNativeTiltResult(
+      computeTiltGroundDistanceFromRotationVector({
+        rotationVector: lastNativeRotationRef.current,
+        cameraHeightMeters: cameraHeightM,
+      }),
+    );
+  }, [cameraHeightM, tiltControlMode, sensorSourceLabel]);
+
+  // Web DeviceOrientationEvent fallback (only active when Sensor mode is selected & native rotationVector is unavailable)
+  const attachWebOrientationListener = useCallback(() => {
+    const onOrientation = (ev: DeviceOrientationEvent) => {
+      if (tiltControlModeRef.current !== 'sensor') return;
+      let received = false;
+      if (typeof ev.beta === 'number' && Number.isFinite(ev.beta)) {
+        setTiltBeta(ev.beta);
+        received = true;
+      }
+      if (typeof ev.gamma === 'number' && Number.isFinite(ev.gamma)) {
+        setTiltGamma(ev.gamma);
+        received = true;
+      }
+      if (received) {
+        lastSensorSampleMsRef.current = Date.now();
+        setSensorSourceLabel('deviceOrientation');
+        setSensorLive(true);
+      }
+    };
+    window.addEventListener('deviceorientation', onOrientation);
+    return () => window.removeEventListener('deviceorientation', onOrientation);
+  }, []);
+
+  useEffect(() => {
+    const nativeHasRotation =
+      quantumCaps?.platform === 'android' && quantumCaps.availableSensors.rotationVector.available;
+    if (nativeHasRotation || tiltControlMode !== 'sensor') return;
     if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) return;
     const ctor = window.DeviceOrientationEvent as unknown as {
       requestPermission?: () => Promise<'granted' | 'denied'>;
@@ -207,18 +582,20 @@ export function QuantumArHud({
       setNeedsIosSensorPermission(true);
       return;
     }
+    return attachWebOrientationListener();
+  }, [quantumCaps, tiltControlMode, attachWebOrientationListener]);
 
-    const onOrientation = (ev: DeviceOrientationEvent) => {
-      if (typeof ev.beta === 'number' && Number.isFinite(ev.beta)) {
-        setTiltBeta(ev.beta);
-        setSensorLive(true);
+  // Sensor staleness watchdog (> 2000 ms marks live sensor as unavailable)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (
+        lastSensorSampleMsRef.current > 0 &&
+        Date.now() - lastSensorSampleMsRef.current > SENSOR_STALE_TIMEOUT_MS
+      ) {
+        setSensorLive(false);
       }
-      if (typeof ev.gamma === 'number' && Number.isFinite(ev.gamma)) {
-        setTiltGamma(ev.gamma);
-      }
-    };
-    window.addEventListener('deviceorientation', onOrientation);
-    return () => window.removeEventListener('deviceorientation', onOrientation);
+    }, 600);
+    return () => window.clearInterval(timer);
   }, []);
 
   const requestIosMotionPermission = async () => {
@@ -230,14 +607,7 @@ export function QuantumArHud({
       const status = await ctor.requestPermission();
       if (status === 'granted') {
         setNeedsIosSensorPermission(false);
-        const onOrientation = (ev: DeviceOrientationEvent) => {
-          if (typeof ev.beta === 'number') {
-            setTiltBeta(ev.beta);
-            setSensorLive(true);
-          }
-          if (typeof ev.gamma === 'number') setTiltGamma(ev.gamma);
-        };
-        window.addEventListener('deviceorientation', onOrientation);
+        setTiltControlMode('sensor');
         onToast('Tilt sensor enabled');
       }
     } catch {
@@ -245,67 +615,123 @@ export function QuantumArHud({
     }
   };
 
-  // Real-time Optical Flow / Delta-Pixel Speed Tracking Loop
+  // Real-time Cropped Optical Baseline Speed Loop (Phase 03.1)
   useEffect(() => {
     if (activeTool !== 'speed' || cameraStatus !== 'live' || trackingPaused) {
       prevFrameRef.current = null;
-      prevCentroidRef.current = null;
+      prevCentroidVisualRef.current = null;
+      motionTrackerRef.current.reset();
+      setMotionEnergy(0);
+      setLiveSpeedMps(0);
+      setSpeedStatus(
+        trackingPaused
+          ? 'PAUSED'
+          : cameraStatus === 'live'
+            ? 'WAITING_FOR_FRAMES'
+            : 'UNAVAILABLE',
+      );
       return;
     }
 
-    const analysisW = 128;
-    const analysisH = 72;
     if (!analysisCanvasRef.current) {
       analysisCanvasRef.current = document.createElement('canvas');
     }
     const aCanvas = analysisCanvasRef.current;
-    aCanvas.width = analysisW;
-    aCanvas.height = analysisH;
     const aCtx = aCanvas.getContext('2d', { willReadFrequently: true });
-    if (!aCtx) return;
+    if (!aCtx) {
+      setSpeedStatus('UNAVAILABLE');
+      return;
+    }
 
+    let cancelled = false;
     let rafId = 0;
-    let lastSampleMs = 0;
-    let smoothSpeed = 0;
+    let rvfcId = 0;
+    let lastFallbackVideoTime = -1;
+    let lastAnalysisW = 0;
+    let lastAnalysisH = 0;
+    const tracker = motionTrackerRef.current;
+    tracker.reset();
+    prevFrameRef.current = null;
+    prevCentroidVisualRef.current = null;
+    setSpeedStatus('WAITING_FOR_FRAMES');
 
-    const tick = (nowMs: number) => {
-      rafId = window.requestAnimationFrame(tick);
-      if (nowMs - lastSampleMs < 85) return; // ~12 Hz optical flow sampling for cool low CPU
-      lastSampleMs = nowMs;
-
+    const processVideoFrame = (frameTimeMs: number, frameKey: number) => {
+      if (cancelled) return;
       const video = videoRef.current;
-      if (!video || video.readyState < 2) return;
+      const crop = coverCropRef.current;
+      if (!video || video.readyState < 2 || !crop) {
+        setSpeedStatus('WAITING_FOR_FRAMES');
+        return;
+      }
+
+      const analysisSize = computeAnalysisDimensions(crop, 160);
+      if (analysisSize.width !== lastAnalysisW || analysisSize.height !== lastAnalysisH) {
+        lastAnalysisW = analysisSize.width;
+        lastAnalysisH = analysisSize.height;
+        aCanvas.width = analysisSize.width;
+        aCanvas.height = analysisSize.height;
+        // Frame buffer dimensions changed; reset baselines cleanly to avoid mismatch
+        prevFrameRef.current = null;
+        prevCentroidVisualRef.current = null;
+        tracker.reset();
+      }
 
       try {
-        aCtx.drawImage(video, 0, 0, analysisW, analysisH);
-        const imageData = aCtx.getImageData(0, 0, analysisW, analysisH);
+        // Draw ONLY the exact visible CSS object-cover crop region
+        aCtx.drawImage(
+          video,
+          crop.sx,
+          crop.sy,
+          crop.sWidth,
+          crop.sHeight,
+          0,
+          0,
+          analysisSize.width,
+          analysisSize.height,
+        );
+        const imageData = aCtx.getImageData(0, 0, analysisSize.width, analysisSize.height);
         const curr = imageData.data;
 
-        if (prevFrameRef.current) {
-          const analysis = computeFrameMotionDelta(prevFrameRef.current, curr, analysisW, analysisH, 26);
+        if (prevFrameRef.current && prevFrameRef.current.length === curr.length) {
+          const analysis = computeFrameMotionDelta(
+            prevFrameRef.current,
+            curr,
+            analysisSize.width,
+            analysisSize.height,
+            26,
+          );
           setMotionEnergy(analysis.motionEnergy);
 
-          const prevC = prevCentroidRef.current;
-          let instantaneousMps = 0;
-          if (prevC && analysis.motionEnergy >= 0.012) {
-            const dt = (nowMs - prevC.timeMs) / 1000;
-            instantaneousMps = estimateVelocityMps({
-              deltaNormX: analysis.centroidX - prevC.x,
-              deltaNormY: analysis.centroidY - prevC.y,
-              deltaSec: dt,
-              planeDistanceM,
-              motionEnergy: analysis.motionEnergy,
-            });
+          const fov = previewFovRef.current;
+          const gyroSample = gyroRateRef.current;
+          const gyroFresh =
+            gyroSample !== null && Date.now() - gyroSample.timestampMs <= 400
+              ? gyroSample.magRadPerSec
+              : null;
+
+          const update = tracker.processSample({
+            frameTimeMs,
+            frameKey,
+            motionEnergy: analysis.motionEnergy,
+            centroidX: analysis.centroidX,
+            centroidY: analysis.centroidY,
+            hasValidMotion: analysis.hasValidMotion,
+            planeDistanceM: planeDistanceRef.current,
+            horizontalFovDeg: fov.horizontalFovDeg,
+            verticalFovDeg: fov.verticalFovDeg,
+            aspectRatio: crop.previewAspect,
+            gyroAngularRateRadPerSec: gyroFresh,
+          });
+
+          if (update.accepted) {
+            setSpeedStatus(update.status);
+            setLiveSpeedMps(update.smoothedMps);
+            if (update.status === 'ESTIMATED' && update.smoothedMps > 0.15) {
+              setPeakSpeedMps((p) => Math.max(p, update.smoothedMps));
+            }
           }
 
-          smoothSpeed = smoothSpeed * 0.62 + instantaneousMps * 0.38;
-          if (smoothSpeed < 0.04) smoothSpeed = 0;
-          setLiveSpeedMps(smoothSpeed);
-          if (smoothSpeed > 0.15) {
-            setPeakSpeedMps((p) => Math.max(p, smoothSpeed));
-          }
-
-          // Draw tracking crosshair onto overlay canvas
+          // Render crosshair onto overlay canvas mapped 1:1 from visible analysis crop
           const overlay = overlayCanvasRef.current;
           if (overlay) {
             const ow = overlay.width;
@@ -313,35 +739,45 @@ export function QuantumArHud({
             const oCtx = overlay.getContext('2d');
             if (oCtx) {
               oCtx.clearRect(0, 0, ow, oh);
-              if (analysis.motionEnergy >= 0.012) {
-                const cx = analysis.centroidX * ow;
-                const cy = analysis.centroidY * oh;
-                oCtx.strokeStyle = theme.hex;
-                oCtx.lineWidth = 2;
-                oCtx.beginPath();
-                oCtx.arc(cx, cy, 18 + analysis.motionEnergy * 42, 0, Math.PI * 2);
-                oCtx.stroke();
-
-                if (prevC) {
+              if (analysis.hasValidMotion && analysis.motionEnergy >= 0.012) {
+                const mapped = mapAnalysisToOverlay(
+                  analysis.centroidX * analysisSize.width,
+                  analysis.centroidY * analysisSize.height,
+                  analysisSize,
+                  ow,
+                  oh,
+                );
+                if (mapped) {
+                  const strokeColor =
+                    update.status === 'CAMERA_MOVING_UNCOMPENSATED'
+                      ? '#f59e0b'
+                      : themeHexRef.current;
+                  oCtx.strokeStyle = strokeColor;
+                  oCtx.lineWidth = 2;
                   oCtx.beginPath();
-                  oCtx.moveTo(prevC.x * ow, prevC.y * oh);
-                  oCtx.lineTo(cx, cy);
+                  oCtx.arc(mapped.x, mapped.y, 18 + analysis.motionEnergy * 42, 0, Math.PI * 2);
                   oCtx.stroke();
-                }
 
-                oCtx.fillStyle = theme.hex;
-                oCtx.beginPath();
-                oCtx.arc(cx, cy, 4, 0, Math.PI * 2);
-                oCtx.fill();
+                  const prevVis = prevCentroidVisualRef.current;
+                  if (prevVis) {
+                    oCtx.beginPath();
+                    oCtx.moveTo(prevVis.x * ow, prevVis.y * oh);
+                    oCtx.lineTo(mapped.x, mapped.y);
+                    oCtx.stroke();
+                  }
+
+                  oCtx.fillStyle = strokeColor;
+                  oCtx.beginPath();
+                  oCtx.arc(mapped.x, mapped.y, 4, 0, Math.PI * 2);
+                  oCtx.fill();
+
+                  prevCentroidVisualRef.current = { x: analysis.centroidX, y: analysis.centroidY };
+                }
+              } else {
+                prevCentroidVisualRef.current = null;
               }
             }
           }
-
-          prevCentroidRef.current = {
-            x: analysis.centroidX,
-            y: analysis.centroidY,
-            timeMs: nowMs,
-          };
         }
 
         if (!prevFrameRef.current || prevFrameRef.current.length !== curr.length) {
@@ -354,17 +790,58 @@ export function QuantumArHud({
       }
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    const videoEl: VideoWithOptionalRvfc | null = videoRef.current;
+    const useRvfc = Boolean(videoEl && typeof videoEl.requestVideoFrameCallback === 'function');
+
+    if (useRvfc && videoEl) {
+      const onVideoFrame = (nowMs: number, metadata: VideoFrameCallbackMetadataLike) => {
+        if (cancelled) return;
+        const frameTimeMs =
+          typeof metadata.mediaTime === 'number' && Number.isFinite(metadata.mediaTime)
+            ? metadata.mediaTime * 1000
+            : nowMs;
+        const frameKey =
+          typeof metadata.presentedFrames === 'number' && Number.isFinite(metadata.presentedFrames)
+            ? metadata.presentedFrames
+            : frameTimeMs;
+        processVideoFrame(frameTimeMs, frameKey);
+        if (!cancelled && typeof videoEl.requestVideoFrameCallback === 'function') {
+          rvfcId = videoEl.requestVideoFrameCallback(onVideoFrame);
+        }
+      };
+      rvfcId = videoEl.requestVideoFrameCallback!(onVideoFrame);
+    } else {
+      const onRaf = (nowMs: number) => {
+        if (cancelled) return;
+        rafId = window.requestAnimationFrame(onRaf);
+        const video = videoRef.current;
+        if (!video || video.readyState < 2) return;
+        const mediaTimeSec = video.currentTime;
+        // Reject duplicate video frames when rAF ticks faster than the camera frame rate
+        if (!Number.isFinite(mediaTimeSec) || mediaTimeSec === lastFallbackVideoTime) {
+          return;
+        }
+        lastFallbackVideoTime = mediaTimeSec;
+        const frameTimeMs = mediaTimeSec > 0 ? mediaTimeSec * 1000 : nowMs;
+        processVideoFrame(frameTimeMs, frameTimeMs);
+      };
+      rafId = window.requestAnimationFrame(onRaf);
+    }
+
     return () => {
-      window.cancelAnimationFrame(rafId);
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (rvfcId && videoEl && typeof videoEl.cancelVideoFrameCallback === 'function') {
+        videoEl.cancelVideoFrameCallback(rvfcId);
+      }
       const oCtx = overlayCanvasRef.current?.getContext('2d');
       if (oCtx && overlayCanvasRef.current) {
         oCtx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
       }
     };
-  }, [activeTool, cameraStatus, planeDistanceM, theme.hex, trackingPaused]);
+  }, [activeTool, cameraStatus, trackingPaused]);
 
-  // Derived distance measurements
+  // Derived distance measurements (explicitly tracking calibration status)
   const activePreset = useMemo(
     () => AR_REFERENCE_PRESETS.find((p) => p.id === presetId) ?? AR_REFERENCE_PRESETS[3],
     [presetId],
@@ -372,15 +849,57 @@ export function QuantumArHud({
   const realHeightCm =
     presetId === 'custom' ? Math.max(0.5, Number(customHeightCm) || 20) : activePreset.heightCm;
 
+  const tiltEvaluation = useMemo<TiltGroundDistanceResult>(() => {
+    if (tiltControlMode === 'manual') {
+      return computeTiltGroundDistanceFromEuler({
+        cameraHeightMeters: cameraHeightM,
+        betaDeg: tiltBeta,
+        gammaDeg: tiltGamma,
+        source: 'manual_slider',
+      });
+    }
+    if (!sensorLive) {
+      return {
+        distanceM: null,
+        depressionAngleDeg: null,
+        rollDeg: null,
+        status: 'UNAVAILABLE',
+        source: 'none',
+        reason: 'Live orientation sensor unavailable or stale. Switch to Manual mode to adjust tilt.',
+      };
+    }
+    if (sensorSourceLabel === 'rotationVector' && nativeTiltResult) {
+      return nativeTiltResult;
+    }
+    return computeTiltGroundDistanceFromEuler({
+      cameraHeightMeters: cameraHeightM,
+      betaDeg: tiltBeta,
+      gammaDeg: tiltGamma,
+      source: 'device_orientation',
+    });
+  }, [tiltControlMode, sensorLive, sensorSourceLabel, nativeTiltResult, cameraHeightM, tiltBeta, tiltGamma]);
+
   const liveDistanceM = useMemo(() => {
     if (distanceMethod === 'tilt') {
-      return estimateDistanceFromTiltMeters({ cameraHeightMeters: cameraHeightM, betaDeg: tiltBeta });
+      return tiltEvaluation.distanceM;
     }
+    const vFovForPinhole =
+      previewFov.verticalFovDeg !== null
+        ? previewFov.verticalFovDeg
+        : MANUAL_PINHOLE_FALLBACK_VFOV_DEG;
     return estimateDistanceFromPinholeMeters({
       realHeightCm,
       apparentFraction: bracketPercent / 100,
+      verticalFovDeg: vFovForPinhole,
     });
-  }, [distanceMethod, cameraHeightM, tiltBeta, realHeightCm, bracketPercent]);
+  }, [distanceMethod, tiltEvaluation.distanceM, previewFov.verticalFovDeg, realHeightCm, bracketPercent]);
+
+  const distanceCalibrationStatus: MeasurementCalibrationStatus =
+    distanceMethod === 'tilt'
+      ? tiltEvaluation.status
+      : previewFov.verticalFovDeg !== null
+        ? previewFov.status
+        : 'APPROXIMATE';
 
   const effectiveDistanceM = lockedDistanceM ?? liveDistanceM;
   const effectiveSpeedMps = cameraStatus === 'live' ? liveSpeedMps : manualSpeedMps;
@@ -610,20 +1129,23 @@ export function QuantumArHud({
       </div>
 
       {/* Main Holographic Viewfinder */}
-      <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] max-h-[420px] rounded-2xl overflow-hidden bg-[#02050b] border border-slate-700/70">
+      <div
+        ref={previewContainerRef}
+        className="relative w-full aspect-[16/10] sm:aspect-[16/9] max-h-[420px] rounded-2xl overflow-hidden bg-[#02050b] border border-slate-700/70"
+      >
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
+          onLoadedMetadata={syncVideoMetrics}
+          onResize={syncVideoMetrics}
           className={`w-full h-full object-cover ${cameraStatus === 'live' ? 'opacity-90' : 'opacity-0'}`}
         />
 
         {/* Optical flow tracking canvas */}
         <canvas
           ref={overlayCanvasRef}
-          width={640}
-          height={360}
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 w-full h-full ${
             activeTool === 'speed' ? 'opacity-100' : 'opacity-0'
@@ -704,7 +1226,28 @@ export function QuantumArHud({
             <div className="absolute bottom-4 left-4 px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] font-mono text-slate-300 flex items-center gap-1.5">
               <Compass className="w-3 h-3" style={{ color: theme.hex }} aria-hidden="true" />
               <span>PITCH {tiltBeta.toFixed(1)}°</span>
-              {sensorLive && <span className="text-emerald-400">· LIVE</span>}
+              {tiltControlMode === 'manual' ? (
+                <span className="text-amber-300">· MANUAL</span>
+              ) : sensorLive ? (
+                <span className="text-emerald-400">· LIVE</span>
+              ) : (
+                <span className="text-slate-400">· STALE</span>
+              )}
+            </div>
+
+            {/* Calibration status badge */}
+            <div className="absolute bottom-4 right-4 px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] font-mono">
+              <span
+                className={
+                  distanceCalibrationStatus === 'CALIBRATED'
+                    ? 'text-emerald-400'
+                    : distanceCalibrationStatus === 'APPROXIMATE'
+                      ? 'text-amber-300'
+                      : 'text-rose-300'
+                }
+              >
+                {formatCalibrationBadge(distanceCalibrationStatus)}
+              </span>
             </div>
           </div>
         )}
@@ -712,9 +1255,23 @@ export function QuantumArHud({
         {/* Tool 2 Overlay: Optical Velocity Telemetry */}
         {activeTool === 'speed' && (
           <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4">
-            <div className="flex items-center justify-between text-[10px] font-mono text-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-200">
               <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800">
                 FLOW ENERGY {(motionEnergy * 100).toFixed(0)}%
+              </span>
+              <span
+                data-testid="ar-speed-status-badge"
+                className={`px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 ${
+                  speedStatus === 'ESTIMATED'
+                    ? 'text-emerald-400'
+                    : speedStatus === 'CAMERA_MOVING_UNCOMPENSATED' ||
+                        speedStatus === 'UNCALIBRATED' ||
+                        speedStatus === 'LOW_CONFIDENCE'
+                      ? 'text-amber-300'
+                      : 'text-slate-300'
+                }`}
+              >
+                {formatSpeedStatusLabel(speedStatus)}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800">
                 PLANE {planeDistanceM.toFixed(1)} m
@@ -852,7 +1409,9 @@ export function QuantumArHud({
                   className="w-full accent-cyan-400 cursor-pointer"
                 />
                 <p className="text-[10px] text-slate-500">
-                  Match the glowing caliper brackets to the top and bottom of your target.
+                  {previewFov.verticalFovDeg !== null
+                    ? `Keep target upright & parallel to camera (${previewFov.status}, vFOV ${previewFov.verticalFovDeg.toFixed(1)}°).`
+                    : 'Approximate estimate (uncalibrated preview FOV). Keep target upright & parallel to camera.'}
                 </p>
               </label>
             </div>
@@ -875,12 +1434,42 @@ export function QuantumArHud({
                   }}
                   className="w-full accent-cyan-400 cursor-pointer"
                 />
+                {tiltEvaluation.reason && (
+                  <p className="text-[10px] text-amber-300/90">{tiltEvaluation.reason}</p>
+                )}
               </label>
 
-              <label className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-3 space-y-2 block">
-                <div className="flex items-center justify-between text-[11px]">
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-slate-400">Tilt Angle (Beta)</span>
-                  <span className="font-mono text-slate-100">{tiltBeta.toFixed(1)}°</span>
+                  <div className="inline-flex items-center gap-1.5">
+                    <div className="inline-flex rounded-md bg-slate-900 border border-slate-700 p-0.5 text-[10px] font-mono">
+                      {(['sensor', 'manual'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          data-testid={`ar-tilt-mode-${mode}`}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setLockedDistanceM(null);
+                            if (mode === 'manual') {
+                              setTiltGamma(0);
+                            }
+                            setTiltControlMode(mode);
+                          }}
+                          className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                            tiltControlMode === mode
+                              ? 'text-slate-950 font-bold'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                          style={tiltControlMode === mode ? { background: theme.hex } : undefined}
+                        >
+                          {mode === 'sensor' ? 'Sensor' : 'Manual'}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="font-mono text-slate-100">{tiltBeta.toFixed(1)}°</span>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -888,8 +1477,11 @@ export function QuantumArHud({
                   max={84}
                   step={0.5}
                   value={tiltBeta}
+                  aria-label="Tilt angle beta degrees"
                   onChange={(e) => {
                     setLockedDistanceM(null);
+                    setTiltControlMode('manual');
+                    setTiltGamma(0);
                     setTiltBeta(Number(e.target.value));
                   }}
                   className="w-full accent-cyan-400 cursor-pointer"
@@ -903,7 +1495,7 @@ export function QuantumArHud({
                     Enable iOS Tilt Sensor
                   </button>
                 )}
-              </label>
+              </div>
             </div>
           )}
 

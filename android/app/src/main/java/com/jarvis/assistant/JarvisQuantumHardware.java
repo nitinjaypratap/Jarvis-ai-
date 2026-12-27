@@ -14,6 +14,7 @@ import android.hardware.camera2.CameraManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.util.Size;
 import android.util.SizeF;
 import androidx.core.content.ContextCompat;
@@ -53,27 +54,49 @@ public final class JarvisQuantumHardware {
         void onSensorEvent(JSONObject payload);
     }
 
+    public interface StatusEventDispatcher {
+        void onStatusEvent(JSONObject payload);
+    }
+
     private static final int MIN_INTERVAL_MS = 10;
     private static final int MAX_INTERVAL_MS = 1000;
     private static final int DEFAULT_INTERVAL_MS = 50;
+    private static final int ARCORE_MAX_RETRIES = 4;
+    private static final long ARCORE_RETRY_DELAY_MS = 250L;
     private static final String COORDINATE_SYSTEM = "android_device_frame:+X_right,+Y_up,+Z_out_of_screen";
 
     private final Context appContext;
     private final SensorEventDispatcher eventDispatcher;
+    private final StatusEventDispatcher statusDispatcher;
     private final Object sensorLock = new Object();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private SensorManager sensorManager;
     private HandlerThread sensorThread;
     private Handler sensorHandler;
     private boolean streaming = false;
+    private boolean resumeIntended = false;
+    private volatile boolean released = false;
+    private String lastStreamOptionsJson = null;
     private int activeIntervalMs = DEFAULT_INTERVAL_MS;
     private int activeSamplingPeriodUs = DEFAULT_INTERVAL_MS * 1000;
+    private int arCoreRetryCount = 0;
+    private Runnable arCoreRetryRunnable = null;
     private final Map<String, SensorEventListener> activeListeners = new HashMap<>();
     private final Map<String, Long> lastDispatchNs = new HashMap<>();
 
     public JarvisQuantumHardware(Context context, SensorEventDispatcher eventDispatcher) {
+        this(context, eventDispatcher, null);
+    }
+
+    public JarvisQuantumHardware(
+        Context context,
+        SensorEventDispatcher eventDispatcher,
+        StatusEventDispatcher statusDispatcher
+    ) {
         this.appContext = context.getApplicationContext();
         this.eventDispatcher = eventDispatcher;
+        this.statusDispatcher = statusDispatcher;
         try {
             Object svc = appContext.getSystemService(Context.SENSOR_SERVICE);
             if (svc instanceof SensorManager) {
@@ -247,6 +270,13 @@ public final class JarvisQuantumHardware {
             out.put("depthApiStatus", "requires_installation");
             out.put("rawDepthApiStatus", "requires_installation");
             return availability;
+        }
+
+        if (availability == ArCoreApk.Availability.UNKNOWN_CHECKING) {
+            scheduleArCoreAvailabilityRetry();
+        } else {
+            cancelArCoreAvailabilityRetry();
+            arCoreRetryCount = 0;
         }
 
         if (availability != ArCoreApk.Availability.SUPPORTED_INSTALLED) {
@@ -698,6 +728,8 @@ public final class JarvisQuantumHardware {
             }
 
             streaming = true;
+            resumeIntended = true;
+            lastStreamOptionsJson = optionsJson;
             activeIntervalMs = clampedIntervalMs;
             activeSamplingPeriodUs = samplingPeriodUs;
 
@@ -719,6 +751,8 @@ public final class JarvisQuantumHardware {
 
     public String stopSensorStreamJson() {
         synchronized (sensorLock) {
+            resumeIntended = false;
+            lastStreamOptionsJson = null;
             stopSensorStreamLocked();
         }
         JSONObject out = new JSONObject();
@@ -733,12 +767,103 @@ public final class JarvisQuantumHardware {
 
     public void stopSensorStream() {
         synchronized (sensorLock) {
+            resumeIntended = false;
+            lastStreamOptionsJson = null;
             stopSensorStreamLocked();
         }
     }
 
+    /**
+     * Stops active sensor listeners during Activity.onPause() while preserving
+     * intent to resume ONLY if a stream was genuinely active beforehand.
+     *
+     * @return true if an active stream was paused (so caller can notify JS).
+     */
+    public boolean pauseForLifecycle() {
+        synchronized (sensorLock) {
+            if (!streaming) {
+                return false;
+            }
+            resumeIntended = true;
+            stopSensorStreamLocked();
+            return true;
+        }
+    }
+
+    /**
+     * Restarts sensor streaming on Activity.onResume() ONLY if a stream was active
+     * before pause and has not been explicitly stopped or released.
+     *
+     * @return true if streaming successfully resumed (so caller can notify JS).
+     */
+    public boolean resumeAfterLifecycle() {
+        String optsToRestore;
+        synchronized (sensorLock) {
+            if (released || !resumeIntended || streaming) {
+                return false;
+            }
+            optsToRestore = lastStreamOptionsJson;
+        }
+        String resultJson = startSensorStreamJson(optsToRestore);
+        try {
+            JSONObject obj = new JSONObject(resultJson);
+            return obj.optBoolean("streaming", false);
+        } catch (JSONException ignored) {
+            return false;
+        }
+    }
+
     public void release() {
+        released = true;
+        cancelArCoreAvailabilityRetry();
         stopSensorStream();
+    }
+
+    private void scheduleArCoreAvailabilityRetry() {
+        if (released || statusDispatcher == null) return;
+        synchronized (sensorLock) {
+            if (arCoreRetryRunnable != null || arCoreRetryCount >= ARCORE_MAX_RETRIES) {
+                return;
+            }
+            arCoreRetryCount += 1;
+            final int attempt = arCoreRetryCount;
+            arCoreRetryRunnable = () -> {
+                synchronized (sensorLock) {
+                    arCoreRetryRunnable = null;
+                }
+                if (released) return;
+                ArCoreApk.Availability next;
+                try {
+                    next = ArCoreApk.getInstance().checkAvailability(appContext);
+                } catch (Throwable ignored) {
+                    return;
+                }
+                if (next == ArCoreApk.Availability.UNKNOWN_CHECKING) {
+                    if (attempt < ARCORE_MAX_RETRIES) {
+                        scheduleArCoreAvailabilityRetry();
+                    }
+                    return;
+                }
+                arCoreRetryCount = 0;
+                try {
+                    JSONObject caps = new JSONObject(getCapabilitiesJson());
+                    caps.put("depthApiActive", false);
+                    statusDispatcher.onStatusEvent(caps);
+                } catch (JSONException ignored) {
+                    // Best-effort status notification
+                }
+            };
+            mainHandler.postDelayed(arCoreRetryRunnable, ARCORE_RETRY_DELAY_MS);
+        }
+    }
+
+    private void cancelArCoreAvailabilityRetry() {
+        synchronized (sensorLock) {
+            if (arCoreRetryRunnable != null) {
+                mainHandler.removeCallbacks(arCoreRetryRunnable);
+                arCoreRetryRunnable = null;
+            }
+        }
     }
 
     public boolean isStreaming() {
