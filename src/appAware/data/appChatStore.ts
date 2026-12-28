@@ -1,5 +1,13 @@
 import { GENERAL_APP_ID } from '../automation/appRegistry';
-import type { ChatMessage, InputSource, MessageRole, RouteDecision, SkillCardRef } from '../automation/types';
+import type {
+  ChatMessage,
+  InputSource,
+  MessageRole,
+  PendingActionStatus,
+  PendingConfirmationAction,
+  RouteDecision,
+  SkillCardRef,
+} from '../automation/types';
 
 export const APP_AWARE_CHAT_STORAGE_KEY = 'jarvis_app_aware_chat_v1';
 export const APP_AWARE_LAST_APP_KEY = 'jarvis_app_aware_last_app_v1';
@@ -20,6 +28,7 @@ const VALID_ROUTES: readonly RouteDecision[] = [
   'SKILL_DOC',
   'VISUAL_FALLBACK',
   'NEEDS_CONFIRMATION',
+  'BLOCKED',
   'UNROUTED',
 ];
 
@@ -45,6 +54,43 @@ function sanitizeSkillCardRef(raw: unknown): SkillCardRef | undefined {
     packageName: typeof rec.packageName === 'string' ? rec.packageName : null,
     version: rec.version,
     sourceFormat: fmt,
+  };
+}
+
+function sanitizeStringArray(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  return list.length > 0 ? list : undefined;
+}
+
+function sanitizePendingAction(raw: unknown): PendingConfirmationAction | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (
+    typeof rec.id !== 'string' ||
+    typeof rec.appId !== 'string' ||
+    typeof rec.appLabel !== 'string' ||
+    typeof rec.skillId !== 'string' ||
+    typeof rec.actionId !== 'string' ||
+    typeof rec.actionName !== 'string' ||
+    typeof rec.riskReason !== 'string'
+  ) {
+    return undefined;
+  }
+  const status: PendingActionStatus =
+    rec.status === 'CONFIRMED' || rec.status === 'CANCELLED' ? rec.status : 'PENDING';
+  return {
+    id: rec.id,
+    appId: rec.appId,
+    appLabel: rec.appLabel,
+    packageName: typeof rec.packageName === 'string' ? rec.packageName : null,
+    skillId: rec.skillId,
+    actionId: rec.actionId,
+    actionName: rec.actionName,
+    riskReason: rec.riskReason,
+    stepsPreview: sanitizeStringArray(rec.stepsPreview) ?? [],
+    status,
+    resolvedAt: typeof rec.resolvedAt === 'number' && Number.isFinite(rec.resolvedAt) ? rec.resolvedAt : undefined,
   };
 }
 
@@ -80,6 +126,14 @@ function sanitizeMessage(raw: unknown): ChatMessage | null {
     timestamp: rec.timestamp,
     routeHint,
     skillCardRef: sanitizeSkillCardRef(rec.skillCardRef),
+    matchedSkillId: typeof rec.matchedSkillId === 'string' ? rec.matchedSkillId : undefined,
+    matchedActionId: typeof rec.matchedActionId === 'string' ? rec.matchedActionId : undefined,
+    confidence:
+      typeof rec.confidence === 'number' && Number.isFinite(rec.confidence)
+        ? rec.confidence
+        : undefined,
+    stepsPreview: sanitizeStringArray(rec.stepsPreview),
+    pendingAction: sanitizePendingAction(rec.pendingAction),
   };
 }
 
@@ -154,6 +208,34 @@ export class AppChatRepository {
     const next = [...existing, { ...message, appId: key }].slice(-MAX_MESSAGES_PER_APP);
     threads[key] = next;
     this.writeAllThreads(threads);
+    return next;
+  }
+
+  public updateMessagePendingActionStatus(
+    appId: string,
+    messageId: string,
+    status: Exclude<PendingActionStatus, 'PENDING'>,
+  ): ChatMessage[] {
+    const key = normalizeAppKey(appId);
+    const threads = this.readAllThreads();
+    const existing = threads[key] ? [...threads[key]] : [];
+    let changed = false;
+    const next = existing.map((msg) => {
+      if (msg.id !== messageId || !msg.pendingAction) return msg;
+      changed = true;
+      return {
+        ...msg,
+        pendingAction: {
+          ...msg.pendingAction,
+          status,
+          resolvedAt: Date.now(),
+        },
+      };
+    });
+    if (changed) {
+      threads[key] = next;
+      this.writeAllThreads(threads);
+    }
     return next;
   }
 

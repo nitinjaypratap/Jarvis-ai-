@@ -11789,6 +11789,19 @@ var Bluetooth = createLucideIcon("bluetooth", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var BookOpen = createLucideIcon("book-open", [["path", {
+	d: "M12 7v14",
+	key: "1akyts"
+}], ["path", {
+	d: "M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z",
+	key: "ruj8y"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var BookmarkPlus = createLucideIcon("bookmark-plus", [
 	["path", {
 		d: "m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z",
@@ -53221,7 +53234,7 @@ var VALID_ACCURACY_LABELS = [
 	"high",
 	"unknown"
 ];
-function isRecord(value) {
+function isRecord$1(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function asSupportState(value, fallback = "unavailable") {
@@ -53265,7 +53278,7 @@ function buildUnavailableSensorsMap(status = "unavailable") {
 	};
 }
 function parseSensorInfo(raw, defaultUnits, defaultIncludesGravity) {
-	if (!isRecord(raw)) return buildUnavailableSensorInfo(defaultUnits, defaultIncludesGravity, "unavailable");
+	if (!isRecord$1(raw)) return buildUnavailableSensorInfo(defaultUnits, defaultIncludesGravity, "unavailable");
 	const available = Boolean(raw.available);
 	return {
 		available,
@@ -53283,7 +53296,7 @@ function parseSensorInfo(raw, defaultUnits, defaultIncludesGravity) {
 	};
 }
 function parseSensorsMap(raw) {
-	if (!isRecord(raw)) return buildUnavailableSensorsMap("unavailable");
+	if (!isRecord$1(raw)) return buildUnavailableSensorsMap("unavailable");
 	return {
 		gyroscope: parseSensorInfo(raw.gyroscope, "rad/s", false),
 		rotationVector: parseSensorInfo(raw.rotationVector, "unitless_quaternion", false),
@@ -53322,7 +53335,7 @@ function createUnavailableQuantumCapabilities(error = "Native Android hardware b
 }
 function parseQuantumCapabilitiesResponse(raw) {
 	const parsed = safeJsonParse(raw);
-	if (!isRecord(parsed)) return {
+	if (!isRecord$1(parsed)) return {
 		...createUnavailableQuantumCapabilities("Malformed native Quantum capabilities response."),
 		platform: "android",
 		arCoreAvailability: "error",
@@ -53339,7 +53352,7 @@ function parseQuantumCapabilitiesResponse(raw) {
 		depthApiStatus: asSupportState(parsed.status, "error"),
 		rawDepthApiStatus: asSupportState(parsed.status, "error")
 	};
-	const samplingRaw = isRecord(parsed.samplingOptions) ? parsed.samplingOptions : null;
+	const samplingRaw = isRecord$1(parsed.samplingOptions) ? parsed.samplingOptions : null;
 	const samplingOptions = samplingRaw ? {
 		minIntervalMs: asFiniteNumberOrNull(samplingRaw.minIntervalMs) ?? 10,
 		maxIntervalMs: asFiniteNumberOrNull(samplingRaw.maxIntervalMs) ?? 1e3,
@@ -53396,11 +53409,11 @@ function createUnavailableCameraIntrinsics(error = "Native Camera2 intrinsics ar
 }
 function parseQuantumCameraIntrinsicsResponse(raw) {
 	const parsed = safeJsonParse(raw);
-	if (!isRecord(parsed)) return createUnavailableCameraIntrinsics("Malformed native Camera2 intrinsics response.", "error");
+	if (!isRecord$1(parsed)) return createUnavailableCameraIntrinsics("Malformed native Camera2 intrinsics response.", "error");
 	if (parsed.ok === false) return createUnavailableCameraIntrinsics(typeof parsed.error === "string" ? parsed.error : "Camera2 intrinsics unavailable.", asSupportState(parsed.status, "unavailable"));
 	const facingRaw = parsed.lensFacing;
 	const lensFacing = facingRaw === "back" || facingRaw === "front" || facingRaw === "external" ? facingRaw : "unknown";
-	const activeRaw = isRecord(parsed.activeArraySize) ? parsed.activeArraySize : null;
+	const activeRaw = isRecord$1(parsed.activeArraySize) ? parsed.activeArraySize : null;
 	const activeArraySize = activeRaw && asFiniteNumberOrNull(activeRaw.left) !== null && asFiniteNumberOrNull(activeRaw.top) !== null && asFiniteNumberOrNull(activeRaw.right) !== null && asFiniteNumberOrNull(activeRaw.bottom) !== null && asFiniteNumberOrNull(activeRaw.width) !== null && asFiniteNumberOrNull(activeRaw.height) !== null ? {
 		left: activeRaw.left,
 		top: activeRaw.top,
@@ -53409,17 +53422,17 @@ function parseQuantumCameraIntrinsicsResponse(raw) {
 		width: activeRaw.width,
 		height: activeRaw.height
 	} : null;
-	const pixelRaw = isRecord(parsed.pixelArraySize) ? parsed.pixelArraySize : null;
+	const pixelRaw = isRecord$1(parsed.pixelArraySize) ? parsed.pixelArraySize : null;
 	const pixelArraySize = pixelRaw && asFiniteNumberOrNull(pixelRaw.width) !== null && asFiniteNumberOrNull(pixelRaw.height) !== null ? {
 		width: pixelRaw.width,
 		height: pixelRaw.height
 	} : null;
-	const physRaw = isRecord(parsed.physicalSizeMm) ? parsed.physicalSizeMm : null;
+	const physRaw = isRecord$1(parsed.physicalSizeMm) ? parsed.physicalSizeMm : null;
 	const physicalSizeMm = physRaw && asFiniteNumberOrNull(physRaw.widthMm) !== null && asFiniteNumberOrNull(physRaw.heightMm) !== null ? {
 		widthMm: physRaw.widthMm,
 		heightMm: physRaw.heightMm
 	} : null;
-	const zoomRaw = isRecord(parsed.zoomRatioRange) ? parsed.zoomRatioRange : null;
+	const zoomRaw = isRecord$1(parsed.zoomRatioRange) ? parsed.zoomRatioRange : null;
 	const zoomRatioRange = zoomRaw && asFiniteNumberOrNull(zoomRaw.min) !== null && asFiniteNumberOrNull(zoomRaw.max) !== null ? {
 		min: zoomRaw.min,
 		max: zoomRaw.max
@@ -53460,7 +53473,7 @@ function parseQuantumCameraIntrinsicsResponse(raw) {
 	};
 }
 function parseQuantumSensorEvent(detail) {
-	if (!isRecord(detail)) return null;
+	if (!isRecord$1(detail)) return null;
 	const sensor = detail.sensor;
 	if (typeof sensor !== "string" || !VALID_SENSOR_TYPES.includes(sensor)) return null;
 	const timestampNs = asFiniteNumberOrNull(detail.timestampNs);
@@ -53523,7 +53536,7 @@ function startQuantumSensorStream(options = {}) {
 	});
 	try {
 		const parsed = safeJsonParse(window.JarvisNative.startQuantumSensorStream(payload));
-		if (!isRecord(parsed)) return {
+		if (!isRecord$1(parsed)) return {
 			ok: false,
 			streaming: false,
 			status: "error",
@@ -53566,7 +53579,7 @@ function stopQuantumSensorStream() {
 	};
 	try {
 		const parsed = safeJsonParse(window.JarvisNative.stopQuantumSensorStream());
-		if (isRecord(parsed)) return {
+		if (isRecord$1(parsed)) return {
 			ok: Boolean(parsed.ok),
 			streaming: Boolean(parsed.streaming)
 		};
@@ -53598,7 +53611,7 @@ function subscribeQuantumSensorEvents(listener) {
 	};
 }
 function parseQuantumSensorStateEvent(detail) {
-	if (!isRecord(detail) || typeof detail.streaming !== "boolean") return null;
+	if (!isRecord$1(detail) || typeof detail.streaming !== "boolean") return null;
 	const rawReason = detail.reason;
 	const reason = rawReason === "paused" || rawReason === "resumed" || rawReason === "stopped" || rawReason === "error" ? rawReason : "unknown";
 	return {
@@ -84331,8 +84344,10 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 		]
 	});
 }
+// src/appAware/automation/appRegistry.ts
+var GENERAL_APP_ID = "general";
 var GENERAL_APP = {
-	appId: "general",
+	appId: GENERAL_APP_ID,
 	label: "General",
 	packageName: null
 };
@@ -84400,90 +84415,6 @@ function getAppById(appId) {
 		packageName: clean.includes(".") ? clean : null
 	};
 }
-// src/appAware/automation/phase1EchoRouter.ts
-var CONFIRMATION_PATTERN = /\b(send|delete|remove|uninstall|pay|transfer|purchase|buy|call|block|reset|factory reset|wipe)\b/i;
-var SETTINGS_FAST_INTENT_PATTERN = /\b(wifi|wi-fi|bluetooth|hotspot|brightness|volume|mute|unmute|airplane|flight mode|dark mode|battery|hotspot|flashlight|torch|sound|display|settings|dnd|do not disturb)\b/i;
-var VISUAL_FALLBACK_PATTERN = /\b(screen|tap|click|press|scroll|swipe|look at|what is on|find button|highlight|read screen|see my screen)\b/i;
-function buildSkillCardStub(appId, packageName) {
-	if (appId === "general" && !packageName) return;
-	return {
-		appId,
-		packageName,
-		version: "0.1.0-stub",
-		sourceFormat: "MARKDOWN"
-	};
-}
-function classifyFutureHybridRoute(request) {
-	const lower = request.inputText.trim().toLowerCase();
-	const isSettingsApp = request.appId === "com.android.settings";
-	const hasKnownTargetApp = request.appId === "com.google.android.youtube" || request.appId === "com.whatsapp" || Boolean(request.packageName);
-	if (CONFIRMATION_PATTERN.test(lower)) return {
-		decision: "NEEDS_CONFIRMATION",
-		reason: "Sensitive action detected (confirmation gate before executing).",
-		skillCardRef: buildSkillCardStub(request.appId, request.packageName)
-	};
-	if (isSettingsApp || SETTINGS_FAST_INTENT_PATTERN.test(lower)) return {
-		decision: "FAST_INTENT",
-		reason: "System/Settings intent candidate for direct Android fast path."
-	};
-	if (VISUAL_FALLBACK_PATTERN.test(lower)) return {
-		decision: "VISUAL_FALLBACK",
-		reason: "On-screen visual action candidate via existing ScreenControlAdapter.",
-		skillCardRef: buildSkillCardStub(request.appId, request.packageName)
-	};
-	if (hasKnownTargetApp) return {
-		decision: "SKILL_DOC",
-		reason: "App-specific command queued for dynamic Phase 02 SkillCard workflow.",
-		skillCardRef: buildSkillCardStub(request.appId, request.packageName)
-	};
-	return {
-		decision: "UNROUTED",
-		reason: "General query with no app-specific skill or visual cue yet."
-	};
-}
-/**
-* Phase 01 Echo Router Stub.
-*
-* Logs every incoming command + active app context and replies deterministically
-* WITHOUT executing real app automation or invoking any live cloud LLM.
-*/
-var Phase1EchoRouter = class {
-	constructor(logger) {
-		this.logger = logger ?? ((message, context) => {
-			if (typeof console !== "undefined" && typeof console.info === "function") console.info(message, context);
-		});
-	}
-	route(request) {
-		const app = getAppById(request.appId);
-		const classification = classifyFutureHybridRoute(request);
-		const loggedAt = Date.now();
-		const messageCount = request.history.length;
-		this.logger("[JARVIS Phase01 EchoRouter] Incoming command", {
-			appId: request.appId,
-			appLabel: app.label,
-			packageName: request.packageName,
-			source: request.source,
-			historyCount: messageCount,
-			routeDecision: classification.decision,
-			skillCardRef: classification.skillCardRef ?? null
-		});
-		const pkgLine = request.packageName ? ` (${request.packageName})` : "";
-		const skillNote = classification.skillCardRef ? ` · SkillCard stub: v${classification.skillCardRef.version} (${classification.skillCardRef.sourceFormat})` : "";
-		return {
-			replyText: [
-				`[Phase 01 Echo] Logged for ${app.label}${pkgLine}.`,
-				`Input: "${request.inputText.trim()}"`,
-				`Source: ${request.source} · History in ${app.label}: ${messageCount} message${messageCount === 1 ? "" : "s"}.`,
-				`Future Hybrid Path: ${classification.decision} — ${classification.reason}${skillNote}`,
-				`No automation action was executed in Phase 01.`
-			].join("\n"),
-			routeDecision: classification.decision,
-			skillCardRef: classification.skillCardRef,
-			loggedAt
-		};
-	}
-};
-var phase1EchoRouter = new Phase1EchoRouter();
 // src/appAware/automation/screenControlAdapter.ts
 function mapSnapshotToStatus(snapshot) {
 	const activePackage = getActiveTargetPackage();
@@ -84533,6 +84464,922 @@ var JarvisScreenControlAdapter = class {
 	}
 };
 var defaultScreenControlAdapter = new JarvisScreenControlAdapter();
+// src/appAware/skills/skillSchema.ts
+var VALID_SOURCE_FORMATS = [
+	"JSON",
+	"MARKDOWN",
+	"PDF_CONVERTED"
+];
+var VALID_ROUTE_HINTS = [
+	"FAST_INTENT",
+	"SKILL_DOC",
+	"VISUAL_FALLBACK"
+];
+var VALID_SAFETY_LEVELS = [
+	"SAFE",
+	"CONFIRM",
+	"BLOCKED"
+];
+var VALID_STEP_TYPES = [
+	"OPEN_INTENT",
+	"DEEP_LINK",
+	"TAP_TEXT",
+	"TYPE_TEXT",
+	"SCROLL",
+	"WAIT",
+	"SCREEN_CHECK"
+];
+function toSkillCardRef(card) {
+	return {
+		appId: card.appId,
+		packageName: card.packageName,
+		version: card.version,
+		sourceFormat: card.sourceFormat
+	};
+}
+function slugifySkillToken(input, fallback = "item") {
+	return input.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || fallback;
+}
+function formatSkillStepPreview(step) {
+	const valuePart = step.value ? ` = "${step.value}"` : "";
+	const notePart = step.note ? ` (${step.note})` : "";
+	return `${step.type}: ${step.target}${valuePart}${notePart}`;
+}
+function isRecord(value) {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+/**
+* Strictly validates an unknown object into a safe, strongly typed SkillCard.
+* Returns readable field errors and never throws on malformed data.
+*/
+function validateSkillCard(input) {
+	const errors = [];
+	if (!isRecord(input)) return {
+		ok: false,
+		errors: ["Skill card must be a JSON object."]
+	};
+	const id = typeof input.id === "string" ? input.id.trim() : "";
+	if (!id) errors.push("Missing or empty \"id\" field.");
+	const appId = typeof input.appId === "string" ? input.appId.trim() : "";
+	if (!appId) errors.push("Missing or empty \"appId\" field.");
+	let packageName = null;
+	if (input.packageName === null || input.packageName === void 0 || input.packageName === "") packageName = null;
+	else if (typeof input.packageName === "string") packageName = input.packageName.trim() || null;
+	else errors.push("\"packageName\" must be a string or null.");
+	const displayName = typeof input.displayName === "string" ? input.displayName.trim() : "";
+	if (!displayName) errors.push("Missing or empty \"displayName\" field.");
+	const version = typeof input.version === "string" ? input.version.trim() : "";
+	if (!version) errors.push("Missing or empty \"version\" field.");
+	const enabled = typeof input.enabled === "boolean" ? input.enabled : true;
+	if (input.enabled !== void 0 && typeof input.enabled !== "boolean") errors.push("\"enabled\" must be a boolean (true/false).");
+	const rawFormat = typeof input.sourceFormat === "string" ? input.sourceFormat.trim().toUpperCase() : "JSON";
+	if (!VALID_SOURCE_FORMATS.includes(rawFormat)) errors.push(`Invalid "sourceFormat": "${rawFormat}". Expected one of ${VALID_SOURCE_FORMATS.join(", ")}.`);
+	const sourceFormat = VALID_SOURCE_FORMATS.includes(rawFormat) ? rawFormat : "JSON";
+	const updatedAt = typeof input.updatedAt === "number" && Number.isFinite(input.updatedAt) && input.updatedAt > 0 ? input.updatedAt : Date.now();
+	const isStarter = typeof input.isStarter === "boolean" ? input.isStarter : void 0;
+	if (!Array.isArray(input.actions) || input.actions.length === 0) errors.push("\"actions\" must be a non-empty array.");
+	const actions = [];
+	if (Array.isArray(input.actions)) {
+		const seenActionIds = /* @__PURE__ */ new Set();
+		input.actions.forEach((rawAction, actionIdx) => {
+			const prefix = `actions[${actionIdx}]`;
+			if (!isRecord(rawAction)) {
+				errors.push(`${prefix} must be an object.`);
+				return;
+			}
+			const actionId = typeof rawAction.id === "string" ? rawAction.id.trim() : "";
+			if (!actionId) errors.push(`${prefix}.id is required.`);
+			else if (seenActionIds.has(actionId)) errors.push(`${prefix}.id "${actionId}" is duplicated.`);
+			else seenActionIds.add(actionId);
+			const name = typeof rawAction.name === "string" ? rawAction.name.trim() : "";
+			if (!name) errors.push(`${prefix}.name is required.`);
+			const description = typeof rawAction.description === "string" ? rawAction.description.trim() : name;
+			if (!Array.isArray(rawAction.triggers)) errors.push(`${prefix}.triggers must be an array of strings.`);
+			const triggers = Array.isArray(rawAction.triggers) ? rawAction.triggers.filter((t) => typeof t === "string").map((t) => t.trim()).filter(Boolean) : [];
+			if (triggers.length === 0) errors.push(`${prefix}.triggers must contain at least one non-empty trigger phrase.`);
+			const rawRoute = typeof rawAction.routeHint === "string" ? rawAction.routeHint.trim().toUpperCase() : "";
+			if (!VALID_ROUTE_HINTS.includes(rawRoute)) errors.push(`${prefix}.routeHint must be one of ${VALID_ROUTE_HINTS.join(", ")}.`);
+			const rawSafety = typeof rawAction.safetyLevel === "string" ? rawAction.safetyLevel.trim().toUpperCase() : "";
+			if (!VALID_SAFETY_LEVELS.includes(rawSafety)) errors.push(`${prefix}.safetyLevel must be one of ${VALID_SAFETY_LEVELS.join(", ")}.`);
+			if (!Array.isArray(rawAction.steps) || rawAction.steps.length === 0) errors.push(`${prefix}.steps must be a non-empty array.`);
+			const steps = [];
+			if (Array.isArray(rawAction.steps)) rawAction.steps.forEach((rawStep, stepIdx) => {
+				const stepPrefix = `${prefix}.steps[${stepIdx}]`;
+				if (!isRecord(rawStep)) {
+					errors.push(`${stepPrefix} must be an object.`);
+					return;
+				}
+				const rawType = typeof rawStep.type === "string" ? rawStep.type.trim().toUpperCase() : "";
+				if (!VALID_STEP_TYPES.includes(rawType)) errors.push(`${stepPrefix}.type "${rawType || "(empty)"}" is invalid. Expected one of ${VALID_STEP_TYPES.join(", ")}.`);
+				const target = typeof rawStep.target === "string" ? rawStep.target.trim() : "";
+				if (!target) errors.push(`${stepPrefix}.target is required.`);
+				const value = typeof rawStep.value === "string" && rawStep.value.trim().length > 0 ? rawStep.value.trim() : void 0;
+				const note = typeof rawStep.note === "string" && rawStep.note.trim().length > 0 ? rawStep.note.trim() : void 0;
+				if (VALID_STEP_TYPES.includes(rawType) && target) steps.push({
+					type: rawType,
+					target,
+					...value !== void 0 ? { value } : {},
+					...note !== void 0 ? { note } : {}
+				});
+			});
+			if (actionId && name && triggers.length > 0 && VALID_ROUTE_HINTS.includes(rawRoute) && VALID_SAFETY_LEVELS.includes(rawSafety) && steps.length > 0) actions.push({
+				id: actionId,
+				name,
+				description,
+				triggers,
+				routeHint: rawRoute,
+				safetyLevel: rawSafety,
+				steps
+			});
+		});
+	}
+	if (errors.length > 0) return {
+		ok: false,
+		errors
+	};
+	return {
+		ok: true,
+		card: {
+			id,
+			appId,
+			packageName,
+			displayName,
+			version,
+			enabled,
+			sourceFormat,
+			updatedAt,
+			...isStarter !== void 0 ? { isStarter } : {},
+			actions
+		}
+	};
+}
+/**
+* Safely parses a JSON string into a validated SkillCard.
+*/
+function parseJsonSkillCard(rawJson) {
+	const trimmed = rawJson.trim();
+	if (!trimmed) return {
+		ok: false,
+		errors: ["Skill JSON input is empty."]
+	};
+	try {
+		return validateSkillCard(JSON.parse(trimmed));
+	} catch (err) {
+		return {
+			ok: false,
+			errors: [`Invalid JSON syntax: ${err instanceof Error ? err.message : "Syntax error"}`]
+		};
+	}
+}
+/**
+* Lightweight Markdown -> SkillCard parser using headings and bullets.
+*
+* Example syntax:
+* # YouTube Quick Skill
+* - id: youtube_custom
+* - appId: com.google.android.youtube
+* - packageName: com.google.android.youtube
+* - version: 1.0.0
+*
+* ## Play Music
+* - description: Search and open music on YouTube
+* - triggers: play music, music video, open song
+* - route: SKILL_DOC
+* - safety: SAFE
+* - step: DEEP_LINK | youtube://results | music | Opens search results
+*/
+function parseMarkdownSkillCard(mdText) {
+	const trimmed = mdText.trim();
+	if (!trimmed) return {
+		ok: false,
+		errors: ["Markdown skill document is empty."]
+	};
+	const lines = trimmed.split(/\r?\n/);
+	let id = "";
+	let appId = "";
+	let packageName = null;
+	let displayName = "";
+	let version = "1.0.0";
+	let enabled = true;
+	const draftActions = [];
+	let current = null;
+	const commitCurrent = () => {
+		if (current) {
+			draftActions.push(current);
+			current = null;
+		}
+	};
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		if (/^#\s+/.test(line) && !/^##/.test(line)) {
+			displayName = line.replace(/^#\s+/, "").trim();
+			continue;
+		}
+		if (/^##\s+/.test(line)) {
+			commitCurrent();
+			current = {
+				name: line.replace(/^##\s+/, "").trim(),
+				triggers: [],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: []
+			};
+			continue;
+		}
+		const normalized = line.replace(/^[-*]\s+/, "");
+		const colonIdx = normalized.indexOf(":");
+		if (colonIdx <= 0) continue;
+		const key = normalized.slice(0, colonIdx).trim().toLowerCase().replace(/[\s_-]+/g, "");
+		const val = normalized.slice(colonIdx + 1).trim();
+		if (!val) continue;
+		if (!current) {
+			if (key === "id") id = val;
+			else if (key === "appid") appId = val;
+			else if (key === "packagename" || key === "package") packageName = val.toLowerCase() === "null" ? null : val;
+			else if (key === "displayname" || key === "name" || key === "title") displayName = val;
+			else if (key === "version") version = val;
+			else if (key === "enabled") enabled = val.toLowerCase() !== "false";
+			continue;
+		}
+		if (key === "id") current.id = val;
+		else if (key === "description" || key === "desc") current.description = val;
+		else if (key === "triggers" || key === "trigger") {
+			const items = val.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
+			current.triggers.push(...items);
+		} else if (key === "route" || key === "routehint") current.routeHint = val.toUpperCase();
+		else if (key === "safety" || key === "safetylevel") current.safetyLevel = val.toUpperCase();
+		else if (key === "step" || key === "steps") {
+			const parts = val.split("|").map((p) => p.trim());
+			if (parts.length >= 2) current.steps.push({
+				type: parts[0].toUpperCase(),
+				target: parts[1],
+				...parts[2] ? { value: parts[2] } : {},
+				...parts[3] ? { note: parts[3] } : {}
+			});
+			else current.steps.push({
+				type: "TAP_TEXT",
+				target: val
+			});
+		}
+	}
+	commitCurrent();
+	const resolvedAppId = appId || packageName || "";
+	return validateSkillCard({
+		id: id || (resolvedAppId && displayName ? `${slugifySkillToken(resolvedAppId)}_${slugifySkillToken(displayName)}` : ""),
+		appId: resolvedAppId,
+		packageName,
+		displayName,
+		version,
+		enabled,
+		sourceFormat: "MARKDOWN",
+		updatedAt: Date.now(),
+		actions: draftActions.map((act) => ({
+			id: act.id || slugifySkillToken(act.name, "action"),
+			name: act.name,
+			description: act.description || act.name,
+			triggers: act.triggers,
+			routeHint: act.routeHint,
+			safetyLevel: act.safetyLevel,
+			steps: act.steps
+		}))
+	});
+}
+// src/appAware/skills/skillStore.ts
+var APP_AWARE_SKILLS_STORAGE_KEY = "jarvis_app_aware_skills_v1";
+var APP_AWARE_SKILLS_SEEDED_KEY = "jarvis_app_aware_skills_seeded_v1";
+var STARTER_UPDATED_AT = 1735e9;
+/**
+* 3 lightweight starter Skill Cards (dry-run steps only) so users can test
+* FAST_INTENT, SKILL_DOC, CONFIRM, and BLOCKED routing immediately.
+*/
+var STARTER_SKILL_CARDS = [
+	{
+		id: "starter_settings",
+		appId: "com.android.settings",
+		packageName: "com.android.settings",
+		displayName: "Android Settings (Starter)",
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: STARTER_UPDATED_AT,
+		isStarter: true,
+		actions: [
+			{
+				id: "settings_wifi",
+				name: "Wi-Fi Settings",
+				description: "Open or toggle Wi-Fi settings panel.",
+				triggers: [
+					"wifi",
+					"wi-fi",
+					"turn on wifi",
+					"turn off wifi",
+					"wireless network"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "android.settings.WIFI_SETTINGS",
+					note: "Dry-run intent preview (Phase 03 executes)"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Wi-Fi toggle state"
+				}]
+			},
+			{
+				id: "settings_bluetooth",
+				name: "Bluetooth Settings",
+				description: "Open or toggle Bluetooth device settings.",
+				triggers: [
+					"bluetooth",
+					"turn on bluetooth",
+					"turn off bluetooth",
+					"pair device"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "android.settings.BLUETOOTH_SETTINGS",
+					note: "Dry-run intent preview (Phase 03 executes)"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Bluetooth status header"
+				}]
+			},
+			{
+				id: "settings_display",
+				name: "Display & Brightness",
+				description: "Open display brightness and theme controls.",
+				triggers: [
+					"display",
+					"brightness",
+					"screen brightness",
+					"dark mode",
+					"display settings"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "android.settings.DISPLAY_SETTINGS",
+					note: "Dry-run intent preview (Phase 03 executes)"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Brightness slider"
+				}]
+			}
+		]
+	},
+	{
+		id: "starter_youtube",
+		appId: "com.google.android.youtube",
+		packageName: "com.google.android.youtube",
+		displayName: "YouTube Controls (Starter)",
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: STARTER_UPDATED_AT,
+		isStarter: true,
+		actions: [
+			{
+				id: "youtube_search",
+				name: "Search Video",
+				description: "Open YouTube search and type the requested query.",
+				triggers: [
+					"search video",
+					"search youtube",
+					"find video",
+					"look up video",
+					"play video"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "DEEP_LINK",
+					target: "youtube://results",
+					value: "search_query",
+					note: "Dry-run deep link"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Video results list"
+				}]
+			},
+			{
+				id: "youtube_pause_play",
+				name: "Pause / Play Video",
+				description: "Toggle playback state of the active YouTube player.",
+				triggers: [
+					"pause",
+					"play",
+					"resume",
+					"pause video",
+					"resume video",
+					"toggle play"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "MEDIA_PLAY_PAUSE",
+					note: "Dry-run media key dispatch"
+				}]
+			},
+			{
+				id: "youtube_mute",
+				name: "Mute / Unmute Audio",
+				description: "Mute or unmute media audio playback.",
+				triggers: [
+					"mute",
+					"unmute",
+					"mute audio",
+					"mute video",
+					"silence youtube"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "MEDIA_VOLUME_MUTE",
+					note: "Dry-run audio mute dispatch"
+				}]
+			}
+		]
+	},
+	{
+		id: "starter_whatsapp",
+		appId: "com.whatsapp",
+		packageName: "com.whatsapp",
+		displayName: "WhatsApp Messaging (Starter)",
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: STARTER_UPDATED_AT,
+		isStarter: true,
+		actions: [
+			{
+				id: "whatsapp_open_chat",
+				name: "Open Chat",
+				description: "Search and open a WhatsApp conversation without sending.",
+				triggers: [
+					"open chat",
+					"show chat",
+					"read chat",
+					"find chat",
+					"open conversation"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: [
+					{
+						type: "TAP_TEXT",
+						target: "Search",
+						note: "Focus WhatsApp search bar"
+					},
+					{
+						type: "TYPE_TEXT",
+						target: "Search input",
+						value: "<contact_name>"
+					},
+					{
+						type: "TAP_TEXT",
+						target: "<contact_name>",
+						note: "Open matching thread"
+					}
+				]
+			},
+			{
+				id: "whatsapp_send_message",
+				name: "Send Message",
+				description: "Draft and send a WhatsApp message (requires explicit user confirmation).",
+				triggers: [
+					"send message",
+					"send whatsapp",
+					"reply to",
+					"text on whatsapp",
+					"send hi",
+					"send"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "CONFIRM",
+				steps: [
+					{
+						type: "TAP_TEXT",
+						target: "Message input"
+					},
+					{
+						type: "TYPE_TEXT",
+						target: "Message input",
+						value: "<message_body>"
+					},
+					{
+						type: "TAP_TEXT",
+						target: "Send",
+						note: "Confirmed outbound message send (dry-run in Phase 02)"
+					}
+				]
+			},
+			{
+				id: "whatsapp_delete_chat",
+				name: "Delete Chat",
+				description: "Permanently delete a WhatsApp conversation thread (blocked for safety).",
+				triggers: [
+					"delete chat",
+					"remove chat",
+					"clear conversation",
+					"wipe chat",
+					"delete thread"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "BLOCKED",
+				steps: [{
+					type: "TAP_TEXT",
+					target: "Delete chat",
+					note: "Destructive action blocked by Phase 02 safety policy"
+				}]
+			}
+		]
+	}
+];
+function getDefaultStorage$1() {
+	if (typeof window === "undefined") return null;
+	try {
+		return window.localStorage;
+	} catch {
+		return null;
+	}
+}
+function cloneCard(card) {
+	return {
+		...card,
+		actions: card.actions.map((action) => ({
+			...action,
+			triggers: [...action.triggers],
+			steps: action.steps.map((step) => ({ ...step }))
+		}))
+	};
+}
+/**
+* Persistent local Skill Card library backed by localStorage (injectable storage for tests).
+* Automatically seeds starter cards for Settings, YouTube, and WhatsApp once idempotently.
+*/
+var SkillLibraryStore = class {
+	constructor(storage) {
+		this.memoryFallback = null;
+		this.storage = storage === void 0 ? getDefaultStorage$1() : storage;
+		this.ensureSeeded();
+	}
+	ensureSeeded() {
+		if (!this.storage) {
+			if (!this.memoryFallback) this.memoryFallback = STARTER_SKILL_CARDS.map(cloneCard);
+			return;
+		}
+		try {
+			const alreadySeeded = this.storage.getItem(APP_AWARE_SKILLS_SEEDED_KEY) === "1";
+			const existingRaw = this.storage.getItem(APP_AWARE_SKILLS_STORAGE_KEY);
+			if (alreadySeeded && existingRaw !== null) return;
+			const existingCards = this.readCardsRaw();
+			const byId = /* @__PURE__ */ new Map();
+			for (const card of existingCards) byId.set(card.id, card);
+			for (const starter of STARTER_SKILL_CARDS) if (!byId.has(starter.id)) byId.set(starter.id, cloneCard(starter));
+			this.writeCardsRaw(Array.from(byId.values()));
+			this.storage.setItem(APP_AWARE_SKILLS_SEEDED_KEY, "1");
+		} catch {
+			if (!this.memoryFallback) this.memoryFallback = STARTER_SKILL_CARDS.map(cloneCard);
+		}
+	}
+	readCardsRaw() {
+		if (!this.storage) return this.memoryFallback ? this.memoryFallback.map(cloneCard) : [];
+		try {
+			const raw = this.storage.getItem(APP_AWARE_SKILLS_STORAGE_KEY);
+			if (!raw) return [];
+			const parsed = JSON.parse(raw);
+			if (!Array.isArray(parsed)) return [];
+			const valid = [];
+			for (const item of parsed) {
+				const res = validateSkillCard(item);
+				if (res.ok) valid.push(res.card);
+			}
+			return valid;
+		} catch {
+			return [];
+		}
+	}
+	writeCardsRaw(cards) {
+		if (!this.storage) {
+			this.memoryFallback = cards.map(cloneCard);
+			return;
+		}
+		try {
+			this.storage.setItem(APP_AWARE_SKILLS_STORAGE_KEY, JSON.stringify(cards));
+		} catch {}
+	}
+	listSkills(appId) {
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const filter = typeof appId === "string" ? appId.trim() : "";
+		return (filter ? cards.filter((card) => card.appId === filter || card.packageName === filter) : cards).sort((a, b) => {
+			if (a.appId !== b.appId) return a.appId.localeCompare(b.appId);
+			return a.displayName.localeCompare(b.displayName);
+		});
+	}
+	getSkillById(id) {
+		const clean = id.trim();
+		if (!clean) return null;
+		return this.listSkills().find((card) => card.id === clean) ?? null;
+	}
+	getEnabledSkillsForApp(appId, packageName) {
+		const cleanApp = appId.trim() || "general";
+		const cleanPkg = typeof packageName === "string" ? packageName.trim() : "";
+		return this.listSkills().filter((card) => {
+			if (!card.enabled) return false;
+			if (cleanApp === "general" && !cleanPkg) return card.appId === GENERAL_APP_ID;
+			if (card.appId === cleanApp) return true;
+			if (cleanPkg && (card.packageName === cleanPkg || card.appId === cleanPkg)) return true;
+			return false;
+		});
+	}
+	upsertSkill(card) {
+		const validated = validateSkillCard({
+			...card,
+			updatedAt: Date.now()
+		});
+		if (!validated.ok) return validated;
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const idx = cards.findIndex((existing) => existing.id === validated.card.id);
+		if (idx >= 0) cards[idx] = validated.card;
+		else cards.push(validated.card);
+		this.writeCardsRaw(cards);
+		return validated;
+	}
+	toggleSkill(id, enabled) {
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const idx = cards.findIndex((card) => card.id === id);
+		if (idx < 0) return null;
+		const updated = {
+			...cards[idx],
+			enabled: Boolean(enabled),
+			updatedAt: Date.now()
+		};
+		cards[idx] = updated;
+		this.writeCardsRaw(cards);
+		return updated;
+	}
+	deleteSkill(id) {
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const next = cards.filter((card) => card.id !== id);
+		if (next.length === cards.length) return false;
+		this.writeCardsRaw(next);
+		return true;
+	}
+	importSkillText(rawText, formatHint = "AUTO") {
+		const trimmed = rawText.trim();
+		if (!trimmed) return {
+			ok: false,
+			errors: ["Please paste or upload a JSON or Markdown skill card."]
+		};
+		const parsed = (formatHint === "AUTO" ? trimmed.startsWith("{") || trimmed.startsWith("[") ? "JSON" : "MARKDOWN" : formatHint) === "JSON" ? parseJsonSkillCard(trimmed) : parseMarkdownSkillCard(trimmed);
+		if (!parsed.ok) return parsed;
+		const toSave = {
+			...parsed.card,
+			isStarter: false,
+			updatedAt: Date.now()
+		};
+		return this.upsertSkill(toSave);
+	}
+	exportSkillJson(id) {
+		const card = this.getSkillById(id);
+		if (!card) return null;
+		return JSON.stringify(card, null, 2);
+	}
+};
+var defaultSkillLibraryStore = new SkillLibraryStore();
+// src/appAware/automation/hybridRouter.ts
+var STOP_WORDS = /* @__PURE__ */ new Set([
+	"a",
+	"an",
+	"the",
+	"to",
+	"in",
+	"on",
+	"for",
+	"of",
+	"and",
+	"or",
+	"me",
+	"my",
+	"please",
+	"can",
+	"you",
+	"jarvis",
+	"now",
+	"this",
+	"that",
+	"is"
+]);
+function normalizeText(raw) {
+	return raw.toLowerCase().replace(/[^a-z0-9\s-]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function tokenize$1(raw) {
+	return normalizeText(raw).split(" ").map((t) => t.trim()).filter((t) => t.length > 1 && !STOP_WORDS.has(t));
+}
+function createPendingActionId() {
+	return `confirm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+/**
+* Computes a deterministic match score between user input and a skill action's triggers.
+* Exact phrase hit > substring phrase hit > token overlap.
+*/
+function scoreActionMatch(normalizedInput, inputTokens, card, action) {
+	let bestScore = 0;
+	let bestConfidence = 0;
+	let bestTrigger = "";
+	const inputTokenSet = new Set(inputTokens);
+	for (const rawTrigger of action.triggers) {
+		const triggerNorm = normalizeText(rawTrigger);
+		if (!triggerNorm) continue;
+		let score = 0;
+		let confidence = 0;
+		if (normalizedInput === triggerNorm) {
+			score = 100 + triggerNorm.length;
+			confidence = .99;
+		} else if (normalizedInput.includes(` ${triggerNorm} `) || normalizedInput.startsWith(`${triggerNorm} `) || normalizedInput.endsWith(` ${triggerNorm}`)) {
+			score = 78 + triggerNorm.length * .6;
+			confidence = Math.min(.95, .8 + triggerNorm.length * .008);
+		} else if (triggerNorm.length >= 4 && normalizedInput.includes(triggerNorm)) {
+			score = 62 + triggerNorm.length * .5;
+			confidence = Math.min(.88, .7 + triggerNorm.length * .006);
+		} else {
+			const triggerTokens = tokenize$1(triggerNorm);
+			if (triggerTokens.length > 0 && inputTokenSet.size > 0) {
+				let overlap = 0;
+				for (const tok of triggerTokens) if (inputTokenSet.has(tok)) overlap += 1;
+				const ratio = overlap / triggerTokens.length;
+				if (triggerTokens.length === 1 ? overlap === 1 : triggerTokens.length === 2 ? overlap === 2 : overlap >= 2 && ratio >= .65) {
+					score = 35 + ratio * 25 + overlap * 4;
+					confidence = Math.min(.78, .44 + ratio * .32);
+				}
+			}
+		}
+		if (score > bestScore || score === bestScore && triggerNorm.length > bestTrigger.length) {
+			bestScore = score;
+			bestConfidence = confidence;
+			bestTrigger = rawTrigger;
+		}
+	}
+	if (bestScore <= 0) return null;
+	return {
+		card,
+		action,
+		score: bestScore,
+		confidence: Math.round(bestConfidence * 100) / 100,
+		matchedTrigger: bestTrigger
+	};
+}
+function findBestMatchForTier(normalizedInput, inputTokens, skills, routeHint) {
+	let best = null;
+	for (const card of skills) for (const action of card.actions) {
+		if (action.routeHint !== routeHint) continue;
+		const match = scoreActionMatch(normalizedInput, inputTokens, card, action);
+		if (!match) continue;
+		if (!best || match.score > best.score || match.score === best.score && match.matchedTrigger.length > best.matchedTrigger.length) best = match;
+	}
+	return best;
+}
+/**
+* Phase 02 — 3-Tier Hybrid Command Router with Safety Gate.
+*
+* Priority order:
+* 1. FAST_INTENT  (enabled skill actions marked FAST_INTENT)
+* 2. SKILL_DOC    (enabled skill actions marked SKILL_DOC, then custom VISUAL_FALLBACK actions)
+* 3. VISUAL_FALLBACK (references ScreenControlAdapter live status)
+*
+* Safety Gate:
+* - BLOCKED -> explicit refusal, no executable step preview
+* - CONFIRM -> NEEDS_CONFIRMATION + pendingAction card payload
+* - SAFE    -> dry-run plan preview (Phase 03 will execute live Android actions)
+*/
+var HybridCommandRouter = class {
+	constructor(options = {}) {
+		this.skillStore = options.skillStore ?? defaultSkillLibraryStore;
+		this.screenControl = options.screenControl ?? defaultScreenControlAdapter;
+		this.logger = options.logger ?? ((message, context) => {
+			if (typeof console !== "undefined" && typeof console.info === "function") console.info(message, context);
+		});
+	}
+	route(request) {
+		const loggedAt = Date.now();
+		const app = getAppById(request.appId);
+		const normalizedInput = normalizeText(request.inputText);
+		const inputTokens = tokenize$1(request.inputText);
+		const enabledSkills = this.skillStore.getEnabledSkillsForApp(request.appId, request.packageName);
+		const fastMatch = findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "FAST_INTENT");
+		const skillMatch = fastMatch ? null : findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "SKILL_DOC");
+		const customVisualMatch = fastMatch || skillMatch ? null : findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "VISUAL_FALLBACK");
+		const winner = fastMatch ?? skillMatch ?? customVisualMatch;
+		if (winner) return this.buildMatchedResult(request, app.label, winner, loggedAt);
+		const status = this.screenControl.getStatus();
+		const statusLine = status.privacyPaused ? "Screen Casting is currently paused — resume it to inspect the live screen." : status.connected ? `Screen Casting is connected${status.accessibilityConnected ? " (Accessibility ready)" : ""}. Ready for visual grounding in Phase 03.` : "Tip: Start Screen Casting using the top-bar status pill to enable visual screen fallback.";
+		const stepsPreview = [status.connected ? "SCREEN_CHECK: Inspect active foreground layout via ScreenControlAdapter" : "OPEN_INTENT: Request Screen Casting session via top-bar toggle"];
+		const replyText = [
+			`No enabled FAST_INTENT or SKILL_DOC action matched "${request.inputText.trim()}" for ${app.label}.`,
+			`Routed to VISUAL_FALLBACK.`,
+			statusLine,
+			`(Phase 02 dry-run only — no live screen action executed.)`
+		].join("\n");
+		this.logger("[JARVIS Phase02 HybridRouter] Visual fallback", {
+			appId: request.appId,
+			source: request.source,
+			castingConnected: status.connected,
+			accessibilityConnected: status.accessibilityConnected
+		});
+		return {
+			replyText,
+			routeDecision: "VISUAL_FALLBACK",
+			loggedAt,
+			confidence: 0,
+			stepsPreview
+		};
+	}
+	buildMatchedResult(request, appLabel, match, loggedAt) {
+		const { card, action, confidence, matchedTrigger } = match;
+		const skillCardRef = toSkillCardRef(card);
+		const stepsPreview = action.steps.map(formatSkillStepPreview);
+		this.logger("[JARVIS Phase02 HybridRouter] Matched skill action", {
+			appId: request.appId,
+			skillId: card.id,
+			actionId: action.id,
+			tier: action.routeHint,
+			safetyLevel: action.safetyLevel,
+			confidence,
+			matchedTrigger
+		});
+		if (action.safetyLevel === "BLOCKED") return {
+			replyText: [
+				`Blocked for safety: "${action.name}" in ${appLabel}.`,
+				`Reason: ${action.description || "This action is marked BLOCKED by the Skill Card safety policy."}`,
+				`Matched skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}".`,
+				`No steps were queued or executed.`
+			].join("\n"),
+			routeDecision: "BLOCKED",
+			skillCardRef,
+			matchedSkillId: card.id,
+			matchedActionId: action.id,
+			confidence,
+			loggedAt
+		};
+		if (action.safetyLevel === "CONFIRM") {
+			const riskReason = action.description || `Action "${action.name}" can send external data or modify state in ${appLabel}.`;
+			const pendingAction = {
+				id: createPendingActionId(),
+				appId: request.appId,
+				appLabel,
+				packageName: request.packageName,
+				skillId: card.id,
+				actionId: action.id,
+				actionName: action.name,
+				riskReason,
+				stepsPreview,
+				status: "PENDING"
+			};
+			return {
+				replyText: [
+					`Confirmation required before running "${action.name}" in ${appLabel}.`,
+					`Matched skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}" · Confidence: ${Math.round(confidence * 100)}%.`,
+					`Review the step preview below and choose Confirm (Dry-Run) or Cancel.`
+				].join("\n"),
+				routeDecision: "NEEDS_CONFIRMATION",
+				skillCardRef,
+				matchedSkillId: card.id,
+				matchedActionId: action.id,
+				confidence,
+				stepsPreview,
+				pendingAction,
+				loggedAt
+			};
+		}
+		const decision = action.routeHint;
+		return {
+			replyText: [
+				`[${decision}] Matched "${action.name}" in ${appLabel} (dry-run plan ready).`,
+				`Skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}" · Confidence: ${Math.round(confidence * 100)}%.`,
+				`Source: ${request.source} · Safety: SAFE · No live Android action executed in Phase 02.`
+			].join("\n"),
+			routeDecision: decision,
+			skillCardRef,
+			matchedSkillId: card.id,
+			matchedActionId: action.id,
+			confidence,
+			stepsPreview,
+			loggedAt
+		};
+	}
+};
+new HybridCommandRouter();
 // src/appAware/data/appChatStore.ts
 var APP_AWARE_CHAT_STORAGE_KEY = "jarvis_app_aware_chat_v1";
 var APP_AWARE_LAST_APP_KEY = "jarvis_app_aware_last_app_v1";
@@ -84547,6 +85394,7 @@ var VALID_ROUTES = [
 	"SKILL_DOC",
 	"VISUAL_FALLBACK",
 	"NEEDS_CONFIRMATION",
+	"BLOCKED",
 	"UNROUTED"
 ];
 function getDefaultStorage() {
@@ -84569,6 +85417,30 @@ function sanitizeSkillCardRef(raw) {
 		sourceFormat: fmt
 	};
 }
+function sanitizeStringArray(raw) {
+	if (!Array.isArray(raw)) return void 0;
+	const list = raw.filter((item) => typeof item === "string" && item.trim().length > 0);
+	return list.length > 0 ? list : void 0;
+}
+function sanitizePendingAction(raw) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+	const rec = raw;
+	if (typeof rec.id !== "string" || typeof rec.appId !== "string" || typeof rec.appLabel !== "string" || typeof rec.skillId !== "string" || typeof rec.actionId !== "string" || typeof rec.actionName !== "string" || typeof rec.riskReason !== "string") return;
+	const status = rec.status === "CONFIRMED" || rec.status === "CANCELLED" ? rec.status : "PENDING";
+	return {
+		id: rec.id,
+		appId: rec.appId,
+		appLabel: rec.appLabel,
+		packageName: typeof rec.packageName === "string" ? rec.packageName : null,
+		skillId: rec.skillId,
+		actionId: rec.actionId,
+		actionName: rec.actionName,
+		riskReason: rec.riskReason,
+		stepsPreview: sanitizeStringArray(rec.stepsPreview) ?? [],
+		status,
+		resolvedAt: typeof rec.resolvedAt === "number" && Number.isFinite(rec.resolvedAt) ? rec.resolvedAt : void 0
+	};
+}
 function sanitizeMessage(raw) {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const rec = raw;
@@ -84584,7 +85456,12 @@ function sanitizeMessage(raw) {
 		source: rec.source,
 		timestamp: rec.timestamp,
 		routeHint,
-		skillCardRef: sanitizeSkillCardRef(rec.skillCardRef)
+		skillCardRef: sanitizeSkillCardRef(rec.skillCardRef),
+		matchedSkillId: typeof rec.matchedSkillId === "string" ? rec.matchedSkillId : void 0,
+		matchedActionId: typeof rec.matchedActionId === "string" ? rec.matchedActionId : void 0,
+		confidence: typeof rec.confidence === "number" && Number.isFinite(rec.confidence) ? rec.confidence : void 0,
+		stepsPreview: sanitizeStringArray(rec.stepsPreview),
+		pendingAction: sanitizePendingAction(rec.pendingAction)
 	};
 }
 function normalizeAppKey(appId) {
@@ -84650,6 +85527,29 @@ var AppChatRepository = class {
 		this.writeAllThreads(threads);
 		return next;
 	}
+	updateMessagePendingActionStatus(appId, messageId, status) {
+		const key = normalizeAppKey(appId);
+		const threads = this.readAllThreads();
+		const existing = threads[key] ? [...threads[key]] : [];
+		let changed = false;
+		const next = existing.map((msg) => {
+			if (msg.id !== messageId || !msg.pendingAction) return msg;
+			changed = true;
+			return {
+				...msg,
+				pendingAction: {
+					...msg.pendingAction,
+					status,
+					resolvedAt: Date.now()
+				}
+			};
+		});
+		if (changed) {
+			threads[key] = next;
+			this.writeAllThreads(threads);
+		}
+		return next;
+	}
 	clearAppHistory(appId) {
 		const key = normalizeAppKey(appId);
 		const threads = this.readAllThreads();
@@ -84675,6 +85575,497 @@ var AppChatRepository = class {
 	}
 };
 var defaultAppChatRepository = new AppChatRepository();
+// src/appAware/ui/SkillLibraryDrawer.tsx
+function getSafetyBadgeClasses(level) {
+	switch (level) {
+		case "SAFE": return "border-emerald-400/40 bg-emerald-500/10 text-emerald-300";
+		case "CONFIRM": return "border-amber-400/40 bg-amber-500/10 text-amber-300";
+		case "BLOCKED": return "border-rose-400/45 bg-rose-500/12 text-rose-300";
+	}
+}
+function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersion, onSkillsChanged }) {
+	const [filterScope, setFilterScope] = (0, import_react.useState)("active");
+	const [expandedIds, setExpandedIds] = (0, import_react.useState)({});
+	const [importOpen, setImportOpen] = (0, import_react.useState)(false);
+	const [importText, setImportText] = (0, import_react.useState)("");
+	const [formatHint, setFormatHint] = (0, import_react.useState)("AUTO");
+	const [importErrors, setImportErrors] = (0, import_react.useState)([]);
+	const [notice, setNotice] = (0, import_react.useState)(null);
+	const fileInputRef = (0, import_react.useRef)(null);
+	const visibleSkills = (0, import_react.useMemo)(() => {
+		if (filterScope === "all") return skillStore.listSkills();
+		return skillStore.listSkills().filter((card) => {
+			if (card.appId === activeApp.appId) return true;
+			if (activeApp.packageName && (card.packageName === activeApp.packageName || card.appId === activeApp.packageName)) return true;
+			return false;
+		});
+	}, [
+		activeApp.appId,
+		activeApp.packageName,
+		filterScope,
+		skillStore,
+		skillsVersion
+	]);
+	const totalCount = (0, import_react.useMemo)(() => {
+		return skillStore.listSkills().length;
+	}, [skillStore, skillsVersion]);
+	if (!open) return null;
+	const toggleExpand = (id) => {
+		setExpandedIds((prev) => ({
+			...prev,
+			[id]: !prev[id]
+		}));
+	};
+	const handleToggleEnabled = (card) => {
+		skillStore.toggleSkill(card.id, !card.enabled);
+		setNotice(`${card.displayName} ${card.enabled ? "disabled" : "enabled"}.`);
+		onSkillsChanged();
+	};
+	const handleDelete = (card) => {
+		if (skillStore.deleteSkill(card.id)) {
+			setNotice(`Deleted "${card.displayName}".`);
+			onSkillsChanged();
+		}
+	};
+	const handleExportJson = (card) => {
+		const json = skillStore.exportSkillJson(card.id);
+		if (!json) return;
+		try {
+			const blob = new Blob([json], { type: "application/json" });
+			const url = URL.createObjectURL(blob);
+			const anchor = document.createElement("a");
+			anchor.href = url;
+			anchor.download = `${card.id}.skill.json`;
+			document.body.appendChild(anchor);
+			anchor.click();
+			document.body.removeChild(anchor);
+			URL.revokeObjectURL(url);
+			setNotice(`Exported ${card.id}.skill.json.`);
+		} catch {
+			setNotice(`Unable to download JSON for ${card.displayName}.`);
+		}
+	};
+	const handleCopyJson = async (card) => {
+		const json = skillStore.exportSkillJson(card.id);
+		if (!json) return;
+		try {
+			await navigator.clipboard.writeText(json);
+			setNotice(`Copied JSON for "${card.displayName}".`);
+		} catch {
+			setImportText(json);
+			setFormatHint("JSON");
+			setImportOpen(true);
+			setNotice(`Clipboard unavailable — loaded "${card.displayName}" JSON into editor.`);
+		}
+	};
+	const handleImportSubmit = () => {
+		setImportErrors([]);
+		setNotice(null);
+		const result = skillStore.importSkillText(importText, formatHint);
+		if (!result.ok) {
+			setImportErrors(result.errors);
+			return;
+		}
+		setNotice(`Imported "${result.card.displayName}" (${result.card.sourceFormat}).`);
+		setImportText("");
+		setImportErrors([]);
+		setImportOpen(false);
+		setExpandedIds((prev) => ({
+			...prev,
+			[result.card.id]: true
+		}));
+		onSkillsChanged();
+	};
+	const handleFileSelected = async (event) => {
+		const file = event.target.files?.[0];
+		event.target.value = "";
+		if (!file) return;
+		try {
+			const content = await file.text();
+			const lowerName = file.name.toLowerCase();
+			const inferredHint = lowerName.endsWith(".json") ? "JSON" : lowerName.endsWith(".md") || lowerName.endsWith(".markdown") ? "MARKDOWN" : "AUTO";
+			setFormatHint(inferredHint);
+			setImportText(content);
+			setImportErrors([]);
+			setImportOpen(true);
+			setNotice(`Loaded "${file.name}" — review and tap Import Skill.`);
+		} catch {
+			setImportErrors([`Could not read file "${file.name}".`]);
+		}
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-testid": "skill-library-drawer",
+		className: "fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": "JARVIS Skill Card Library",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			type: "button",
+			"aria-label": "Close skill library backdrop",
+			onClick: onClose,
+			className: "flex-1 cursor-pointer"
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("aside", {
+			className: "w-full max-w-md h-full bg-[#050c1d] border-l border-cyan-500/30 flex flex-col shadow-2xl",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "shrink-0 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))]",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, {
+							className: "w-4 h-4 text-cyan-400 shrink-0",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "min-w-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								className: "text-sm font-semibold text-white truncate",
+								children: "Skill Library"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-mono text-slate-400 truncate",
+								children: "Dynamic JSON / Markdown cards (Phase 02 dry-run)"
+							})]
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						"data-testid": "skill-drawer-close-btn",
+						onClick: onClose,
+						"aria-label": "Close skill library",
+						className: "p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+							className: "w-4 h-4",
+							"aria-hidden": "true"
+						})
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "shrink-0 px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "inline-flex rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							"data-testid": "skill-filter-active",
+							onClick: () => setFilterScope("active"),
+							className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "active" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+							children: activeApp.label
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							"data-testid": "skill-filter-all",
+							onClick: () => setFilterScope("all"),
+							className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "all" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+							children: [
+								"All (",
+								totalCount,
+								")"
+							]
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						"data-testid": "skill-import-toggle-btn",
+						onClick: () => {
+							setImportOpen((v) => !v);
+							setImportErrors([]);
+						},
+						className: "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 cursor-pointer",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
+							className: "w-3.5 h-3.5",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Import" })]
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 pb-[max(1rem,env(safe-area-inset-bottom))]",
+					children: [
+						notice && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/35 text-[11px] text-emerald-200",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "inline-flex items-center gap-1.5 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+									className: "w-3.5 h-3.5 shrink-0",
+									"aria-hidden": "true"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "truncate",
+									children: notice
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setNotice(null),
+								"aria-label": "Dismiss notice",
+								className: "text-emerald-300/80 hover:text-white cursor-pointer",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+									className: "w-3 h-3",
+									"aria-hidden": "true"
+								})
+							})]
+						}),
+						importOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-testid": "skill-import-panel",
+							className: "rounded-xl border border-cyan-500/35 bg-slate-950/90 p-3 space-y-2.5",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-xs font-semibold text-cyan-200",
+										children: "Import JSON or Markdown Skill Card"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+										"aria-label": "Skill format hint",
+										value: formatHint,
+										onChange: (e) => setFormatHint(e.target.value),
+										className: "bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-[10px] font-mono text-slate-200",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "AUTO",
+												children: "Auto"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "JSON",
+												children: "JSON"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "MARKDOWN",
+												children: "Markdown"
+											})
+										]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										ref: fileInputRef,
+										type: "file",
+										accept: ".json,.md,.markdown,.txt,application/json,text/markdown",
+										onChange: (e) => void handleFileSelected(e),
+										className: "hidden"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => fileInputRef.current?.click(),
+										className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
+											className: "w-3.5 h-3.5 text-cyan-300",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .json / .md file" })]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+									"data-testid": "skill-import-textarea",
+									rows: 7,
+									value: importText,
+									onChange: (e) => {
+										setImportText(e.target.value);
+										if (importErrors.length > 0) setImportErrors([]);
+									},
+									placeholder: `Paste JSON or Markdown skill card...\n\n# My App Skill\n- appId: com.whatsapp\n- version: 1.0.0\n\n## Status Check\n- triggers: check status, unread count\n- route: SKILL_DOC\n- safety: SAFE\n- step: SCREEN_CHECK | Status tab`,
+									className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
+								}),
+								importErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									role: "alert",
+									"data-testid": "skill-import-errors",
+									className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+											className: "w-3.5 h-3.5 shrink-0",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Validation failed" })]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+										className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
+										children: importErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-end gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											setImportOpen(false);
+											setImportErrors([]);
+										},
+										className: "px-3 py-1.5 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer",
+										children: "Cancel"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										"data-testid": "skill-import-submit-btn",
+										onClick: handleImportSubmit,
+										className: "px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer",
+										children: "Import Skill"
+									})]
+								})
+							]
+						}),
+						visibleSkills.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-slate-800 bg-slate-950/60 p-5 text-center space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-xs font-medium text-slate-300",
+								children: [
+									"No Skill Cards bound to ",
+									activeApp.label,
+									"."
+								]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-[11px] text-slate-500",
+								children: [
+									"Switch to All (",
+									totalCount,
+									") to inspect starter skills or import a custom .json / .md card."
+								]
+							})]
+						}) : visibleSkills.map((card) => {
+							const expanded = Boolean(expandedIds[card.id]);
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("article", {
+								"data-testid": `skill-card-${card.id}`,
+								className: `rounded-xl border transition-colors ${card.enabled ? "border-cyan-500/30 bg-slate-900/75" : "border-slate-800 bg-slate-950/60 opacity-75"}`,
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "p-3 space-y-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-start justify-between gap-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: () => toggleExpand(card.id),
+											className: "text-left min-w-0 flex-1 cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex flex-wrap items-center gap-1.5",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-xs font-semibold text-white truncate",
+														children: card.displayName
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300",
+														children: ["v", card.version]
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 text-cyan-200",
+														children: card.sourceFormat
+													}),
+													card.isStarter && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-600/60 text-slate-300",
+														children: "STARTER"
+													})
+												]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "text-[10px] font-mono text-slate-400 truncate mt-0.5",
+												children: [
+													card.packageName || card.appId,
+													" · ",
+													card.actions.length,
+													" action",
+													card.actions.length === 1 ? "" : "s"
+												]
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-1.5 shrink-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												role: "switch",
+												"aria-checked": card.enabled,
+												"data-testid": `skill-toggle-${card.id}`,
+												onClick: () => handleToggleEnabled(card),
+												className: `px-2 py-1 rounded-full text-[10px] font-mono border cursor-pointer transition-colors ${card.enabled ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-400"}`,
+												children: card.enabled ? "ON" : "OFF"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => toggleExpand(card.id),
+												"aria-label": expanded ? "Collapse skill card" : "Expand skill card",
+												className: "p-1 rounded-md text-slate-400 hover:text-white cursor-pointer",
+												children: expanded ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronUp, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronDown, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												})
+											})]
+										})]
+									}), expanded && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "pt-2 border-t border-slate-800/90 space-y-2",
+										children: [card.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "rounded-lg bg-slate-950/80 border border-slate-800 p-2.5 space-y-1.5",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex flex-wrap items-center justify-between gap-1.5",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[11px] font-semibold text-slate-100",
+														children: action.name
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: "flex items-center gap-1",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: "text-[9px] font-mono px-1.5 py-0.5 rounded border border-sky-400/35 bg-sky-500/10 text-sky-300",
+															children: action.routeHint
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: `inline-flex items-center gap-0.5 text-[9px] font-mono px-1.5 py-0.5 rounded border ${getSafetyBadgeClasses(action.safetyLevel)}`,
+															children: [action.safetyLevel === "SAFE" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, {
+																className: "w-2.5 h-2.5",
+																"aria-hidden": "true"
+															}) : action.safetyLevel === "CONFIRM" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
+																className: "w-2.5 h-2.5",
+																"aria-hidden": "true"
+															}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+																className: "w-2.5 h-2.5",
+																"aria-hidden": "true"
+															}), action.safetyLevel]
+														})]
+													})]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "text-[10px] text-slate-400",
+													children: action.description
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-[10px] font-mono text-slate-500",
+													children: ["Triggers: ", action.triggers.join(", ")]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+													className: "space-y-0.5 pt-1",
+													children: action.steps.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+														className: "text-[10px] font-mono text-cyan-200/85 leading-snug",
+														children: [
+															idx + 1,
+															". ",
+															formatSkillStepPreview(step)
+														]
+													}, idx))
+												})
+											]
+										}, action.id)), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center justify-between gap-2 pt-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-1.5",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => handleExportJson(card),
+													className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-slate-900 hover:border-cyan-400/40 text-[10px] text-slate-200 cursor-pointer",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, {
+														className: "w-3 h-3",
+														"aria-hidden": "true"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Export JSON" })]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => void handleCopyJson(card),
+													className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-slate-900 hover:border-cyan-400/40 text-[10px] text-slate-200 cursor-pointer",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Copy, {
+														className: "w-3 h-3",
+														"aria-hidden": "true"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Copy" })]
+												})]
+											}), !card.isStarter && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												type: "button",
+												"data-testid": `skill-delete-${card.id}`,
+												onClick: () => handleDelete(card),
+												className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-[10px] text-rose-300 cursor-pointer",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+													className: "w-3 h-3",
+													"aria-hidden": "true"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Delete" })]
+											})]
+										})]
+									})]
+								})
+							}, card.id);
+						})
+					]
+				})
+			]
+		})]
+	});
+}
 // src/appAware/ui/AppAwareChatScreen.tsx
 function getBrowserSpeechRecognitionCtor() {
 	if (typeof window === "undefined") return null;
@@ -84696,19 +86087,29 @@ function getRouteBadgeClasses(route) {
 		case "FAST_INTENT": return "border-emerald-400/40 bg-emerald-500/10 text-emerald-300";
 		case "SKILL_DOC": return "border-sky-400/40 bg-sky-500/10 text-sky-300";
 		case "VISUAL_FALLBACK": return "border-amber-400/40 bg-amber-500/10 text-amber-300";
-		case "NEEDS_CONFIRMATION": return "border-rose-400/40 bg-rose-500/10 text-rose-300";
+		case "NEEDS_CONFIRMATION": return "border-amber-300/50 bg-amber-500/15 text-amber-200";
+		case "BLOCKED": return "border-rose-400/50 bg-rose-500/15 text-rose-300";
 		default: return "border-slate-600/60 bg-slate-800/60 text-slate-300";
 	}
 }
 /**
-* Phase 01 — App-Aware Chat Shell
+* Phase 02 — App-Aware Chat Shell with Hybrid Router, Dynamic Skill Cards, and Safety Gate.
 *
 * Pre-scopes the chat screen on launch to the active/last-opened target app
 * (falling back to "General"), persists per-app conversation history locally,
-* supports text + voice (Android SpeechRecognizer with graceful fallback), and
-* delegates casting/control strictly through ScreenControlAdapter.
+* routes commands through HybridCommandRouter (FAST_INTENT > SKILL_DOC > VISUAL_FALLBACK),
+* gates CONFIRM/BLOCKED actions safely, and delegates casting/control strictly through
+* ScreenControlAdapter.
 */
-function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, router = phase1EchoRouter, repository = defaultAppChatRepository, screenControl = defaultScreenControlAdapter, voiceLanguage = "en-IN" }) {
+function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, router, repository = defaultAppChatRepository, screenControl = defaultScreenControlAdapter, skillStore = defaultSkillLibraryStore, voiceLanguage = "en-IN" }) {
+	const activeRouter = (0, import_react.useMemo)(() => router ?? new HybridCommandRouter({
+		skillStore,
+		screenControl
+	}), [
+		router,
+		skillStore,
+		screenControl
+	]);
 	const initialContext = (0, import_react.useMemo)(() => {
 		const detected = resolveAppContextFromPackage(screenControl.getActivePackageName());
 		if (detected) return detected;
@@ -84725,6 +86126,8 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 	const [voiceNotice, setVoiceNotice] = (0, import_react.useState)(null);
 	const [autoSendVoice, setAutoSendVoice] = (0, import_react.useState)(false);
 	const [controlStatus, setControlStatus] = (0, import_react.useState)(() => screenControl.getStatus());
+	const [skillDrawerOpen, setSkillDrawerOpen] = (0, import_react.useState)(false);
+	const [skillsVersion, setSkillsVersion] = (0, import_react.useState)(0);
 	const activeAppRef = (0, import_react.useRef)(activeApp);
 	activeAppRef.current = activeApp;
 	const autoSendVoiceRef = (0, import_react.useRef)(autoSendVoice);
@@ -84769,7 +86172,7 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 			timestamp: Date.now()
 		};
 		const historyWithUser = repository.appendMessage(userMsg);
-		const routeResult = router.route({
+		const routeResult = activeRouter.route({
 			appId: targetApp.appId,
 			packageName: targetApp.packageName,
 			inputText: clean,
@@ -84784,14 +86187,36 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 			source,
 			timestamp: routeResult.loggedAt,
 			routeHint: routeResult.routeDecision,
-			skillCardRef: routeResult.skillCardRef
+			skillCardRef: routeResult.skillCardRef,
+			matchedSkillId: routeResult.matchedSkillId,
+			matchedActionId: routeResult.matchedActionId,
+			confidence: routeResult.confidence,
+			stepsPreview: routeResult.stepsPreview,
+			pendingAction: routeResult.pendingAction
 		};
 		const updated = repository.appendMessage(assistantMsg);
 		setMessages(updated);
 		setDraftText("");
 		setPendingSource("TEXT");
 		if (voiceStateRef.current === "stopped") setVoiceState("idle");
-	}, [repository, router]);
+	}, [activeRouter, repository]);
+	const handleResolvePendingAction = (0, import_react.useCallback)((msg, decision) => {
+		if (!msg.pendingAction || msg.pendingAction.status !== "PENDING") return;
+		repository.updateMessagePendingActionStatus(activeApp.appId, msg.id, decision);
+		const logText = decision === "CONFIRMED" ? `[Dry-Run Confirmed] Approved "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel}. No live Android action executed in Phase 02 (Phase 03 executes).` : `[Cancelled] "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel} was cancelled safely.`;
+		const updated = repository.appendMessage({
+			id: createChatMessageId("asst"),
+			appId: activeApp.appId,
+			role: "ASSISTANT",
+			text: logText,
+			source: msg.source,
+			timestamp: Date.now(),
+			routeHint: "NEEDS_CONFIRMATION",
+			matchedSkillId: msg.pendingAction.skillId,
+			matchedActionId: msg.pendingAction.actionId
+		});
+		setMessages(updated);
+	}, [activeApp.appId, repository]);
 	(0, import_react.useEffect)(() => {
 		if (typeof window === "undefined") return;
 		const onNativeDraftSpeech = (ev) => {
@@ -84932,6 +86357,14 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 		if (detectedApp && !list.some((item) => item.appId === detectedApp.appId)) list.push(detectedApp);
 		return list;
 	}, [detectedApp]);
+	const enabledSkillsCount = (0, import_react.useMemo)(() => {
+		return skillStore.getEnabledSkillsForApp(activeApp.appId, activeApp.packageName).length;
+	}, [
+		activeApp.appId,
+		activeApp.packageName,
+		skillStore,
+		skillsVersion
+	]);
 	const canSend = draftText.trim().length > 0;
 	const controlLabel = controlStatus.privacyPaused ? "Paused" : controlStatus.connected ? "Connected" : "Inactive";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -84972,7 +86405,7 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 											className: "text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0",
-											children: "Phase 01"
+											children: "Phase 02"
 										})
 									]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
@@ -84983,36 +86416,60 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 							})]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "flex items-center gap-1.5 shrink-0",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								"data-testid": "app-chat-control-toggle",
-								onClick: handleToggleScreenControl,
-								title: "Start or stop existing Screen Casting / Control service",
-								className: `inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${controlStatus.privacyPaused ? "border-amber-400/40 bg-amber-500/10 text-amber-200" : controlStatus.connected ? "border-emerald-400/45 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400/45 hover:text-white"}`,
-								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										className: `w-1.5 h-1.5 rounded-full ${controlStatus.privacyPaused ? "bg-amber-400" : controlStatus.connected ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-slate-500"}`
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Cast, {
-										className: "w-3 h-3",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									"data-testid": "app-chat-skills-btn",
+									onClick: () => setSkillDrawerOpen(true),
+									title: `Manage Skill Cards for ${activeApp.label}`,
+									className: "inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-mono text-cyan-200 transition-colors cursor-pointer",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, {
+											className: "w-3 h-3",
+											"aria-hidden": "true"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Skills" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "px-1 rounded bg-cyan-400/20 text-[10px] text-cyan-100",
+											children: enabledSkillsCount
+										})
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									"data-testid": "app-chat-control-toggle",
+									onClick: handleToggleScreenControl,
+									title: "Start or stop existing Screen Casting / Control service",
+									className: `inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${controlStatus.privacyPaused ? "border-amber-400/40 bg-amber-500/10 text-amber-200" : controlStatus.connected ? "border-emerald-400/45 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400/45 hover:text-white"}`,
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											"aria-hidden": "true",
+											className: `w-1.5 h-1.5 rounded-full ${controlStatus.privacyPaused ? "bg-amber-400" : controlStatus.connected ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-slate-500"}`
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Cast, {
+											className: "w-3 h-3",
+											"aria-hidden": "true"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "hidden sm:inline",
+											children: controlLabel
+										})
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									"data-testid": "app-chat-clear-btn",
+									onClick: handleClearCurrentAppHistory,
+									disabled: messages.length === 0,
+									"aria-label": `Clear chat history for ${activeApp.label}`,
+									title: `Clear history for ${activeApp.label} only`,
+									className: "p-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:text-rose-300 hover:border-rose-400/40 disabled:opacity-40 cursor-pointer",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+										className: "w-3.5 h-3.5",
 										"aria-hidden": "true"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: controlLabel })
-								]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								"data-testid": "app-chat-clear-btn",
-								onClick: handleClearCurrentAppHistory,
-								disabled: messages.length === 0,
-								"aria-label": `Clear chat history for ${activeApp.label}`,
-								title: `Clear history for ${activeApp.label} only`,
-								className: "p-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:text-rose-300 hover:border-rose-400/40 disabled:opacity-40 cursor-pointer",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
-									className: "w-3.5 h-3.5",
-									"aria-hidden": "true"
+									})
 								})
-							})]
+							]
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "flex items-center justify-between gap-2",
@@ -85080,25 +86537,53 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 											children: activeApp.label
 										}),
 										activeApp.packageName ? ` (${activeApp.packageName})` : "",
-										". Phase 01 runs the",
-										" ",
+										". Phase 02 routes commands through ",
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 											className: "font-mono text-cyan-300",
-											children: "Phase1EchoRouter"
+											children: "HybridCommandRouter"
 										}),
-										" stub to verify per-app history, voice input, and future hybrid routing without executing app actions yet."
+										" (",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono text-emerald-300",
+											children: "FAST_INTENT"
+										}),
+										" →",
+										" ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono text-sky-300",
+											children: "SKILL_DOC"
+										}),
+										" →",
+										" ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono text-amber-300",
+											children: "VISUAL_FALLBACK"
+										}),
+										") with dry-run plans and safety confirmations."
 									]
 								})]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap justify-center gap-2 pt-1",
-								children: [controlStatus.accessibilityConnected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-[10px] font-mono px-2 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/10 text-emerald-300",
-									children: "Accessibility Ready"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-300",
-									children: ["Casting: ", controlLabel]
-								})]
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "text-[10px] font-mono px-2 py-0.5 rounded border border-cyan-400/35 bg-cyan-500/10 text-cyan-200",
+										children: [
+											enabledSkillsCount,
+											" Skill",
+											enabledSkillsCount === 1 ? "" : "s",
+											" Enabled"
+										]
+									}),
+									controlStatus.accessibilityConnected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-[10px] font-mono px-2 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/10 text-emerald-300",
+										children: "Accessibility Ready"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-300",
+										children: ["Casting: ", controlLabel]
+									})
+								]
 							})
 						]
 					}) : messages.map((msg) => {
@@ -85114,25 +86599,115 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 							"data-testid": `chat-msg-${msg.role.toLowerCase()}`,
 							className: `flex ${isUser ? "justify-end" : "justify-start"}`,
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: `max-w-[86%] sm:max-w-[78%] rounded-2xl px-3.5 py-2.5 border space-y-1.5 ${isUser ? "bg-cyan-500/16 border-cyan-400/40 text-slate-50 rounded-br-md" : "bg-slate-900/90 border-slate-700/80 text-slate-100 rounded-bl-md"}`,
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-sm whitespace-pre-wrap break-words leading-relaxed",
-									children: msg.text
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatMessageTime(msg.timestamp) }),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "·" }),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: msg.source === "VOICE" ? "text-cyan-300" : "text-slate-400",
-											children: msg.source
-										}),
-										msg.routeHint && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: `px-1.5 py-0.5 rounded border ${getRouteBadgeClasses(msg.routeHint)}`,
-											children: msg.routeHint
-										})
-									]
-								})]
+								className: `max-w-[88%] sm:max-w-[80%] rounded-2xl px-3.5 py-2.5 border space-y-2 ${isUser ? "bg-cyan-500/16 border-cyan-400/40 text-slate-50 rounded-br-md" : msg.routeHint === "BLOCKED" ? "bg-rose-950/40 border-rose-400/40 text-rose-100 rounded-bl-md" : "bg-slate-900/90 border-slate-700/80 text-slate-100 rounded-bl-md"}`,
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm whitespace-pre-wrap break-words leading-relaxed",
+										children: msg.text
+									}),
+									!isUser && !msg.pendingAction && msg.stepsPreview && msg.stepsPreview.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "rounded-lg border border-slate-700/70 bg-slate-950/75 px-2.5 py-2 space-y-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-[9px] font-mono uppercase tracking-wider text-slate-400",
+											children: "Dry-Run Plan"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+											className: "space-y-0.5",
+											children: msg.stepsPreview.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+												className: "text-[10px] font-mono text-cyan-200/90 leading-snug",
+												children: [
+													idx + 1,
+													". ",
+													step
+												]
+											}, idx))
+										})]
+									}),
+									!isUser && msg.pendingAction && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										"data-testid": `confirm-card-${msg.pendingAction.id}`,
+										className: `rounded-xl border p-3 space-y-2 ${msg.pendingAction.status === "PENDING" ? "border-amber-400/50 bg-amber-500/10" : msg.pendingAction.status === "CONFIRMED" ? "border-emerald-400/40 bg-emerald-500/10" : "border-slate-700 bg-slate-950/75"}`,
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-start justify-between gap-2",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center gap-1.5 min-w-0",
+													children: [msg.pendingAction.status === "PENDING" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
+														className: "w-3.5 h-3.5 text-amber-300 shrink-0",
+														"aria-hidden": "true"
+													}) : msg.pendingAction.status === "CONFIRMED" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, {
+														className: "w-3.5 h-3.5 text-emerald-300 shrink-0",
+														"aria-hidden": "true"
+													}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleX, {
+														className: "w-3.5 h-3.5 text-slate-400 shrink-0",
+														"aria-hidden": "true"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "text-xs font-semibold text-white truncate",
+														children: [
+															msg.pendingAction.actionName,
+															" · ",
+															msg.pendingAction.appLabel
+														]
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[9px] font-mono px-1.5 py-0.5 rounded border border-slate-600/60 bg-slate-900/80 text-slate-200 shrink-0",
+													children: msg.pendingAction.status
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: "text-[11px] text-slate-300 leading-snug",
+												children: msg.pendingAction.riskReason
+											}),
+											msg.pendingAction.stepsPreview.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+												className: "rounded-lg bg-slate-950/75 border border-slate-800 px-2.5 py-1.5 space-y-0.5",
+												children: msg.pendingAction.stepsPreview.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+													className: "text-[10px] font-mono text-cyan-200/90",
+													children: [
+														idx + 1,
+														". ",
+														step
+													]
+												}, idx))
+											}),
+											msg.pendingAction.status === "PENDING" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-2 pt-0.5",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													"data-testid": "confirm-action-approve-btn",
+													onClick: () => handleResolvePendingAction(msg, "CONFIRMED"),
+													className: "flex-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors",
+													children: "Confirm (Dry-Run)"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													"data-testid": "confirm-action-cancel-btn",
+													onClick: () => handleResolvePendingAction(msg, "CANCELLED"),
+													className: "px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200 text-[11px] font-medium cursor-pointer transition-colors",
+													children: "Cancel"
+												})]
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatMessageTime(msg.timestamp) }),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "·" }),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: msg.source === "VOICE" ? "text-cyan-300" : "text-slate-400",
+												children: msg.source
+											}),
+											msg.routeHint && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+												className: `inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border ${getRouteBadgeClasses(msg.routeHint)}`,
+												children: [msg.routeHint === "BLOCKED" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+													className: "w-2.5 h-2.5",
+													"aria-hidden": "true"
+												}), msg.routeHint]
+											}),
+											typeof msg.confidence === "number" && msg.confidence > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+												className: "text-[9px] text-slate-400",
+												children: [Math.round(msg.confidence * 100), "%"]
+											})
+										]
+									})
+								]
 							})
 						}, msg.id);
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: messagesEndRef })]
@@ -85211,6 +86786,14 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 						]
 					})]
 				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkillLibraryDrawer, {
+				open: skillDrawerOpen,
+				onClose: () => setSkillDrawerOpen(false),
+				activeApp,
+				skillStore,
+				skillsVersion,
+				onSkillsChanged: () => setSkillsVersion((v) => v + 1)
 			})
 		]
 	});

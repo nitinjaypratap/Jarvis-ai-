@@ -17,9 +17,26 @@ export type RouteDecision =
   | 'SKILL_DOC'
   | 'VISUAL_FALLBACK'
   | 'NEEDS_CONFIRMATION'
+  | 'BLOCKED'
   | 'UNROUTED';
 
 export type SkillSourceFormat = 'JSON' | 'MARKDOWN' | 'PDF_CONVERTED';
+
+export type PendingActionStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED';
+
+export interface PendingConfirmationAction {
+  readonly id: string;
+  readonly appId: string;
+  readonly appLabel: string;
+  readonly packageName: string | null;
+  readonly skillId: string;
+  readonly actionId: string;
+  readonly actionName: string;
+  readonly riskReason: string;
+  readonly stepsPreview: readonly string[];
+  readonly status: PendingActionStatus;
+  readonly resolvedAt?: number;
+}
 
 export interface SkillCardRef {
   readonly appId: string;
@@ -44,6 +61,11 @@ export interface ChatMessage {
   readonly timestamp: number;
   readonly routeHint?: RouteDecision;
   readonly skillCardRef?: SkillCardRef;
+  readonly matchedSkillId?: string;
+  readonly matchedActionId?: string;
+  readonly confidence?: number;
+  readonly stepsPreview?: readonly string[];
+  readonly pendingAction?: PendingConfirmationAction;
 }
 
 export interface CommandRequest {
@@ -59,6 +81,11 @@ export interface CommandRouteResult {
   readonly routeDecision: RouteDecision;
   readonly skillCardRef?: SkillCardRef;
   readonly loggedAt: number;
+  readonly matchedSkillId?: string;
+  readonly matchedActionId?: string;
+  readonly confidence?: number;
+  readonly stepsPreview?: readonly string[];
+  readonly pendingAction?: PendingConfirmationAction;
 }
 
 export interface ScreenControlStatus {

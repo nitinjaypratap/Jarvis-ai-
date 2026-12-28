@@ -1676,8 +1676,8 @@
     max-width: 85%;
   }
 
-  .max-w-\[86\%\] {
-    max-width: 86%;
+  .max-w-\[88\%\] {
+    max-width: 88%;
   }
 
   .max-w-\[88vw\] {
@@ -2484,6 +2484,16 @@
 
   .border-amber-300 {
     border-color: var(--color-amber-300);
+  }
+
+  .border-amber-300\/50 {
+    border-color: #ffd23680;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-amber-300\/50 {
+      border-color: color-mix(in oklab, var(--color-amber-300) 50%, transparent);
+    }
   }
 
   .border-amber-400\/25 {
@@ -3610,6 +3620,10 @@
     background-color: oklab(17.1642% -.00820626 -.046549 / .9);
   }
 
+  .bg-\[\#050c1d\] {
+    background-color: #050c1d;
+  }
+
   .bg-\[\#050c1d\]\/95 {
     background-color: oklab(15.7734% -.00429022 -.0380917 / .95);
   }
@@ -3926,6 +3940,16 @@
 
   .bg-cyan-400 {
     background-color: var(--color-cyan-400);
+  }
+
+  .bg-cyan-400\/20 {
+    background-color: #00d2ef33;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .bg-cyan-400\/20 {
+      background-color: color-mix(in oklab, var(--color-cyan-400) 20%, transparent);
+    }
   }
 
   .bg-cyan-400\/25 {
@@ -5804,6 +5828,10 @@
     padding-top: env(safe-area-inset-top);
   }
 
+  .pt-\[max\(0\.75rem\,env\(safe-area-inset-top\)\)\] {
+    padding-top: max(.75rem, env(safe-area-inset-top));
+  }
+
   .pr-0\.5 {
     padding-right: calc(var(--spacing) * .5);
   }
@@ -5854,6 +5882,10 @@
 
   .pb-\[max\(0\.75rem\,env\(safe-area-inset-bottom\)\)\] {
     padding-bottom: max(.75rem, env(safe-area-inset-bottom));
+  }
+
+  .pb-\[max\(1rem\,env\(safe-area-inset-bottom\)\)\] {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
   }
 
   .pl-0\.5 {
@@ -6337,6 +6369,16 @@
 
   .text-emerald-300 {
     color: var(--color-emerald-300);
+  }
+
+  .text-emerald-300\/80 {
+    color: #5ee9b5cc;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-emerald-300\/80 {
+      color: color-mix(in oklab, var(--color-emerald-300) 80%, transparent);
+    }
   }
 
   .text-emerald-400 {
@@ -7586,6 +7628,16 @@
       }
     }
 
+    .hover\:bg-cyan-500\/25:hover {
+      background-color: #00b7d740;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .hover\:bg-cyan-500\/25:hover {
+        background-color: color-mix(in oklab, var(--color-cyan-500) 25%, transparent);
+      }
+    }
+
     .hover\:bg-cyan-500\/30:hover {
       background-color: #00b7d74d;
     }
@@ -8328,8 +8380,8 @@
       width: auto;
     }
 
-    .sm\:max-w-\[78\%\] {
-      max-width: 78%;
+    .sm\:max-w-\[80\%\] {
+      max-width: 80%;
     }
 
     .sm\:max-w-\[82\%\] {

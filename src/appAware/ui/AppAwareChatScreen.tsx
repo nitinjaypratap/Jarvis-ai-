@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BookOpen,
   Cast,
+  CheckCircle2,
   ChevronRight,
   Menu,
   Mic,
   MicOff,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import {
   isNativeAndroid,
@@ -21,7 +26,7 @@ import {
   getAppById,
   resolveAppContextFromPackage,
 } from '../automation/appRegistry';
-import { phase1EchoRouter } from '../automation/phase1EchoRouter';
+import { HybridCommandRouter } from '../automation/hybridRouter';
 import { defaultScreenControlAdapter } from '../automation/screenControlAdapter';
 import type {
   AppContextEntry,
@@ -37,6 +42,8 @@ import {
   defaultAppChatRepository,
   type AppChatRepository,
 } from '../data/appChatStore';
+import { defaultSkillLibraryStore, type SkillLibraryStore } from '../skills/skillStore';
+import { SkillLibraryDrawer } from './SkillLibraryDrawer';
 
 type VoiceUiState = 'idle' | 'listening' | 'stopped';
 
@@ -105,7 +112,9 @@ function getRouteBadgeClasses(route?: RouteDecision): string {
     case 'VISUAL_FALLBACK':
       return 'border-amber-400/40 bg-amber-500/10 text-amber-300';
     case 'NEEDS_CONFIRMATION':
-      return 'border-rose-400/40 bg-rose-500/10 text-rose-300';
+      return 'border-amber-300/50 bg-amber-500/15 text-amber-200';
+    case 'BLOCKED':
+      return 'border-rose-400/50 bg-rose-500/15 text-rose-300';
     default:
       return 'border-slate-600/60 bg-slate-800/60 text-slate-300';
   }
@@ -118,26 +127,33 @@ export interface AppAwareChatScreenProps {
   router?: CommandRouter;
   repository?: AppChatRepository;
   screenControl?: ScreenControlAdapter;
+  skillStore?: SkillLibraryStore;
   voiceLanguage?: string;
 }
 
 /**
- * Phase 01 — App-Aware Chat Shell
+ * Phase 02 — App-Aware Chat Shell with Hybrid Router, Dynamic Skill Cards, and Safety Gate.
  *
  * Pre-scopes the chat screen on launch to the active/last-opened target app
  * (falling back to "General"), persists per-app conversation history locally,
- * supports text + voice (Android SpeechRecognizer with graceful fallback), and
- * delegates casting/control strictly through ScreenControlAdapter.
+ * routes commands through HybridCommandRouter (FAST_INTENT > SKILL_DOC > VISUAL_FALLBACK),
+ * gates CONFIRM/BLOCKED actions safely, and delegates casting/control strictly through
+ * ScreenControlAdapter.
  */
 export function AppAwareChatScreen({
   onOpenMenu,
   onOpenHomeDashboard,
   onOpenLegacyAi,
-  router = phase1EchoRouter,
+  router,
   repository = defaultAppChatRepository,
   screenControl = defaultScreenControlAdapter,
+  skillStore = defaultSkillLibraryStore,
   voiceLanguage = 'en-IN',
 }: AppAwareChatScreenProps) {
+  const activeRouter = useMemo<CommandRouter>(
+    () => router ?? new HybridCommandRouter({ skillStore, screenControl }),
+    [router, skillStore, screenControl],
+  );
   const initialContext = useMemo<AppContextEntry>(() => {
     const detected = resolveAppContextFromPackage(screenControl.getActivePackageName());
     if (detected) return detected;
@@ -161,6 +177,8 @@ export function AppAwareChatScreen({
   const [controlStatus, setControlStatus] = useState<ScreenControlStatus>(() =>
     screenControl.getStatus(),
   );
+  const [skillDrawerOpen, setSkillDrawerOpen] = useState(false);
+  const [skillsVersion, setSkillsVersion] = useState(0);
 
   const activeAppRef = useRef(activeApp);
   activeAppRef.current = activeApp;
@@ -216,7 +234,7 @@ export function AppAwareChatScreen({
       };
 
       const historyWithUser = repository.appendMessage(userMsg);
-      const routeResult = router.route({
+      const routeResult = activeRouter.route({
         appId: targetApp.appId,
         packageName: targetApp.packageName,
         inputText: clean,
@@ -233,6 +251,11 @@ export function AppAwareChatScreen({
         timestamp: routeResult.loggedAt,
         routeHint: routeResult.routeDecision,
         skillCardRef: routeResult.skillCardRef,
+        matchedSkillId: routeResult.matchedSkillId,
+        matchedActionId: routeResult.matchedActionId,
+        confidence: routeResult.confidence,
+        stepsPreview: routeResult.stepsPreview,
+        pendingAction: routeResult.pendingAction,
       };
 
       const updated = repository.appendMessage(assistantMsg);
@@ -243,7 +266,33 @@ export function AppAwareChatScreen({
         setVoiceState('idle');
       }
     },
-    [repository, router],
+    [activeRouter, repository],
+  );
+
+  const handleResolvePendingAction = useCallback(
+    (msg: ChatMessage, decision: 'CONFIRMED' | 'CANCELLED') => {
+      if (!msg.pendingAction || msg.pendingAction.status !== 'PENDING') return;
+      repository.updateMessagePendingActionStatus(activeApp.appId, msg.id, decision);
+
+      const logText =
+        decision === 'CONFIRMED'
+          ? `[Dry-Run Confirmed] Approved "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel}. No live Android action executed in Phase 02 (Phase 03 executes).`
+          : `[Cancelled] "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel} was cancelled safely.`;
+
+      const updated = repository.appendMessage({
+        id: createChatMessageId('asst'),
+        appId: activeApp.appId,
+        role: 'ASSISTANT',
+        text: logText,
+        source: msg.source,
+        timestamp: Date.now(),
+        routeHint: 'NEEDS_CONFIRMATION',
+        matchedSkillId: msg.pendingAction.skillId,
+        matchedActionId: msg.pendingAction.actionId,
+      });
+      setMessages(updated);
+    },
+    [activeApp.appId, repository],
   );
 
   // Listen to native Android SpeechRecognizer events (jarvis-draft-speech)
@@ -434,6 +483,11 @@ export function AppAwareChatScreen({
     return list;
   }, [detectedApp]);
 
+  const enabledSkillsCount = useMemo(() => {
+    void skillsVersion;
+    return skillStore.getEnabledSkillsForApp(activeApp.appId, activeApp.packageName).length;
+  }, [activeApp.appId, activeApp.packageName, skillStore, skillsVersion]);
+
   const canSend = draftText.trim().length > 0;
   const controlLabel = controlStatus.privacyPaused
     ? 'Paused'
@@ -471,7 +525,7 @@ export function AppAwareChatScreen({
                     {activeApp.label}
                   </span>
                   <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0">
-                    Phase 01
+                    Phase 02
                   </span>
                 </div>
                 <p
@@ -484,6 +538,20 @@ export function AppAwareChatScreen({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="app-chat-skills-btn"
+                onClick={() => setSkillDrawerOpen(true)}
+                title={`Manage Skill Cards for ${activeApp.label}`}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-mono text-cyan-200 transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-3 h-3" aria-hidden="true" />
+                <span>Skills</span>
+                <span className="px-1 rounded bg-cyan-400/20 text-[10px] text-cyan-100">
+                  {enabledSkillsCount}
+                </span>
+              </button>
+
               <button
                 type="button"
                 data-testid="app-chat-control-toggle"
@@ -508,7 +576,7 @@ export function AppAwareChatScreen({
                   }`}
                 />
                 <Cast className="w-3 h-3" aria-hidden="true" />
-                <span>{controlLabel}</span>
+                <span className="hidden sm:inline">{controlLabel}</span>
               </button>
 
               <button
@@ -589,12 +657,18 @@ export function AppAwareChatScreen({
                 </h1>
                 <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
                   Messages here are isolated to <strong className="text-slate-200">{activeApp.label}</strong>
-                  {activeApp.packageName ? ` (${activeApp.packageName})` : ''}. Phase 01 runs the{' '}
-                  <span className="font-mono text-cyan-300">Phase1EchoRouter</span> stub to verify
-                  per-app history, voice input, and future hybrid routing without executing app actions yet.
+                  {activeApp.packageName ? ` (${activeApp.packageName})` : ''}. Phase 02 routes commands
+                  through <span className="font-mono text-cyan-300">HybridCommandRouter</span> (
+                  <span className="font-mono text-emerald-300">FAST_INTENT</span> →{' '}
+                  <span className="font-mono text-sky-300">SKILL_DOC</span> →{' '}
+                  <span className="font-mono text-amber-300">VISUAL_FALLBACK</span>) with dry-run plans
+                  and safety confirmations.
                 </p>
               </div>
               <div className="flex flex-wrap justify-center gap-2 pt-1">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded border border-cyan-400/35 bg-cyan-500/10 text-cyan-200">
+                  {enabledSkillsCount} Skill{enabledSkillsCount === 1 ? '' : 's'} Enabled
+                </span>
                 {controlStatus.accessibilityConnected && (
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/10 text-emerald-300">
                     Accessibility Ready
@@ -628,15 +702,107 @@ export function AppAwareChatScreen({
                   className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[86%] sm:max-w-[78%] rounded-2xl px-3.5 py-2.5 border space-y-1.5 ${
+                    className={`max-w-[88%] sm:max-w-[80%] rounded-2xl px-3.5 py-2.5 border space-y-2 ${
                       isUser
                         ? 'bg-cyan-500/16 border-cyan-400/40 text-slate-50 rounded-br-md'
-                        : 'bg-slate-900/90 border-slate-700/80 text-slate-100 rounded-bl-md'
+                        : msg.routeHint === 'BLOCKED'
+                          ? 'bg-rose-950/40 border-rose-400/40 text-rose-100 rounded-bl-md'
+                          : 'bg-slate-900/90 border-slate-700/80 text-slate-100 rounded-bl-md'
                     }`}
                   >
                     <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
                       {msg.text}
                     </p>
+
+                    {/* Dry-Run Step Preview for safe/visual routes */}
+                    {!isUser &&
+                      !msg.pendingAction &&
+                      msg.stepsPreview &&
+                      msg.stepsPreview.length > 0 && (
+                        <div className="rounded-lg border border-slate-700/70 bg-slate-950/75 px-2.5 py-2 space-y-1">
+                          <p className="text-[9px] font-mono uppercase tracking-wider text-slate-400">
+                            Dry-Run Plan
+                          </p>
+                          <ul className="space-y-0.5">
+                            {msg.stepsPreview.map((step, idx) => (
+                              <li
+                                key={idx}
+                                className="text-[10px] font-mono text-cyan-200/90 leading-snug"
+                              >
+                                {idx + 1}. {step}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                    {/* Inline Safety Confirmation Card */}
+                    {!isUser && msg.pendingAction && (
+                      <div
+                        data-testid={`confirm-card-${msg.pendingAction.id}`}
+                        className={`rounded-xl border p-3 space-y-2 ${
+                          msg.pendingAction.status === 'PENDING'
+                            ? 'border-amber-400/50 bg-amber-500/10'
+                            : msg.pendingAction.status === 'CONFIRMED'
+                              ? 'border-emerald-400/40 bg-emerald-500/10'
+                              : 'border-slate-700 bg-slate-950/75'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {msg.pendingAction.status === 'PENDING' ? (
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                            ) : msg.pendingAction.status === 'CONFIRMED' ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <XCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="text-xs font-semibold text-white truncate">
+                              {msg.pendingAction.actionName} · {msg.pendingAction.appLabel}
+                            </span>
+                          </div>
+                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-slate-600/60 bg-slate-900/80 text-slate-200 shrink-0">
+                            {msg.pendingAction.status}
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-slate-300 leading-snug">
+                          {msg.pendingAction.riskReason}
+                        </p>
+
+                        {msg.pendingAction.stepsPreview.length > 0 && (
+                          <ul className="rounded-lg bg-slate-950/75 border border-slate-800 px-2.5 py-1.5 space-y-0.5">
+                            {msg.pendingAction.stepsPreview.map((step, idx) => (
+                              <li key={idx} className="text-[10px] font-mono text-cyan-200/90">
+                                {idx + 1}. {step}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {msg.pendingAction.status === 'PENDING' && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              data-testid="confirm-action-approve-btn"
+                              onClick={() => handleResolvePendingAction(msg, 'CONFIRMED')}
+                              className="flex-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                              Confirm (Dry-Run)
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="confirm-action-cancel-btn"
+                              onClick={() => handleResolvePendingAction(msg, 'CANCELLED')}
+                              className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200 text-[11px] font-medium cursor-pointer transition-colors"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
                       <span>{formatMessageTime(msg.timestamp)}</span>
                       <span>·</span>
@@ -645,9 +811,19 @@ export function AppAwareChatScreen({
                       </span>
                       {msg.routeHint && (
                         <span
-                          className={`px-1.5 py-0.5 rounded border ${getRouteBadgeClasses(msg.routeHint)}`}
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border ${getRouteBadgeClasses(
+                            msg.routeHint,
+                          )}`}
                         >
+                          {msg.routeHint === 'BLOCKED' && (
+                            <ShieldAlert className="w-2.5 h-2.5" aria-hidden="true" />
+                          )}
                           {msg.routeHint}
+                        </span>
+                      )}
+                      {typeof msg.confidence === 'number' && msg.confidence > 0 && (
+                        <span className="text-[9px] text-slate-400">
+                          {Math.round(msg.confidence * 100)}%
                         </span>
                       )}
                     </div>
@@ -760,6 +936,15 @@ export function AppAwareChatScreen({
           </div>
         </div>
       </footer>
+
+      <SkillLibraryDrawer
+        open={skillDrawerOpen}
+        onClose={() => setSkillDrawerOpen(false)}
+        activeApp={activeApp}
+        skillStore={skillStore}
+        skillsVersion={skillsVersion}
+        onSkillsChanged={() => setSkillsVersion((v) => v + 1)}
+      />
     </div>
   );
 }
