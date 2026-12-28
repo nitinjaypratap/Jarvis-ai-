@@ -168,6 +168,7 @@ import { ConfirmationDialog } from './components/ConfirmationDialog';
 import { HorizontalModeDeck } from './components/HorizontalModeDeck';
 import { JarvisAiShell } from './components/ai/JarvisAiShell';
 import { JarvisTerminalDrawer } from './components/JarvisTerminalDrawer';
+import { AppAwareChatScreen } from './appAware/ui/AppAwareChatScreen';
 import { HomeStudioView } from './components/HomeStudioView';
 import { ChronosQuantumSuite } from './chronos/ChronosQuantumSuite';
 import type { ChronosTabId, SuiteModuleId } from './chronos/types';
@@ -428,7 +429,7 @@ export function AppContent() {
     };
   }, []);
   const [appMode, setAppMode] = useState<AppMode>('home');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('app_chat');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
   const [settings, setSettings] = useState<JarvisSettingsState>(loadLocalSettings);
@@ -3587,15 +3588,16 @@ export function AppContent() {
     Boolean(bannerWallpaper.imageUrl) &&
     bannerWallpaper.scope === 'fullscreen';
 
+  const isAppChatScreen = activeTab === 'app_chat';
   const isCompactHomeHud = activeTab === 'command';
 
   const homeScreen = (
     <div
       className={`text-slate-100 flex flex-col relative ${
-        isCompactHomeHud ? 'h-[100dvh] overflow-hidden' : 'min-h-full'
+        isAppChatScreen || isCompactHomeHud ? 'h-[100dvh] overflow-hidden' : 'min-h-full'
       }`}
     >
-      {hasFullscreenCustomWallpaper && (
+      {hasFullscreenCustomWallpaper && !isAppChatScreen && (
         <div
           aria-hidden="true"
           data-testid="fullscreen-wallpaper-layer"
@@ -3621,6 +3623,64 @@ export function AppContent() {
         </div>
       )}
 
+      {isAppChatScreen ? (
+        <>
+          <SidebarNav
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            mobileOpen={mobileMenuOpen}
+            onCloseMobile={() => setMobileMenuOpen(false)}
+            drawerOnly
+            onOpenAi={() => navigateAppMode('ai')}
+            onOpenTerminal={() => setTerminalOpen(true)}
+            fxEnabled={homeConfig.animationsEnabled}
+            onToggleFx={() => {
+              setHomeConfig((prev) => {
+                const next = { ...prev, animationsEnabled: !prev.animationsEnabled };
+                saveHomeStudioConfig(next);
+                return next;
+              });
+            }}
+            sfxMuted={sfxMuted}
+            onToggleSfxMute={toggleSfxMute}
+            unreadNotifications={unreadNotifCount}
+            unreadWhatsapp={unreadWhatsappCount}
+            offlineMode={settings.offlineModeForced || !brainTelemetry.online}
+          />
+          {ringingAlarm && (
+            <div
+              role="alert"
+              className="relative z-20 shrink-0 flex items-center justify-between gap-4 px-4 py-2.5 bg-sky-500/20 border-b border-sky-400/40"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BellRing className="w-4 h-4 text-sky-300 shrink-0" aria-hidden="true" />
+                <p className="text-xs font-semibold text-slate-100 truncate">
+                  Alarm: {ringingAlarm.label} · {formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopNativeAlarmSound();
+                  setRingingAlarm(null);
+                }}
+                className="px-3 py-1 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          <div className="relative z-10 flex-1 min-h-0">
+            <AppAwareChatScreen
+              onOpenMenu={() => setMobileMenuOpen(true)}
+              onOpenHomeDashboard={() => setActiveTab('command')}
+              onOpenLegacyAi={() => navigateAppMode('ai')}
+              voiceLanguage={settings.voice.language}
+            />
+          </div>
+        </>
+      ) : (
+      <>
       <div className="relative z-10 shrink-0">
         <TopBar
           activeTab={activeTab}
@@ -4601,6 +4661,8 @@ export function AppContent() {
           {activeTab === 'code' && <DesktopCodeView />}
         </main>
       </div>
+      </>
+      )}
 
       <JarvisTerminalDrawer
         open={terminalOpen}

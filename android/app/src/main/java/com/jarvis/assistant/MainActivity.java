@@ -2058,6 +2058,23 @@ public class MainActivity extends BridgeActivity {
             return buildScreenCoachPayload(ScreenCoachState.getInstance().getSnapshot()).toString();
         }
 
+        /**
+         * Phase 01 read-only accessor for the currently active or last-observed
+         * foreground Android package reported by the untouched Accessibility service.
+         */
+        @JavascriptInterface
+        public String getActiveTargetPackage() {
+            try {
+                JarvisAccessibilityService svc = JarvisAccessibilityService.getActiveInstance();
+                String pkg = svc != null
+                    ? svc.getCurrentForegroundPackage()
+                    : JarvisAccessibilityService.getLastObservedPackage();
+                return pkg != null ? pkg : "";
+            } catch (Throwable ignored) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public boolean startScreenCoach() {
             runOnUiThread(() -> {

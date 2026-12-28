@@ -1,6 +1,7 @@
 export type AppMode = 'home' | 'ai';
 
 export type WorkspaceTab =
+  | 'app_chat'
   | 'command'
   | 'brain'
   | 'voice'

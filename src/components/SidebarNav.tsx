@@ -7,6 +7,7 @@ import {
   Cpu,
   Database,
   LayoutGrid,
+  MessageSquare,
   Mic,
   Palette,
   Settings,
@@ -24,6 +25,7 @@ interface SidebarNavProps {
   onSelectTab: (tab: WorkspaceTab) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  drawerOnly?: boolean;
   onOpenAi?: () => void;
   onOpenTerminal?: () => void;
   fxEnabled?: boolean;
@@ -50,6 +52,7 @@ export function SidebarNav({
   onSelectTab,
   mobileOpen,
   onCloseMobile,
+  drawerOnly = false,
   onOpenAi,
   onOpenTerminal,
   fxEnabled = true,
@@ -64,6 +67,7 @@ export function SidebarNav({
     {
       title: 'Core OS',
       items: [
+        { id: 'app_chat', label: 'App-Aware Chat', icon: MessageSquare },
         { id: 'command', label: 'Home Dashboard', icon: Terminal },
         { id: 'home_studio', label: 'Home Studio', icon: Palette },
         { id: 'brain', label: 'AI Brain Center', icon: Brain },
@@ -255,17 +259,19 @@ export function SidebarNav({
   return (
     <>
       {/* Desktop persistent 240px glassmorphism sidebar */}
-      <aside
-        aria-label="JARVIS OS Modules"
-        className="hidden lg:block w-60 shrink-0 glass-panel rounded-xl p-4 self-start sticky top-20"
-      >
-        {renderLinks(false)}
-      </aside>
+      {!drawerOnly && (
+        <aside
+          aria-label="JARVIS OS Modules"
+          className="hidden lg:block w-60 shrink-0 glass-panel rounded-xl p-4 self-start sticky top-20"
+        >
+          {renderLinks(false)}
+        </aside>
+      )}
 
-      {/* Mobile slide-over drawer */}
+      {/* Slide-over navigation drawer */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-slate-950/80 backdrop-blur-sm flex"
+          className={`fixed inset-0 z-50 ${drawerOnly ? '' : 'lg:hidden'} bg-slate-950/80 backdrop-blur-sm flex`}
           role="dialog"
           aria-modal="true"
           aria-label="JARVIS OS Navigation Menu"

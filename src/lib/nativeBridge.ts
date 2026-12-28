@@ -69,6 +69,7 @@ interface JarvisNativeInterface {
   getAutoSmartRouting?: () => boolean;
   fetchAvailableGeminiModels?: (requestId: string, apiKeyOverride: string) => boolean;
   getScreenCoachState?: () => string;
+  getActiveTargetPackage?: () => string;
   startScreenCoach?: () => boolean;
   stopScreenCoach?: () => boolean;
   setScreenCoachPrivacyPaused?: (paused: boolean) => void;
@@ -1695,3 +1696,21 @@ export function subscribeQuantumSensorStateEvents(
     window.removeEventListener('jarvis-quantum-sensor-state', handler);
   };
 }
+
+/**
+ * Phase 01 read-only helper returning the active/last-observed target Android
+ * package name exposed by JarvisAccessibilityService via MainActivity bridge.
+ */
+export function getActiveTargetPackage(): string | null {
+  if (typeof window === 'undefined' || !window.JarvisNative?.getActiveTargetPackage) {
+    return null;
+  }
+  try {
+    const raw = window.JarvisNative.getActiveTargetPackage();
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+

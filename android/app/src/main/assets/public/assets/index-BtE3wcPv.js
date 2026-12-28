@@ -53184,6 +53184,457 @@ async function collectHardwareSnapshot(currentState) {
 		notificationsPaused: currentState.notificationsPaused
 	};
 }
+var VALID_SUPPORT_STATES = [
+	"supported",
+	"unsupported",
+	"requires_installation",
+	"permission_denied",
+	"unavailable",
+	"error"
+];
+var VALID_INSTALL_STATUSES = [
+	"installed",
+	"not_installed",
+	"update_required",
+	"unsupported",
+	"unknown",
+	"error"
+];
+var VALID_HARDWARE_LEVELS = [
+	"legacy",
+	"limited",
+	"full",
+	"level_3",
+	"external",
+	"unavailable"
+];
+var VALID_SENSOR_TYPES = [
+	"gyroscope",
+	"rotationVector",
+	"accelerometer",
+	"linearAcceleration"
+];
+var VALID_ACCURACY_LABELS = [
+	"unreliable",
+	"low",
+	"medium",
+	"high",
+	"unknown"
+];
+function isRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function asSupportState(value, fallback = "unavailable") {
+	return typeof value === "string" && VALID_SUPPORT_STATES.includes(value) ? value : fallback;
+}
+function asInstallStatus(value, fallback = "unknown") {
+	return typeof value === "string" && VALID_INSTALL_STATUSES.includes(value) ? value : fallback;
+}
+function asHardwareLevel(value) {
+	return typeof value === "string" && VALID_HARDWARE_LEVELS.includes(value) ? value : "unavailable";
+}
+function asFiniteNumberOrNull(value) {
+	return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function asStringOrNull(value) {
+	return typeof value === "string" && value.length > 0 ? value : null;
+}
+function asFiniteNumberArray(value) {
+	if (!Array.isArray(value)) return null;
+	const out = [];
+	for (const item of value) {
+		if (typeof item !== "number" || !Number.isFinite(item)) return null;
+		out.push(item);
+	}
+	return out;
+}
+function buildUnavailableSensorInfo(units, includesGravity, status = "unavailable") {
+	return {
+		available: false,
+		status,
+		units,
+		includesGravity
+	};
+}
+function buildUnavailableSensorsMap(status = "unavailable") {
+	return {
+		gyroscope: buildUnavailableSensorInfo("rad/s", false, status),
+		rotationVector: buildUnavailableSensorInfo("unitless_quaternion", false, status),
+		accelerometer: buildUnavailableSensorInfo("m/s^2", true, status),
+		linearAcceleration: buildUnavailableSensorInfo("m/s^2", false, status)
+	};
+}
+function parseSensorInfo(raw, defaultUnits, defaultIncludesGravity) {
+	if (!isRecord(raw)) return buildUnavailableSensorInfo(defaultUnits, defaultIncludesGravity, "unavailable");
+	const available = Boolean(raw.available);
+	return {
+		available,
+		status: asSupportState(raw.status, available ? "supported" : "unsupported"),
+		name: typeof raw.name === "string" ? raw.name : void 0,
+		vendor: typeof raw.vendor === "string" ? raw.vendor : void 0,
+		resolution: asFiniteNumberOrNull(raw.resolution) ?? void 0,
+		maximumRange: asFiniteNumberOrNull(raw.maximumRange) ?? void 0,
+		minDelayUs: asFiniteNumberOrNull(raw.minDelayUs) ?? void 0,
+		maxDelayUs: asFiniteNumberOrNull(raw.maxDelayUs) ?? void 0,
+		powerMa: asFiniteNumberOrNull(raw.powerMa) ?? void 0,
+		units: typeof raw.units === "string" ? raw.units : defaultUnits,
+		includesGravity: typeof raw.includesGravity === "boolean" ? raw.includesGravity : defaultIncludesGravity,
+		note: typeof raw.note === "string" ? raw.note : void 0
+	};
+}
+function parseSensorsMap(raw) {
+	if (!isRecord(raw)) return buildUnavailableSensorsMap("unavailable");
+	return {
+		gyroscope: parseSensorInfo(raw.gyroscope, "rad/s", false),
+		rotationVector: parseSensorInfo(raw.rotationVector, "unitless_quaternion", false),
+		accelerometer: parseSensorInfo(raw.accelerometer, "m/s^2", true),
+		linearAcceleration: parseSensorInfo(raw.linearAcceleration, "m/s^2", false)
+	};
+}
+function safeJsonParse(raw) {
+	try {
+		return JSON.parse(raw);
+	} catch {
+		return null;
+	}
+}
+function createUnavailableQuantumCapabilities(error = "Native Android hardware bridge is unavailable in web mode.") {
+	return {
+		ok: false,
+		platform: "web",
+		androidSdk: null,
+		deviceManufacturer: null,
+		deviceModel: null,
+		camera2Status: "unavailable",
+		availableCameraIds: [],
+		primaryBackCameraId: null,
+		cameraHardwareLevel: "unavailable",
+		arCoreAvailability: "unavailable",
+		arCoreInstallStatus: "unknown",
+		arCoreRawAvailability: "UNAVAILABLE_WEB_MODE",
+		depthApiStatus: "unavailable",
+		rawDepthApiStatus: "unavailable",
+		depthApiActive: false,
+		availableSensors: buildUnavailableSensorsMap("unavailable"),
+		samplingOptions: null,
+		error
+	};
+}
+function parseQuantumCapabilitiesResponse(raw) {
+	const parsed = safeJsonParse(raw);
+	if (!isRecord(parsed)) return {
+		...createUnavailableQuantumCapabilities("Malformed native Quantum capabilities response."),
+		platform: "android",
+		arCoreAvailability: "error",
+		arCoreInstallStatus: "error",
+		camera2Status: "error",
+		depthApiStatus: "error",
+		rawDepthApiStatus: "error"
+	};
+	if (parsed.ok === false && typeof parsed.error === "string" && !("arCoreAvailability" in parsed)) return {
+		...createUnavailableQuantumCapabilities(parsed.error),
+		platform: "android",
+		camera2Status: asSupportState(parsed.status, "error"),
+		arCoreAvailability: asSupportState(parsed.status, "error"),
+		depthApiStatus: asSupportState(parsed.status, "error"),
+		rawDepthApiStatus: asSupportState(parsed.status, "error")
+	};
+	const samplingRaw = isRecord(parsed.samplingOptions) ? parsed.samplingOptions : null;
+	const samplingOptions = samplingRaw ? {
+		minIntervalMs: asFiniteNumberOrNull(samplingRaw.minIntervalMs) ?? 10,
+		maxIntervalMs: asFiniteNumberOrNull(samplingRaw.maxIntervalMs) ?? 1e3,
+		defaultIntervalMs: asFiniteNumberOrNull(samplingRaw.defaultIntervalMs) ?? 50,
+		highSamplingRatePermissionRequired: Boolean(samplingRaw.highSamplingRatePermissionRequired),
+		supportedDelays: Array.isArray(samplingRaw.supportedDelays) ? samplingRaw.supportedDelays.filter((x) => typeof x === "string") : []
+	} : null;
+	return {
+		ok: parsed.ok !== false,
+		platform: "android",
+		androidSdk: asFiniteNumberOrNull(parsed.androidSdk),
+		deviceManufacturer: asStringOrNull(parsed.deviceManufacturer),
+		deviceModel: asStringOrNull(parsed.deviceModel),
+		camera2Status: asSupportState(parsed.camera2Status, "unavailable"),
+		availableCameraIds: Array.isArray(parsed.availableCameraIds) ? parsed.availableCameraIds.filter((x) => typeof x === "string") : [],
+		primaryBackCameraId: asStringOrNull(parsed.primaryBackCameraId),
+		cameraHardwareLevel: asHardwareLevel(parsed.cameraHardwareLevel),
+		arCoreAvailability: asSupportState(parsed.arCoreAvailability, "unavailable"),
+		arCoreInstallStatus: asInstallStatus(parsed.arCoreInstallStatus, "unknown"),
+		arCoreRawAvailability: typeof parsed.arCoreRawAvailability === "string" ? parsed.arCoreRawAvailability : "UNKNOWN_ERROR",
+		depthApiStatus: asSupportState(parsed.depthApiStatus, "unavailable"),
+		rawDepthApiStatus: asSupportState(parsed.rawDepthApiStatus, "unavailable"),
+		depthApiActive: false,
+		depthApiNote: typeof parsed.depthApiNote === "string" ? parsed.depthApiNote : void 0,
+		availableSensors: parseSensorsMap(parsed.availableSensors),
+		samplingOptions,
+		error: typeof parsed.error === "string" ? parsed.error : void 0
+	};
+}
+function createUnavailableCameraIntrinsics(error = "Native Camera2 intrinsics are unavailable in web mode.", status = "unavailable") {
+	return {
+		ok: false,
+		status,
+		cameraId: null,
+		lensFacing: "unknown",
+		sensorOrientationDeg: null,
+		hardwareLevel: "unavailable",
+		focalLengthMm: null,
+		availableFocalLengthsMm: [],
+		availableApertures: null,
+		maxDigitalZoom: null,
+		zoomRatioRange: null,
+		activeArraySize: null,
+		pixelArraySize: null,
+		physicalSizeMm: null,
+		intrinsicCalibrationStatus: "unavailable",
+		intrinsicCalibration: null,
+		intrinsicCalibrationMatrix: null,
+		lensDistortionStatus: "unavailable",
+		lensDistortionSource: "unavailable",
+		lensDistortion: null,
+		error
+	};
+}
+function parseQuantumCameraIntrinsicsResponse(raw) {
+	const parsed = safeJsonParse(raw);
+	if (!isRecord(parsed)) return createUnavailableCameraIntrinsics("Malformed native Camera2 intrinsics response.", "error");
+	if (parsed.ok === false) return createUnavailableCameraIntrinsics(typeof parsed.error === "string" ? parsed.error : "Camera2 intrinsics unavailable.", asSupportState(parsed.status, "unavailable"));
+	const facingRaw = parsed.lensFacing;
+	const lensFacing = facingRaw === "back" || facingRaw === "front" || facingRaw === "external" ? facingRaw : "unknown";
+	const activeRaw = isRecord(parsed.activeArraySize) ? parsed.activeArraySize : null;
+	const activeArraySize = activeRaw && asFiniteNumberOrNull(activeRaw.left) !== null && asFiniteNumberOrNull(activeRaw.top) !== null && asFiniteNumberOrNull(activeRaw.right) !== null && asFiniteNumberOrNull(activeRaw.bottom) !== null && asFiniteNumberOrNull(activeRaw.width) !== null && asFiniteNumberOrNull(activeRaw.height) !== null ? {
+		left: activeRaw.left,
+		top: activeRaw.top,
+		right: activeRaw.right,
+		bottom: activeRaw.bottom,
+		width: activeRaw.width,
+		height: activeRaw.height
+	} : null;
+	const pixelRaw = isRecord(parsed.pixelArraySize) ? parsed.pixelArraySize : null;
+	const pixelArraySize = pixelRaw && asFiniteNumberOrNull(pixelRaw.width) !== null && asFiniteNumberOrNull(pixelRaw.height) !== null ? {
+		width: pixelRaw.width,
+		height: pixelRaw.height
+	} : null;
+	const physRaw = isRecord(parsed.physicalSizeMm) ? parsed.physicalSizeMm : null;
+	const physicalSizeMm = physRaw && asFiniteNumberOrNull(physRaw.widthMm) !== null && asFiniteNumberOrNull(physRaw.heightMm) !== null ? {
+		widthMm: physRaw.widthMm,
+		heightMm: physRaw.heightMm
+	} : null;
+	const zoomRaw = isRecord(parsed.zoomRatioRange) ? parsed.zoomRatioRange : null;
+	const zoomRatioRange = zoomRaw && asFiniteNumberOrNull(zoomRaw.min) !== null && asFiniteNumberOrNull(zoomRaw.max) !== null ? {
+		min: zoomRaw.min,
+		max: zoomRaw.max
+	} : null;
+	const intrinsicCalibration = asFiniteNumberArray(parsed.intrinsicCalibration);
+	let intrinsicCalibrationMatrix = null;
+	if (Array.isArray(parsed.intrinsicCalibrationMatrix) && parsed.intrinsicCalibrationMatrix.length === 3) {
+		const rows = [];
+		for (const r of parsed.intrinsicCalibrationMatrix) {
+			const numRow = asFiniteNumberArray(r);
+			if (numRow && numRow.length === 3) rows.push(numRow);
+		}
+		if (rows.length === 3) intrinsicCalibrationMatrix = rows;
+	}
+	const lensDistortion = asFiniteNumberArray(parsed.lensDistortion);
+	return {
+		ok: true,
+		status: asSupportState(parsed.status, "supported"),
+		cameraId: asStringOrNull(parsed.cameraId),
+		lensFacing,
+		sensorOrientationDeg: asFiniteNumberOrNull(parsed.sensorOrientationDeg),
+		hardwareLevel: asHardwareLevel(parsed.hardwareLevel),
+		focalLengthMm: asFiniteNumberOrNull(parsed.focalLengthMm),
+		availableFocalLengthsMm: asFiniteNumberArray(parsed.availableFocalLengthsMm) ?? [],
+		availableApertures: asFiniteNumberArray(parsed.availableApertures),
+		maxDigitalZoom: asFiniteNumberOrNull(parsed.maxDigitalZoom),
+		zoomRatioRange,
+		activeArraySize,
+		pixelArraySize,
+		physicalSizeMm,
+		intrinsicCalibrationStatus: intrinsicCalibration && intrinsicCalibration.length >= 5 ? "supported" : "unavailable",
+		intrinsicCalibration: intrinsicCalibration && intrinsicCalibration.length >= 5 ? intrinsicCalibration : null,
+		intrinsicCalibrationMatrix: intrinsicCalibration && intrinsicCalibration.length >= 5 ? intrinsicCalibrationMatrix : null,
+		lensDistortionStatus: lensDistortion && lensDistortion.length > 0 ? "supported" : "unavailable",
+		lensDistortionSource: lensDistortion && lensDistortion.length > 0 && typeof parsed.lensDistortionSource === "string" ? parsed.lensDistortionSource : "unavailable",
+		lensDistortion: lensDistortion && lensDistortion.length > 0 ? lensDistortion : null,
+		coordinateSystemNote: typeof parsed.coordinateSystemNote === "string" ? parsed.coordinateSystemNote : void 0
+	};
+}
+function parseQuantumSensorEvent(detail) {
+	if (!isRecord(detail)) return null;
+	const sensor = detail.sensor;
+	if (typeof sensor !== "string" || !VALID_SENSOR_TYPES.includes(sensor)) return null;
+	const timestampNs = asFiniteNumberOrNull(detail.timestampNs);
+	const values = asFiniteNumberArray(detail.values);
+	if (timestampNs === null || !values || values.length === 0) return null;
+	const accuracyLabel = typeof detail.accuracyLabel === "string" && VALID_ACCURACY_LABELS.includes(detail.accuracyLabel) ? detail.accuracyLabel : "unknown";
+	return {
+		sensor,
+		timestampNs,
+		timestampNsExact: typeof detail.timestampNsExact === "string" && detail.timestampNsExact.length > 0 ? detail.timestampNsExact : String(Math.trunc(timestampNs)),
+		values,
+		accuracy: asFiniteNumberOrNull(detail.accuracy) ?? -1,
+		accuracyLabel,
+		units: typeof detail.units === "string" ? detail.units : "unknown",
+		includesGravity: Boolean(detail.includesGravity),
+		coordinateSystem: typeof detail.coordinateSystem === "string" ? detail.coordinateSystem : "unknown",
+		actualIntervalMs: asFiniteNumberOrNull(detail.actualIntervalMs) ?? 0,
+		samplingPeriodUs: asFiniteNumberOrNull(detail.samplingPeriodUs) ?? 0
+	};
+}
+function getQuantumCapabilities() {
+	if (typeof window === "undefined" || !window.JarvisNative?.getQuantumCapabilities) return createUnavailableQuantumCapabilities();
+	try {
+		return parseQuantumCapabilitiesResponse(window.JarvisNative.getQuantumCapabilities());
+	} catch (err) {
+		return {
+			...createUnavailableQuantumCapabilities(err instanceof Error ? err.message : "Failed to query native Quantum capabilities."),
+			platform: "android",
+			camera2Status: "error",
+			arCoreAvailability: "error",
+			arCoreInstallStatus: "error",
+			depthApiStatus: "error",
+			rawDepthApiStatus: "error"
+		};
+	}
+}
+function getQuantumCameraIntrinsics(cameraId) {
+	if (typeof window === "undefined" || !window.JarvisNative?.getQuantumCameraIntrinsics) return createUnavailableCameraIntrinsics();
+	try {
+		return parseQuantumCameraIntrinsicsResponse(window.JarvisNative.getQuantumCameraIntrinsics(cameraId ?? ""));
+	} catch (err) {
+		return createUnavailableCameraIntrinsics(err instanceof Error ? err.message : "Failed to query native Camera2 intrinsics.", "error");
+	}
+}
+function startQuantumSensorStream(options = {}) {
+	if (typeof window === "undefined" || !window.JarvisNative?.startQuantumSensorStream) return {
+		ok: false,
+		streaming: false,
+		status: "unavailable",
+		registeredSensors: [],
+		unavailableSensors: [],
+		actualIntervalMs: null,
+		samplingPeriodUs: null,
+		error: "Native Android sensor streaming is unavailable in web mode."
+	};
+	const clampedIntervalMs = typeof options.intervalMs === "number" && Number.isFinite(options.intervalMs) ? Math.max(10, Math.min(1e3, Math.round(options.intervalMs))) : 50;
+	const payload = JSON.stringify({
+		intervalMs: clampedIntervalMs,
+		...options.sensors && options.sensors.length > 0 ? { sensors: options.sensors } : {}
+	});
+	try {
+		const parsed = safeJsonParse(window.JarvisNative.startQuantumSensorStream(payload));
+		if (!isRecord(parsed)) return {
+			ok: false,
+			streaming: false,
+			status: "error",
+			registeredSensors: [],
+			unavailableSensors: [],
+			actualIntervalMs: null,
+			samplingPeriodUs: null,
+			error: "Malformed native sensor stream response."
+		};
+		const registered = Array.isArray(parsed.registeredSensors) ? parsed.registeredSensors.filter((x) => typeof x === "string" && VALID_SENSOR_TYPES.includes(x)) : [];
+		const unavailable = Array.isArray(parsed.unavailableSensors) ? parsed.unavailableSensors.filter((x) => typeof x === "string") : [];
+		return {
+			ok: Boolean(parsed.ok),
+			streaming: Boolean(parsed.streaming),
+			status: parsed.ok === false ? asSupportState(parsed.status, "error") : "supported",
+			registeredSensors: registered,
+			unavailableSensors: unavailable,
+			actualIntervalMs: asFiniteNumberOrNull(parsed.actualIntervalMs),
+			samplingPeriodUs: asFiniteNumberOrNull(parsed.samplingPeriodUs),
+			coordinateSystem: typeof parsed.coordinateSystem === "string" ? parsed.coordinateSystem : void 0,
+			error: typeof parsed.error === "string" ? parsed.error : void 0
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			streaming: false,
+			status: "error",
+			registeredSensors: [],
+			unavailableSensors: [],
+			actualIntervalMs: null,
+			samplingPeriodUs: null,
+			error: err instanceof Error ? err.message : "Failed to start native sensor stream."
+		};
+	}
+}
+function stopQuantumSensorStream() {
+	if (typeof window === "undefined" || !window.JarvisNative?.stopQuantumSensorStream) return {
+		ok: true,
+		streaming: false
+	};
+	try {
+		const parsed = safeJsonParse(window.JarvisNative.stopQuantumSensorStream());
+		if (isRecord(parsed)) return {
+			ok: Boolean(parsed.ok),
+			streaming: Boolean(parsed.streaming)
+		};
+		return {
+			ok: false,
+			streaming: false
+		};
+	} catch {
+		return {
+			ok: false,
+			streaming: false
+		};
+	}
+}
+/**
+* Subscribes to native Android IMU sensor events dispatched on
+* `window` as `CustomEvent('jarvis-quantum-sensor', { detail })`.
+* Malformed payloads are ignored safely. Returns an unsubscribe cleanup function.
+*/
+function subscribeQuantumSensorEvents(listener) {
+	if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
+	const handler = (ev) => {
+		const parsed = parseQuantumSensorEvent(ev.detail);
+		if (parsed) listener(parsed);
+	};
+	window.addEventListener("jarvis-quantum-sensor", handler);
+	return () => {
+		window.removeEventListener("jarvis-quantum-sensor", handler);
+	};
+}
+function parseQuantumSensorStateEvent(detail) {
+	if (!isRecord(detail) || typeof detail.streaming !== "boolean") return null;
+	const rawReason = detail.reason;
+	const reason = rawReason === "paused" || rawReason === "resumed" || rawReason === "stopped" || rawReason === "error" ? rawReason : "unknown";
+	return {
+		streaming: detail.streaming,
+		reason
+	};
+}
+/**
+* Subscribes to native Android Quantum sensor lifecycle events dispatched on
+* `window` as `CustomEvent('jarvis-quantum-sensor-state', { detail })`.
+*/
+function subscribeQuantumSensorStateEvents(listener) {
+	if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
+	const handler = (ev) => {
+		const parsed = parseQuantumSensorStateEvent(ev.detail);
+		if (parsed) listener(parsed);
+	};
+	window.addEventListener("jarvis-quantum-sensor-state", handler);
+	return () => {
+		window.removeEventListener("jarvis-quantum-sensor-state", handler);
+	};
+}
+/**
+* Phase 01 read-only helper returning the active/last-observed target Android
+* package name exposed by JarvisAccessibilityService via MainActivity bridge.
+*/
+function getActiveTargetPackage() {
+	if (typeof window === "undefined" || !window.JarvisNative?.getActiveTargetPackage) return null;
+	try {
+		const raw = window.JarvisNative.getActiveTargetPackage();
+		const trimmed = typeof raw === "string" ? raw.trim() : "";
+		return trimmed.length > 0 ? trimmed : null;
+	} catch {
+		return null;
+	}
+}
 // src/utils/authHelpers.ts
 function extractAuthErrorCode(error) {
 	if (typeof error === "object" && error !== null && "code" in error) return String(error.code || "").trim();
@@ -59911,11 +60362,16 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenStud
 	});
 }
 // src/components/SidebarNav.tsx
-function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, onOpenAi, onOpenTerminal, fxEnabled = true, onToggleFx, sfxMuted = true, onToggleSfxMute, unreadNotifications, unreadWhatsapp, offlineMode }) {
+function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, drawerOnly = false, onOpenAi, onOpenTerminal, fxEnabled = true, onToggleFx, sfxMuted = true, onToggleSfxMute, unreadNotifications, unreadWhatsapp, offlineMode }) {
 	const groups = [
 		{
 			title: "Core OS",
 			items: [
+				{
+					id: "app_chat",
+					label: "App-Aware Chat",
+					icon: MessageSquare
+				},
 				{
 					id: "command",
 					label: "Home Dashboard",
@@ -60123,12 +60579,12 @@ function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, onOpenA
 			})
 		]
 	});
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("aside", {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [!drawerOnly && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("aside", {
 		"aria-label": "JARVIS OS Modules",
 		className: "hidden lg:block w-60 shrink-0 glass-panel rounded-xl p-4 self-start sticky top-20",
 		children: renderLinks(false)
 	}), mobileOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: "fixed inset-0 z-50 lg:hidden bg-slate-950/80 backdrop-blur-sm flex",
+		className: `fixed inset-0 z-50 ${drawerOnly ? "" : "lg:hidden"} bg-slate-950/80 backdrop-blur-sm flex`,
 		role: "dialog",
 		"aria-modal": "true",
 		"aria-label": "JARVIS OS Navigation Menu",
@@ -83875,6 +84331,890 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 		]
 	});
 }
+var GENERAL_APP = {
+	appId: "general",
+	label: "General",
+	packageName: null
+};
+var QUICK_TARGET_APPS = [
+	GENERAL_APP,
+	{
+		appId: "com.android.settings",
+		label: "Settings",
+		packageName: "com.android.settings"
+	},
+	{
+		appId: "com.google.android.youtube",
+		label: "YouTube",
+		packageName: "com.google.android.youtube"
+	},
+	{
+		appId: "com.whatsapp",
+		label: "WhatsApp",
+		packageName: "com.whatsapp"
+	}
+];
+var KNOWN_PACKAGE_ALIASES = {
+	"com.android.settings": QUICK_TARGET_APPS[1],
+	"com.google.android.youtube": QUICK_TARGET_APPS[2],
+	"com.whatsapp": QUICK_TARGET_APPS[3],
+	"com.whatsapp.w4b": QUICK_TARGET_APPS[3]
+};
+function formatPackageDisplayName(packageName) {
+	const parts = packageName.split(".").filter(Boolean);
+	const cleaned = (parts[parts.length - 1] || packageName).replace(/[_-]+/g, " ").trim();
+	if (!cleaned) return packageName;
+	return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+/**
+* Resolves a detected Android foreground package name into a clean AppContextEntry.
+* Returns null if the package is empty, blank, or belongs to JARVIS itself so
+* launching JARVIS stays scoped to the previously opened target app.
+*/
+function resolveAppContextFromPackage(rawPackageName) {
+	const pkg = typeof rawPackageName === "string" ? rawPackageName.trim() : "";
+	if (!pkg || pkg === "com.jarvis.assistant") return null;
+	const known = KNOWN_PACKAGE_ALIASES[pkg];
+	if (known) return {
+		...known,
+		packageName: pkg,
+		isAutoDetected: true
+	};
+	return {
+		appId: pkg,
+		label: formatPackageDisplayName(pkg),
+		packageName: pkg,
+		isAutoDetected: true
+	};
+}
+function getAppById(appId) {
+	const clean = typeof appId === "string" ? appId.trim() : "";
+	if (!clean || clean === "general") return GENERAL_APP;
+	const quickMatch = QUICK_TARGET_APPS.find((entry) => entry.appId === clean);
+	if (quickMatch) return quickMatch;
+	const aliasMatch = KNOWN_PACKAGE_ALIASES[clean];
+	if (aliasMatch) return aliasMatch;
+	return {
+		appId: clean,
+		label: formatPackageDisplayName(clean),
+		packageName: clean.includes(".") ? clean : null
+	};
+}
+// src/appAware/automation/phase1EchoRouter.ts
+var CONFIRMATION_PATTERN = /\b(send|delete|remove|uninstall|pay|transfer|purchase|buy|call|block|reset|factory reset|wipe)\b/i;
+var SETTINGS_FAST_INTENT_PATTERN = /\b(wifi|wi-fi|bluetooth|hotspot|brightness|volume|mute|unmute|airplane|flight mode|dark mode|battery|hotspot|flashlight|torch|sound|display|settings|dnd|do not disturb)\b/i;
+var VISUAL_FALLBACK_PATTERN = /\b(screen|tap|click|press|scroll|swipe|look at|what is on|find button|highlight|read screen|see my screen)\b/i;
+function buildSkillCardStub(appId, packageName) {
+	if (appId === "general" && !packageName) return;
+	return {
+		appId,
+		packageName,
+		version: "0.1.0-stub",
+		sourceFormat: "MARKDOWN"
+	};
+}
+function classifyFutureHybridRoute(request) {
+	const lower = request.inputText.trim().toLowerCase();
+	const isSettingsApp = request.appId === "com.android.settings";
+	const hasKnownTargetApp = request.appId === "com.google.android.youtube" || request.appId === "com.whatsapp" || Boolean(request.packageName);
+	if (CONFIRMATION_PATTERN.test(lower)) return {
+		decision: "NEEDS_CONFIRMATION",
+		reason: "Sensitive action detected (confirmation gate before executing).",
+		skillCardRef: buildSkillCardStub(request.appId, request.packageName)
+	};
+	if (isSettingsApp || SETTINGS_FAST_INTENT_PATTERN.test(lower)) return {
+		decision: "FAST_INTENT",
+		reason: "System/Settings intent candidate for direct Android fast path."
+	};
+	if (VISUAL_FALLBACK_PATTERN.test(lower)) return {
+		decision: "VISUAL_FALLBACK",
+		reason: "On-screen visual action candidate via existing ScreenControlAdapter.",
+		skillCardRef: buildSkillCardStub(request.appId, request.packageName)
+	};
+	if (hasKnownTargetApp) return {
+		decision: "SKILL_DOC",
+		reason: "App-specific command queued for dynamic Phase 02 SkillCard workflow.",
+		skillCardRef: buildSkillCardStub(request.appId, request.packageName)
+	};
+	return {
+		decision: "UNROUTED",
+		reason: "General query with no app-specific skill or visual cue yet."
+	};
+}
+/**
+* Phase 01 Echo Router Stub.
+*
+* Logs every incoming command + active app context and replies deterministically
+* WITHOUT executing real app automation or invoking any live cloud LLM.
+*/
+var Phase1EchoRouter = class {
+	constructor(logger) {
+		this.logger = logger ?? ((message, context) => {
+			if (typeof console !== "undefined" && typeof console.info === "function") console.info(message, context);
+		});
+	}
+	route(request) {
+		const app = getAppById(request.appId);
+		const classification = classifyFutureHybridRoute(request);
+		const loggedAt = Date.now();
+		const messageCount = request.history.length;
+		this.logger("[JARVIS Phase01 EchoRouter] Incoming command", {
+			appId: request.appId,
+			appLabel: app.label,
+			packageName: request.packageName,
+			source: request.source,
+			historyCount: messageCount,
+			routeDecision: classification.decision,
+			skillCardRef: classification.skillCardRef ?? null
+		});
+		const pkgLine = request.packageName ? ` (${request.packageName})` : "";
+		const skillNote = classification.skillCardRef ? ` · SkillCard stub: v${classification.skillCardRef.version} (${classification.skillCardRef.sourceFormat})` : "";
+		return {
+			replyText: [
+				`[Phase 01 Echo] Logged for ${app.label}${pkgLine}.`,
+				`Input: "${request.inputText.trim()}"`,
+				`Source: ${request.source} · History in ${app.label}: ${messageCount} message${messageCount === 1 ? "" : "s"}.`,
+				`Future Hybrid Path: ${classification.decision} — ${classification.reason}${skillNote}`,
+				`No automation action was executed in Phase 01.`
+			].join("\n"),
+			routeDecision: classification.decision,
+			skillCardRef: classification.skillCardRef,
+			loggedAt
+		};
+	}
+};
+var phase1EchoRouter = new Phase1EchoRouter();
+// src/appAware/automation/screenControlAdapter.ts
+function mapSnapshotToStatus(snapshot) {
+	const activePackage = getActiveTargetPackage();
+	return {
+		connected: snapshot.status === "active" || snapshot.hasProjection || snapshot.permissions.accessibility,
+		status: snapshot.status,
+		hasProjection: snapshot.hasProjection,
+		privacyPaused: snapshot.privacyPaused,
+		accessibilityConnected: snapshot.permissions.accessibility,
+		activePackageName: activePackage,
+		lastError: snapshot.lastError || ""
+	};
+}
+/**
+* Default ScreenControlAdapter wrapping existing JARVIS ScreenCoach / MediaProjection /
+* Accessibility services WITHOUT coupling Phase 01 UI directly to low-level control APIs.
+*/
+var JarvisScreenControlAdapter = class {
+	getStatus() {
+		return mapSnapshotToStatus(loadScreenCoachSnapshot());
+	}
+	getActivePackageName() {
+		return getActiveTargetPackage();
+	}
+	start() {
+		return mapSnapshotToStatus(startScreenCoachControl());
+	}
+	stop() {
+		return mapSnapshotToStatus(stopScreenCoachControl());
+	}
+	setPrivacyPaused(paused) {
+		return mapSnapshotToStatus(setScreenCoachPrivacyPausedControl(paused));
+	}
+	subscribe(listener) {
+		if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
+		const handleSync = () => {
+			listener(this.getStatus());
+		};
+		window.addEventListener(SCREEN_COACH_EVENT, handleSync);
+		window.addEventListener("jarvis-screen-coach-event", handleSync);
+		window.addEventListener("focus", handleSync);
+		return () => {
+			window.removeEventListener(SCREEN_COACH_EVENT, handleSync);
+			window.removeEventListener("jarvis-screen-coach-event", handleSync);
+			window.removeEventListener("focus", handleSync);
+		};
+	}
+};
+var defaultScreenControlAdapter = new JarvisScreenControlAdapter();
+// src/appAware/data/appChatStore.ts
+var APP_AWARE_CHAT_STORAGE_KEY = "jarvis_app_aware_chat_v1";
+var APP_AWARE_LAST_APP_KEY = "jarvis_app_aware_last_app_v1";
+var VALID_ROLES = [
+	"USER",
+	"ASSISTANT",
+	"SYSTEM"
+];
+var VALID_SOURCES = ["TEXT", "VOICE"];
+var VALID_ROUTES = [
+	"FAST_INTENT",
+	"SKILL_DOC",
+	"VISUAL_FALLBACK",
+	"NEEDS_CONFIRMATION",
+	"UNROUTED"
+];
+function getDefaultStorage() {
+	if (typeof window === "undefined") return null;
+	try {
+		return window.localStorage;
+	} catch {
+		return null;
+	}
+}
+function sanitizeSkillCardRef(raw) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+	const rec = raw;
+	if (typeof rec.appId !== "string" || typeof rec.version !== "string") return void 0;
+	const fmt = rec.sourceFormat === "JSON" || rec.sourceFormat === "MARKDOWN" || rec.sourceFormat === "PDF_CONVERTED" ? rec.sourceFormat : "MARKDOWN";
+	return {
+		appId: rec.appId,
+		packageName: typeof rec.packageName === "string" ? rec.packageName : null,
+		version: rec.version,
+		sourceFormat: fmt
+	};
+}
+function sanitizeMessage(raw) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const rec = raw;
+	if (typeof rec.id !== "string" || typeof rec.appId !== "string" || typeof rec.text !== "string" || typeof rec.timestamp !== "number" || !Number.isFinite(rec.timestamp)) return null;
+	if (typeof rec.role !== "string" || !VALID_ROLES.includes(rec.role)) return null;
+	if (typeof rec.source !== "string" || !VALID_SOURCES.includes(rec.source)) return null;
+	const routeHint = typeof rec.routeHint === "string" && VALID_ROUTES.includes(rec.routeHint) ? rec.routeHint : void 0;
+	return {
+		id: rec.id,
+		appId: rec.appId,
+		role: rec.role,
+		text: rec.text,
+		source: rec.source,
+		timestamp: rec.timestamp,
+		routeHint,
+		skillCardRef: sanitizeSkillCardRef(rec.skillCardRef)
+	};
+}
+function normalizeAppKey(appId) {
+	return (typeof appId === "string" ? appId.trim() : "") || "general";
+}
+function createChatMessageId(prefix = "msg") {
+	const rand = Math.random().toString(36).slice(2, 8);
+	return `${prefix}_${Date.now()}_${rand}`;
+}
+/**
+* Local per-app chat history repository keyed strictly by `appId` / `packageName`.
+* Uses localStorage in the Capacitor/Web runtime (no Room dependency exists in this project)
+* and accepts an injectable storage adapter for pure Node unit tests.
+*/
+var AppChatRepository = class {
+	constructor(storage) {
+		this.storage = storage === void 0 ? getDefaultStorage() : storage;
+	}
+	readAllThreads() {
+		if (!this.storage) return {};
+		try {
+			const raw = this.storage.getItem(APP_AWARE_CHAT_STORAGE_KEY);
+			if (!raw) return {};
+			const parsed = JSON.parse(raw);
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+			const map = {};
+			for (const [key, list] of Object.entries(parsed)) {
+				if (!Array.isArray(list)) continue;
+				const cleanList = [];
+				for (const item of list) {
+					const valid = sanitizeMessage(item);
+					if (valid) cleanList.push(valid);
+				}
+				map[key] = cleanList;
+			}
+			return map;
+		} catch {
+			return {};
+		}
+	}
+	writeAllThreads(map) {
+		if (!this.storage) return;
+		try {
+			this.storage.setItem(APP_AWARE_CHAT_STORAGE_KEY, JSON.stringify(map));
+		} catch {}
+	}
+	getMessages(appId) {
+		const key = normalizeAppKey(appId);
+		const threads = this.readAllThreads();
+		return threads[key] ? [...threads[key]] : [];
+	}
+	getMessageCount(appId) {
+		return this.getMessages(appId).length;
+	}
+	appendMessage(message) {
+		const key = normalizeAppKey(message.appId);
+		const threads = this.readAllThreads();
+		const next = [...threads[key] ? [...threads[key]] : [], {
+			...message,
+			appId: key
+		}].slice(-200);
+		threads[key] = next;
+		this.writeAllThreads(threads);
+		return next;
+	}
+	clearAppHistory(appId) {
+		const key = normalizeAppKey(appId);
+		const threads = this.readAllThreads();
+		if (!(key in threads)) return;
+		delete threads[key];
+		this.writeAllThreads(threads);
+	}
+	loadLastActiveAppId() {
+		if (!this.storage) return null;
+		try {
+			const raw = this.storage.getItem(APP_AWARE_LAST_APP_KEY);
+			return (typeof raw === "string" ? raw.trim() : "") || null;
+		} catch {
+			return null;
+		}
+	}
+	saveLastActiveAppId(appId) {
+		if (!this.storage) return;
+		const key = normalizeAppKey(appId);
+		try {
+			this.storage.setItem(APP_AWARE_LAST_APP_KEY, key);
+		} catch {}
+	}
+};
+var defaultAppChatRepository = new AppChatRepository();
+// src/appAware/ui/AppAwareChatScreen.tsx
+function getBrowserSpeechRecognitionCtor() {
+	if (typeof window === "undefined") return null;
+	const win = window;
+	return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+function formatMessageTime(timestamp) {
+	try {
+		return new Date(timestamp).toLocaleTimeString([], {
+			hour: "2-digit",
+			minute: "2-digit"
+		});
+	} catch {
+		return "";
+	}
+}
+function getRouteBadgeClasses(route) {
+	switch (route) {
+		case "FAST_INTENT": return "border-emerald-400/40 bg-emerald-500/10 text-emerald-300";
+		case "SKILL_DOC": return "border-sky-400/40 bg-sky-500/10 text-sky-300";
+		case "VISUAL_FALLBACK": return "border-amber-400/40 bg-amber-500/10 text-amber-300";
+		case "NEEDS_CONFIRMATION": return "border-rose-400/40 bg-rose-500/10 text-rose-300";
+		default: return "border-slate-600/60 bg-slate-800/60 text-slate-300";
+	}
+}
+/**
+* Phase 01 — App-Aware Chat Shell
+*
+* Pre-scopes the chat screen on launch to the active/last-opened target app
+* (falling back to "General"), persists per-app conversation history locally,
+* supports text + voice (Android SpeechRecognizer with graceful fallback), and
+* delegates casting/control strictly through ScreenControlAdapter.
+*/
+function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, router = phase1EchoRouter, repository = defaultAppChatRepository, screenControl = defaultScreenControlAdapter, voiceLanguage = "en-IN" }) {
+	const initialContext = (0, import_react.useMemo)(() => {
+		const detected = resolveAppContextFromPackage(screenControl.getActivePackageName());
+		if (detected) return detected;
+		const savedId = repository.loadLastActiveAppId();
+		if (savedId) return getAppById(savedId);
+		return GENERAL_APP;
+	}, [repository, screenControl]);
+	const [activeApp, setActiveApp] = (0, import_react.useState)(initialContext);
+	const [detectedApp, setDetectedApp] = (0, import_react.useState)(() => resolveAppContextFromPackage(screenControl.getActivePackageName()));
+	const [messages, setMessages] = (0, import_react.useState)(() => repository.getMessages(initialContext.appId));
+	const [draftText, setDraftText] = (0, import_react.useState)("");
+	const [pendingSource, setPendingSource] = (0, import_react.useState)("TEXT");
+	const [voiceState, setVoiceState] = (0, import_react.useState)("idle");
+	const [voiceNotice, setVoiceNotice] = (0, import_react.useState)(null);
+	const [autoSendVoice, setAutoSendVoice] = (0, import_react.useState)(false);
+	const [controlStatus, setControlStatus] = (0, import_react.useState)(() => screenControl.getStatus());
+	const activeAppRef = (0, import_react.useRef)(activeApp);
+	activeAppRef.current = activeApp;
+	const autoSendVoiceRef = (0, import_react.useRef)(autoSendVoice);
+	autoSendVoiceRef.current = autoSendVoice;
+	const messagesEndRef = (0, import_react.useRef)(null);
+	const browserRecognitionRef = (0, import_react.useRef)(null);
+	const voiceStateRef = (0, import_react.useRef)(voiceState);
+	voiceStateRef.current = voiceState;
+	(0, import_react.useEffect)(() => {
+		const syncStatus = (next) => {
+			setControlStatus(next);
+			const resolved = resolveAppContextFromPackage(next.activePackageName);
+			if (resolved) setDetectedApp(resolved);
+		};
+		syncStatus(screenControl.getStatus());
+		return screenControl.subscribe(syncStatus);
+	}, [screenControl]);
+	(0, import_react.useEffect)(() => {
+		setMessages(repository.getMessages(activeApp.appId));
+		repository.saveLastActiveAppId(activeApp.appId);
+	}, [activeApp.appId, repository]);
+	(0, import_react.useEffect)(() => {
+		messagesEndRef.current?.scrollIntoView({
+			behavior: "smooth",
+			block: "end"
+		});
+	}, [messages.length, activeApp.appId]);
+	const handleSelectApp = (0, import_react.useCallback)((nextApp) => {
+		setActiveApp(nextApp);
+		setVoiceNotice(null);
+	}, []);
+	const submitCommand = (0, import_react.useCallback)((rawText, source) => {
+		const clean = rawText.trim();
+		if (!clean) return;
+		const targetApp = activeAppRef.current;
+		const userMsg = {
+			id: createChatMessageId("user"),
+			appId: targetApp.appId,
+			role: "USER",
+			text: clean,
+			source,
+			timestamp: Date.now()
+		};
+		const historyWithUser = repository.appendMessage(userMsg);
+		const routeResult = router.route({
+			appId: targetApp.appId,
+			packageName: targetApp.packageName,
+			inputText: clean,
+			source,
+			history: historyWithUser
+		});
+		const assistantMsg = {
+			id: createChatMessageId("asst"),
+			appId: targetApp.appId,
+			role: "ASSISTANT",
+			text: routeResult.replyText,
+			source,
+			timestamp: routeResult.loggedAt,
+			routeHint: routeResult.routeDecision,
+			skillCardRef: routeResult.skillCardRef
+		};
+		const updated = repository.appendMessage(assistantMsg);
+		setMessages(updated);
+		setDraftText("");
+		setPendingSource("TEXT");
+		if (voiceStateRef.current === "stopped") setVoiceState("idle");
+	}, [repository, router]);
+	(0, import_react.useEffect)(() => {
+		if (typeof window === "undefined") return;
+		const onNativeDraftSpeech = (ev) => {
+			if (voiceStateRef.current !== "listening") return;
+			const detail = ev.detail;
+			if (!detail) return;
+			if (detail.error) {
+				setVoiceState("idle");
+				if (detail.error === "permission-denied") setVoiceNotice("Microphone permission denied. Enable RECORD_AUDIO to use voice commands.");
+				else if (detail.error === "not-available") setVoiceNotice("Android SpeechRecognizer is unavailable on this device.");
+				else if (detail.error === "no-speech") setVoiceNotice("No speech detected. Tap the mic and try again.");
+				else setVoiceNotice(`Voice recognition error (${detail.error}). You can still type below.`);
+				return;
+			}
+			const transcript = typeof detail.text === "string" ? detail.text.trim() : "";
+			if (!transcript) return;
+			setVoiceNotice(null);
+			setPendingSource("VOICE");
+			if (detail.isFinal) {
+				if (autoSendVoiceRef.current) {
+					setVoiceState("idle");
+					submitCommand(transcript, "VOICE");
+				} else {
+					setDraftText(transcript);
+					setVoiceState("stopped");
+				}
+			} else setDraftText(transcript);
+		};
+		window.addEventListener("jarvis-draft-speech", onNativeDraftSpeech);
+		return () => {
+			window.removeEventListener("jarvis-draft-speech", onNativeDraftSpeech);
+		};
+	}, [submitCommand]);
+	(0, import_react.useEffect)(() => {
+		return () => {
+			try {
+				browserRecognitionRef.current?.stop();
+			} catch {}
+			browserRecognitionRef.current = null;
+			if (isNativeAndroid()) stopNativeDraftVoiceTyping();
+		};
+	}, []);
+	const stopVoiceInput = (0, import_react.useCallback)(() => {
+		if (isNativeAndroid()) stopNativeDraftVoiceTyping();
+		try {
+			browserRecognitionRef.current?.stop();
+		} catch {}
+		browserRecognitionRef.current = null;
+		setVoiceState((prev) => prev === "listening" ? draftText.trim() ? "stopped" : "idle" : prev);
+	}, [draftText]);
+	const handleToggleMic = (0, import_react.useCallback)(() => {
+		if (voiceState === "listening") {
+			stopVoiceInput();
+			return;
+		}
+		setVoiceNotice(null);
+		setPendingSource("VOICE");
+		if (isNativeAndroid()) {
+			setVoiceState("listening");
+			if (!startNativeDraftVoiceTyping()) {
+				setVoiceState("idle");
+				setVoiceNotice("Android SpeechRecognizer could not start on this device.");
+			}
+			return;
+		}
+		const Ctor = getBrowserSpeechRecognitionCtor();
+		if (!Ctor) {
+			setVoiceState("idle");
+			setVoiceNotice("Voice input uses Android SpeechRecognizer on APK or a supported browser (Chrome/Edge). Type your command below.");
+			return;
+		}
+		try {
+			const rec = new Ctor();
+			rec.continuous = false;
+			rec.interimResults = true;
+			rec.lang = voiceLanguage;
+			let lastTranscript = "";
+			let sentFinal = false;
+			rec.onresult = (ev) => {
+				let interim = "";
+				let finalText = "";
+				for (let i = 0; i < ev.results.length; i += 1) {
+					const item = ev.results[i];
+					const chunk = item?.[0]?.transcript || "";
+					if (item?.isFinal) finalText += chunk;
+					else interim += chunk;
+				}
+				const combined = (finalText || interim).trim();
+				if (!combined) return;
+				lastTranscript = combined;
+				setDraftText(combined);
+				setPendingSource("VOICE");
+				if (finalText.trim() && autoSendVoiceRef.current && !sentFinal) {
+					sentFinal = true;
+					setVoiceState("idle");
+					submitCommand(finalText.trim(), "VOICE");
+				}
+			};
+			rec.onerror = (ev) => {
+				browserRecognitionRef.current = null;
+				setVoiceState("idle");
+				if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") setVoiceNotice("Microphone permission denied. Allow mic access to dictate commands.");
+				else if (ev?.error === "no-speech") setVoiceNotice("No speech detected. Tap the mic and try again.");
+				else setVoiceNotice("Voice recognition stopped. You can edit or type your command below.");
+			};
+			rec.onend = () => {
+				browserRecognitionRef.current = null;
+				if (!sentFinal) setVoiceState(lastTranscript.trim() ? "stopped" : "idle");
+			};
+			browserRecognitionRef.current = rec;
+			setVoiceState("listening");
+			rec.start();
+		} catch {
+			browserRecognitionRef.current = null;
+			setVoiceState("idle");
+			setVoiceNotice("Could not start browser speech recognition. Type your command below.");
+		}
+	}, [
+		voiceState,
+		stopVoiceInput,
+		voiceLanguage,
+		submitCommand
+	]);
+	const handleToggleScreenControl = (0, import_react.useCallback)(() => {
+		const next = controlStatus.hasProjection || controlStatus.status === "active" ? screenControl.stop() : screenControl.start();
+		setControlStatus(next);
+	}, [
+		controlStatus.hasProjection,
+		controlStatus.status,
+		screenControl
+	]);
+	const handleClearCurrentAppHistory = (0, import_react.useCallback)(() => {
+		repository.clearAppHistory(activeApp.appId);
+		setMessages([]);
+	}, [repository, activeApp.appId]);
+	const quickApps = (0, import_react.useMemo)(() => {
+		const list = [...QUICK_TARGET_APPS];
+		if (detectedApp && !list.some((item) => item.appId === detectedApp.appId)) list.push(detectedApp);
+		return list;
+	}, [detectedApp]);
+	const canSend = draftText.trim().length > 0;
+	const controlLabel = controlStatus.privacyPaused ? "Paused" : controlStatus.connected ? "Connected" : "Inactive";
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-testid": "app-aware-chat-screen",
+		className: "h-[100dvh] w-full flex flex-col bg-[#030712] text-slate-100 overflow-hidden",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", {
+				className: "shrink-0 bg-[#050c1d]/95 backdrop-blur-xl border-b border-cyan-500/25 pt-[env(safe-area-inset-top)]",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "max-w-3xl mx-auto px-3 sm:px-5 pt-2.5 pb-2 space-y-2",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center justify-between gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2 min-w-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								"data-testid": "app-chat-menu-btn",
+								onClick: onOpenMenu,
+								"aria-label": "Open JARVIS navigation menu",
+								className: "p-1.5 rounded-lg text-cyan-200 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/70 cursor-pointer shrink-0",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, {
+									className: "w-4 h-4",
+									"aria-hidden": "true"
+								})
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-1.5",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+											className: "w-3.5 h-3.5 text-cyan-400 shrink-0",
+											"aria-hidden": "true"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											"data-testid": "app-chat-active-label",
+											className: "text-sm font-semibold text-white truncate",
+											children: activeApp.label
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0",
+											children: "Phase 01"
+										})
+									]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									"data-testid": "app-chat-active-package",
+									className: "text-[10px] font-mono text-slate-400 truncate",
+									children: activeApp.packageName || "general context · no package bound"
+								})]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-1.5 shrink-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								"data-testid": "app-chat-control-toggle",
+								onClick: handleToggleScreenControl,
+								title: "Start or stop existing Screen Casting / Control service",
+								className: `inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${controlStatus.privacyPaused ? "border-amber-400/40 bg-amber-500/10 text-amber-200" : controlStatus.connected ? "border-emerald-400/45 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400/45 hover:text-white"}`,
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										"aria-hidden": "true",
+										className: `w-1.5 h-1.5 rounded-full ${controlStatus.privacyPaused ? "bg-amber-400" : controlStatus.connected ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-slate-500"}`
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Cast, {
+										className: "w-3 h-3",
+										"aria-hidden": "true"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: controlLabel })
+								]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								"data-testid": "app-chat-clear-btn",
+								onClick: handleClearCurrentAppHistory,
+								disabled: messages.length === 0,
+								"aria-label": `Clear chat history for ${activeApp.label}`,
+								title: `Clear history for ${activeApp.label} only`,
+								className: "p-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:text-rose-300 hover:border-rose-400/40 disabled:opacity-40 cursor-pointer",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+									className: "w-3.5 h-3.5",
+									"aria-hidden": "true"
+								})
+							})]
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center justify-between gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5",
+							children: quickApps.map((app) => {
+								const isSelected = app.appId === activeApp.appId;
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									"data-testid": `app-pill-${app.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+									onClick: () => handleSelectApp(app),
+									className: `px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 border transition-all cursor-pointer ${isSelected ? "bg-cyan-400 text-slate-950 border-cyan-300 font-semibold shadow-[0_0_12px_rgba(34,211,238,0.35)]" : "bg-slate-900/75 text-slate-300 border-slate-700/80 hover:border-cyan-400/40 hover:text-white"}`,
+									children: app.label
+								}, app.appId);
+							})
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "hidden sm:flex items-center gap-1.5 shrink-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: onOpenHomeDashboard,
+								className: "inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-cyan-200 hover:bg-slate-800/70 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Dashboard" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, {
+									className: "w-3 h-3",
+									"aria-hidden": "true"
+								})]
+							}), onOpenLegacyAi && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: onOpenLegacyAi,
+								className: "inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-cyan-200 hover:bg-slate-800/70 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Full AI" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, {
+									className: "w-3 h-3",
+									"aria-hidden": "true"
+								})]
+							})]
+						})]
+					})]
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("main", {
+				className: "flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-4",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "max-w-3xl mx-auto space-y-3",
+					children: [messages.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-testid": "app-chat-empty-state",
+						className: "mt-8 rounded-2xl border border-cyan-500/20 bg-slate-950/75 p-5 sm:p-6 text-center space-y-3",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "mx-auto w-10 h-10 rounded-xl bg-cyan-500/12 border border-cyan-400/35 flex items-center justify-center",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, {
+									className: "w-5 h-5 text-cyan-300",
+									"aria-hidden": "true"
+								})
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-1",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h1", {
+									className: "text-base font-semibold text-white",
+									children: [activeApp.label, " Assistant Thread"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-xs text-slate-400 max-w-md mx-auto leading-relaxed",
+									children: [
+										"Messages here are isolated to ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", {
+											className: "text-slate-200",
+											children: activeApp.label
+										}),
+										activeApp.packageName ? ` (${activeApp.packageName})` : "",
+										". Phase 01 runs the",
+										" ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono text-cyan-300",
+											children: "Phase1EchoRouter"
+										}),
+										" stub to verify per-app history, voice input, and future hybrid routing without executing app actions yet."
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap justify-center gap-2 pt-1",
+								children: [controlStatus.accessibilityConnected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-[10px] font-mono px-2 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/10 text-emerald-300",
+									children: "Accessibility Ready"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-300",
+									children: ["Casting: ", controlLabel]
+								})]
+							})
+						]
+					}) : messages.map((msg) => {
+						if (msg.role === "SYSTEM") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex justify-center",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[11px] font-mono text-slate-400 bg-slate-900/80 border border-slate-800 rounded-full px-3 py-1",
+								children: msg.text
+							})
+						}, msg.id);
+						const isUser = msg.role === "USER";
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							"data-testid": `chat-msg-${msg.role.toLowerCase()}`,
+							className: `flex ${isUser ? "justify-end" : "justify-start"}`,
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: `max-w-[86%] sm:max-w-[78%] rounded-2xl px-3.5 py-2.5 border space-y-1.5 ${isUser ? "bg-cyan-500/16 border-cyan-400/40 text-slate-50 rounded-br-md" : "bg-slate-900/90 border-slate-700/80 text-slate-100 rounded-bl-md"}`,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-sm whitespace-pre-wrap break-words leading-relaxed",
+									children: msg.text
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatMessageTime(msg.timestamp) }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "·" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: msg.source === "VOICE" ? "text-cyan-300" : "text-slate-400",
+											children: msg.source
+										}),
+										msg.routeHint && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: `px-1.5 py-0.5 rounded border ${getRouteBadgeClasses(msg.routeHint)}`,
+											children: msg.routeHint
+										})
+									]
+								})]
+							})
+						}, msg.id);
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: messagesEndRef })]
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("footer", {
+				className: "shrink-0 bg-[#050c1d]/95 backdrop-blur-xl border-t border-slate-800/90 pb-[max(0.75rem,env(safe-area-inset-bottom))]",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "max-w-3xl mx-auto px-3 sm:px-5 pt-2.5 space-y-1.5",
+					children: [(voiceState !== "idle" || voiceNotice) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/70 text-[11px]",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+							"data-testid": "app-chat-voice-status",
+							className: `inline-flex items-center gap-1.5 ${voiceState === "listening" ? "text-cyan-300" : voiceNotice ? "text-amber-300" : "text-slate-300"}`,
+							children: [voiceState === "listening" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								"aria-hidden": "true",
+								className: "w-2 h-2 rounded-full bg-rose-400 animate-pulse"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: voiceNotice ? voiceNotice : voiceState === "listening" ? "Listening... speak your command" : "Voice stopped — edit transcript or tap Send" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => setAutoSendVoice((v) => !v),
+							className: "text-[10px] font-mono text-slate-400 hover:text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer",
+							children: ["Auto-send: ", autoSendVoice ? "ON" : "OFF"]
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-end gap-2",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								"data-testid": "app-chat-mic-btn",
+								onClick: handleToggleMic,
+								"aria-label": voiceState === "listening" ? "Stop voice input" : "Start voice command",
+								title: voiceState === "listening" ? "Stop listening" : "Voice command (SpeechRecognizer)",
+								className: `h-11 w-11 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${voiceState === "listening" ? "bg-rose-500/20 border-rose-400 text-rose-300 shadow-[0_0_16px_rgba(244,63,94,0.35)] animate-pulse" : voiceState === "stopped" ? "bg-cyan-500/15 border-cyan-400/60 text-cyan-200" : "bg-slate-900 border-slate-700 text-slate-300 hover:text-white hover:border-cyan-400/50"}`,
+								children: voiceState === "listening" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MicOff, {
+									className: "w-4 h-4",
+									"aria-hidden": "true"
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, {
+									className: "w-4 h-4",
+									"aria-hidden": "true"
+								})
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+								"data-testid": "app-chat-input",
+								rows: 1,
+								value: draftText,
+								onChange: (e) => {
+									setDraftText(e.target.value);
+									if (pendingSource === "VOICE" && voiceState === "idle") setPendingSource("TEXT");
+								},
+								onKeyDown: (e) => {
+									if (e.key === "Enter" && !e.shiftKey) {
+										e.preventDefault();
+										if (canSend) submitCommand(draftText, pendingSource);
+									}
+								},
+								placeholder: `Ask or command for ${activeApp.label}...`,
+								"aria-label": `Command input for ${activeApp.label}`,
+								className: "flex-1 min-h-[44px] max-h-28 resize-none rounded-xl bg-slate-950/90 border border-slate-700/90 focus:border-cyan-400 focus:outline-none px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								"data-testid": "app-chat-send-btn",
+								disabled: !canSend,
+								onClick: () => submitCommand(draftText, pendingSource),
+								"aria-label": "Send command",
+								className: "h-11 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Send, {
+									className: "w-3.5 h-3.5",
+									"aria-hidden": "true"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "hidden sm:inline",
+									children: "Send"
+								})]
+							})
+						]
+					})]
+				})
+			})
+		]
+	});
+}
 // src/components/HomeStudioView.tsx
 var STUDIO_SECTIONS = [
 	{
@@ -88027,6 +89367,439 @@ function HolographicBackdrop({ enabled, theme }) {
 		]
 	});
 }
+// src/chronos/quantumCameraProjection.ts
+/**
+* Computes the exact source crop rectangle displayed by CSS `object-fit: cover`
+* (centered, default `object-position: 50% 50%`).
+* Works identically for landscape, portrait, and square video/container sizes.
+*/
+function computeObjectCoverCrop(videoWidth, videoHeight, containerWidth, containerHeight) {
+	if (!Number.isFinite(videoWidth) || !Number.isFinite(videoHeight) || !Number.isFinite(containerWidth) || !Number.isFinite(containerHeight) || videoWidth <= 0 || videoHeight <= 0 || containerWidth <= 0 || containerHeight <= 0) return null;
+	const videoAspect = videoWidth / videoHeight;
+	const previewAspect = containerWidth / containerHeight;
+	let sx = 0;
+	let sy = 0;
+	let sWidth = videoWidth;
+	let sHeight = videoHeight;
+	let scale = 1;
+	if (videoAspect > previewAspect) {
+		scale = containerHeight / videoHeight;
+		sWidth = containerWidth / scale;
+		sx = (videoWidth - sWidth) / 2;
+	} else {
+		scale = containerWidth / videoWidth;
+		sHeight = containerHeight / scale;
+		sy = (videoHeight - sHeight) / 2;
+	}
+	const orientation = containerWidth > containerHeight ? "landscape" : containerHeight > containerWidth ? "portrait" : "square";
+	return {
+		videoWidth,
+		videoHeight,
+		containerWidth,
+		containerHeight,
+		sx: Math.max(0, sx),
+		sy: Math.max(0, sy),
+		sWidth: Math.min(videoWidth, Math.max(1e-6, sWidth)),
+		sHeight: Math.min(videoHeight, Math.max(1e-6, sHeight)),
+		scale,
+		visibleFractionX: Math.min(1, Math.max(1e-6, sWidth / videoWidth)),
+		visibleFractionY: Math.min(1, Math.max(1e-6, sHeight / videoHeight)),
+		previewAspect,
+		videoAspect,
+		orientation
+	};
+}
+/**
+* Computes analysis canvas dimensions matching the exact visible preview aspect ratio
+* so pixel motion is never squashed horizontally or vertically.
+*/
+function computeAnalysisDimensions(crop, targetLongEdge = 160) {
+	const safeLong = Math.max(32, Math.min(320, Math.round(targetLongEdge)));
+	if (crop.previewAspect >= 1) return {
+		width: safeLong,
+		height: Math.max(18, Math.round(safeLong / crop.previewAspect))
+	};
+	return {
+		width: Math.max(18, Math.round(safeLong * crop.previewAspect)),
+		height: safeLong
+	};
+}
+/**
+* Maps a point from analysis canvas pixel coordinates into overlay canvas pixel coordinates
+* (both canvases represent the exact same visible object-cover crop).
+*/
+function mapAnalysisToOverlay(analysisX, analysisY, analysisSize, overlayWidth, overlayHeight) {
+	if (analysisSize.width <= 0 || analysisSize.height <= 0 || overlayWidth <= 0 || overlayHeight <= 0 || !Number.isFinite(analysisX) || !Number.isFinite(analysisY)) return null;
+	return {
+		x: analysisX / analysisSize.width * overlayWidth,
+		y: analysisY / analysisSize.height * overlayHeight
+	};
+}
+/**
+* Derives effective horizontal & vertical FOV of the visible `object-cover` WebView preview
+* strictly from real Camera2 intrinsics or physical focal-length + sensor-size metadata.
+*
+* Accounts for:
+* - Axis swap when raw sensor aspect ratio (typically landscape) differs in orientation
+*   from the received WebView video frame (e.g., portrait stream on phone).
+* - Digital/optical zoom ratio reported by MediaStreamTrack (`zoom >= 1`).
+* - Exact CSS `object-cover` crop fraction (`visibleFractionX`, `visibleFractionY`).
+*
+* NEVER fabricates missing focal lengths, sensor dimensions, or FOV values.
+*/
+function deriveCalibratedPreviewFov(params) {
+	const { intrinsics, crop, zoomRatio } = params;
+	const safeZoom = typeof zoomRatio === "number" && Number.isFinite(zoomRatio) && zoomRatio >= 1 ? zoomRatio : 1;
+	if (!intrinsics || !intrinsics.ok) return {
+		status: "UNAVAILABLE",
+		horizontalFovDeg: null,
+		verticalFovDeg: null,
+		zoomRatio: safeZoom,
+		source: "none",
+		reason: "Camera2 calibration metadata is unavailable."
+	};
+	let sensorHFovRad = null;
+	let sensorVFovRad = null;
+	let source = "none";
+	if (intrinsics.intrinsicCalibrationStatus === "supported" && intrinsics.intrinsicCalibration && intrinsics.intrinsicCalibration.length >= 5 && intrinsics.activeArraySize && intrinsics.activeArraySize.width > 0 && intrinsics.activeArraySize.height > 0) {
+		const fx = intrinsics.intrinsicCalibration[0];
+		const fy = intrinsics.intrinsicCalibration[1];
+		const w = intrinsics.activeArraySize.width;
+		const h = intrinsics.activeArraySize.height;
+		if (Number.isFinite(fx) && Number.isFinite(fy) && fx > 0 && fy > 0) {
+			sensorHFovRad = 2 * Math.atan(w / (2 * fx));
+			sensorVFovRad = 2 * Math.atan(h / (2 * fy));
+			source = "camera2_intrinsics";
+		}
+	}
+	if ((sensorHFovRad === null || sensorVFovRad === null) && intrinsics.focalLengthMm !== null && intrinsics.focalLengthMm > 0 && intrinsics.physicalSizeMm && intrinsics.physicalSizeMm.widthMm > 0 && intrinsics.physicalSizeMm.heightMm > 0) {
+		sensorHFovRad = 2 * Math.atan(intrinsics.physicalSizeMm.widthMm / (2 * intrinsics.focalLengthMm));
+		sensorVFovRad = 2 * Math.atan(intrinsics.physicalSizeMm.heightMm / (2 * intrinsics.focalLengthMm));
+		source = "camera2_focal_physical";
+	}
+	if (sensorHFovRad === null || sensorVFovRad === null || source === "none") return {
+		status: "UNCALIBRATED",
+		horizontalFovDeg: null,
+		verticalFovDeg: null,
+		zoomRatio: safeZoom,
+		source: "none",
+		reason: "Camera2 did not expose intrinsic calibration or physical focal/sensor size."
+	};
+	const activeW = intrinsics.activeArraySize?.width ?? intrinsics.physicalSizeMm?.widthMm ?? 0;
+	const activeH = intrinsics.activeArraySize?.height ?? intrinsics.physicalSizeMm?.heightMm ?? 0;
+	const sensorIsLandscape = activeW >= activeH;
+	const videoIsLandscape = crop ? crop.videoWidth >= crop.videoHeight : sensorIsLandscape;
+	let frameHFovRad = sensorHFovRad;
+	let frameVFovRad = sensorVFovRad;
+	if (crop && activeW > 0 && activeH > 0 && sensorIsLandscape !== videoIsLandscape) {
+		frameHFovRad = sensorVFovRad;
+		frameVFovRad = sensorHFovRad;
+	}
+	const visX = crop ? crop.visibleFractionX : 1;
+	const visY = crop ? crop.visibleFractionY : 1;
+	const effHFovRad = 2 * Math.atan(Math.tan(frameHFovRad / 2) * visX / safeZoom);
+	const effVFovRad = 2 * Math.atan(Math.tan(frameVFovRad / 2) * visY / safeZoom);
+	const horizontalFovDeg = effHFovRad * 180 / Math.PI;
+	const verticalFovDeg = effVFovRad * 180 / Math.PI;
+	if (!Number.isFinite(horizontalFovDeg) || !Number.isFinite(verticalFovDeg) || horizontalFovDeg <= 5 || verticalFovDeg <= 5 || horizontalFovDeg >= 160 || verticalFovDeg >= 160) return {
+		status: "UNAVAILABLE",
+		horizontalFovDeg: null,
+		verticalFovDeg: null,
+		zoomRatio: safeZoom,
+		source: "none",
+		reason: "Derived Camera2 preview FOV fell outside valid optical bounds."
+	};
+	return {
+		status: source === "camera2_intrinsics" ? "CALIBRATED" : "APPROXIMATE",
+		horizontalFovDeg,
+		verticalFovDeg,
+		zoomRatio: safeZoom,
+		source
+	};
+}
+/**
+* Computes horizontal distance along a flat ground plane using Android's
+* `Sensor.TYPE_ROTATION_VECTOR` unit quaternion `[x, y, z, w?]`.
+*
+* Coordinate convention:
+* - Android world frame: +X East, +Y North, +Z Up (opposite gravity).
+* - Device frame: +X right, +Y up, +Z out of screen -> rear camera optical axis is `(0, 0, -1)`.
+* - Rotating `(0, 0, -1)` by unit quaternion `q = (x, y, z, w)` gives the world ray `r = (rx, ry, rz)`.
+* - Horizontal distance to flat floor plane `z = -cameraHeightMeters`:
+*     D = cameraHeightMeters * hypot(rx, ry) / (-rz)   when rz < 0
+*
+* Automatically handles pitch, roll, and arbitrary device orientation without Euler gimbal lock.
+*/
+function computeTiltGroundDistanceFromRotationVector(params) {
+	const { rotationVector, cameraHeightMeters } = params;
+	if (!Number.isFinite(cameraHeightMeters) || cameraHeightMeters <= .1) return {
+		distanceM: null,
+		depressionAngleDeg: null,
+		rollDeg: null,
+		status: "UNAVAILABLE",
+		source: "none",
+		reason: "Camera height must be greater than 0.1 m."
+	};
+	if (!Array.isArray(rotationVector) || rotationVector.length < 3) return {
+		distanceM: null,
+		depressionAngleDeg: null,
+		rollDeg: null,
+		status: "UNAVAILABLE",
+		source: "none",
+		reason: "Rotation vector requires at least 3 components."
+	};
+	const x = rotationVector[0];
+	const y = rotationVector[1];
+	const z = rotationVector[2];
+	if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return {
+		distanceM: null,
+		depressionAngleDeg: null,
+		rollDeg: null,
+		status: "UNAVAILABLE",
+		source: "none",
+		reason: "Rotation vector contains non-finite values."
+	};
+	let w = rotationVector.length >= 4 && Number.isFinite(rotationVector[3]) ? rotationVector[3] : Math.sqrt(Math.max(0, 1 - (x * x + y * y + z * z)));
+	const norm = Math.hypot(x, y, z, w);
+	if (!Number.isFinite(norm) || norm < .5) return {
+		distanceM: null,
+		depressionAngleDeg: null,
+		rollDeg: null,
+		status: "UNAVAILABLE",
+		source: "none",
+		reason: "Rotation vector magnitude is invalid."
+	};
+	const qx = x / norm;
+	const qy = y / norm;
+	const qz = z / norm;
+	const qw = w / norm;
+	const rx = -2 * (qx * qz + qy * qw);
+	const ry = -2 * (qy * qz - qx * qw);
+	const rz = -(1 - 2 * (qx * qx + qy * qy));
+	const xWorldZ = 2 * (qx * qz - qy * qw);
+	const rollDeg = Math.asin(Math.max(-1, Math.min(1, xWorldZ))) * 180 / Math.PI;
+	if (rz >= -.05) return {
+		distanceM: null,
+		depressionAngleDeg: Math.asin(Math.max(-1, Math.min(1, -rz))) * 180 / Math.PI,
+		rollDeg,
+		status: "UNAVAILABLE",
+		source: "native_rotation_vector",
+		reason: "Aim camera downward toward the floor plane."
+	};
+	const distanceM = cameraHeightMeters * Math.hypot(rx, ry) / -rz;
+	const depressionAngleDeg = Math.asin(Math.max(-1, Math.min(1, -rz))) * 180 / Math.PI;
+	if (!Number.isFinite(distanceM) || distanceM < 0) return {
+		distanceM: null,
+		depressionAngleDeg,
+		rollDeg,
+		status: "UNAVAILABLE",
+		source: "native_rotation_vector",
+		reason: "Tilt projection produced an invalid distance."
+	};
+	return {
+		distanceM: Math.max(.1, Math.min(150, distanceM)),
+		depressionAngleDeg,
+		rollDeg,
+		status: "APPROXIMATE",
+		source: "native_rotation_vector"
+	};
+}
+/**
+* Computes horizontal ground-plane distance from Web `DeviceOrientationEvent`
+* Euler angles (`beta` pitch, `gamma` roll) in degrees, accounting for roll.
+*
+* Angle convention (portrait upright):
+* - beta = 0° (flat face-up, rear camera pointing straight down at floor).
+* - beta = 90° (upright pointing at horizon).
+* - gamma = 0° (zero sideways roll).
+* - World vertical component of rear-camera optical axis (-Z_device):
+*     rz = -cos(beta) * cos(gamma)
+* - Ground distance:
+*     D = cameraHeightMeters * sqrt(1 - rz^2) / (-rz)
+*   When gamma = 0°, this reduces identically to `cameraHeightMeters * tan(beta)`.
+*/
+function computeTiltGroundDistanceFromEuler(params) {
+	const { betaDeg, gammaDeg = 0, cameraHeightMeters, source = "device_orientation" } = params;
+	if (!Number.isFinite(cameraHeightMeters) || cameraHeightMeters <= .1) return {
+		distanceM: null,
+		depressionAngleDeg: null,
+		rollDeg: null,
+		status: "UNAVAILABLE",
+		source,
+		reason: "Camera height must be greater than 0.1 m."
+	};
+	if (!Number.isFinite(betaDeg) || !Number.isFinite(gammaDeg)) return {
+		distanceM: null,
+		depressionAngleDeg: null,
+		rollDeg: null,
+		status: "UNAVAILABLE",
+		source,
+		reason: "Orientation angles must be finite numbers."
+	};
+	const betaRad = betaDeg * Math.PI / 180;
+	const gammaRad = gammaDeg * Math.PI / 180;
+	const rz = -Math.cos(betaRad) * Math.cos(gammaRad);
+	const depressionAngleDeg = Math.asin(Math.max(-1, Math.min(1, -rz))) * 180 / Math.PI;
+	if (rz >= -.05) return {
+		distanceM: null,
+		depressionAngleDeg,
+		rollDeg: gammaDeg,
+		status: "UNAVAILABLE",
+		source,
+		reason: "Aim camera downward toward the floor plane."
+	};
+	const sinAlpha = Math.max(0, Math.min(1, -rz));
+	const distanceM = cameraHeightMeters * Math.sqrt(Math.max(0, 1 - sinAlpha * sinAlpha)) / sinAlpha;
+	if (!Number.isFinite(distanceM) || distanceM <= 0) return {
+		distanceM: null,
+		depressionAngleDeg,
+		rollDeg: gammaDeg,
+		status: "UNAVAILABLE",
+		source,
+		reason: "Calculated ground distance is invalid."
+	};
+	return {
+		distanceM: Math.max(.1, Math.min(150, distanceM)),
+		depressionAngleDeg,
+		rollDeg: gammaDeg,
+		status: "APPROXIMATE",
+		source
+	};
+}
+/**
+* Deterministic stateful baseline tracker for the Phase 03.1 Speed HUD.
+* Fixes verified Phase 03.1 defects WITHOUT introducing Phase 04 algorithms:
+* - Rejects duplicate/stale video frames via `frameKey` and `frameTimeMs`.
+* - Rejects invalid or excessively large `dt`.
+* - Clears `prevCentroid` on quiet frames (never stores `(0.5, 0.5)`!).
+* - Requires two consecutive valid moving frames after silence before reporting velocity.
+* - Scales X and Y displacements separately using horizontal and vertical spans.
+* - Flags `CAMERA_MOVING_UNCOMPENSATED` when gyroscope reports rotation.
+*/
+var MotionBaselineTracker = class {
+	constructor() {
+		this.lastFrameKey = null;
+		this.lastFrameTimeMs = null;
+		this.prevValidCentroid = null;
+		this.smoothSpeedMps = 0;
+	}
+	reset() {
+		this.lastFrameKey = null;
+		this.lastFrameTimeMs = null;
+		this.prevValidCentroid = null;
+		this.smoothSpeedMps = 0;
+	}
+	getSmoothedSpeedMps() {
+		return this.smoothSpeedMps;
+	}
+	processSample(input) {
+		const { frameTimeMs, frameKey, motionEnergy, centroidX, centroidY, hasValidMotion, planeDistanceM, horizontalFovDeg, verticalFovDeg, aspectRatio, gyroAngularRateRadPerSec = null, minEnergy = .012, minDeltaSec = .015, maxDeltaSec = 1.5 } = input;
+		if (!Number.isFinite(frameTimeMs) || !Number.isFinite(frameKey)) return {
+			accepted: false,
+			duplicateFrame: false,
+			instantaneousMps: 0,
+			smoothedMps: this.smoothSpeedMps,
+			status: "UNAVAILABLE"
+		};
+		if (this.lastFrameKey !== null && frameKey === this.lastFrameKey) return {
+			accepted: false,
+			duplicateFrame: true,
+			instantaneousMps: 0,
+			smoothedMps: this.smoothSpeedMps,
+			status: this.prevValidCentroid ? "ESTIMATED" : "WAITING_FOR_FRAMES"
+		};
+		if (this.lastFrameTimeMs !== null && frameTimeMs <= this.lastFrameTimeMs) return {
+			accepted: false,
+			duplicateFrame: true,
+			instantaneousMps: 0,
+			smoothedMps: this.smoothSpeedMps,
+			status: "WAITING_FOR_FRAMES"
+		};
+		this.lastFrameKey = frameKey;
+		this.lastFrameTimeMs = frameTimeMs;
+		if (!hasValidMotion || !Number.isFinite(motionEnergy) || motionEnergy < minEnergy || !Number.isFinite(centroidX) || !Number.isFinite(centroidY)) {
+			this.prevValidCentroid = null;
+			this.smoothSpeedMps = this.smoothSpeedMps * .45;
+			if (this.smoothSpeedMps < .04) this.smoothSpeedMps = 0;
+			return {
+				accepted: true,
+				duplicateFrame: false,
+				instantaneousMps: 0,
+				smoothedMps: this.smoothSpeedMps,
+				status: "NO_MOTION"
+			};
+		}
+		const cameraRotating = typeof gyroAngularRateRadPerSec === "number" && Number.isFinite(gyroAngularRateRadPerSec) && gyroAngularRateRadPerSec > .35;
+		const prev = this.prevValidCentroid;
+		this.prevValidCentroid = {
+			x: centroidX,
+			y: centroidY,
+			timeMs: frameTimeMs
+		};
+		if (!prev) return {
+			accepted: true,
+			duplicateFrame: false,
+			instantaneousMps: 0,
+			smoothedMps: this.smoothSpeedMps,
+			status: cameraRotating ? "CAMERA_MOVING_UNCOMPENSATED" : "WAITING_FOR_FRAMES"
+		};
+		const deltaSec = (frameTimeMs - prev.timeMs) / 1e3;
+		if (!Number.isFinite(deltaSec) || deltaSec < minDeltaSec || deltaSec > maxDeltaSec) return {
+			accepted: true,
+			duplicateFrame: false,
+			instantaneousMps: 0,
+			smoothedMps: this.smoothSpeedMps,
+			status: "LOW_CONFIDENCE"
+		};
+		if (cameraRotating) {
+			this.smoothSpeedMps = 0;
+			return {
+				accepted: true,
+				duplicateFrame: false,
+				instantaneousMps: 0,
+				smoothedMps: 0,
+				status: "CAMERA_MOVING_UNCOMPENSATED"
+			};
+		}
+		if (!(horizontalFovDeg !== null && verticalFovDeg !== null && Number.isFinite(horizontalFovDeg) && Number.isFinite(verticalFovDeg) && horizontalFovDeg > 5 && verticalFovDeg > 5) || !Number.isFinite(planeDistanceM) || planeDistanceM <= .1) return {
+			accepted: true,
+			duplicateFrame: false,
+			instantaneousMps: 0,
+			smoothedMps: 0,
+			status: "UNCALIBRATED"
+		};
+		const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
+		const hFovRad = Math.max(5, Math.min(160, horizontalFovDeg)) * Math.PI / 180;
+		const vFovRad = Math.max(5, Math.min(160, verticalFovDeg)) * Math.PI / 180;
+		const horizontalSpanM = 2 * planeDistanceM * Math.tan(hFovRad / 2);
+		const verticalSpanM = Number.isFinite(vFovRad) && vFovRad > 0 ? 2 * planeDistanceM * Math.tan(vFovRad / 2) : horizontalSpanM / safeAspect;
+		const dxNorm = centroidX - prev.x;
+		const dyNorm = centroidY - prev.y;
+		if (Math.hypot(dxNorm, dyNorm) < .008) {
+			this.smoothSpeedMps = this.smoothSpeedMps * .62;
+			if (this.smoothSpeedMps < .04) this.smoothSpeedMps = 0;
+			return {
+				accepted: true,
+				duplicateFrame: false,
+				instantaneousMps: 0,
+				smoothedMps: this.smoothSpeedMps,
+				status: "NO_MOTION"
+			};
+		}
+		const dxMeters = dxNorm * horizontalSpanM;
+		const dyMeters = dyNorm * verticalSpanM;
+		const instantaneousMps = Math.min(250, Math.max(0, Math.hypot(dxMeters, dyMeters) / deltaSec));
+		this.smoothSpeedMps = this.smoothSpeedMps * .62 + instantaneousMps * .38;
+		if (this.smoothSpeedMps < .04) this.smoothSpeedMps = 0;
+		return {
+			accepted: true,
+			duplicateFrame: false,
+			instantaneousMps,
+			smoothedMps: this.smoothSpeedMps,
+			status: motionEnergy >= .02 ? "ESTIMATED" : "LOW_CONFIDENCE"
+		};
+	}
+};
 // src/chronos/quantumArMath.ts
 var AR_REFERENCE_PRESETS = [
 	{
@@ -88128,6 +89901,10 @@ var SPEED_UNITS = [
 * Estimates target distance using pinhole camera geometry:
 *   D = (H_real * f_px) / h_px
 * where f_px = (frameHeightPx / 2) / tan(verticalFovDeg / 2).
+*
+* IMPORTANT: Callers should pass real Camera2-derived `verticalFovDeg` when available.
+* The default `54°` exists purely as a backward-compatible manual reference fallback
+* and MUST be labeled `APPROXIMATE` / `UNCALIBRATED` in the UI — never calibrated.
 */
 function estimateDistanceFromPinholeMeters(params) {
 	const { realHeightCm, apparentFraction, verticalFovDeg = 54 } = params;
@@ -88138,21 +89915,6 @@ function estimateDistanceFromPinholeMeters(params) {
 	const distanceM = realHeightCm / 100 * (.5 / Math.tan(clampedFovRad / 2)) / clampedFrac;
 	if (!Number.isFinite(distanceM) || distanceM <= 0) return null;
 	return Math.max(.05, Math.min(250, distanceM));
-}
-/**
-* Estimates horizontal ground-plane distance using device camera pitch tilt:
-*   D = eyeHeight * tan(tiltFromVerticalRad)
-* DeviceOrientationEvent.beta: 0 = flat face-up, 90 = upright pointing at horizon.
-* Depression angle below horizon = 90 - beta.
-*/
-function estimateDistanceFromTiltMeters(params) {
-	const { cameraHeightMeters, betaDeg } = params;
-	if (!Number.isFinite(cameraHeightMeters) || cameraHeightMeters <= .1) return null;
-	if (!Number.isFinite(betaDeg)) return null;
-	const betaRad = Math.max(3, Math.min(88, betaDeg)) * Math.PI / 180;
-	const distanceM = cameraHeightMeters * Math.tan(betaRad);
-	if (!Number.isFinite(distanceM) || distanceM <= 0) return null;
-	return Math.max(.1, Math.min(150, distanceM));
 }
 function convertDistanceFromMeters(meters, unit) {
 	return meters * (DISTANCE_UNITS.find((u) => u.id === unit) ?? DISTANCE_UNITS[0]).perMeter;
@@ -88167,6 +89929,7 @@ function formatDistanceFromMeters(meters, unit) {
 /**
 * Computes frame-to-frame grayscale difference energy and motion centroid
 * from two RGBA ImageData buffers of equal dimensions.
+* Consumers MUST check `hasValidMotion` before updating any previous centroid state.
 */
 function computeFrameMotionDelta(prevRgba, currRgba, width, height, threshold = 28) {
 	const totalPixels = width * height;
@@ -88174,7 +89937,8 @@ function computeFrameMotionDelta(prevRgba, currRgba, width, height, threshold = 
 		motionEnergy: 0,
 		centroidX: .5,
 		centroidY: .5,
-		changedPixels: 0
+		changedPixels: 0,
+		hasValidMotion: false
 	};
 	let changed = 0;
 	let sumX = 0;
@@ -88199,30 +89963,16 @@ function computeFrameMotionDelta(prevRgba, currRgba, width, height, threshold = 
 		motionEnergy: 0,
 		centroidX: .5,
 		centroidY: .5,
-		changedPixels: 0
+		changedPixels: 0,
+		hasValidMotion: false
 	};
 	return {
 		motionEnergy: Math.min(1, changed / totalPixels),
 		centroidX: sumX / weightSum / width,
 		centroidY: sumY / weightSum / height,
-		changedPixels: changed
+		changedPixels: changed,
+		hasValidMotion: true
 	};
-}
-/**
-* Estimates real-world transverse velocity (m/s) from normalized centroid displacement:
-*   horizontalSpanM = 2 * planeDistanceM * tan(horizontalFovDeg / 2)
-*   v = (deltaNorm * horizontalSpanM) / deltaSec
-*/
-function estimateVelocityMps(params) {
-	const { deltaNormX, deltaNormY, deltaSec, planeDistanceM, horizontalFovDeg = 68, motionEnergy, minEnergy = .012 } = params;
-	if (motionEnergy < minEnergy || !Number.isFinite(deltaSec) || deltaSec <= .005) return 0;
-	if (!Number.isFinite(planeDistanceM) || planeDistanceM <= .1) return 0;
-	const deltaNorm = Math.hypot(deltaNormX, deltaNormY);
-	if (deltaNorm < .008) return 0;
-	const fovRad = Math.max(25, Math.min(120, horizontalFovDeg)) * Math.PI / 180;
-	const mps = deltaNorm * (2 * planeDistanceM * Math.tan(fovRad / 2)) / deltaSec;
-	if (!Number.isFinite(mps) || mps < 0) return 0;
-	return Math.min(250, mps);
 }
 function convertSpeedFromMps(mps, unit) {
 	return mps * (SPEED_UNITS.find((u) => u.id === unit) ?? SPEED_UNITS[0]).perMps;
@@ -88234,6 +89984,135 @@ function formatSpeedFromMps(mps, unit) {
 function computeKineticEnergyJoules(massKg, speedMps) {
 	if (!Number.isFinite(massKg) || massKg < 0 || !Number.isFinite(speedMps) || speedMps < 0) return null;
 	return .5 * massKg * speedMps * speedMps;
+}
+// src/chronos/quantumGeometry.ts
+function ok(value) {
+	return {
+		ok: true,
+		value
+	};
+}
+function fail(error) {
+	return {
+		ok: false,
+		error
+	};
+}
+function validateFiniteNumber(value, label) {
+	if (typeof value !== "number" || !Number.isFinite(value)) return `${label} must be a finite number.`;
+	return null;
+}
+var AREA_UNIT_DEFS = [
+	{
+		id: "m2",
+		label: "Square Meters",
+		symbol: "m²",
+		toBase: 1
+	},
+	{
+		id: "cm2",
+		label: "Square Centimeters",
+		symbol: "cm²",
+		toBase: 1e-4
+	},
+	{
+		id: "mm2",
+		label: "Square Millimeters",
+		symbol: "mm²",
+		toBase: 1e-6
+	},
+	{
+		id: "km2",
+		label: "Square Kilometers",
+		symbol: "km²",
+		toBase: 1e6
+	},
+	{
+		id: "ha",
+		label: "Hectares",
+		symbol: "ha",
+		toBase: 1e4
+	},
+	{
+		id: "ac",
+		label: "Acres",
+		symbol: "ac",
+		toBase: 4046.8564224
+	},
+	{
+		id: "ft2",
+		label: "Square Feet",
+		symbol: "ft²",
+		toBase: .09290304
+	}
+];
+function convertAreaUnit(value, fromUnit, toUnit) {
+	const valErr = validateFiniteNumber(value, "Area value");
+	if (valErr) return fail(valErr);
+	const fromDef = AREA_UNIT_DEFS.find((u) => u.id === fromUnit);
+	if (!fromDef) return fail(`Invalid source area unit "${fromUnit}".`);
+	const toDef = AREA_UNIT_DEFS.find((u) => u.id === toUnit);
+	if (!toDef) return fail(`Invalid target area unit "${toUnit}".`);
+	if (fromDef.id === toDef.id) return ok(value);
+	const result = value * fromDef.toBase / toDef.toBase;
+	if (!Number.isFinite(result)) return fail("Area conversion overflowed to a non-finite number.");
+	return ok(result);
+}
+var VOLUME_UNIT_DEFS = [
+	{
+		id: "m3",
+		label: "Cubic Meters",
+		symbol: "m³",
+		toBase: 1
+	},
+	{
+		id: "L",
+		label: "Litres",
+		symbol: "L",
+		toBase: .001
+	},
+	{
+		id: "mL",
+		label: "Millilitres",
+		symbol: "mL",
+		toBase: 1e-6
+	},
+	{
+		id: "cm3",
+		label: "Cubic Centimeters",
+		symbol: "cm³",
+		toBase: 1e-6
+	},
+	{
+		id: "mm3",
+		label: "Cubic Millimeters",
+		symbol: "mm³",
+		toBase: 1e-9
+	},
+	{
+		id: "gal_us",
+		label: "US Gallons",
+		symbol: "US gal",
+		toBase: .003785411784
+	},
+	{
+		id: "ft3",
+		label: "Cubic Feet",
+		symbol: "ft³",
+		toBase: .028316846592
+	}
+];
+function convertVolumeUnit(value, fromUnit, toUnit) {
+	const valErr = validateFiniteNumber(value, "Volume value");
+	if (valErr) return fail(valErr);
+	const fromDef = VOLUME_UNIT_DEFS.find((u) => u.id === fromUnit);
+	if (!fromDef) return fail(`Invalid source volume unit "${fromUnit}".`);
+	const toDef = VOLUME_UNIT_DEFS.find((u) => u.id === toUnit);
+	if (!toDef) return fail(`Invalid target volume unit "${toUnit}".`);
+	if (fromDef.id === toDef.id) return ok(value);
+	const result = value * fromDef.toBase / toDef.toBase;
+	if (!Number.isFinite(result)) return fail("Volume conversion overflowed to a non-finite number.");
+	return ok(result);
 }
 // src/chronos/quantumMath.ts
 function normalizeCalcExpression(raw) {
@@ -88635,10 +90514,28 @@ var UNIT_CATEGORIES = [
 				toBase: 1024 ** 4
 			}
 		]
+	},
+	{
+		id: "area",
+		label: "Area",
+		units: AREA_UNIT_DEFS
+	},
+	{
+		id: "volume",
+		label: "Volume",
+		units: VOLUME_UNIT_DEFS
 	}
 ];
 function convertUnitValue(category, value, fromUnitId, toUnitId) {
 	if (!Number.isFinite(value)) return NaN;
+	if (category === "area") {
+		const res = convertAreaUnit(value, fromUnitId, toUnitId);
+		return res.ok ? res.value : NaN;
+	}
+	if (category === "volume") {
+		const res = convertVolumeUnit(value, fromUnitId, toUnitId);
+		return res.ok ? res.value : NaN;
+	}
 	if (fromUnitId === toUnitId) return value;
 	if (category === "temperature") {
 		let celsius;
@@ -88656,26 +90553,55 @@ function convertUnitValue(category, value, fromUnitId, toUnitId) {
 	return value * from.toBase / to.toBase;
 }
 // src/chronos/QuantumArHud.tsx
-function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueToCalc, onSendValueToMemory, onToast }) {
+var SENSOR_STALE_TIMEOUT_MS = 2e3;
+var MANUAL_PINHOLE_FALLBACK_VFOV_DEG = 54;
+function formatCalibrationBadge(status) {
+	return status;
+}
+function formatSpeedStatusLabel(status) {
+	return status.replace(/_/g, " ");
+}
+function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueToCalc, onSendValueToMemory, onCapabilitiesLoaded, onToast }) {
 	const videoRef = (0, import_react.useRef)(null);
+	const previewContainerRef = (0, import_react.useRef)(null);
 	const overlayCanvasRef = (0, import_react.useRef)(null);
 	const analysisCanvasRef = (0, import_react.useRef)(null);
 	const prevFrameRef = (0, import_react.useRef)(null);
-	const prevCentroidRef = (0, import_react.useRef)(null);
+	const motionTrackerRef = (0, import_react.useRef)(new MotionBaselineTracker());
+	const prevCentroidVisualRef = (0, import_react.useRef)(null);
 	const streamRef = (0, import_react.useRef)(null);
 	const fileInputRef = (0, import_react.useRef)(null);
+	const lastSensorSampleMsRef = (0, import_react.useRef)(0);
+	const gyroRateRef = (0, import_react.useRef)(null);
+	const lastNativeRotationRef = (0, import_react.useRef)(null);
+	const lastNativeRotationAccuracyRef = (0, import_react.useRef)("unknown");
+	const nativeStreamOwnerRef = (0, import_react.useRef)("none");
 	const [cameraStatus, setCameraStatus] = (0, import_react.useState)("initializing");
 	const [cameraError, setCameraError] = (0, import_react.useState)(null);
 	const [retryToken, setRetryToken] = (0, import_react.useState)(0);
+	const [videoSize, setVideoSize] = (0, import_react.useState)({
+		width: 0,
+		height: 0
+	});
+	const [containerSize, setContainerSize] = (0, import_react.useState)({
+		width: 0,
+		height: 0
+	});
+	const [trackZoomRatio, setTrackZoomRatio] = (0, import_react.useState)(1);
+	const [cameraIntrinsics, setCameraIntrinsics] = (0, import_react.useState)(null);
+	const [quantumCaps, setQuantumCaps] = (0, import_react.useState)(null);
 	const [distanceMethod, setDistanceMethod] = (0, import_react.useState)("pinhole");
 	const [presetId, setPresetId] = (0, import_react.useState)("a4");
 	const [customHeightCm, setCustomHeightCm] = (0, import_react.useState)("29.7");
 	const [bracketPercent, setBracketPercent] = (0, import_react.useState)(36);
 	const [cameraHeightM, setCameraHeightM] = (0, import_react.useState)(1.35);
 	const [distanceUnit, setDistanceUnit] = (0, import_react.useState)("m");
+	const [tiltControlMode, setTiltControlMode] = (0, import_react.useState)("sensor");
 	const [tiltBeta, setTiltBeta] = (0, import_react.useState)(48);
 	const [tiltGamma, setTiltGamma] = (0, import_react.useState)(0);
+	const [nativeTiltResult, setNativeTiltResult] = (0, import_react.useState)(null);
 	const [sensorLive, setSensorLive] = (0, import_react.useState)(false);
+	const [sensorSourceLabel, setSensorSourceLabel] = (0, import_react.useState)("none");
 	const [needsIosSensorPermission, setNeedsIosSensorPermission] = (0, import_react.useState)(false);
 	const [lockedDistanceM, setLockedDistanceM] = (0, import_react.useState)(null);
 	const [speedUnit, setSpeedUnit] = (0, import_react.useState)("kmh");
@@ -88683,6 +90609,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 	const [liveSpeedMps, setLiveSpeedMps] = (0, import_react.useState)(0);
 	const [peakSpeedMps, setPeakSpeedMps] = (0, import_react.useState)(0);
 	const [motionEnergy, setMotionEnergy] = (0, import_react.useState)(0);
+	const [speedStatus, setSpeedStatus] = (0, import_react.useState)("WAITING_FOR_FRAMES");
 	const [manualSpeedMps, setManualSpeedMps] = (0, import_react.useState)(0);
 	const [massKgInput, setMassKgInput] = (0, import_react.useState)("1.5");
 	const [trackingPaused, setTrackingPaused] = (0, import_react.useState)(false);
@@ -88690,6 +90617,89 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 	const [ocrError, setOcrError] = (0, import_react.useState)(null);
 	const [ocrResult, setOcrResult] = (0, import_react.useState)(null);
 	const [ocrPreviewUrl, setOcrPreviewUrl] = (0, import_react.useState)(null);
+	const coverCrop = (0, import_react.useMemo)(() => computeObjectCoverCrop(videoSize.width, videoSize.height, containerSize.width, containerSize.height), [
+		videoSize.width,
+		videoSize.height,
+		containerSize.width,
+		containerSize.height
+	]);
+	const previewFov = (0, import_react.useMemo)(() => deriveCalibratedPreviewFov({
+		intrinsics: cameraIntrinsics,
+		crop: coverCrop,
+		zoomRatio: trackZoomRatio
+	}), [
+		cameraIntrinsics,
+		coverCrop,
+		trackZoomRatio
+	]);
+	const planeDistanceRef = (0, import_react.useRef)(planeDistanceM);
+	planeDistanceRef.current = planeDistanceM;
+	const coverCropRef = (0, import_react.useRef)(coverCrop);
+	coverCropRef.current = coverCrop;
+	const previewFovRef = (0, import_react.useRef)(previewFov);
+	previewFovRef.current = previewFov;
+	const themeHexRef = (0, import_react.useRef)(theme.hex);
+	themeHexRef.current = theme.hex;
+	const tiltControlModeRef = (0, import_react.useRef)(tiltControlMode);
+	tiltControlModeRef.current = tiltControlMode;
+	const cameraHeightMRef = (0, import_react.useRef)(cameraHeightM);
+	cameraHeightMRef.current = cameraHeightM;
+	const syncVideoMetrics = (0, import_react.useCallback)(() => {
+		const video = videoRef.current;
+		if (video && video.videoWidth > 0 && video.videoHeight > 0) setVideoSize((prev) => prev.width === video.videoWidth && prev.height === video.videoHeight ? prev : {
+			width: video.videoWidth,
+			height: video.videoHeight
+		});
+		const videoTrack = streamRef.current?.getVideoTracks?.()[0];
+		if (videoTrack && typeof videoTrack.getSettings === "function") try {
+			const settings = videoTrack.getSettings();
+			if (typeof settings.zoom === "number" && Number.isFinite(settings.zoom) && settings.zoom >= 1) setTrackZoomRatio(settings.zoom);
+			else setTrackZoomRatio(1);
+		} catch {
+			setTrackZoomRatio(1);
+		}
+	}, []);
+	(0, import_react.useEffect)(() => {
+		const el = previewContainerRef.current;
+		if (!el) return;
+		const updateSize = () => {
+			const rect = el.getBoundingClientRect();
+			const w = Math.max(0, Math.round(rect.width));
+			const h = Math.max(0, Math.round(rect.height));
+			setContainerSize((prev) => prev.width === w && prev.height === h ? prev : {
+				width: w,
+				height: h
+			});
+			syncVideoMetrics();
+		};
+		updateSize();
+		let ro = null;
+		if (typeof ResizeObserver !== "undefined") {
+			ro = new ResizeObserver(() => {
+				updateSize();
+			});
+			ro.observe(el);
+		}
+		window.addEventListener("resize", updateSize);
+		window.addEventListener("orientationchange", updateSize);
+		return () => {
+			ro?.disconnect();
+			window.removeEventListener("resize", updateSize);
+			window.removeEventListener("orientationchange", updateSize);
+		};
+	}, [syncVideoMetrics]);
+	(0, import_react.useEffect)(() => {
+		const overlay = overlayCanvasRef.current;
+		if (!overlay || containerSize.width <= 0 || containerSize.height <= 0) return;
+		const maxEdge = 1280;
+		const scale = Math.max(containerSize.width, containerSize.height) > maxEdge ? maxEdge / Math.max(containerSize.width, containerSize.height) : 1;
+		const targetW = Math.max(1, Math.round(containerSize.width * scale));
+		const targetH = Math.max(1, Math.round(containerSize.height * scale));
+		if (overlay.width !== targetW || overlay.height !== targetH) {
+			overlay.width = targetW;
+			overlay.height = targetH;
+		}
+	}, [containerSize.width, containerSize.height]);
 	const stopCameraHardware = (0, import_react.useCallback)(() => {
 		const stream = streamRef.current;
 		if (stream) {
@@ -88701,7 +90711,47 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 			streamRef.current = null;
 		}
 		if (videoRef.current) videoRef.current.srcObject = null;
+		setVideoSize({
+			width: 0,
+			height: 0
+		});
+		setTrackZoomRatio(1);
 	}, []);
+	const onCapabilitiesLoadedRef = (0, import_react.useRef)(onCapabilitiesLoaded);
+	onCapabilitiesLoadedRef.current = onCapabilitiesLoaded;
+	const quantumCapsRef = (0, import_react.useRef)(null);
+	(0, import_react.useEffect)(() => {
+		const caps = getQuantumCapabilities();
+		quantumCapsRef.current = caps;
+		setQuantumCaps(caps);
+		onCapabilitiesLoadedRef.current?.(caps);
+		if (caps.platform === "android" && caps.camera2Status === "supported") {
+			const intrinsics = getQuantumCameraIntrinsics(caps.primaryBackCameraId ?? void 0);
+			setCameraIntrinsics(intrinsics);
+		} else setCameraIntrinsics(null);
+		const onCapsUpdated = (ev) => {
+			const detail = ev.detail;
+			if (detail && typeof detail === "object") {
+				const parsed = parseQuantumCapabilitiesResponse(JSON.stringify(detail));
+				quantumCapsRef.current = parsed;
+				setQuantumCaps(parsed);
+				onCapabilitiesLoadedRef.current?.(parsed);
+			}
+		};
+		window.addEventListener("jarvis-quantum-capabilities", onCapsUpdated);
+		return () => {
+			window.removeEventListener("jarvis-quantum-capabilities", onCapsUpdated);
+		};
+	}, []);
+	(0, import_react.useEffect)(() => {
+		return subscribeQuantumSensorStateEvents((ev) => {
+			if (!ev.streaming && ev.reason === "paused") {
+				setSensorLive(false);
+				gyroRateRef.current = null;
+				if (activeTool === "speed") setSpeedStatus("PAUSED");
+			}
+		});
+	}, [activeTool]);
 	(0, import_react.useEffect)(() => {
 		let cancelled = false;
 		setCameraStatus("initializing");
@@ -88730,6 +90780,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 					await videoRef.current.play();
 				} catch {}
 			}
+			syncVideoMetrics();
 			setCameraStatus("live");
 		}).catch((err) => {
 			if (cancelled) return;
@@ -88746,22 +90797,168 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 			cancelled = true;
 			stopCameraHardware();
 		};
-	}, [retryToken, stopCameraHardware]);
+	}, [
+		retryToken,
+		stopCameraHardware,
+		syncVideoMetrics
+	]);
 	(0, import_react.useEffect)(() => {
+		const nativeHasRotation = quantumCaps?.platform === "android" && quantumCaps.availableSensors.rotationVector.available;
+		if (!(activeTool === "distance" && distanceMethod === "tilt" && tiltControlMode === "sensor" && nativeHasRotation)) {
+			if (nativeStreamOwnerRef.current === "tilt") {
+				stopQuantumSensorStream();
+				nativeStreamOwnerRef.current = "none";
+			}
+			setNativeTiltResult(null);
+			return;
+		}
+		const res = startQuantumSensorStream({
+			intervalMs: 50,
+			sensors: ["rotationVector"]
+		});
+		if (!res.ok || !res.streaming) {
+			setNativeTiltResult(null);
+			return;
+		}
+		nativeStreamOwnerRef.current = "tilt";
+		setSensorSourceLabel("rotationVector");
+		const unsubscribe = subscribeQuantumSensorEvents((ev) => {
+			if (ev.sensor !== "rotationVector") return;
+			if (tiltControlModeRef.current !== "sensor") return;
+			lastNativeRotationRef.current = ev.values;
+			lastNativeRotationAccuracyRef.current = ev.accuracyLabel;
+			if (ev.accuracyLabel === "unreliable") {
+				setSensorLive(false);
+				setNativeTiltResult({
+					distanceM: null,
+					depressionAngleDeg: null,
+					rollDeg: null,
+					status: "UNAVAILABLE",
+					source: "native_rotation_vector",
+					reason: "Rotation vector reports unreliable accuracy."
+				});
+				return;
+			}
+			const computed = computeTiltGroundDistanceFromRotationVector({
+				rotationVector: ev.values,
+				cameraHeightMeters: cameraHeightMRef.current
+			});
+			lastSensorSampleMsRef.current = Date.now();
+			setSensorLive(true);
+			setNativeTiltResult(computed);
+			if (computed.depressionAngleDeg !== null) setTiltBeta(Math.max(0, Math.min(90, 90 - computed.depressionAngleDeg)));
+			if (computed.rollDeg !== null) setTiltGamma(computed.rollDeg);
+		});
+		return () => {
+			unsubscribe();
+			if (nativeStreamOwnerRef.current === "tilt") {
+				stopQuantumSensorStream();
+				nativeStreamOwnerRef.current = "none";
+			}
+		};
+	}, [
+		activeTool,
+		distanceMethod,
+		tiltControlMode,
+		quantumCaps
+	]);
+	(0, import_react.useEffect)(() => {
+		const nativeHasGyro = quantumCaps?.platform === "android" && quantumCaps.availableSensors.gyroscope.available;
+		if (!(activeTool === "speed" && cameraStatus === "live" && !trackingPaused && nativeHasGyro)) {
+			gyroRateRef.current = null;
+			if (nativeStreamOwnerRef.current === "speed") {
+				stopQuantumSensorStream();
+				nativeStreamOwnerRef.current = "none";
+			}
+			return;
+		}
+		const res = startQuantumSensorStream({
+			intervalMs: 50,
+			sensors: ["gyroscope"]
+		});
+		if (!res.ok || !res.streaming) {
+			gyroRateRef.current = null;
+			return;
+		}
+		nativeStreamOwnerRef.current = "speed";
+		const unsubscribe = subscribeQuantumSensorEvents((ev) => {
+			if (ev.sensor !== "gyroscope" || ev.values.length < 3) return;
+			if (ev.accuracyLabel === "unreliable") {
+				gyroRateRef.current = null;
+				return;
+			}
+			const mag = Math.hypot(ev.values[0], ev.values[1], ev.values[2]);
+			gyroRateRef.current = Number.isFinite(mag) ? {
+				magRadPerSec: mag,
+				timestampMs: Date.now()
+			} : null;
+		});
+		return () => {
+			unsubscribe();
+			gyroRateRef.current = null;
+			if (nativeStreamOwnerRef.current === "speed") {
+				stopQuantumSensorStream();
+				nativeStreamOwnerRef.current = "none";
+			}
+		};
+	}, [
+		activeTool,
+		cameraStatus,
+		trackingPaused,
+		quantumCaps
+	]);
+	(0, import_react.useEffect)(() => {
+		if (tiltControlMode !== "sensor" || !lastNativeRotationRef.current) return;
+		if (lastNativeRotationAccuracyRef.current === "unreliable") return;
+		if (sensorSourceLabel !== "rotationVector") return;
+		setNativeTiltResult(computeTiltGroundDistanceFromRotationVector({
+			rotationVector: lastNativeRotationRef.current,
+			cameraHeightMeters: cameraHeightM
+		}));
+	}, [
+		cameraHeightM,
+		tiltControlMode,
+		sensorSourceLabel
+	]);
+	const attachWebOrientationListener = (0, import_react.useCallback)(() => {
+		const onOrientation = (ev) => {
+			if (tiltControlModeRef.current !== "sensor") return;
+			let received = false;
+			if (typeof ev.beta === "number" && Number.isFinite(ev.beta)) {
+				setTiltBeta(ev.beta);
+				received = true;
+			}
+			if (typeof ev.gamma === "number" && Number.isFinite(ev.gamma)) {
+				setTiltGamma(ev.gamma);
+				received = true;
+			}
+			if (received) {
+				lastSensorSampleMsRef.current = Date.now();
+				setSensorSourceLabel("deviceOrientation");
+				setSensorLive(true);
+			}
+		};
+		window.addEventListener("deviceorientation", onOrientation);
+		return () => window.removeEventListener("deviceorientation", onOrientation);
+	}, []);
+	(0, import_react.useEffect)(() => {
+		if (quantumCaps?.platform === "android" && quantumCaps.availableSensors.rotationVector.available || tiltControlMode !== "sensor") return;
 		if (typeof window === "undefined" || !("DeviceOrientationEvent" in window)) return;
 		if (typeof window.DeviceOrientationEvent.requestPermission === "function") {
 			setNeedsIosSensorPermission(true);
 			return;
 		}
-		const onOrientation = (ev) => {
-			if (typeof ev.beta === "number" && Number.isFinite(ev.beta)) {
-				setTiltBeta(ev.beta);
-				setSensorLive(true);
-			}
-			if (typeof ev.gamma === "number" && Number.isFinite(ev.gamma)) setTiltGamma(ev.gamma);
-		};
-		window.addEventListener("deviceorientation", onOrientation);
-		return () => window.removeEventListener("deviceorientation", onOrientation);
+		return attachWebOrientationListener();
+	}, [
+		quantumCaps,
+		tiltControlMode,
+		attachWebOrientationListener
+	]);
+	(0, import_react.useEffect)(() => {
+		const timer = window.setInterval(() => {
+			if (lastSensorSampleMsRef.current > 0 && Date.now() - lastSensorSampleMsRef.current > SENSOR_STALE_TIMEOUT_MS) setSensorLive(false);
+		}, 600);
+		return () => window.clearInterval(timer);
 	}, []);
 	const requestIosMotionPermission = async () => {
 		const ctor = window.DeviceOrientationEvent;
@@ -88769,14 +90966,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 		try {
 			if (await ctor.requestPermission() === "granted") {
 				setNeedsIosSensorPermission(false);
-				const onOrientation = (ev) => {
-					if (typeof ev.beta === "number") {
-						setTiltBeta(ev.beta);
-						setSensorLive(true);
-					}
-					if (typeof ev.gamma === "number") setTiltGamma(ev.gamma);
-				};
-				window.addEventListener("deviceorientation", onOrientation);
+				setTiltControlMode("sensor");
 				onToast("Tilt sensor enabled");
 			}
 		} catch {
@@ -88786,48 +90976,76 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 	(0, import_react.useEffect)(() => {
 		if (activeTool !== "speed" || cameraStatus !== "live" || trackingPaused) {
 			prevFrameRef.current = null;
-			prevCentroidRef.current = null;
+			prevCentroidVisualRef.current = null;
+			motionTrackerRef.current.reset();
+			setMotionEnergy(0);
+			setLiveSpeedMps(0);
+			setSpeedStatus(trackingPaused ? "PAUSED" : cameraStatus === "live" ? "WAITING_FOR_FRAMES" : "UNAVAILABLE");
 			return;
 		}
-		const analysisW = 128;
-		const analysisH = 72;
 		if (!analysisCanvasRef.current) analysisCanvasRef.current = document.createElement("canvas");
 		const aCanvas = analysisCanvasRef.current;
-		aCanvas.width = analysisW;
-		aCanvas.height = analysisH;
 		const aCtx = aCanvas.getContext("2d", { willReadFrequently: true });
-		if (!aCtx) return;
+		if (!aCtx) {
+			setSpeedStatus("UNAVAILABLE");
+			return;
+		}
+		let cancelled = false;
 		let rafId = 0;
-		let lastSampleMs = 0;
-		let smoothSpeed = 0;
-		const tick = (nowMs) => {
-			rafId = window.requestAnimationFrame(tick);
-			if (nowMs - lastSampleMs < 85) return;
-			lastSampleMs = nowMs;
+		let rvfcId = 0;
+		let lastFallbackVideoTime = -1;
+		let lastAnalysisW = 0;
+		let lastAnalysisH = 0;
+		const tracker = motionTrackerRef.current;
+		tracker.reset();
+		prevFrameRef.current = null;
+		prevCentroidVisualRef.current = null;
+		setSpeedStatus("WAITING_FOR_FRAMES");
+		const processVideoFrame = (frameTimeMs, frameKey) => {
+			if (cancelled) return;
 			const video = videoRef.current;
-			if (!video || video.readyState < 2) return;
+			const crop = coverCropRef.current;
+			if (!video || video.readyState < 2 || !crop) {
+				setSpeedStatus("WAITING_FOR_FRAMES");
+				return;
+			}
+			const analysisSize = computeAnalysisDimensions(crop, 160);
+			if (analysisSize.width !== lastAnalysisW || analysisSize.height !== lastAnalysisH) {
+				lastAnalysisW = analysisSize.width;
+				lastAnalysisH = analysisSize.height;
+				aCanvas.width = analysisSize.width;
+				aCanvas.height = analysisSize.height;
+				prevFrameRef.current = null;
+				prevCentroidVisualRef.current = null;
+				tracker.reset();
+			}
 			try {
-				aCtx.drawImage(video, 0, 0, analysisW, analysisH);
-				const curr = aCtx.getImageData(0, 0, analysisW, analysisH).data;
-				if (prevFrameRef.current) {
-					const analysis = computeFrameMotionDelta(prevFrameRef.current, curr, analysisW, analysisH, 26);
+				aCtx.drawImage(video, crop.sx, crop.sy, crop.sWidth, crop.sHeight, 0, 0, analysisSize.width, analysisSize.height);
+				const curr = aCtx.getImageData(0, 0, analysisSize.width, analysisSize.height).data;
+				if (prevFrameRef.current && prevFrameRef.current.length === curr.length) {
+					const analysis = computeFrameMotionDelta(prevFrameRef.current, curr, analysisSize.width, analysisSize.height, 26);
 					setMotionEnergy(analysis.motionEnergy);
-					const prevC = prevCentroidRef.current;
-					let instantaneousMps = 0;
-					if (prevC && analysis.motionEnergy >= .012) {
-						const dt = (nowMs - prevC.timeMs) / 1e3;
-						instantaneousMps = estimateVelocityMps({
-							deltaNormX: analysis.centroidX - prevC.x,
-							deltaNormY: analysis.centroidY - prevC.y,
-							deltaSec: dt,
-							planeDistanceM,
-							motionEnergy: analysis.motionEnergy
-						});
+					const fov = previewFovRef.current;
+					const gyroSample = gyroRateRef.current;
+					const gyroFresh = gyroSample !== null && Date.now() - gyroSample.timestampMs <= 400 ? gyroSample.magRadPerSec : null;
+					const update = tracker.processSample({
+						frameTimeMs,
+						frameKey,
+						motionEnergy: analysis.motionEnergy,
+						centroidX: analysis.centroidX,
+						centroidY: analysis.centroidY,
+						hasValidMotion: analysis.hasValidMotion,
+						planeDistanceM: planeDistanceRef.current,
+						horizontalFovDeg: fov.horizontalFovDeg,
+						verticalFovDeg: fov.verticalFovDeg,
+						aspectRatio: crop.previewAspect,
+						gyroAngularRateRadPerSec: gyroFresh
+					});
+					if (update.accepted) {
+						setSpeedStatus(update.status);
+						setLiveSpeedMps(update.smoothedMps);
+						if (update.status === "ESTIMATED" && update.smoothedMps > .15) setPeakSpeedMps((p) => Math.max(p, update.smoothedMps));
 					}
-					smoothSpeed = smoothSpeed * .62 + instantaneousMps * .38;
-					if (smoothSpeed < .04) smoothSpeed = 0;
-					setLiveSpeedMps(smoothSpeed);
-					if (smoothSpeed > .15) setPeakSpeedMps((p) => Math.max(p, smoothSpeed));
 					const overlay = overlayCanvasRef.current;
 					if (overlay) {
 						const ow = overlay.width;
@@ -88835,68 +91053,124 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 						const oCtx = overlay.getContext("2d");
 						if (oCtx) {
 							oCtx.clearRect(0, 0, ow, oh);
-							if (analysis.motionEnergy >= .012) {
-								const cx = analysis.centroidX * ow;
-								const cy = analysis.centroidY * oh;
-								oCtx.strokeStyle = theme.hex;
-								oCtx.lineWidth = 2;
-								oCtx.beginPath();
-								oCtx.arc(cx, cy, 18 + analysis.motionEnergy * 42, 0, Math.PI * 2);
-								oCtx.stroke();
-								if (prevC) {
+							if (analysis.hasValidMotion && analysis.motionEnergy >= .012) {
+								const mapped = mapAnalysisToOverlay(analysis.centroidX * analysisSize.width, analysis.centroidY * analysisSize.height, analysisSize, ow, oh);
+								if (mapped) {
+									const strokeColor = update.status === "CAMERA_MOVING_UNCOMPENSATED" ? "#f59e0b" : themeHexRef.current;
+									oCtx.strokeStyle = strokeColor;
+									oCtx.lineWidth = 2;
 									oCtx.beginPath();
-									oCtx.moveTo(prevC.x * ow, prevC.y * oh);
-									oCtx.lineTo(cx, cy);
+									oCtx.arc(mapped.x, mapped.y, 18 + analysis.motionEnergy * 42, 0, Math.PI * 2);
 									oCtx.stroke();
+									const prevVis = prevCentroidVisualRef.current;
+									if (prevVis) {
+										oCtx.beginPath();
+										oCtx.moveTo(prevVis.x * ow, prevVis.y * oh);
+										oCtx.lineTo(mapped.x, mapped.y);
+										oCtx.stroke();
+									}
+									oCtx.fillStyle = strokeColor;
+									oCtx.beginPath();
+									oCtx.arc(mapped.x, mapped.y, 4, 0, Math.PI * 2);
+									oCtx.fill();
+									prevCentroidVisualRef.current = {
+										x: analysis.centroidX,
+										y: analysis.centroidY
+									};
 								}
-								oCtx.fillStyle = theme.hex;
-								oCtx.beginPath();
-								oCtx.arc(cx, cy, 4, 0, Math.PI * 2);
-								oCtx.fill();
-							}
+							} else prevCentroidVisualRef.current = null;
 						}
 					}
-					prevCentroidRef.current = {
-						x: analysis.centroidX,
-						y: analysis.centroidY,
-						timeMs: nowMs
-					};
 				}
 				if (!prevFrameRef.current || prevFrameRef.current.length !== curr.length) prevFrameRef.current = new Uint8ClampedArray(curr);
 				else prevFrameRef.current.set(curr);
 			} catch {}
 		};
-		rafId = window.requestAnimationFrame(tick);
+		const videoEl = videoRef.current;
+		if (Boolean(videoEl && typeof videoEl.requestVideoFrameCallback === "function") && videoEl) {
+			const onVideoFrame = (nowMs, metadata) => {
+				if (cancelled) return;
+				const frameTimeMs = typeof metadata.mediaTime === "number" && Number.isFinite(metadata.mediaTime) ? metadata.mediaTime * 1e3 : nowMs;
+				const frameKey = typeof metadata.presentedFrames === "number" && Number.isFinite(metadata.presentedFrames) ? metadata.presentedFrames : frameTimeMs;
+				processVideoFrame(frameTimeMs, frameKey);
+				if (!cancelled && typeof videoEl.requestVideoFrameCallback === "function") rvfcId = videoEl.requestVideoFrameCallback(onVideoFrame);
+			};
+			rvfcId = videoEl.requestVideoFrameCallback(onVideoFrame);
+		} else {
+			const onRaf = (nowMs) => {
+				if (cancelled) return;
+				rafId = window.requestAnimationFrame(onRaf);
+				const video = videoRef.current;
+				if (!video || video.readyState < 2) return;
+				const mediaTimeSec = video.currentTime;
+				if (!Number.isFinite(mediaTimeSec) || mediaTimeSec === lastFallbackVideoTime) return;
+				lastFallbackVideoTime = mediaTimeSec;
+				const frameTimeMs = mediaTimeSec > 0 ? mediaTimeSec * 1e3 : nowMs;
+				processVideoFrame(frameTimeMs, frameTimeMs);
+			};
+			rafId = window.requestAnimationFrame(onRaf);
+		}
 		return () => {
-			window.cancelAnimationFrame(rafId);
+			cancelled = true;
+			if (rafId) window.cancelAnimationFrame(rafId);
+			if (rvfcId && videoEl && typeof videoEl.cancelVideoFrameCallback === "function") videoEl.cancelVideoFrameCallback(rvfcId);
 			const oCtx = overlayCanvasRef.current?.getContext("2d");
 			if (oCtx && overlayCanvasRef.current) oCtx.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
 		};
 	}, [
 		activeTool,
 		cameraStatus,
-		planeDistanceM,
-		theme.hex,
 		trackingPaused
 	]);
 	const activePreset = (0, import_react.useMemo)(() => AR_REFERENCE_PRESETS.find((p) => p.id === presetId) ?? AR_REFERENCE_PRESETS[3], [presetId]);
 	const realHeightCm = presetId === "custom" ? Math.max(.5, Number(customHeightCm) || 20) : activePreset.heightCm;
-	const liveDistanceM = (0, import_react.useMemo)(() => {
-		if (distanceMethod === "tilt") return estimateDistanceFromTiltMeters({
+	const tiltEvaluation = (0, import_react.useMemo)(() => {
+		if (tiltControlMode === "manual") return computeTiltGroundDistanceFromEuler({
 			cameraHeightMeters: cameraHeightM,
-			betaDeg: tiltBeta
+			betaDeg: tiltBeta,
+			gammaDeg: tiltGamma,
+			source: "manual_slider"
 		});
+		if (!sensorLive) return {
+			distanceM: null,
+			depressionAngleDeg: null,
+			rollDeg: null,
+			status: "UNAVAILABLE",
+			source: "none",
+			reason: "Live orientation sensor unavailable or stale. Switch to Manual mode to adjust tilt."
+		};
+		if (sensorSourceLabel === "rotationVector" && nativeTiltResult) return nativeTiltResult;
+		return computeTiltGroundDistanceFromEuler({
+			cameraHeightMeters: cameraHeightM,
+			betaDeg: tiltBeta,
+			gammaDeg: tiltGamma,
+			source: "device_orientation"
+		});
+	}, [
+		tiltControlMode,
+		sensorLive,
+		sensorSourceLabel,
+		nativeTiltResult,
+		cameraHeightM,
+		tiltBeta,
+		tiltGamma
+	]);
+	const liveDistanceM = (0, import_react.useMemo)(() => {
+		if (distanceMethod === "tilt") return tiltEvaluation.distanceM;
+		const vFovForPinhole = previewFov.verticalFovDeg !== null ? previewFov.verticalFovDeg : MANUAL_PINHOLE_FALLBACK_VFOV_DEG;
 		return estimateDistanceFromPinholeMeters({
 			realHeightCm,
-			apparentFraction: bracketPercent / 100
+			apparentFraction: bracketPercent / 100,
+			verticalFovDeg: vFovForPinhole
 		});
 	}, [
 		distanceMethod,
-		cameraHeightM,
-		tiltBeta,
+		tiltEvaluation.distanceM,
+		previewFov.verticalFovDeg,
 		realHeightCm,
 		bracketPercent
 	]);
+	const distanceCalibrationStatus = distanceMethod === "tilt" ? tiltEvaluation.status : previewFov.verticalFovDeg !== null ? previewFov.status : "APPROXIMATE";
 	const effectiveDistanceM = lockedDistanceM ?? liveDistanceM;
 	const effectiveSpeedMps = cameraStatus === "live" ? liveSpeedMps : manualSpeedMps;
 	const activeDistanceUnitDef = DISTANCE_UNITS.find((u) => u.id === distanceUnit) ?? DISTANCE_UNITS[0];
@@ -88958,7 +91232,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 		setOcrResult(null);
 		setOcrScanning(true);
 		try {
-			const response = await fetch("/api/jarvis/math-ocr", {
+			const response = await fetch(resolveApiUrl("/api/jarvis/math-ocr"), {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -89114,6 +91388,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				ref: previewContainerRef,
 				className: "relative w-full aspect-[16/10] sm:aspect-[16/9] max-h-[420px] rounded-2xl overflow-hidden bg-[#02050b] border border-slate-700/70",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("video", {
@@ -89121,12 +91396,12 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 						autoPlay: true,
 						playsInline: true,
 						muted: true,
+						onLoadedMetadata: syncVideoMetrics,
+						onResize: syncVideoMetrics,
 						className: `w-full h-full object-cover ${cameraStatus === "live" ? "opacity-90" : "opacity-0"}`
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", {
 						ref: overlayCanvasRef,
-						width: 640,
-						height: 360,
 						"aria-hidden": "true",
 						className: `pointer-events-none absolute inset-0 w-full h-full ${activeTool === "speed" ? "opacity-100" : "opacity-0"}`
 					}),
@@ -89217,33 +91492,54 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 										tiltBeta.toFixed(1),
 										"°"
 									] }),
-									sensorLive && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									tiltControlMode === "manual" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-amber-300",
+										children: "· MANUAL"
+									}) : sensorLive ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-emerald-400",
 										children: "· LIVE"
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-slate-400",
+										children: "· STALE"
 									})
 								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "absolute bottom-4 right-4 px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] font-mono",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: distanceCalibrationStatus === "CALIBRATED" ? "text-emerald-400" : distanceCalibrationStatus === "APPROXIMATE" ? "text-amber-300" : "text-rose-300",
+									children: formatCalibrationBadge(distanceCalibrationStatus)
+								})
 							})
 						]
 					}),
 					activeTool === "speed" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "pointer-events-none absolute inset-0 flex flex-col justify-between p-4",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between text-[10px] font-mono text-slate-200",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800",
-								children: [
-									"FLOW ENERGY ",
-									(motionEnergy * 100).toFixed(0),
-									"%"
-								]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800",
-								children: [
-									"PLANE ",
-									planeDistanceM.toFixed(1),
-									" m"
-								]
-							})]
+							className: "flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-200",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800",
+									children: [
+										"FLOW ENERGY ",
+										(motionEnergy * 100).toFixed(0),
+										"%"
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									"data-testid": "ar-speed-status-badge",
+									className: `px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 ${speedStatus === "ESTIMATED" ? "text-emerald-400" : speedStatus === "CAMERA_MOVING_UNCOMPENSATED" || speedStatus === "UNCALIBRATED" || speedStatus === "LOW_CONFIDENCE" ? "text-amber-300" : "text-slate-300"}`,
+									children: formatSpeedStatusLabel(speedStatus)
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800",
+									children: [
+										"PLANE ",
+										planeDistanceM.toFixed(1),
+										" m"
+									]
+								})
+							]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "self-center text-center px-5 py-2 rounded-2xl bg-slate-950/82 border border-slate-700/80 backdrop-blur-md",
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
@@ -89377,7 +91673,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 									className: "text-[10px] text-slate-500",
-									children: "Match the glowing caliper brackets to the top and bottom of your target."
+									children: previewFov.verticalFovDeg !== null ? `Keep target upright & parallel to camera (${previewFov.status}, vFOV ${previewFov.verticalFovDeg.toFixed(1)}°).` : "Approximate estimate (uncalibrated preview FOV). Keep target upright & parallel to camera."
 								})
 							]
 						})]
@@ -89385,38 +91681,63 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 						className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
 							className: "rounded-xl bg-slate-950/70 border border-slate-800/80 p-3 space-y-2 block",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center justify-between text-[11px]",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-slate-400",
-									children: "Camera Height (above ground)"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "font-mono text-slate-100",
-									children: [cameraHeightM.toFixed(2), " m"]
-								})]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "range",
-								min: .5,
-								max: 2.2,
-								step: .05,
-								value: cameraHeightM,
-								onChange: (e) => {
-									setLockedDistanceM(null);
-									setCameraHeightM(Number(e.target.value));
-								},
-								className: "w-full accent-cyan-400 cursor-pointer"
-							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-							className: "rounded-xl bg-slate-950/70 border border-slate-800/80 p-3 space-y-2 block",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "flex items-center justify-between text-[11px]",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-slate-400",
-										children: "Tilt Angle (Beta)"
+										children: "Camera Height (above ground)"
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 										className: "font-mono text-slate-100",
-										children: [tiltBeta.toFixed(1), "°"]
+										children: [cameraHeightM.toFixed(2), " m"]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "range",
+									min: .5,
+									max: 2.2,
+									step: .05,
+									value: cameraHeightM,
+									onChange: (e) => {
+										setLockedDistanceM(null);
+										setCameraHeightM(Number(e.target.value));
+									},
+									className: "w-full accent-cyan-400 cursor-pointer"
+								}),
+								tiltEvaluation.reason && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-[10px] text-amber-300/90",
+									children: tiltEvaluation.reason
+								})
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl bg-slate-950/70 border border-slate-800/80 p-3 space-y-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2 text-[11px]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-slate-400",
+										children: "Tilt Angle (Beta)"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "inline-flex items-center gap-1.5",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "inline-flex rounded-md bg-slate-900 border border-slate-700 p-0.5 text-[10px] font-mono",
+											children: ["sensor", "manual"].map((mode) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": `ar-tilt-mode-${mode}`,
+												onClick: () => {
+													soundEngine.playClick();
+													setLockedDistanceM(null);
+													if (mode === "manual") setTiltGamma(0);
+													setTiltControlMode(mode);
+												},
+												className: `px-1.5 py-0.5 rounded cursor-pointer ${tiltControlMode === mode ? "text-slate-950 font-bold" : "text-slate-400 hover:text-white"}`,
+												style: tiltControlMode === mode ? { background: theme.hex } : void 0,
+												children: mode === "sensor" ? "Sensor" : "Manual"
+											}, mode))
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-mono text-slate-100",
+											children: [tiltBeta.toFixed(1), "°"]
+										})]
 									})]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
@@ -89425,8 +91746,11 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 									max: 84,
 									step: .5,
 									value: tiltBeta,
+									"aria-label": "Tilt angle beta degrees",
 									onChange: (e) => {
 										setLockedDistanceM(null);
+										setTiltControlMode("manual");
+										setTiltGamma(0);
 										setTiltBeta(Number(e.target.value));
 									},
 									className: "w-full accent-cyan-400 cursor-pointer"
@@ -90084,6 +92408,251 @@ var UNIT_ALIAS_MAP = {
 		category: "storage",
 		unitId: "tb",
 		spoken: "terabytes"
+	},
+	mm2: {
+		category: "area",
+		unitId: "mm2",
+		spoken: "square millimeters"
+	},
+	"mm²": {
+		category: "area",
+		unitId: "mm2",
+		spoken: "square millimeters"
+	},
+	"sq mm": {
+		category: "area",
+		unitId: "mm2",
+		spoken: "square millimeters"
+	},
+	cm2: {
+		category: "area",
+		unitId: "cm2",
+		spoken: "square centimeters"
+	},
+	"cm²": {
+		category: "area",
+		unitId: "cm2",
+		spoken: "square centimeters"
+	},
+	"sq cm": {
+		category: "area",
+		unitId: "cm2",
+		spoken: "square centimeters"
+	},
+	m2: {
+		category: "area",
+		unitId: "m2",
+		spoken: "square meters"
+	},
+	"m²": {
+		category: "area",
+		unitId: "m2",
+		spoken: "square meters"
+	},
+	sqm: {
+		category: "area",
+		unitId: "m2",
+		spoken: "square meters"
+	},
+	"sq m": {
+		category: "area",
+		unitId: "m2",
+		spoken: "square meters"
+	},
+	km2: {
+		category: "area",
+		unitId: "km2",
+		spoken: "square kilometers"
+	},
+	"km²": {
+		category: "area",
+		unitId: "km2",
+		spoken: "square kilometers"
+	},
+	"sq km": {
+		category: "area",
+		unitId: "km2",
+		spoken: "square kilometers"
+	},
+	ha: {
+		category: "area",
+		unitId: "ha",
+		spoken: "hectares"
+	},
+	hectare: {
+		category: "area",
+		unitId: "ha",
+		spoken: "hectares"
+	},
+	hectares: {
+		category: "area",
+		unitId: "ha",
+		spoken: "hectares"
+	},
+	ac: {
+		category: "area",
+		unitId: "ac",
+		spoken: "acres"
+	},
+	acre: {
+		category: "area",
+		unitId: "ac",
+		spoken: "acres"
+	},
+	acres: {
+		category: "area",
+		unitId: "ac",
+		spoken: "acres"
+	},
+	ft2: {
+		category: "area",
+		unitId: "ft2",
+		spoken: "square feet"
+	},
+	"ft²": {
+		category: "area",
+		unitId: "ft2",
+		spoken: "square feet"
+	},
+	sqft: {
+		category: "area",
+		unitId: "ft2",
+		spoken: "square feet"
+	},
+	"sq ft": {
+		category: "area",
+		unitId: "ft2",
+		spoken: "square feet"
+	},
+	mm3: {
+		category: "volume",
+		unitId: "mm3",
+		spoken: "cubic millimeters"
+	},
+	"mm³": {
+		category: "volume",
+		unitId: "mm3",
+		spoken: "cubic millimeters"
+	},
+	cm3: {
+		category: "volume",
+		unitId: "cm3",
+		spoken: "cubic centimeters"
+	},
+	"cm³": {
+		category: "volume",
+		unitId: "cm3",
+		spoken: "cubic centimeters"
+	},
+	cc: {
+		category: "volume",
+		unitId: "cm3",
+		spoken: "cubic centimeters"
+	},
+	m3: {
+		category: "volume",
+		unitId: "m3",
+		spoken: "cubic meters"
+	},
+	"m³": {
+		category: "volume",
+		unitId: "m3",
+		spoken: "cubic meters"
+	},
+	l: {
+		category: "volume",
+		unitId: "L",
+		spoken: "litres"
+	},
+	litre: {
+		category: "volume",
+		unitId: "L",
+		spoken: "litres"
+	},
+	litres: {
+		category: "volume",
+		unitId: "L",
+		spoken: "litres"
+	},
+	liter: {
+		category: "volume",
+		unitId: "L",
+		spoken: "litres"
+	},
+	liters: {
+		category: "volume",
+		unitId: "L",
+		spoken: "litres"
+	},
+	ml: {
+		category: "volume",
+		unitId: "mL",
+		spoken: "millilitres"
+	},
+	millilitre: {
+		category: "volume",
+		unitId: "mL",
+		spoken: "millilitres"
+	},
+	millilitres: {
+		category: "volume",
+		unitId: "mL",
+		spoken: "millilitres"
+	},
+	milliliter: {
+		category: "volume",
+		unitId: "mL",
+		spoken: "millilitres"
+	},
+	milliliters: {
+		category: "volume",
+		unitId: "mL",
+		spoken: "millilitres"
+	},
+	gal: {
+		category: "volume",
+		unitId: "gal_us",
+		spoken: "US gallons"
+	},
+	gallon: {
+		category: "volume",
+		unitId: "gal_us",
+		spoken: "US gallons"
+	},
+	gallons: {
+		category: "volume",
+		unitId: "gal_us",
+		spoken: "US gallons"
+	},
+	"us gallon": {
+		category: "volume",
+		unitId: "gal_us",
+		spoken: "US gallons"
+	},
+	"us gallons": {
+		category: "volume",
+		unitId: "gal_us",
+		spoken: "US gallons"
+	},
+	ft3: {
+		category: "volume",
+		unitId: "ft3",
+		spoken: "cubic feet"
+	},
+	"ft³": {
+		category: "volume",
+		unitId: "ft3",
+		spoken: "cubic feet"
+	},
+	cuft: {
+		category: "volume",
+		unitId: "ft3",
+		spoken: "cubic feet"
+	},
+	"cu ft": {
+		category: "volume",
+		unitId: "ft3",
+		spoken: "cubic feet"
 	}
 };
 function resolveUnitAlias(raw) {
@@ -90129,7 +92698,7 @@ function parseQuantumVoiceCommand(rawTranscript, angleMode = "DEG") {
 		tool: "ocr",
 		spoken: "Opening AI Math OCR Scanner."
 	};
-	const convertMatch = cleaned.match(/(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([a-zA-Z°/ ]+?)\s+(?:to|into|in)\s+([a-zA-Z°/ ]+)$/i);
+	const convertMatch = cleaned.match(/(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([a-zA-Z0-9°²³/ ]+?)\s+(?:to|into|in)\s+([a-zA-Z0-9°²³/ ]+)$/i);
 	if (convertMatch) {
 		const val = Number(convertMatch[1]);
 		const fromDef = resolveUnitAlias(convertMatch[2].replace(/°/g, ""));
@@ -93991,7 +96560,7 @@ function AppContent() {
 		};
 	}, []);
 	const [appMode, setAppMode] = (0, import_react.useState)("home");
-	const [activeTab, setActiveTab] = (0, import_react.useState)("command");
+	const [activeTab, setActiveTab] = (0, import_react.useState)("app_chat");
 	const [mobileMenuOpen, setMobileMenuOpen] = (0, import_react.useState)(false);
 	const [workspace, setWorkspace] = (0, import_react.useState)(loadLocalWorkspace);
 	const [settings, setSettings] = (0, import_react.useState)(loadLocalSettings);
@@ -96614,11 +99183,12 @@ function AppContent() {
 		};
 	}, [navigateAppMode]);
 	const hasFullscreenCustomWallpaper = bannerWallpaper.sourceType !== "default" && Boolean(bannerWallpaper.imageUrl) && bannerWallpaper.scope === "fullscreen";
+	const isAppChatScreen = activeTab === "app_chat";
 	const isCompactHomeHud = activeTab === "command";
 	const homeScreen = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: `text-slate-100 flex flex-col relative ${isCompactHomeHud ? "h-[100dvh] overflow-hidden" : "min-h-full"}`,
+		className: `text-slate-100 flex flex-col relative ${isAppChatScreen || isCompactHomeHud ? "h-[100dvh] overflow-hidden" : "min-h-full"}`,
 		children: [
-			hasFullscreenCustomWallpaper && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			hasFullscreenCustomWallpaper && !isAppChatScreen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				"aria-hidden": "true",
 				"data-testid": "fullscreen-wallpaper-layer",
 				className: "fixed inset-0 z-0 pointer-events-none overflow-hidden bg-[#030712]",
@@ -96639,7 +99209,69 @@ function AppContent() {
 					style: { background: "linear-gradient(to bottom, rgba(3,7,18,0.35), rgba(3,7,18,0.85))" }
 				})]
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			isAppChatScreen ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarNav, {
+					activeTab,
+					onSelectTab: setActiveTab,
+					mobileOpen: mobileMenuOpen,
+					onCloseMobile: () => setMobileMenuOpen(false),
+					drawerOnly: true,
+					onOpenAi: () => navigateAppMode("ai"),
+					onOpenTerminal: () => setTerminalOpen(true),
+					fxEnabled: homeConfig.animationsEnabled,
+					onToggleFx: () => {
+						setHomeConfig((prev) => {
+							const next = {
+								...prev,
+								animationsEnabled: !prev.animationsEnabled
+							};
+							saveHomeStudioConfig(next);
+							return next;
+						});
+					},
+					sfxMuted,
+					onToggleSfxMute: toggleSfxMute,
+					unreadNotifications: unreadNotifCount,
+					unreadWhatsapp: unreadWhatsappCount,
+					offlineMode: settings.offlineModeForced || !brainTelemetry.online
+				}),
+				ringingAlarm && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					role: "alert",
+					className: "relative z-20 shrink-0 flex items-center justify-between gap-4 px-4 py-2.5 bg-sky-500/20 border-b border-sky-400/40",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2.5 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BellRing, {
+							className: "w-4 h-4 text-sky-300 shrink-0",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+							className: "text-xs font-semibold text-slate-100 truncate",
+							children: [
+								"Alarm: ",
+								ringingAlarm.label,
+								" · ",
+								formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)
+							]
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: () => {
+							stopNativeAlarmSound();
+							setRingingAlarm(null);
+						},
+						className: "px-3 py-1 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer shrink-0",
+						children: "Dismiss"
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "relative z-10 flex-1 min-h-0",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AppAwareChatScreen, {
+						onOpenMenu: () => setMobileMenuOpen(true),
+						onOpenHomeDashboard: () => setActiveTab("command"),
+						onOpenLegacyAi: () => navigateAppMode("ai"),
+						voiceLanguage: settings.voice.language
+					})
+				})
+			] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "relative z-10 shrink-0",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TopBar, {
 					activeTab,
@@ -96662,8 +99294,7 @@ function AppContent() {
 					animationSettings: sharedAnimationSettings,
 					replayKey: headerWordmarkReplayKey
 				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: `relative z-10 flex-1 max-w-[1440px] w-full mx-auto flex gap-6 ${isCompactHomeHud ? "min-h-0 overflow-hidden px-2.5 sm:px-6 py-2 sm:py-3 items-stretch" : "px-4 sm:px-6 py-6 items-start"}`,
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarNav, {
 					activeTab,
@@ -97477,7 +100108,7 @@ function AppContent() {
 						activeTab === "code" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(DesktopCodeView, {})
 					]
 				})]
-			}),
+			})] }),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(JarvisTerminalDrawer, {
 				open: terminalOpen,
 				onClose: () => setTerminalOpen(false),
