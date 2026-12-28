@@ -3804,6 +3804,16 @@
     }
   }
 
+  .bg-amber-500\/12 {
+    background-color: #f99c001f;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .bg-amber-500\/12 {
+      background-color: color-mix(in oklab, var(--color-amber-500) 12%, transparent);
+    }
+  }
+
   .bg-amber-500\/15 {
     background-color: #f99c0026;
   }

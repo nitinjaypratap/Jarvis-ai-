@@ -70,6 +70,7 @@ interface JarvisNativeInterface {
   fetchAvailableGeminiModels?: (requestId: string, apiKeyOverride: string) => boolean;
   getScreenCoachState?: () => string;
   getActiveTargetPackage?: () => string;
+  executeAppAction?: (jsonPayload: string) => string;
   startScreenCoach?: () => boolean;
   stopScreenCoach?: () => boolean;
   setScreenCoachPrivacyPaused?: (paused: boolean) => void;
@@ -1711,6 +1712,41 @@ export function getActiveTargetPackage(): string | null {
     return trimmed.length > 0 ? trimmed : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Phase 03 helper checking whether the standalone native AppActionExecutor
+ * bridge method is available in the current runtime.
+ */
+export function hasNativeAppActionExecutor(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.JarvisNative?.executeAppAction === 'function'
+  );
+}
+
+/**
+ * Phase 03 helper invoking the allowlisted native AppActionExecutor.java.
+ * Returns null if the native bridge is unavailable (browser / dry-run mode).
+ */
+export function executeNativeAppAction(payloadJson: string): string | null {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.JarvisNative?.executeAppAction !== 'function'
+  ) {
+    return null;
+  }
+  try {
+    const res = window.JarvisNative.executeAppAction(payloadJson);
+    return typeof res === 'string' ? res : null;
+  } catch {
+    return JSON.stringify({
+      ok: false,
+      status: 'EXECUTION_ERROR',
+      message: 'Failed to invoke native AppActionExecutor.',
+      fallbackNeeded: true,
+    });
   }
 }
 

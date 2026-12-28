@@ -26,16 +26,21 @@ import {
   getAppById,
   resolveAppContextFromPackage,
 } from '../automation/appRegistry';
+import {
+  ActionExecutor,
+} from '../automation/actionExecutor';
 import { HybridCommandRouter } from '../automation/hybridRouter';
 import { defaultScreenControlAdapter } from '../automation/screenControlAdapter';
 import type {
   AppContextEntry,
   ChatMessage,
   CommandRouter,
+  ExecutionMode,
   InputSource,
   RouteDecision,
   ScreenControlAdapter,
   ScreenControlStatus,
+  StepExecutionStatus,
 } from '../automation/types';
 import {
   createChatMessageId,
@@ -120,6 +125,19 @@ function getRouteBadgeClasses(route?: RouteDecision): string {
   }
 }
 
+function getStepBadgeClasses(status: StepExecutionStatus): string {
+  switch (status) {
+    case 'OK':
+      return 'border-emerald-400/40 bg-emerald-500/12 text-emerald-300';
+    case 'FAILED':
+      return 'border-rose-400/45 bg-rose-500/12 text-rose-300';
+    case 'HANDOFF_VISUAL':
+      return 'border-amber-400/45 bg-amber-500/12 text-amber-200';
+    default:
+      return 'border-slate-600/60 bg-slate-800/80 text-slate-300';
+  }
+}
+
 export interface AppAwareChatScreenProps {
   onOpenMenu: () => void;
   onOpenHomeDashboard: () => void;
@@ -128,17 +146,13 @@ export interface AppAwareChatScreenProps {
   repository?: AppChatRepository;
   screenControl?: ScreenControlAdapter;
   skillStore?: SkillLibraryStore;
+  actionExecutor?: ActionExecutor;
   voiceLanguage?: string;
 }
 
 /**
- * Phase 02 — App-Aware Chat Shell with Hybrid Router, Dynamic Skill Cards, and Safety Gate.
- *
- * Pre-scopes the chat screen on launch to the active/last-opened target app
- * (falling back to "General"), persists per-app conversation history locally,
- * routes commands through HybridCommandRouter (FAST_INTENT > SKILL_DOC > VISUAL_FALLBACK),
- * gates CONFIRM/BLOCKED actions safely, and delegates casting/control strictly through
- * ScreenControlAdapter.
+ * Phase 03 — App-Aware Chat Shell with Hybrid Router, Dynamic Skill Cards,
+ * Safety Confirmation Gate, and Allowlisted Execution Layer (DRY_RUN / LIVE).
  */
 export function AppAwareChatScreen({
   onOpenMenu,
@@ -148,12 +162,18 @@ export function AppAwareChatScreen({
   repository = defaultAppChatRepository,
   screenControl = defaultScreenControlAdapter,
   skillStore = defaultSkillLibraryStore,
+  actionExecutor,
   voiceLanguage = 'en-IN',
 }: AppAwareChatScreenProps) {
   const activeRouter = useMemo<CommandRouter>(
     () => router ?? new HybridCommandRouter({ skillStore, screenControl }),
     [router, skillStore, screenControl],
   );
+  const activeExecutor = useMemo<ActionExecutor>(
+    () => actionExecutor ?? new ActionExecutor({ screenControl }),
+    [actionExecutor, screenControl],
+  );
+  const liveBridgeAvailable = activeExecutor.isLiveBridgeAvailable();
   const initialContext = useMemo<AppContextEntry>(() => {
     const detected = resolveAppContextFromPackage(screenControl.getActivePackageName());
     if (detected) return detected;
@@ -179,9 +199,15 @@ export function AppAwareChatScreen({
   );
   const [skillDrawerOpen, setSkillDrawerOpen] = useState(false);
   const [skillsVersion, setSkillsVersion] = useState(0);
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>(() =>
+    liveBridgeAvailable ? 'LIVE' : 'DRY_RUN',
+  );
+  const [modeNotice, setModeNotice] = useState<string | null>(null);
 
   const activeAppRef = useRef(activeApp);
   activeAppRef.current = activeApp;
+  const executionModeRef = useRef(executionMode);
+  executionModeRef.current = executionMode;
   const autoSendVoiceRef = useRef(autoSendVoice);
   autoSendVoiceRef.current = autoSendVoice;
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -242,11 +268,40 @@ export function AppAwareChatScreen({
         history: historyWithUser,
       });
 
+      // Phase 03: Execute SAFE matched actions immediately in DRY_RUN or LIVE mode
+      let replyText = routeResult.replyText;
+      let execMode: ExecutionMode | undefined;
+      let execResults: ChatMessage['executionResults'];
+      let fallbackNeeded: boolean | undefined;
+
+      if (
+        (routeResult.routeDecision === 'FAST_INTENT' ||
+          routeResult.routeDecision === 'SKILL_DOC') &&
+        routeResult.matchedSkillId &&
+        routeResult.matchedActionId
+      ) {
+        const card = skillStore.getSkillById(routeResult.matchedSkillId);
+        const action = card?.actions.find((a) => a.id === routeResult.matchedActionId);
+        if (action && action.safetyLevel === 'SAFE') {
+          const summary = activeExecutor.execute({
+            appId: targetApp.appId,
+            action,
+            inputText: clean,
+            mode: executionModeRef.current,
+            confirmedByUser: false,
+          });
+          execMode = summary.mode;
+          execResults = summary.steps;
+          fallbackNeeded = summary.fallbackNeeded;
+          replyText = `${routeResult.replyText}\n\n${summary.summaryText}`;
+        }
+      }
+
       const assistantMsg: ChatMessage = {
         id: createChatMessageId('asst'),
         appId: targetApp.appId,
         role: 'ASSISTANT',
-        text: routeResult.replyText,
+        text: replyText,
         source,
         timestamp: routeResult.loggedAt,
         routeHint: routeResult.routeDecision,
@@ -256,6 +311,9 @@ export function AppAwareChatScreen({
         confidence: routeResult.confidence,
         stepsPreview: routeResult.stepsPreview,
         pendingAction: routeResult.pendingAction,
+        executionMode: execMode,
+        executionResults: execResults,
+        fallbackNeeded,
       };
 
       const updated = repository.appendMessage(assistantMsg);
@@ -266,7 +324,7 @@ export function AppAwareChatScreen({
         setVoiceState('idle');
       }
     },
-    [activeRouter, repository],
+    [activeExecutor, activeRouter, repository, skillStore],
   );
 
   const handleResolvePendingAction = useCallback(
@@ -274,25 +332,67 @@ export function AppAwareChatScreen({
       if (!msg.pendingAction || msg.pendingAction.status !== 'PENDING') return;
       repository.updateMessagePendingActionStatus(activeApp.appId, msg.id, decision);
 
-      const logText =
-        decision === 'CONFIRMED'
-          ? `[Dry-Run Confirmed] Approved "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel}. No live Android action executed in Phase 02 (Phase 03 executes).`
-          : `[Cancelled] "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel} was cancelled safely.`;
+      if (decision === 'CANCELLED') {
+        const updated = repository.appendMessage({
+          id: createChatMessageId('asst'),
+          appId: activeApp.appId,
+          role: 'ASSISTANT',
+          text: `[Cancelled] "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel} was cancelled safely (zero steps executed).`,
+          source: msg.source,
+          timestamp: Date.now(),
+          routeHint: 'NEEDS_CONFIRMATION',
+          matchedSkillId: msg.pendingAction.skillId,
+          matchedActionId: msg.pendingAction.actionId,
+        });
+        setMessages(updated);
+        return;
+      }
+
+      // CONFIRMED -> execute through ActionExecutor with confirmedByUser=true
+      const card = skillStore.getSkillById(msg.pendingAction.skillId);
+      const action = card?.actions.find((a) => a.id === msg.pendingAction?.actionId);
+
+      if (!action || action.safetyLevel === 'BLOCKED') {
+        const updated = repository.appendMessage({
+          id: createChatMessageId('asst'),
+          appId: activeApp.appId,
+          role: 'ASSISTANT',
+          text: `[Blocked] "${msg.pendingAction.actionName}" could not be executed (missing or blocked by safety policy).`,
+          source: msg.source,
+          timestamp: Date.now(),
+          routeHint: 'BLOCKED',
+          matchedSkillId: msg.pendingAction.skillId,
+          matchedActionId: msg.pendingAction.actionId,
+        });
+        setMessages(updated);
+        return;
+      }
+
+      const summary = activeExecutor.execute({
+        appId: msg.pendingAction.appId,
+        action,
+        inputText: msg.pendingAction.originalInputText || msg.pendingAction.actionName,
+        mode: executionModeRef.current,
+        confirmedByUser: true,
+      });
 
       const updated = repository.appendMessage({
         id: createChatMessageId('asst'),
         appId: activeApp.appId,
         role: 'ASSISTANT',
-        text: logText,
+        text: `[Confirmed] ${summary.summaryText}`,
         source: msg.source,
         timestamp: Date.now(),
         routeHint: 'NEEDS_CONFIRMATION',
         matchedSkillId: msg.pendingAction.skillId,
         matchedActionId: msg.pendingAction.actionId,
+        executionMode: summary.mode,
+        executionResults: summary.steps,
+        fallbackNeeded: summary.fallbackNeeded,
       });
       setMessages(updated);
     },
-    [activeApp.appId, repository],
+    [activeApp.appId, activeExecutor, repository, skillStore],
   );
 
   // Listen to native Android SpeechRecognizer events (jarvis-draft-speech)
@@ -525,7 +625,7 @@ export function AppAwareChatScreen({
                     {activeApp.label}
                   </span>
                   <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0">
-                    Phase 02
+                    Phase 03
                   </span>
                 </div>
                 <p
@@ -540,13 +640,39 @@ export function AppAwareChatScreen({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                data-testid="app-chat-mode-toggle"
+                onClick={() => {
+                  const next: ExecutionMode = executionMode === 'DRY_RUN' ? 'LIVE' : 'DRY_RUN';
+                  setExecutionMode(next);
+                  if (next === 'LIVE' && !liveBridgeAvailable) {
+                    setModeNotice(
+                      'LIVE selected in browser — Android native bridge unavailable, so steps will simulate safely in DRY_RUN.',
+                    );
+                  } else {
+                    setModeNotice(null);
+                  }
+                }}
+                title="Toggle between simulated DRY_RUN and native Android LIVE execution"
+                className={`px-2 py-1.5 rounded-lg border text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
+                  executionMode === 'LIVE'
+                    ? liveBridgeAvailable
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-400/45 bg-amber-500/12 text-amber-200'
+                    : 'border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400/45'
+                }`}
+              >
+                {executionMode}
+              </button>
+
+              <button
+                type="button"
                 data-testid="app-chat-skills-btn"
                 onClick={() => setSkillDrawerOpen(true)}
                 title={`Manage Skill Cards for ${activeApp.label}`}
                 className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-mono text-cyan-200 transition-colors cursor-pointer"
               >
                 <BookOpen className="w-3 h-3" aria-hidden="true" />
-                <span>Skills</span>
+                <span className="hidden sm:inline">Skills</span>
                 <span className="px-1 rounded bg-cyan-400/20 text-[10px] text-cyan-100">
                   {enabledSkillsCount}
                 </span>
@@ -637,6 +763,15 @@ export function AppAwareChatScreen({
               )}
             </div>
           </div>
+
+          {modeNotice && (
+            <p
+              data-testid="app-chat-mode-notice"
+              className="text-[10px] font-mono text-amber-200/90 bg-amber-500/10 border border-amber-400/30 rounded-lg px-2.5 py-1"
+            >
+              {modeNotice}
+            </p>
+          )}
         </div>
       </header>
 
@@ -657,12 +792,10 @@ export function AppAwareChatScreen({
                 </h1>
                 <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
                   Messages here are isolated to <strong className="text-slate-200">{activeApp.label}</strong>
-                  {activeApp.packageName ? ` (${activeApp.packageName})` : ''}. Phase 02 routes commands
-                  through <span className="font-mono text-cyan-300">HybridCommandRouter</span> (
-                  <span className="font-mono text-emerald-300">FAST_INTENT</span> →{' '}
-                  <span className="font-mono text-sky-300">SKILL_DOC</span> →{' '}
-                  <span className="font-mono text-amber-300">VISUAL_FALLBACK</span>) with dry-run plans
-                  and safety confirmations.
+                  {activeApp.packageName ? ` (${activeApp.packageName})` : ''}. Phase 03 routes via{' '}
+                  <span className="font-mono text-cyan-300">HybridCommandRouter</span> and runs
+                  allowlisted Intents in <span className="font-mono text-emerald-300">{executionMode}</span>{' '}
+                  mode. Confirmation actions never execute until you approve them.
                 </p>
               </div>
               <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -714,14 +847,55 @@ export function AppAwareChatScreen({
                       {msg.text}
                     </p>
 
-                    {/* Dry-Run Step Preview for safe/visual routes */}
+                    {/* Per-step Execution Results (Phase 03) */}
+                    {!isUser &&
+                      msg.executionResults &&
+                      msg.executionResults.length > 0 && (
+                        <div className="rounded-lg border border-slate-700/80 bg-slate-950/85 px-2.5 py-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[9px] font-mono uppercase tracking-wider text-slate-400">
+                              Execution ({msg.executionMode || 'DRY_RUN'})
+                            </p>
+                            {msg.fallbackNeeded && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-amber-400/40 bg-amber-500/12 text-amber-200">
+                                Visual Fallback Needed
+                              </span>
+                            )}
+                          </div>
+                          <ul className="space-y-1">
+                            {msg.executionResults.map((step) => (
+                              <li
+                                key={step.stepIndex}
+                                className="flex items-start justify-between gap-2 text-[10px] font-mono"
+                              >
+                                <span className="text-slate-200 leading-snug min-w-0">
+                                  {step.stepIndex}. {step.stepType}: {step.target}
+                                  <span className="block text-[9px] text-slate-400">
+                                    {step.message}
+                                  </span>
+                                </span>
+                                <span
+                                  className={`shrink-0 px-1.5 py-0.5 rounded border text-[9px] ${getStepBadgeClasses(
+                                    step.status,
+                                  )}`}
+                                >
+                                  {step.status}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                    {/* Dry-Run Step Preview for pending/visual routes without execution results */}
                     {!isUser &&
                       !msg.pendingAction &&
+                      (!msg.executionResults || msg.executionResults.length === 0) &&
                       msg.stepsPreview &&
                       msg.stepsPreview.length > 0 && (
                         <div className="rounded-lg border border-slate-700/70 bg-slate-950/75 px-2.5 py-2 space-y-1">
                           <p className="text-[9px] font-mono uppercase tracking-wider text-slate-400">
-                            Dry-Run Plan
+                            Planned Steps
                           </p>
                           <ul className="space-y-0.5">
                             {msg.stepsPreview.map((step, idx) => (
@@ -788,7 +962,9 @@ export function AppAwareChatScreen({
                               onClick={() => handleResolvePendingAction(msg, 'CONFIRMED')}
                               className="flex-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors"
                             >
-                              Confirm (Dry-Run)
+                              {executionMode === 'LIVE' && liveBridgeAvailable
+                                ? 'Confirm & Open Draft'
+                                : 'Confirm (Dry-Run)'}
                             </button>
                             <button
                               type="button"

@@ -53648,6 +53648,31 @@ function getActiveTargetPackage() {
 		return null;
 	}
 }
+/**
+* Phase 03 helper checking whether the standalone native AppActionExecutor
+* bridge method is available in the current runtime.
+*/
+function hasNativeAppActionExecutor() {
+	return typeof window !== "undefined" && typeof window.JarvisNative?.executeAppAction === "function";
+}
+/**
+* Phase 03 helper invoking the allowlisted native AppActionExecutor.java.
+* Returns null if the native bridge is unavailable (browser / dry-run mode).
+*/
+function executeNativeAppAction(payloadJson) {
+	if (typeof window === "undefined" || typeof window.JarvisNative?.executeAppAction !== "function") return null;
+	try {
+		const res = window.JarvisNative.executeAppAction(payloadJson);
+		return typeof res === "string" ? res : null;
+	} catch {
+		return JSON.stringify({
+			ok: false,
+			status: "EXECUTION_ERROR",
+			message: "Failed to invoke native AppActionExecutor.",
+			fallbackNeeded: true
+		});
+	}
+}
 // src/utils/authHelpers.ts
 function extractAuthErrorCode(error) {
 	if (typeof error === "object" && error !== null && "code" in error) return String(error.code || "").trim();
@@ -84464,6 +84489,394 @@ var JarvisScreenControlAdapter = class {
 	}
 };
 var defaultScreenControlAdapter = new JarvisScreenControlAdapter();
+// src/appAware/automation/actionExecutor.ts
+var defaultNativeActionBridge = {
+	isAvailable: () => hasNativeAppActionExecutor(),
+	execute: (payloadJson) => executeNativeAppAction(payloadJson)
+};
+var SETTINGS_ALLOWLIST = /* @__PURE__ */ new Set([
+	"wifi",
+	"bluetooth",
+	"display",
+	"brightness",
+	"sound",
+	"volume",
+	"battery",
+	"settings",
+	"app_settings"
+]);
+var YOUTUBE_ALLOWLIST = /* @__PURE__ */ new Set([
+	"open",
+	"search",
+	"play_pause",
+	"mute"
+]);
+var WHATSAPP_ALLOWLIST = /* @__PURE__ */ new Set(["open", "draft_message"]);
+var UI_ONLY_STEP_TYPES = /* @__PURE__ */ new Set([
+	"TAP_TEXT",
+	"TYPE_TEXT",
+	"SCROLL",
+	"WAIT"
+]);
+/**
+* Deterministic parameter extractor for YouTube search queries,
+* WhatsApp recipient/message drafts, and Settings panel targets.
+*/
+function extractActionParams(inputText, appId, actionId) {
+	const raw = inputText.trim();
+	const lower = raw.toLowerCase();
+	if (appId === "com.android.settings" || actionId.startsWith("settings_")) {
+		if (/\b(wi-?fi|wireless)\b/i.test(lower) || actionId.includes("wifi")) return { settingsTarget: "wifi" };
+		if (/\bbluetooth\b/i.test(lower) || actionId.includes("bluetooth")) return { settingsTarget: "bluetooth" };
+		if (/\bbrightness\b/i.test(lower)) return { settingsTarget: "brightness" };
+		if (/\b(display|dark mode|screen)\b/i.test(lower) || actionId.includes("display")) return { settingsTarget: "display" };
+		if (/\b(sound|volume|audio|ringer)\b/i.test(lower) || actionId.includes("sound")) return { settingsTarget: "sound" };
+		if (/\bbattery\b/i.test(lower) || actionId.includes("battery")) return { settingsTarget: "battery" };
+		return { settingsTarget: "settings" };
+	}
+	if (appId === "com.google.android.youtube" || actionId.startsWith("youtube_")) {
+		const cleaned = raw.replace(/^(?:please\s+)?(?:jarvis\s+)?/i, "").replace(/^(?:search\s+(?:for\s+)?(?:video|youtube)?|look\s+up\s+(?:video)?|find\s+(?:a\s+)?video|open\s+youtube\s+and\s+(?:search|play)|play(?:\s+video)?)\s*(?:for|about|of)?\s*/i, "").replace(/\s+on\s+youtube\s*$/i, "").replace(/[.!?]+$/g, "").trim();
+		if (cleaned) return { query: cleaned };
+		return {};
+	}
+	if (appId === "com.whatsapp" || appId === "com.whatsapp.w4b" || actionId.startsWith("whatsapp_")) {
+		const sayingMatch = raw.match(/(?:send(?:\s+(?:a|an))?(?:\s+whatsapp)?(?:\s+message)?\s+to|message(?:\s+to)?|text|reply\s+to)\s+([^:,]+?)\s+(?:saying|that|with\s+text|message)\s+(.+)$/i);
+		if (sayingMatch) return {
+			recipient: sayingMatch[1].trim(),
+			message: sayingMatch[2].trim()
+		};
+		const sendToMatch = raw.match(/^send\s+(?:whatsapp\s+)?(.+?)\s+to\s+([a-z0-9._\s-]{2,32}?)(?:\s+on\s+whatsapp)?$/i);
+		if (sendToMatch && !/^(?:a\s+)?(?:whatsapp\s+)?message$/i.test(sendToMatch[1].trim())) return {
+			message: sendToMatch[1].trim(),
+			recipient: sendToMatch[2].trim()
+		};
+		const waColonMatch = raw.match(/^(?:open\s+)?whatsapp\s+([^:]+?)\s*:\s*(.+)$/i);
+		if (waColonMatch) return {
+			recipient: waColonMatch[1].trim(),
+			message: waColonMatch[2].trim()
+		};
+		const waInlineMatch = raw.match(/^whatsapp\s+([a-zA-Z][a-zA-Z0-9._-]*)\s+(.+)$/i);
+		if (waInlineMatch) return {
+			recipient: waInlineMatch[1].trim(),
+			message: waInlineMatch[2].trim()
+		};
+		const recipientOnlyMatch = raw.match(/(?:send(?:\s+(?:a|an))?(?:\s+whatsapp)?(?:\s+message)?\s+to|open\s+chat\s+(?:with|for)?|show\s+chat\s+(?:with|for)?|reply\s+to)\s+(.+)$/i);
+		if (recipientOnlyMatch) {
+			const cleanRecipient = recipientOnlyMatch[1].replace(/\s+on\s+whatsapp$/i, "").trim();
+			if (cleanRecipient) return { recipient: cleanRecipient };
+		}
+	}
+	return {};
+}
+/**
+* Strictly maps a SkillAction step + extracted params to an allowlisted
+* native AppActionExecutor payload. Returns null for UI-only or un-allowlisted steps.
+*/
+function resolveAllowlistedNativePayload(appId, action, step, params) {
+	if (action.safetyLevel === "BLOCKED") return null;
+	if (appId === "com.android.settings") {
+		let target = params.settingsTarget || "settings";
+		const upperTarget = step.target.toUpperCase();
+		if (upperTarget.includes("WIFI")) target = "wifi";
+		else if (upperTarget.includes("BLUETOOTH")) target = "bluetooth";
+		else if (upperTarget.includes("DISPLAY")) target = "display";
+		else if (upperTarget.includes("SOUND")) target = "sound";
+		else if (upperTarget.includes("BATTERY")) target = "battery";
+		if (!SETTINGS_ALLOWLIST.has(target)) return null;
+		return {
+			appId: "com.android.settings",
+			action: target,
+			safetyLevel: action.safetyLevel,
+			params: {}
+		};
+	}
+	if (appId === "com.google.android.youtube") {
+		const idLower = action.id.toLowerCase();
+		const targetUpper = step.target.toUpperCase();
+		let ytAction = "";
+		if (targetUpper.includes("PLAY_PAUSE") || idLower.includes("pause")) ytAction = "play_pause";
+		else if (targetUpper.includes("MUTE") || idLower.includes("mute")) ytAction = "mute";
+		else if (step.type === "DEEP_LINK" || idLower.includes("search")) ytAction = "search";
+		else if (step.type === "OPEN_INTENT") ytAction = "open";
+		if (!YOUTUBE_ALLOWLIST.has(ytAction)) return null;
+		const outParams = {};
+		if (ytAction === "search" && params.query) outParams.query = params.query;
+		return {
+			appId: "com.google.android.youtube",
+			action: ytAction,
+			safetyLevel: action.safetyLevel,
+			params: outParams
+		};
+	}
+	if (appId === "com.whatsapp" || appId === "com.whatsapp.w4b") {
+		const idLower = action.id.toLowerCase();
+		let waAction = "";
+		if (idLower.includes("send") || idLower.includes("draft")) waAction = "draft_message";
+		else if (idLower.includes("open")) waAction = "open";
+		if (!WHATSAPP_ALLOWLIST.has(waAction)) return null;
+		const outParams = {};
+		if (waAction === "draft_message") {
+			if (params.recipient) outParams.recipient = params.recipient;
+			if (params.message) outParams.message = params.message;
+		}
+		return {
+			appId: "com.whatsapp",
+			action: waAction,
+			safetyLevel: action.safetyLevel,
+			params: outParams
+		};
+	}
+	return null;
+}
+function parseNativeResult(raw) {
+	if (!raw) return {
+		ok: false,
+		status: "EXECUTION_ERROR",
+		message: "Native executor bridge returned no response.",
+		fallbackNeeded: true
+	};
+	try {
+		const parsed = JSON.parse(raw);
+		const ok = Boolean(parsed.ok);
+		const statusRaw = typeof parsed.status === "string" ? parsed.status : "EXECUTION_ERROR";
+		return {
+			ok,
+			status: [
+				"OK",
+				"APP_NOT_INSTALLED",
+				"UNSUPPORTED_ACTION",
+				"SECURITY_ERROR",
+				"EXECUTION_ERROR"
+			].includes(statusRaw) ? statusRaw : "EXECUTION_ERROR",
+			message: typeof parsed.message === "string" && parsed.message.trim() ? parsed.message.trim() : ok ? "Action executed." : "Action failed.",
+			fallbackNeeded: typeof parsed.fallbackNeeded === "boolean" ? parsed.fallbackNeeded : !ok
+		};
+	} catch {
+		return {
+			ok: false,
+			status: "EXECUTION_ERROR",
+			message: "Malformed response from native executor.",
+			fallbackNeeded: true
+		};
+	}
+}
+/**
+* Phase 03 — Allowlisted Execution Layer supporting explicit DRY_RUN and LIVE modes.
+*
+* Safety invariants:
+* - BLOCKED actions NEVER execute (even if confirmedByUser is true).
+* - CONFIRM actions NEVER execute unless confirmedByUser is explicitly true.
+* - DRY_RUN mode NEVER invokes the native Android bridge.
+* - WhatsApp draft_message ALWAYS opens a pre-filled composer (never auto-sends).
+* - UI-only steps or failed native intents return fallbackNeeded=true pointing to Visual Fallback.
+*/
+var ActionExecutor = class {
+	constructor(options = {}) {
+		this.nativeBridge = options.nativeBridge ?? defaultNativeActionBridge;
+		this.screenControl = options.screenControl ?? defaultScreenControlAdapter;
+	}
+	isLiveBridgeAvailable() {
+		return this.nativeBridge.isAvailable();
+	}
+	execute(request) {
+		const params = extractActionParams(request.inputText, request.appId, request.action.id);
+		if (request.action.safetyLevel === "BLOCKED") return {
+			ok: false,
+			mode: request.mode,
+			usedFallbackMode: false,
+			fallbackNeeded: false,
+			summaryText: `Blocked by safety policy: "${request.action.name}" cannot be executed.`,
+			steps: [],
+			params
+		};
+		if (request.action.safetyLevel === "CONFIRM" && !request.confirmedByUser) return {
+			ok: false,
+			mode: request.mode,
+			usedFallbackMode: false,
+			fallbackNeeded: false,
+			summaryText: `Waiting for user confirmation before running "${request.action.name}".`,
+			steps: [],
+			params
+		};
+		const liveRequested = request.mode === "LIVE";
+		const bridgeAvailable = this.nativeBridge.isAvailable();
+		const usedFallbackMode = liveRequested && !bridgeAvailable;
+		if ((liveRequested && bridgeAvailable ? "LIVE" : "DRY_RUN") === "DRY_RUN") {
+			const steps = request.action.steps.map((step, idx) => ({
+				stepIndex: idx + 1,
+				stepType: step.type,
+				target: step.target,
+				status: "SKIPPED_DRY_RUN",
+				message: usedFallbackMode ? "Android native bridge unavailable — simulated in DRY_RUN." : "Simulated step (DRY_RUN mode)."
+			}));
+			const paramNote = this.formatParamNote(params);
+			return {
+				ok: true,
+				mode: "DRY_RUN",
+				usedFallbackMode,
+				fallbackNeeded: false,
+				summaryText: usedFallbackMode ? `[DRY_RUN fallback] Android bridge unavailable in browser — simulated "${request.action.name}"${paramNote}.` : `[DRY_RUN] Simulated "${request.action.name}" (${steps.length} step${steps.length === 1 ? "" : "s"})${paramNote}.`,
+				steps,
+				params
+			};
+		}
+		const stepResults = [];
+		let dispatchedNativeIntent = false;
+		let anyFailed = false;
+		let fallbackNeeded = false;
+		for (let idx = 0; idx < request.action.steps.length; idx += 1) {
+			const step = request.action.steps[idx];
+			if ((request.appId === "com.whatsapp" || request.appId === "com.whatsapp.w4b") && request.action.id.toLowerCase().includes("send")) {
+				if (!dispatchedNativeIntent) {
+					dispatchedNativeIntent = true;
+					const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
+					if (!payload) {
+						anyFailed = true;
+						fallbackNeeded = true;
+						stepResults.push({
+							stepIndex: idx + 1,
+							stepType: step.type,
+							target: step.target,
+							status: "FAILED",
+							nativeStatus: "UNSUPPORTED_ACTION",
+							message: "WhatsApp action payload rejected by allowlist."
+						});
+						break;
+					}
+					const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
+					if (!nativeRes.ok) {
+						anyFailed = true;
+						if (nativeRes.fallbackNeeded) fallbackNeeded = true;
+						stepResults.push({
+							stepIndex: idx + 1,
+							stepType: step.type,
+							target: step.target,
+							status: "FAILED",
+							nativeStatus: nativeRes.status,
+							message: nativeRes.message
+						});
+						break;
+					}
+					stepResults.push({
+						stepIndex: idx + 1,
+						stepType: "DEEP_LINK",
+						target: "com.whatsapp (draft composer)",
+						status: "OK",
+						nativeStatus: nativeRes.status,
+						message: nativeRes.message
+					});
+					if (idx + 1 < request.action.steps.length) stepResults.push({
+						stepIndex: idx + 2,
+						stepType: "SCREEN_CHECK",
+						target: "Manual Send confirmation",
+						status: "HANDOFF_VISUAL",
+						message: "Composer opened pre-filled. Please select contact & tap Send manually."
+					});
+					break;
+				}
+			}
+			if (step.type === "OPEN_INTENT" || step.type === "DEEP_LINK") {
+				const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
+				if (!payload) {
+					anyFailed = true;
+					fallbackNeeded = true;
+					stepResults.push({
+						stepIndex: idx + 1,
+						stepType: step.type,
+						target: step.target,
+						status: "FAILED",
+						nativeStatus: "UNSUPPORTED_ACTION",
+						message: `Step "${step.target}" is not in the Phase 03 native allowlist.`
+					});
+					continue;
+				}
+				dispatchedNativeIntent = true;
+				const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
+				if (nativeRes.ok) stepResults.push({
+					stepIndex: idx + 1,
+					stepType: step.type,
+					target: step.target,
+					status: "OK",
+					nativeStatus: nativeRes.status,
+					message: nativeRes.message
+				});
+				else {
+					anyFailed = true;
+					if (nativeRes.fallbackNeeded) fallbackNeeded = true;
+					stepResults.push({
+						stepIndex: idx + 1,
+						stepType: step.type,
+						target: step.target,
+						status: "FAILED",
+						nativeStatus: nativeRes.status,
+						message: nativeRes.message
+					});
+				}
+				continue;
+			}
+			if (UI_ONLY_STEP_TYPES.has(step.type)) {
+				if (!dispatchedNativeIntent && (request.appId === "com.whatsapp" || request.appId === "com.whatsapp.w4b") && request.action.id.toLowerCase().includes("open")) {
+					dispatchedNativeIntent = true;
+					const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
+					if (payload) {
+						const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
+						stepResults.push({
+							stepIndex: idx + 1,
+							stepType: "OPEN_INTENT",
+							target: "com.whatsapp",
+							status: nativeRes.ok ? "OK" : "FAILED",
+							nativeStatus: nativeRes.status,
+							message: nativeRes.message
+						});
+						if (!nativeRes.ok) {
+							anyFailed = true;
+							fallbackNeeded = true;
+							break;
+						}
+					}
+				}
+				fallbackNeeded = true;
+				stepResults.push({
+					stepIndex: idx + 1,
+					stepType: step.type,
+					target: step.target,
+					status: "HANDOFF_VISUAL",
+					message: "UI interaction step handed off to Visual Fallback (ScreenControlAdapter)."
+				});
+				continue;
+			}
+			stepResults.push({
+				stepIndex: idx + 1,
+				stepType: step.type,
+				target: step.target,
+				status: dispatchedNativeIntent ? "OK" : "HANDOFF_VISUAL",
+				message: dispatchedNativeIntent ? "Verify result on screen." : "Enable Screen Casting for visual verification."
+			});
+		}
+		const castStatus = this.screenControl.getStatus();
+		const visualTip = fallbackNeeded ? castStatus.connected ? " Visual Fallback is ready (Screen Casting connected)." : " Start Screen Casting via the top-bar toggle for Visual Fallback." : "";
+		const ok = !anyFailed && dispatchedNativeIntent;
+		const summaryText = anyFailed ? `[LIVE] "${request.action.name}" hit a native error or missing app.${visualTip}` : fallbackNeeded ? `[LIVE] Partial execution for "${request.action.name}" — UI step(s) need Visual Fallback.${visualTip}` : `[LIVE] Executed "${request.action.name}" successfully via Android native intent.`;
+		return {
+			ok,
+			mode: "LIVE",
+			usedFallbackMode: false,
+			fallbackNeeded,
+			summaryText,
+			steps: stepResults,
+			params
+		};
+	}
+	formatParamNote(params) {
+		const parts = [];
+		if (params.settingsTarget) parts.push(`target=${params.settingsTarget}`);
+		if (params.query) parts.push(`query="${params.query}"`);
+		if (params.recipient) parts.push(`recipient="${params.recipient}"`);
+		if (params.message) parts.push(`message="${params.message}"`);
+		return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
+	}
+};
+new ActionExecutor();
 // src/appAware/skills/skillSchema.ts
 var VALID_SOURCE_FORMATS = [
 	"JSON",
@@ -85344,6 +85757,7 @@ var HybridCommandRouter = class {
 				actionName: action.name,
 				riskReason,
 				stepsPreview,
+				originalInputText: request.inputText.trim(),
 				status: "PENDING"
 			};
 			return {
@@ -85437,9 +85851,34 @@ function sanitizePendingAction(raw) {
 		actionName: rec.actionName,
 		riskReason: rec.riskReason,
 		stepsPreview: sanitizeStringArray(rec.stepsPreview) ?? [],
+		originalInputText: typeof rec.originalInputText === "string" ? rec.originalInputText : void 0,
 		status,
 		resolvedAt: typeof rec.resolvedAt === "number" && Number.isFinite(rec.resolvedAt) ? rec.resolvedAt : void 0
 	};
+}
+var VALID_STEP_STATUSES = [
+	"OK",
+	"FAILED",
+	"SKIPPED_DRY_RUN",
+	"HANDOFF_VISUAL"
+];
+function sanitizeExecutionResults(raw) {
+	if (!Array.isArray(raw)) return void 0;
+	const list = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+		const rec = item;
+		if (typeof rec.stepIndex !== "number" || typeof rec.stepType !== "string" || typeof rec.target !== "string" || typeof rec.message !== "string" || typeof rec.status !== "string" || !VALID_STEP_STATUSES.includes(rec.status)) continue;
+		list.push({
+			stepIndex: rec.stepIndex,
+			stepType: rec.stepType,
+			target: rec.target,
+			status: rec.status,
+			message: rec.message,
+			nativeStatus: typeof rec.nativeStatus === "string" ? rec.nativeStatus : void 0
+		});
+	}
+	return list.length > 0 ? list : void 0;
 }
 function sanitizeMessage(raw) {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -85461,7 +85900,10 @@ function sanitizeMessage(raw) {
 		matchedActionId: typeof rec.matchedActionId === "string" ? rec.matchedActionId : void 0,
 		confidence: typeof rec.confidence === "number" && Number.isFinite(rec.confidence) ? rec.confidence : void 0,
 		stepsPreview: sanitizeStringArray(rec.stepsPreview),
-		pendingAction: sanitizePendingAction(rec.pendingAction)
+		pendingAction: sanitizePendingAction(rec.pendingAction),
+		executionMode: rec.executionMode === "DRY_RUN" || rec.executionMode === "LIVE" ? rec.executionMode : void 0,
+		executionResults: sanitizeExecutionResults(rec.executionResults),
+		fallbackNeeded: typeof rec.fallbackNeeded === "boolean" ? rec.fallbackNeeded : void 0
 	};
 }
 function normalizeAppKey(appId) {
@@ -86092,16 +86534,19 @@ function getRouteBadgeClasses(route) {
 		default: return "border-slate-600/60 bg-slate-800/60 text-slate-300";
 	}
 }
+function getStepBadgeClasses(status) {
+	switch (status) {
+		case "OK": return "border-emerald-400/40 bg-emerald-500/12 text-emerald-300";
+		case "FAILED": return "border-rose-400/45 bg-rose-500/12 text-rose-300";
+		case "HANDOFF_VISUAL": return "border-amber-400/45 bg-amber-500/12 text-amber-200";
+		default: return "border-slate-600/60 bg-slate-800/80 text-slate-300";
+	}
+}
 /**
-* Phase 02 — App-Aware Chat Shell with Hybrid Router, Dynamic Skill Cards, and Safety Gate.
-*
-* Pre-scopes the chat screen on launch to the active/last-opened target app
-* (falling back to "General"), persists per-app conversation history locally,
-* routes commands through HybridCommandRouter (FAST_INTENT > SKILL_DOC > VISUAL_FALLBACK),
-* gates CONFIRM/BLOCKED actions safely, and delegates casting/control strictly through
-* ScreenControlAdapter.
+* Phase 03 — App-Aware Chat Shell with Hybrid Router, Dynamic Skill Cards,
+* Safety Confirmation Gate, and Allowlisted Execution Layer (DRY_RUN / LIVE).
 */
-function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, router, repository = defaultAppChatRepository, screenControl = defaultScreenControlAdapter, skillStore = defaultSkillLibraryStore, voiceLanguage = "en-IN" }) {
+function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, router, repository = defaultAppChatRepository, screenControl = defaultScreenControlAdapter, skillStore = defaultSkillLibraryStore, actionExecutor, voiceLanguage = "en-IN" }) {
 	const activeRouter = (0, import_react.useMemo)(() => router ?? new HybridCommandRouter({
 		skillStore,
 		screenControl
@@ -86110,6 +86555,8 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 		skillStore,
 		screenControl
 	]);
+	const activeExecutor = (0, import_react.useMemo)(() => actionExecutor ?? new ActionExecutor({ screenControl }), [actionExecutor, screenControl]);
+	const liveBridgeAvailable = activeExecutor.isLiveBridgeAvailable();
 	const initialContext = (0, import_react.useMemo)(() => {
 		const detected = resolveAppContextFromPackage(screenControl.getActivePackageName());
 		if (detected) return detected;
@@ -86128,8 +86575,12 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 	const [controlStatus, setControlStatus] = (0, import_react.useState)(() => screenControl.getStatus());
 	const [skillDrawerOpen, setSkillDrawerOpen] = (0, import_react.useState)(false);
 	const [skillsVersion, setSkillsVersion] = (0, import_react.useState)(0);
+	const [executionMode, setExecutionMode] = (0, import_react.useState)(() => liveBridgeAvailable ? "LIVE" : "DRY_RUN");
+	const [modeNotice, setModeNotice] = (0, import_react.useState)(null);
 	const activeAppRef = (0, import_react.useRef)(activeApp);
 	activeAppRef.current = activeApp;
+	const executionModeRef = (0, import_react.useRef)(executionMode);
+	executionModeRef.current = executionMode;
 	const autoSendVoiceRef = (0, import_react.useRef)(autoSendVoice);
 	autoSendVoiceRef.current = autoSendVoice;
 	const messagesEndRef = (0, import_react.useRef)(null);
@@ -86179,11 +86630,31 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 			source,
 			history: historyWithUser
 		});
+		let replyText = routeResult.replyText;
+		let execMode;
+		let execResults;
+		let fallbackNeeded;
+		if ((routeResult.routeDecision === "FAST_INTENT" || routeResult.routeDecision === "SKILL_DOC") && routeResult.matchedSkillId && routeResult.matchedActionId) {
+			const action = skillStore.getSkillById(routeResult.matchedSkillId)?.actions.find((a) => a.id === routeResult.matchedActionId);
+			if (action && action.safetyLevel === "SAFE") {
+				const summary = activeExecutor.execute({
+					appId: targetApp.appId,
+					action,
+					inputText: clean,
+					mode: executionModeRef.current,
+					confirmedByUser: false
+				});
+				execMode = summary.mode;
+				execResults = summary.steps;
+				fallbackNeeded = summary.fallbackNeeded;
+				replyText = `${routeResult.replyText}\n\n${summary.summaryText}`;
+			}
+		}
 		const assistantMsg = {
 			id: createChatMessageId("asst"),
 			appId: targetApp.appId,
 			role: "ASSISTANT",
-			text: routeResult.replyText,
+			text: replyText,
 			source,
 			timestamp: routeResult.loggedAt,
 			routeHint: routeResult.routeDecision,
@@ -86192,31 +86663,84 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 			matchedActionId: routeResult.matchedActionId,
 			confidence: routeResult.confidence,
 			stepsPreview: routeResult.stepsPreview,
-			pendingAction: routeResult.pendingAction
+			pendingAction: routeResult.pendingAction,
+			executionMode: execMode,
+			executionResults: execResults,
+			fallbackNeeded
 		};
 		const updated = repository.appendMessage(assistantMsg);
 		setMessages(updated);
 		setDraftText("");
 		setPendingSource("TEXT");
 		if (voiceStateRef.current === "stopped") setVoiceState("idle");
-	}, [activeRouter, repository]);
+	}, [
+		activeExecutor,
+		activeRouter,
+		repository,
+		skillStore
+	]);
 	const handleResolvePendingAction = (0, import_react.useCallback)((msg, decision) => {
 		if (!msg.pendingAction || msg.pendingAction.status !== "PENDING") return;
 		repository.updateMessagePendingActionStatus(activeApp.appId, msg.id, decision);
-		const logText = decision === "CONFIRMED" ? `[Dry-Run Confirmed] Approved "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel}. No live Android action executed in Phase 02 (Phase 03 executes).` : `[Cancelled] "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel} was cancelled safely.`;
+		if (decision === "CANCELLED") {
+			const updated = repository.appendMessage({
+				id: createChatMessageId("asst"),
+				appId: activeApp.appId,
+				role: "ASSISTANT",
+				text: `[Cancelled] "${msg.pendingAction.actionName}" for ${msg.pendingAction.appLabel} was cancelled safely (zero steps executed).`,
+				source: msg.source,
+				timestamp: Date.now(),
+				routeHint: "NEEDS_CONFIRMATION",
+				matchedSkillId: msg.pendingAction.skillId,
+				matchedActionId: msg.pendingAction.actionId
+			});
+			setMessages(updated);
+			return;
+		}
+		const action = skillStore.getSkillById(msg.pendingAction.skillId)?.actions.find((a) => a.id === msg.pendingAction?.actionId);
+		if (!action || action.safetyLevel === "BLOCKED") {
+			const updated = repository.appendMessage({
+				id: createChatMessageId("asst"),
+				appId: activeApp.appId,
+				role: "ASSISTANT",
+				text: `[Blocked] "${msg.pendingAction.actionName}" could not be executed (missing or blocked by safety policy).`,
+				source: msg.source,
+				timestamp: Date.now(),
+				routeHint: "BLOCKED",
+				matchedSkillId: msg.pendingAction.skillId,
+				matchedActionId: msg.pendingAction.actionId
+			});
+			setMessages(updated);
+			return;
+		}
+		const summary = activeExecutor.execute({
+			appId: msg.pendingAction.appId,
+			action,
+			inputText: msg.pendingAction.originalInputText || msg.pendingAction.actionName,
+			mode: executionModeRef.current,
+			confirmedByUser: true
+		});
 		const updated = repository.appendMessage({
 			id: createChatMessageId("asst"),
 			appId: activeApp.appId,
 			role: "ASSISTANT",
-			text: logText,
+			text: `[Confirmed] ${summary.summaryText}`,
 			source: msg.source,
 			timestamp: Date.now(),
 			routeHint: "NEEDS_CONFIRMATION",
 			matchedSkillId: msg.pendingAction.skillId,
-			matchedActionId: msg.pendingAction.actionId
+			matchedActionId: msg.pendingAction.actionId,
+			executionMode: summary.mode,
+			executionResults: summary.steps,
+			fallbackNeeded: summary.fallbackNeeded
 		});
 		setMessages(updated);
-	}, [activeApp.appId, repository]);
+	}, [
+		activeApp.appId,
+		activeExecutor,
+		repository,
+		skillStore
+	]);
 	(0, import_react.useEffect)(() => {
 		if (typeof window === "undefined") return;
 		const onNativeDraftSpeech = (ev) => {
@@ -86375,137 +86899,161 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 				className: "shrink-0 bg-[#050c1d]/95 backdrop-blur-xl border-b border-cyan-500/25 pt-[env(safe-area-inset-top)]",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "max-w-3xl mx-auto px-3 sm:px-5 pt-2.5 pb-2 space-y-2",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-between gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-2 min-w-0",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								"data-testid": "app-chat-menu-btn",
-								onClick: onOpenMenu,
-								"aria-label": "Open JARVIS navigation menu",
-								className: "p-1.5 rounded-lg text-cyan-200 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/70 cursor-pointer shrink-0",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, {
-									className: "w-4 h-4",
-									"aria-hidden": "true"
-								})
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "min-w-0",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-1.5",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
-											className: "w-3.5 h-3.5 text-cyan-400 shrink-0",
-											"aria-hidden": "true"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											"data-testid": "app-chat-active-label",
-											className: "text-sm font-semibold text-white truncate",
-											children: activeApp.label
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0",
-											children: "Phase 02"
-										})
-									]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									"data-testid": "app-chat-active-package",
-									className: "text-[10px] font-mono text-slate-400 truncate",
-									children: activeApp.packageName || "general context · no package bound"
-								})]
-							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-1.5 shrink-0",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
-									"data-testid": "app-chat-skills-btn",
-									onClick: () => setSkillDrawerOpen(true),
-									title: `Manage Skill Cards for ${activeApp.label}`,
-									className: "inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-mono text-cyan-200 transition-colors cursor-pointer",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, {
-											className: "w-3 h-3",
-											"aria-hidden": "true"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Skills" }),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "px-1 rounded bg-cyan-400/20 text-[10px] text-cyan-100",
-											children: enabledSkillsCount
-										})
-									]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									"data-testid": "app-chat-control-toggle",
-									onClick: handleToggleScreenControl,
-									title: "Start or stop existing Screen Casting / Control service",
-									className: `inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${controlStatus.privacyPaused ? "border-amber-400/40 bg-amber-500/10 text-amber-200" : controlStatus.connected ? "border-emerald-400/45 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400/45 hover:text-white"}`,
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											"aria-hidden": "true",
-											className: `w-1.5 h-1.5 rounded-full ${controlStatus.privacyPaused ? "bg-amber-400" : controlStatus.connected ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-slate-500"}`
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Cast, {
-											className: "w-3 h-3",
-											"aria-hidden": "true"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "hidden sm:inline",
-											children: controlLabel
-										})
-									]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									"data-testid": "app-chat-clear-btn",
-									onClick: handleClearCurrentAppHistory,
-									disabled: messages.length === 0,
-									"aria-label": `Clear chat history for ${activeApp.label}`,
-									title: `Clear history for ${activeApp.label} only`,
-									className: "p-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:text-rose-300 hover:border-rose-400/40 disabled:opacity-40 cursor-pointer",
-									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
-										className: "w-3.5 h-3.5",
+									"data-testid": "app-chat-menu-btn",
+									onClick: onOpenMenu,
+									"aria-label": "Open JARVIS navigation menu",
+									className: "p-1.5 rounded-lg text-cyan-200 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/70 cursor-pointer shrink-0",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, {
+										className: "w-4 h-4",
 										"aria-hidden": "true"
 									})
-								})
-							]
-						})]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-between gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5",
-							children: quickApps.map((app) => {
-								const isSelected = app.appId === activeApp.appId;
-								return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									"data-testid": `app-pill-${app.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-									onClick: () => handleSelectApp(app),
-									className: `px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 border transition-all cursor-pointer ${isSelected ? "bg-cyan-400 text-slate-950 border-cyan-300 font-semibold shadow-[0_0_12px_rgba(34,211,238,0.35)]" : "bg-slate-900/75 text-slate-300 border-slate-700/80 hover:border-cyan-400/40 hover:text-white"}`,
-									children: app.label
-								}, app.appId);
-							})
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "hidden sm:flex items-center gap-1.5 shrink-0",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: onOpenHomeDashboard,
-								className: "inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-cyan-200 hover:bg-slate-800/70 cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Dashboard" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, {
-									className: "w-3 h-3",
-									"aria-hidden": "true"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+												className: "w-3.5 h-3.5 text-cyan-400 shrink-0",
+												"aria-hidden": "true"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												"data-testid": "app-chat-active-label",
+												className: "text-sm font-semibold text-white truncate",
+												children: activeApp.label
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0",
+												children: "Phase 03"
+											})
+										]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										"data-testid": "app-chat-active-package",
+										className: "text-[10px] font-mono text-slate-400 truncate",
+										children: activeApp.packageName || "general context · no package bound"
+									})]
 								})]
-							}), onOpenLegacyAi && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: onOpenLegacyAi,
-								className: "inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-cyan-200 hover:bg-slate-800/70 cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Full AI" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, {
-									className: "w-3 h-3",
-									"aria-hidden": "true"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-1.5 shrink-0",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										"data-testid": "app-chat-mode-toggle",
+										onClick: () => {
+											const next = executionMode === "DRY_RUN" ? "LIVE" : "DRY_RUN";
+											setExecutionMode(next);
+											if (next === "LIVE" && !liveBridgeAvailable) setModeNotice("LIVE selected in browser — Android native bridge unavailable, so steps will simulate safely in DRY_RUN.");
+											else setModeNotice(null);
+										},
+										title: "Toggle between simulated DRY_RUN and native Android LIVE execution",
+										className: `px-2 py-1.5 rounded-lg border text-[10px] font-mono font-semibold transition-colors cursor-pointer ${executionMode === "LIVE" ? liveBridgeAvailable ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-300" : "border-amber-400/45 bg-amber-500/12 text-amber-200" : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400/45"}`,
+										children: executionMode
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										"data-testid": "app-chat-skills-btn",
+										onClick: () => setSkillDrawerOpen(true),
+										title: `Manage Skill Cards for ${activeApp.label}`,
+										className: "inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-mono text-cyan-200 transition-colors cursor-pointer",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, {
+												className: "w-3 h-3",
+												"aria-hidden": "true"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "hidden sm:inline",
+												children: "Skills"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "px-1 rounded bg-cyan-400/20 text-[10px] text-cyan-100",
+												children: enabledSkillsCount
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										"data-testid": "app-chat-control-toggle",
+										onClick: handleToggleScreenControl,
+										title: "Start or stop existing Screen Casting / Control service",
+										className: `inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${controlStatus.privacyPaused ? "border-amber-400/40 bg-amber-500/10 text-amber-200" : controlStatus.connected ? "border-emerald-400/45 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400/45 hover:text-white"}`,
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												"aria-hidden": "true",
+												className: `w-1.5 h-1.5 rounded-full ${controlStatus.privacyPaused ? "bg-amber-400" : controlStatus.connected ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-slate-500"}`
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Cast, {
+												className: "w-3 h-3",
+												"aria-hidden": "true"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "hidden sm:inline",
+												children: controlLabel
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										"data-testid": "app-chat-clear-btn",
+										onClick: handleClearCurrentAppHistory,
+										disabled: messages.length === 0,
+										"aria-label": `Clear chat history for ${activeApp.label}`,
+										title: `Clear history for ${activeApp.label} only`,
+										className: "p-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:text-rose-300 hover:border-rose-400/40 disabled:opacity-40 cursor-pointer",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+											className: "w-3.5 h-3.5",
+											"aria-hidden": "true"
+										})
+									})
+								]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5",
+								children: quickApps.map((app) => {
+									const isSelected = app.appId === activeApp.appId;
+									return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										"data-testid": `app-pill-${app.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+										onClick: () => handleSelectApp(app),
+										className: `px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 border transition-all cursor-pointer ${isSelected ? "bg-cyan-400 text-slate-950 border-cyan-300 font-semibold shadow-[0_0_12px_rgba(34,211,238,0.35)]" : "bg-slate-900/75 text-slate-300 border-slate-700/80 hover:border-cyan-400/40 hover:text-white"}`,
+										children: app.label
+									}, app.appId);
+								})
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "hidden sm:flex items-center gap-1.5 shrink-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: onOpenHomeDashboard,
+									className: "inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-cyan-200 hover:bg-slate-800/70 cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Dashboard" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, {
+										className: "w-3 h-3",
+										"aria-hidden": "true"
+									})]
+								}), onOpenLegacyAi && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: onOpenLegacyAi,
+									className: "inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-cyan-200 hover:bg-slate-800/70 cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Full AI" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, {
+										className: "w-3 h-3",
+										"aria-hidden": "true"
+									})]
 								})]
 							})]
-						})]
-					})]
+						}),
+						modeNotice && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							"data-testid": "app-chat-mode-notice",
+							className: "text-[10px] font-mono text-amber-200/90 bg-amber-500/10 border border-amber-400/30 rounded-lg px-2.5 py-1",
+							children: modeNotice
+						})
+					]
 				})
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("main", {
@@ -86537,29 +87085,19 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 											children: activeApp.label
 										}),
 										activeApp.packageName ? ` (${activeApp.packageName})` : "",
-										". Phase 02 routes commands through ",
+										". Phase 03 routes via",
+										" ",
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 											className: "font-mono text-cyan-300",
 											children: "HybridCommandRouter"
 										}),
-										" (",
+										" and runs allowlisted Intents in ",
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 											className: "font-mono text-emerald-300",
-											children: "FAST_INTENT"
+											children: executionMode
 										}),
-										" →",
 										" ",
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "font-mono text-sky-300",
-											children: "SKILL_DOC"
-										}),
-										" →",
-										" ",
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "font-mono text-amber-300",
-											children: "VISUAL_FALLBACK"
-										}),
-										") with dry-run plans and safety confirmations."
+										"mode. Confirmation actions never execute until you approve them."
 									]
 								})]
 							}),
@@ -86605,11 +87143,50 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 										className: "text-sm whitespace-pre-wrap break-words leading-relaxed",
 										children: msg.text
 									}),
-									!isUser && !msg.pendingAction && msg.stepsPreview && msg.stepsPreview.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									!isUser && msg.executionResults && msg.executionResults.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "rounded-lg border border-slate-700/80 bg-slate-950/85 px-2.5 py-2 space-y-1.5",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center justify-between gap-2",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "text-[9px] font-mono uppercase tracking-wider text-slate-400",
+												children: [
+													"Execution (",
+													msg.executionMode || "DRY_RUN",
+													")"
+												]
+											}), msg.fallbackNeeded && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-[9px] font-mono px-1.5 py-0.5 rounded border border-amber-400/40 bg-amber-500/12 text-amber-200",
+												children: "Visual Fallback Needed"
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+											className: "space-y-1",
+											children: msg.executionResults.map((step) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+												className: "flex items-start justify-between gap-2 text-[10px] font-mono",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+													className: "text-slate-200 leading-snug min-w-0",
+													children: [
+														step.stepIndex,
+														". ",
+														step.stepType,
+														": ",
+														step.target,
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: "block text-[9px] text-slate-400",
+															children: step.message
+														})
+													]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: `shrink-0 px-1.5 py-0.5 rounded border text-[9px] ${getStepBadgeClasses(step.status)}`,
+													children: step.status
+												})]
+											}, step.stepIndex))
+										})]
+									}),
+									!isUser && !msg.pendingAction && (!msg.executionResults || msg.executionResults.length === 0) && msg.stepsPreview && msg.stepsPreview.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "rounded-lg border border-slate-700/70 bg-slate-950/75 px-2.5 py-2 space-y-1",
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											className: "text-[9px] font-mono uppercase tracking-wider text-slate-400",
-											children: "Dry-Run Plan"
+											children: "Planned Steps"
 										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
 											className: "space-y-0.5",
 											children: msg.stepsPreview.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
@@ -86674,7 +87251,7 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 													"data-testid": "confirm-action-approve-btn",
 													onClick: () => handleResolvePendingAction(msg, "CONFIRMED"),
 													className: "flex-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors",
-													children: "Confirm (Dry-Run)"
+													children: executionMode === "LIVE" && liveBridgeAvailable ? "Confirm & Open Draft" : "Confirm (Dry-Run)"
 												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 													type: "button",
 													"data-testid": "confirm-action-cancel-btn",

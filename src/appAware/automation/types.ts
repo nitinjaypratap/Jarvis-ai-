@@ -24,6 +24,23 @@ export type SkillSourceFormat = 'JSON' | 'MARKDOWN' | 'PDF_CONVERTED';
 
 export type PendingActionStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED';
 
+export type ExecutionMode = 'DRY_RUN' | 'LIVE';
+
+export type StepExecutionStatus =
+  | 'OK'
+  | 'FAILED'
+  | 'SKIPPED_DRY_RUN'
+  | 'HANDOFF_VISUAL';
+
+export interface ExecutedStepResult {
+  readonly stepIndex: number;
+  readonly stepType: string;
+  readonly target: string;
+  readonly status: StepExecutionStatus;
+  readonly message: string;
+  readonly nativeStatus?: string;
+}
+
 export interface PendingConfirmationAction {
   readonly id: string;
   readonly appId: string;
@@ -34,6 +51,7 @@ export interface PendingConfirmationAction {
   readonly actionName: string;
   readonly riskReason: string;
   readonly stepsPreview: readonly string[];
+  readonly originalInputText?: string;
   readonly status: PendingActionStatus;
   readonly resolvedAt?: number;
 }
@@ -66,6 +84,9 @@ export interface ChatMessage {
   readonly confidence?: number;
   readonly stepsPreview?: readonly string[];
   readonly pendingAction?: PendingConfirmationAction;
+  readonly executionMode?: ExecutionMode;
+  readonly executionResults?: readonly ExecutedStepResult[];
+  readonly fallbackNeeded?: boolean;
 }
 
 export interface CommandRequest {

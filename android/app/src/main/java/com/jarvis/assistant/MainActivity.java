@@ -2075,6 +2075,19 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        /**
+         * Phase 03 minimal bridge delegating allowlisted Intents/deep-links strictly
+         * to standalone AppActionExecutor.java without touching casting/control services.
+         */
+        @JavascriptInterface
+        public String executeAppAction(String jsonPayload) {
+            try {
+                return AppActionExecutor.execute(MainActivity.this, jsonPayload);
+            } catch (Throwable t) {
+                return "{\"ok\":false,\"status\":\"EXECUTION_ERROR\",\"message\":\"Native executor error\",\"fallbackNeeded\":true}";
+            }
+        }
+
         @JavascriptInterface
         public boolean startScreenCoach() {
             runOnUiThread(() -> {

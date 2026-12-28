@@ -1,12 +1,15 @@
 import { GENERAL_APP_ID } from '../automation/appRegistry';
 import type {
   ChatMessage,
+  ExecutedStepResult,
+  ExecutionMode,
   InputSource,
   MessageRole,
   PendingActionStatus,
   PendingConfirmationAction,
   RouteDecision,
   SkillCardRef,
+  StepExecutionStatus,
 } from '../automation/types';
 
 export const APP_AWARE_CHAT_STORAGE_KEY = 'jarvis_app_aware_chat_v1';
@@ -89,9 +92,49 @@ function sanitizePendingAction(raw: unknown): PendingConfirmationAction | undefi
     actionName: rec.actionName,
     riskReason: rec.riskReason,
     stepsPreview: sanitizeStringArray(rec.stepsPreview) ?? [],
+    originalInputText:
+      typeof rec.originalInputText === 'string' ? rec.originalInputText : undefined,
     status,
-    resolvedAt: typeof rec.resolvedAt === 'number' && Number.isFinite(rec.resolvedAt) ? rec.resolvedAt : undefined,
+    resolvedAt:
+      typeof rec.resolvedAt === 'number' && Number.isFinite(rec.resolvedAt)
+        ? rec.resolvedAt
+        : undefined,
   };
+}
+
+const VALID_STEP_STATUSES: readonly StepExecutionStatus[] = [
+  'OK',
+  'FAILED',
+  'SKIPPED_DRY_RUN',
+  'HANDOFF_VISUAL',
+];
+
+function sanitizeExecutionResults(raw: unknown): ExecutedStepResult[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list: ExecutedStepResult[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    if (
+      typeof rec.stepIndex !== 'number' ||
+      typeof rec.stepType !== 'string' ||
+      typeof rec.target !== 'string' ||
+      typeof rec.message !== 'string' ||
+      typeof rec.status !== 'string' ||
+      !(VALID_STEP_STATUSES as readonly string[]).includes(rec.status)
+    ) {
+      continue;
+    }
+    list.push({
+      stepIndex: rec.stepIndex,
+      stepType: rec.stepType,
+      target: rec.target,
+      status: rec.status as StepExecutionStatus,
+      message: rec.message,
+      nativeStatus: typeof rec.nativeStatus === 'string' ? rec.nativeStatus : undefined,
+    });
+  }
+  return list.length > 0 ? list : undefined;
 }
 
 function sanitizeMessage(raw: unknown): ChatMessage | null {
@@ -134,6 +177,12 @@ function sanitizeMessage(raw: unknown): ChatMessage | null {
         : undefined,
     stepsPreview: sanitizeStringArray(rec.stepsPreview),
     pendingAction: sanitizePendingAction(rec.pendingAction),
+    executionMode:
+      rec.executionMode === 'DRY_RUN' || rec.executionMode === 'LIVE'
+        ? (rec.executionMode as ExecutionMode)
+        : undefined,
+    executionResults: sanitizeExecutionResults(rec.executionResults),
+    fallbackNeeded: typeof rec.fallbackNeeded === 'boolean' ? rec.fallbackNeeded : undefined,
   };
 }
 

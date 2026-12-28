@@ -325,6 +325,7 @@ export class HybridCommandRouter implements CommandRouter {
         actionName: action.name,
         riskReason,
         stepsPreview,
+        originalInputText: request.inputText.trim(),
         status: 'PENDING',
       };
 
