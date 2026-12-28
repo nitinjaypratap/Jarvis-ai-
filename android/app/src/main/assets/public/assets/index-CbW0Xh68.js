@@ -85415,7 +85415,7 @@ var STARTER_SKILL_CARDS = [
 		]
 	}
 ];
-function getDefaultStorage$1() {
+function getDefaultStorage$2() {
 	if (typeof window === "undefined") return null;
 	try {
 		return window.localStorage;
@@ -85440,7 +85440,7 @@ function cloneCard(card) {
 var SkillLibraryStore = class {
 	constructor(storage) {
 		this.memoryFallback = null;
-		this.storage = storage === void 0 ? getDefaultStorage$1() : storage;
+		this.storage = storage === void 0 ? getDefaultStorage$2() : storage;
 		this.ensureSeeded();
 	}
 	ensureSeeded() {
@@ -85811,7 +85811,7 @@ var VALID_ROUTES = [
 	"BLOCKED",
 	"UNROUTED"
 ];
-function getDefaultStorage() {
+function getDefaultStorage$1() {
 	if (typeof window === "undefined") return null;
 	try {
 		return window.localStorage;
@@ -85920,7 +85920,7 @@ function createChatMessageId(prefix = "msg") {
 */
 var AppChatRepository = class {
 	constructor(storage) {
-		this.storage = storage === void 0 ? getDefaultStorage() : storage;
+		this.storage = storage === void 0 ? getDefaultStorage$1() : storage;
 	}
 	readAllThreads() {
 		if (!this.storage) return {};
@@ -86017,6 +86017,580 @@ var AppChatRepository = class {
 	}
 };
 var defaultAppChatRepository = new AppChatRepository();
+// src/appAware/skills/skillAiClient.ts
+var SKILL_AI_CONFIG_STORAGE_KEY = "jarvis_app_aware_skill_ai_config_v1";
+var DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+var DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4o-mini";
+var DEFAULT_TIMEOUT_MS = 25e3;
+function getDefaultStorage() {
+	if (typeof window === "undefined") return null;
+	try {
+		return window.localStorage;
+	} catch {
+		return null;
+	}
+}
+function getDefaultModelForProvider(provider) {
+	return provider === "gemini" ? DEFAULT_GEMINI_MODEL : DEFAULT_OPENAI_COMPAT_MODEL;
+}
+function getDefaultSkillAiConfig() {
+	return {
+		provider: "gemini",
+		apiKey: "",
+		model: DEFAULT_GEMINI_MODEL,
+		baseUrl: ""
+	};
+}
+/**
+* Loads the user-supplied BYOK AI config from localStorage.
+* Never provides or falls back to any hardcoded API key.
+*/
+function loadSkillAiConfig(storage) {
+	const target = storage === void 0 ? getDefaultStorage() : storage;
+	if (!target) return getDefaultSkillAiConfig();
+	try {
+		const raw = target.getItem(SKILL_AI_CONFIG_STORAGE_KEY);
+		if (!raw) return getDefaultSkillAiConfig();
+		const parsed = JSON.parse(raw);
+		const provider = parsed.provider === "openai_compatible" ? "openai_compatible" : "gemini";
+		return {
+			provider,
+			apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "",
+			model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : getDefaultModelForProvider(provider),
+			baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl.trim() : ""
+		};
+	} catch {
+		return getDefaultSkillAiConfig();
+	}
+}
+function saveSkillAiConfig(config, storage) {
+	const target = storage === void 0 ? getDefaultStorage() : storage;
+	if (!target) return;
+	try {
+		target.setItem(SKILL_AI_CONFIG_STORAGE_KEY, JSON.stringify({
+			provider: config.provider,
+			apiKey: config.apiKey.trim(),
+			model: config.model.trim() || getDefaultModelForProvider(config.provider),
+			baseUrl: (config.baseUrl ?? "").trim()
+		}));
+	} catch {}
+}
+function clearSkillAiKey(storage) {
+	const cleared = {
+		...loadSkillAiConfig(storage),
+		apiKey: ""
+	};
+	saveSkillAiConfig(cleared, storage);
+	return cleared;
+}
+/**
+* Strips markdown fences (```json ... ```) and surrounding prose, then extracts
+* and parses the first balanced JSON object safely without throwing.
+*/
+function extractJsonObject$1(rawText) {
+	const trimmed = rawText.trim();
+	if (!trimmed) return {
+		ok: false,
+		error: "AI returned an empty response."
+	};
+	const fenceMatch = trimmed.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
+	const candidatePool = fenceMatch ? fenceMatch[1].trim() : trimmed;
+	if (candidatePool.startsWith("{") && candidatePool.endsWith("}")) try {
+		const parsed = JSON.parse(candidatePool);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return {
+			ok: true,
+			data: parsed,
+			rawJson: candidatePool
+		};
+	} catch {}
+	const start = candidatePool.indexOf("{");
+	if (start < 0) return {
+		ok: false,
+		error: "Could not find a JSON object in the AI response."
+	};
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	let end = -1;
+	for (let i = start; i < candidatePool.length; i += 1) {
+		const ch = candidatePool[i];
+		if (inString) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === "\"") inString = false;
+			continue;
+		}
+		if (ch === "\"") inString = true;
+		else if (ch === "{") depth += 1;
+		else if (ch === "}") {
+			depth -= 1;
+			if (depth === 0) {
+				end = i;
+				break;
+			}
+		}
+	}
+	if (end < 0) return {
+		ok: false,
+		error: "JSON object in AI response appears truncated or incomplete."
+	};
+	const slice = candidatePool.slice(start, end + 1);
+	try {
+		const parsed = JSON.parse(slice);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {
+			ok: false,
+			error: "Extracted JSON is not an object."
+		};
+		return {
+			ok: true,
+			data: parsed,
+			rawJson: slice
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			error: `Invalid JSON in AI response: ${err instanceof Error ? err.message : "Syntax error"}`
+		};
+	}
+}
+function isAllowedEndpointUrl(rawUrl) {
+	try {
+		const parsed = new URL(rawUrl);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+function formatHttpError(status, bodyText) {
+	if (status === 401 || status === 403) return `Authentication failed (HTTP ${status}). Check your API key in AI Provider Settings.`;
+	if (status === 429) return "Rate limit or quota reached (HTTP 429). Wait a moment and try again.";
+	const snippet = bodyText.trim().slice(0, 140);
+	return snippet ? `AI provider returned HTTP ${status}: ${snippet}` : `AI provider returned HTTP ${status}.`;
+}
+/**
+* Vendor-agnostic BYOK AI caller using plain fetch (no SDK dependencies).
+* Supports Gemini REST and OpenAI-compatible /chat/completions endpoints.
+*/
+async function callSkillAi(systemPrompt, userPrompt, config, options = {}) {
+	const apiKey = config.apiKey.trim();
+	const baseUrlRaw = (config.baseUrl ?? "").trim().replace(/\/+$/, "");
+	const isLocalEndpoint = config.provider === "openai_compatible" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(baseUrlRaw);
+	if (!apiKey && !isLocalEndpoint) return {
+		ok: false,
+		error: "No API key configured. Open AI Provider Settings to enter your own key, or use the Offline Template."
+	};
+	const fetchFn = options.fetchImpl ?? (typeof fetch !== "undefined" ? fetch : null);
+	if (!fetchFn) return {
+		ok: false,
+		error: "Fetch API is unavailable in this runtime."
+	};
+	const model = config.model.trim() || getDefaultModelForProvider(config.provider);
+	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		if (config.provider === "gemini") {
+			const response = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"x-goog-api-key": apiKey
+				},
+				signal: controller.signal,
+				body: JSON.stringify({
+					systemInstruction: { parts: [{ text: systemPrompt }] },
+					contents: [{
+						role: "user",
+						parts: [{ text: userPrompt }]
+					}],
+					generationConfig: {
+						temperature: .2,
+						responseMimeType: "application/json"
+					}
+				})
+			});
+			if (!response.ok) {
+				const bodyText = await response.text().catch(() => "");
+				return {
+					ok: false,
+					error: formatHttpError(response.status, bodyText)
+				};
+			}
+			const text = (await response.json()).candidates?.[0]?.content?.parts?.map((p) => typeof p.text === "string" ? p.text : "").join("").trim() ?? "";
+			if (!text) return {
+				ok: false,
+				error: "Gemini returned an empty response."
+			};
+			return {
+				ok: true,
+				text
+			};
+		}
+		const resolvedBase = baseUrlRaw || "https://api.openai.com/v1";
+		if (!isAllowedEndpointUrl(resolvedBase)) return {
+			ok: false,
+			error: "Base URL must be a valid http:// or https:// endpoint."
+		};
+		const endpoint = resolvedBase.endsWith("/chat/completions") ? resolvedBase : `${resolvedBase}/chat/completions`;
+		const headers = { "Content-Type": "application/json" };
+		if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+		const response = await fetchFn(endpoint, {
+			method: "POST",
+			headers,
+			signal: controller.signal,
+			body: JSON.stringify({
+				model,
+				temperature: .2,
+				messages: [{
+					role: "system",
+					content: systemPrompt
+				}, {
+					role: "user",
+					content: userPrompt
+				}]
+			})
+		});
+		if (!response.ok) {
+			const bodyText = await response.text().catch(() => "");
+			return {
+				ok: false,
+				error: formatHttpError(response.status, bodyText)
+			};
+		}
+		const text = (await response.json()).choices?.[0]?.message?.content?.trim() ?? "";
+		if (!text) return {
+			ok: false,
+			error: "AI endpoint returned an empty response."
+		};
+		return {
+			ok: true,
+			text
+		};
+	} catch (err) {
+		if (err instanceof Error && err.name === "AbortError") return {
+			ok: false,
+			error: `Request timed out after ${Math.round(timeoutMs / 1e3)}s. Check your network and try again.`
+		};
+		const msg = err instanceof Error ? err.message : "Network error";
+		if (/failed to fetch|networkerror|cors/i.test(msg)) return {
+			ok: false,
+			error: "Network or CORS error calling AI provider. Verify connectivity and endpoint URL."
+		};
+		return {
+			ok: false,
+			error: `AI request failed: ${msg}`
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+// src/appAware/skills/skillGenerator.ts
+var DESTRUCTIVE_VERB_PATTERN = /\b(delete|remove|uninstall|wipe|factory\s+reset|clear\s+all|erase|destroy|format\s+device)\b/i;
+var SENSITIVE_VERB_PATTERN = /\b(send|post|publish|reply|call|pay|buy|purchase|transfer|checkout|log\s*out|sign\s*out|change\s+password|reset\s+password)\b/i;
+var SKILL_CARD_SYSTEM_PROMPT = `You are a mobile automation Skill Card architect.
+Return ONLY a single valid JSON object (no prose, no markdown fences) matching this exact schema:
+{
+  "id": "lowercase_snake_id",
+  "appId": "com.example.app",
+  "packageName": "com.example.app",
+  "displayName": "Human Friendly Name",
+  "version": "1.0.0",
+  "enabled": true,
+  "sourceFormat": "JSON",
+  "actions": [
+    {
+      "id": "action_snake_id",
+      "name": "Short Action Name",
+      "description": "Clear one-line summary",
+      "triggers": ["phrase one", "phrase two"],
+      "routeHint": "FAST_INTENT" | "SKILL_DOC" | "VISUAL_FALLBACK",
+      "safetyLevel": "SAFE" | "CONFIRM" | "BLOCKED",
+      "steps": [
+        { "type": "OPEN_INTENT" | "DEEP_LINK" | "TAP_TEXT" | "TYPE_TEXT" | "SCROLL" | "WAIT" | "SCREEN_CHECK", "target": "UI label or intent target", "value": "optional", "note": "optional" }
+      ]
+    }
+  ]
+}
+Rules:
+- Keep triggers natural, concise (1-4 words), and distinct per action.
+- Mark destructive actions (delete/remove/uninstall/wipe/reset) as BLOCKED.
+- Mark outbound/sensitive actions (send/post/pay/buy/transfer/call/logout/password) as CONFIRM.
+- Never invent API keys or private credentials.`;
+/**
+* Deterministic safety post-processor. NEVER trusts the LLM alone for safety ratings.
+* Upgrades any destructive action to BLOCKED and any external/sensitive action to CONFIRM.
+*/
+function enforceSafetyDefaults(card) {
+	const upgrades = [];
+	const nextActions = card.actions.map((action) => {
+		const scanText = [
+			action.name,
+			action.description,
+			action.triggers.join(" "),
+			action.steps.map((s) => `${s.target} ${s.value ?? ""} ${s.note ?? ""}`).join(" ")
+		].join(" ");
+		const original = action.safetyLevel;
+		let enforced = original;
+		let reason = "";
+		const destructiveMatch = scanText.match(DESTRUCTIVE_VERB_PATTERN);
+		const sensitiveMatch = scanText.match(SENSITIVE_VERB_PATTERN);
+		if (destructiveMatch) {
+			if (original !== "BLOCKED") {
+				enforced = "BLOCKED";
+				reason = `Destructive keyword "${destructiveMatch[0]}" forced to BLOCKED.`;
+			}
+		} else if (sensitiveMatch) {
+			if (original === "SAFE") {
+				enforced = "CONFIRM";
+				reason = `Sensitive/outbound keyword "${sensitiveMatch[0]}" upgraded to CONFIRM.`;
+			}
+		}
+		if (enforced !== original) upgrades.push({
+			actionId: action.id,
+			actionName: action.name,
+			from: original,
+			to: enforced,
+			reason
+		});
+		return enforced === original ? action : {
+			...action,
+			safetyLevel: enforced
+		};
+	});
+	return {
+		card: {
+			...card,
+			actions: nextActions
+		},
+		upgrades
+	};
+}
+/**
+* Zero-Key offline starter Skill Card generator so users without an API key
+* can still scaffold, edit, and test a valid Skill Card immediately.
+*/
+function buildTemplateSkillCard(appInfo) {
+	const cleanAppId = appInfo.appId.trim() || "custom_app";
+	const cleanName = appInfo.displayName.trim() || "Custom App";
+	const cleanPkg = appInfo.packageName !== void 0 ? appInfo.packageName?.trim() || null : cleanAppId.includes(".") ? cleanAppId : null;
+	const baseSlug = slugifySkillToken(cleanAppId, "custom");
+	return {
+		id: `${baseSlug}_template`,
+		appId: cleanAppId,
+		packageName: cleanPkg,
+		displayName: `${cleanName} (Template)`,
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: Date.now(),
+		isStarter: false,
+		actions: [
+			{
+				id: `${baseSlug}_open`,
+				name: `Open ${cleanName}`,
+				description: `Launch ${cleanName} on the device.`,
+				triggers: [`open ${cleanName.toLowerCase()}`, `launch ${cleanName.toLowerCase()}`],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: cleanPkg || cleanAppId,
+					note: "Replace with allowlisted intent or deep link as needed"
+				}, {
+					type: "SCREEN_CHECK",
+					target: `${cleanName} home screen`
+				}]
+			},
+			{
+				id: `${baseSlug}_search`,
+				name: `Search in ${cleanName}`,
+				description: `Tap search and enter a query inside ${cleanName}.`,
+				triggers: [
+					`search ${cleanName.toLowerCase()}`,
+					"find item",
+					"search"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "TAP_TEXT",
+					target: "Search",
+					note: "Focus search input (Visual Fallback)"
+				}, {
+					type: "TYPE_TEXT",
+					target: "Search box",
+					value: "<query>"
+				}]
+			},
+			{
+				id: `${baseSlug}_send_action`,
+				name: `Submit / Send in ${cleanName}`,
+				description: "Sensitive action requiring user confirmation before execution.",
+				triggers: ["send item", "submit form"],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "CONFIRM",
+				steps: [{
+					type: "TAP_TEXT",
+					target: "Send",
+					note: "Safety confirmation required first"
+				}]
+			}
+		]
+	};
+}
+function finalizeGeneratedCard(rawAiText, overrides) {
+	const extracted = extractJsonObject$1(rawAiText);
+	if (!extracted.ok) return {
+		ok: false,
+		errors: [extracted.error]
+	};
+	const rawObj = extracted.data;
+	const cleanAppId = overrides.appId.trim() || (typeof rawObj.appId === "string" ? rawObj.appId : "");
+	const cleanName = overrides.displayName.trim() || (typeof rawObj.displayName === "string" ? rawObj.displayName : "");
+	const cleanPkg = overrides.packageName !== void 0 ? overrides.packageName?.trim() || null : typeof rawObj.packageName === "string" ? rawObj.packageName.trim() || null : cleanAppId.includes(".") ? cleanAppId : null;
+	const validated = validateSkillCard({
+		...rawObj,
+		id: typeof rawObj.id === "string" && rawObj.id.trim() ? rawObj.id.trim() : `${slugifySkillToken(cleanAppId || cleanName)}_ai`,
+		appId: cleanAppId,
+		packageName: cleanPkg,
+		displayName: cleanName,
+		version: typeof rawObj.version === "string" && rawObj.version.trim() ? rawObj.version.trim() : "1.0.0",
+		enabled: true,
+		sourceFormat: overrides.sourceFormat,
+		updatedAt: Date.now(),
+		isStarter: false
+	});
+	if (!validated.ok) return {
+		ok: false,
+		errors: validated.errors
+	};
+	const enforced = enforceSafetyDefaults(validated.card);
+	return {
+		ok: true,
+		card: enforced.card,
+		safetyUpgrades: enforced.upgrades
+	};
+}
+/**
+* Generates a draft Skill Card from a short user description of an app.
+* Never saves automatically — caller displays preview before saving.
+*/
+async function generateSkillFromApp(input, config, deps = {}) {
+	if (!input.appId.trim() || !input.displayName.trim()) return {
+		ok: false,
+		errors: ["App ID and Display Name are required."]
+	};
+	if (!input.description.trim()) return {
+		ok: false,
+		errors: ["Please describe the actions you want JARVIS to learn."]
+	};
+	const aiResult = await (deps.aiCaller ?? callSkillAi)(SKILL_CARD_SYSTEM_PROMPT, [
+		`App Display Name: ${input.displayName.trim()}`,
+		`App ID: ${input.appId.trim()}`,
+		`Package Name: ${input.packageName?.trim() || "null"}`,
+		`Source Format: JSON`,
+		`Requested Actions / Guide:`,
+		input.description.trim()
+	].join("\n"), config, deps);
+	if (!aiResult.ok) return {
+		ok: false,
+		errors: [aiResult.error]
+	};
+	return finalizeGeneratedCard(aiResult.text, {
+		appId: input.appId,
+		displayName: input.displayName,
+		packageName: input.packageName,
+		sourceFormat: "JSON"
+	});
+}
+/**
+* Converts guide text (from .pdf, .txt, .md, or pasted prose) into a validated
+* SkillCard tagged with sourceFormat: 'PDF_CONVERTED'.
+*/
+async function convertDocToSkillCard(input, config, deps = {}) {
+	if (!input.appId.trim() || !input.displayName.trim()) return {
+		ok: false,
+		errors: ["App ID and Display Name are required."]
+	};
+	const cleanText = input.sourceText.trim();
+	if (!cleanText) return {
+		ok: false,
+		errors: ["Document text is empty. Paste readable instructions or upload a text-based .pdf / .md / .txt file."]
+	};
+	const clippedText = cleanText.slice(0, 12e3);
+	const aiResult = await (deps.aiCaller ?? callSkillAi)(SKILL_CARD_SYSTEM_PROMPT, [
+		`Convert the following app guide into a Skill Card JSON object.`,
+		`App Display Name: ${input.displayName.trim()}`,
+		`App ID: ${input.appId.trim()}`,
+		`Package Name: ${input.packageName?.trim() || "null"}`,
+		`Document Name: ${input.sourceName?.trim() || "pasted-guide"}`,
+		`Set sourceFormat to "PDF_CONVERTED".`,
+		``,
+		`--- DOCUMENT START ---`,
+		clippedText,
+		`--- DOCUMENT END ---`
+	].join("\n"), config, deps);
+	if (!aiResult.ok) return {
+		ok: false,
+		errors: [aiResult.error]
+	};
+	return finalizeGeneratedCard(aiResult.text, {
+		appId: input.appId,
+		displayName: input.displayName,
+		packageName: input.packageName,
+		sourceFormat: "PDF_CONVERTED"
+	});
+}
+function unescapePdfString(raw) {
+	return raw.replace(/\\n/g, "\n").replace(/\\r/g, "\n").replace(/\\t/g, " ").replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\\\\/g, "\\");
+}
+/**
+* Lightweight zero-dependency PDF text extractor.
+* Extracts literal PDF text strings inside Tj/TJ operators when uncompressed.
+* If the PDF is scanned, encrypted, or binary-compressed without readable text,
+* returns a helpful error prompting the user to paste the guide text directly.
+*/
+function extractReadableTextFromPdfBytes(rawBytes) {
+	if (!rawBytes || rawBytes.byteLength === 0) return {
+		ok: false,
+		error: "The selected file is empty. Please choose a valid .pdf, .txt, or .md file."
+	};
+	const raw = new TextDecoder("latin1").decode(rawBytes);
+	if (!raw.slice(0, 16).includes("%PDF-")) {
+		const utf8Text = new TextDecoder("utf-8", { fatal: false }).decode(rawBytes).trim();
+		const printableCount = (utf8Text.match(/[A-Za-z0-9]/g) ?? []).length;
+		if (utf8Text.length >= 10 && printableCount / Math.max(utf8Text.length, 1) > .35) return {
+			ok: true,
+			text: utf8Text
+		};
+		return {
+			ok: false,
+			error: "This file does not contain readable text. For scanned/image PDFs or binary files, please copy and paste the guide text directly."
+		};
+	}
+	const chunks = [];
+	const tjRegex = /\(((?:\\.|[^\\()])+)\)\s*Tj/g;
+	let match;
+	while ((match = tjRegex.exec(raw)) !== null) chunks.push(unescapePdfString(match[1]));
+	const tjArrayRegex = /\[((?:[^[\]]|\((?:\\.|[^\\()])*\))*)\]\s*TJ/g;
+	while ((match = tjArrayRegex.exec(raw)) !== null) {
+		const inner = match[1];
+		const strRegex = /\(((?:\\.|[^\\()])+)\)/g;
+		let innerMatch;
+		const parts = [];
+		while ((innerMatch = strRegex.exec(inner)) !== null) parts.push(unescapePdfString(innerMatch[1]));
+		if (parts.length > 0) chunks.push(parts.join(" "));
+	}
+	const combined = chunks.join("\n").replace(/[^\x20-\x7E\n]+/g, " ").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+	if ((combined.match(/[A-Za-z0-9]/g) ?? []).length < 12) return {
+		ok: false,
+		error: "Could not extract readable text from this PDF (it may be scanned, image-based, or compressed). Please paste the guide text into the editor below."
+	};
+	return {
+		ok: true,
+		text: combined
+	};
+}
 // src/appAware/ui/SkillLibraryDrawer.tsx
 function getSafetyBadgeClasses(level) {
 	switch (level) {
@@ -86026,14 +86600,30 @@ function getSafetyBadgeClasses(level) {
 	}
 }
 function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersion, onSkillsChanged }) {
+	const [activeTab, setActiveTab] = (0, import_react.useState)("library");
 	const [filterScope, setFilterScope] = (0, import_react.useState)("active");
 	const [expandedIds, setExpandedIds] = (0, import_react.useState)({});
-	const [importOpen, setImportOpen] = (0, import_react.useState)(false);
 	const [importText, setImportText] = (0, import_react.useState)("");
 	const [formatHint, setFormatHint] = (0, import_react.useState)("AUTO");
 	const [importErrors, setImportErrors] = (0, import_react.useState)([]);
 	const [notice, setNotice] = (0, import_react.useState)(null);
 	const fileInputRef = (0, import_react.useRef)(null);
+	const [aiConfig, setAiConfig] = (0, import_react.useState)(() => loadSkillAiConfig());
+	const [aiSettingsOpen, setAiSettingsOpen] = (0, import_react.useState)(false);
+	const [aiSourceMode, setAiSourceMode] = (0, import_react.useState)("describe");
+	const [genAppId, setGenAppId] = (0, import_react.useState)(activeApp.packageName || (activeApp.appId !== "general" ? activeApp.appId : ""));
+	const [genDisplayName, setGenDisplayName] = (0, import_react.useState)(activeApp.appId !== "general" ? activeApp.label : "");
+	const [genPackageName, setGenPackageName] = (0, import_react.useState)(activeApp.packageName || "");
+	const [genDescription, setGenDescription] = (0, import_react.useState)("");
+	const [genDocText, setGenDocText] = (0, import_react.useState)("");
+	const [genDocName, setGenDocName] = (0, import_react.useState)("");
+	const [genLoading, setGenLoading] = (0, import_react.useState)(false);
+	const [genErrors, setGenErrors] = (0, import_react.useState)([]);
+	const [previewCard, setPreviewCard] = (0, import_react.useState)(null);
+	const [previewJson, setPreviewJson] = (0, import_react.useState)("");
+	const [previewShowJson, setPreviewShowJson] = (0, import_react.useState)(false);
+	const [safetyUpgrades, setSafetyUpgrades] = (0, import_react.useState)([]);
+	const docFileInputRef = (0, import_react.useRef)(null);
 	const visibleSkills = (0, import_react.useMemo)(() => {
 		if (filterScope === "all") return skillStore.listSkills();
 		return skillStore.listSkills().filter((card) => {
@@ -86096,8 +86686,8 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 		} catch {
 			setImportText(json);
 			setFormatHint("JSON");
-			setImportOpen(true);
-			setNotice(`Clipboard unavailable — loaded "${card.displayName}" JSON into editor.`);
+			setActiveTab("import");
+			setNotice(`Clipboard unavailable — loaded "${card.displayName}" JSON into Import tab.`);
 		}
 	};
 	const handleImportSubmit = () => {
@@ -86111,7 +86701,7 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 		setNotice(`Imported "${result.card.displayName}" (${result.card.sourceFormat}).`);
 		setImportText("");
 		setImportErrors([]);
-		setImportOpen(false);
+		setActiveTab("library");
 		setExpandedIds((prev) => ({
 			...prev,
 			[result.card.id]: true
@@ -86129,12 +86719,132 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 			setFormatHint(inferredHint);
 			setImportText(content);
 			setImportErrors([]);
-			setImportOpen(true);
 			setNotice(`Loaded "${file.name}" — review and tap Import Skill.`);
 		} catch {
 			setImportErrors([`Could not read file "${file.name}".`]);
 		}
 	};
+	const handleSaveAiConfig = () => {
+		saveSkillAiConfig(aiConfig);
+		setNotice(`Saved BYOK AI settings (${aiConfig.provider}).`);
+		setAiSettingsOpen(false);
+	};
+	const handleClearAiKey = () => {
+		const cleared = clearSkillAiKey();
+		setAiConfig(cleared);
+		setNotice("API key cleared from localStorage.");
+	};
+	const handleDocFileSelected = async (event) => {
+		const file = event.target.files?.[0];
+		event.target.value = "";
+		if (!file) return;
+		setGenErrors([]);
+		setGenDocName(file.name);
+		const lower = file.name.toLowerCase();
+		try {
+			if (lower.endsWith(".pdf")) {
+				const buffer = await file.arrayBuffer();
+				const extracted = extractReadableTextFromPdfBytes(new Uint8Array(buffer));
+				if (!extracted.ok) {
+					setGenErrors([extracted.error]);
+					return;
+				}
+				setGenDocText(extracted.text);
+				setNotice(`Extracted text from "${file.name}". Review and tap Generate Draft.`);
+			} else {
+				const text = await file.text();
+				if (!text.trim()) {
+					setGenErrors([`File "${file.name}" is empty.`]);
+					return;
+				}
+				setGenDocText(text);
+				setNotice(`Loaded "${file.name}" (${text.trim().length} chars).`);
+			}
+			if (!genDisplayName.trim()) {
+				const inferred = file.name.replace(/\.(pdf|md|markdown|txt)$/i, "").replace(/[_-]+/g, " ").trim();
+				if (inferred) setGenDisplayName(inferred);
+			}
+		} catch {
+			setGenErrors([`Could not read file "${file.name}". Try pasting the guide text below.`]);
+		}
+	};
+	const applyDraftPreview = (card, upgrades) => {
+		setPreviewCard(card);
+		setPreviewJson(JSON.stringify(card, null, 2));
+		setSafetyUpgrades(upgrades);
+		setPreviewShowJson(false);
+		setGenErrors([]);
+	};
+	const handleUseOfflineTemplate = () => {
+		const appId = genAppId.trim() || activeApp.packageName || "com.example.custom";
+		const displayName = genDisplayName.trim() || (activeApp.appId !== "general" ? activeApp.label : "Custom App");
+		const enforced = enforceSafetyDefaults(buildTemplateSkillCard({
+			appId,
+			displayName,
+			packageName: genPackageName.trim() || (appId.includes(".") ? appId : null)
+		}));
+		applyDraftPreview(enforced.card, enforced.upgrades);
+		setNotice(`Generated offline template for "${displayName}" — preview before saving.`);
+	};
+	const handleGenerateDraft = async () => {
+		setGenErrors([]);
+		setNotice(null);
+		setGenLoading(true);
+		try {
+			const targetAppId = genAppId.trim() || genPackageName.trim();
+			const targetPkg = genPackageName.trim() || (targetAppId.includes(".") ? targetAppId : null);
+			const res = aiSourceMode === "describe" ? await generateSkillFromApp({
+				appId: targetAppId,
+				displayName: genDisplayName,
+				packageName: targetPkg,
+				description: genDescription
+			}, aiConfig) : await convertDocToSkillCard({
+				appId: targetAppId,
+				displayName: genDisplayName,
+				packageName: targetPkg,
+				sourceText: genDocText,
+				sourceName: genDocName || void 0
+			}, aiConfig);
+			if (!res.ok) {
+				setGenErrors(res.errors);
+				return;
+			}
+			applyDraftPreview(res.card, res.safetyUpgrades);
+			setNotice(res.safetyUpgrades.length > 0 ? `Draft ready — ${res.safetyUpgrades.length} safety rule(s) auto-upgraded.` : "Draft ready — review actions and tap Save to Library.");
+		} finally {
+			setGenLoading(false);
+		}
+	};
+	const handleSavePreviewToLibrary = () => {
+		setGenErrors([]);
+		const parsed = parseJsonSkillCard(previewJson);
+		if (!parsed.ok) {
+			setGenErrors(parsed.errors);
+			return;
+		}
+		const enforced = enforceSafetyDefaults(parsed.card);
+		const saved = skillStore.upsertSkill({
+			...enforced.card,
+			isStarter: false,
+			updatedAt: Date.now()
+		});
+		if (!saved.ok) {
+			setGenErrors(saved.errors);
+			return;
+		}
+		setNotice(enforced.upgrades.length > 0 ? `Saved "${saved.card.displayName}" (${enforced.upgrades.length} safety upgrade(s) applied).` : `Saved "${saved.card.displayName}" to Skill Library.`);
+		setPreviewCard(null);
+		setPreviewJson("");
+		setSafetyUpgrades([]);
+		setActiveTab("library");
+		setFilterScope("all");
+		setExpandedIds((prev) => ({
+			...prev,
+			[saved.card.id]: true
+		}));
+		onSkillsChanged();
+	};
+	const hasSavedKey = aiConfig.apiKey.trim().length > 0;
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		"data-testid": "skill-library-drawer",
 		className: "fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm",
@@ -86163,7 +86873,7 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 								children: "Skill Library"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 								className: "text-[10px] font-mono text-slate-400 truncate",
-								children: "Dynamic JSON / Markdown cards (Phase 02 dry-run)"
+								children: "JSON / Markdown / BYOK AI generator"
 							})]
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
@@ -86178,40 +86888,38 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 						})
 					})]
 				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "shrink-0 px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "inline-flex rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "shrink-0 px-4 pt-2.5 pb-2 border-b border-slate-800/80",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "grid grid-cols-3 gap-1 rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
+						children: [
+							{
+								id: "library",
+								label: "Library"
+							},
+							{
+								id: "import",
+								label: "Import"
+							},
+							{
+								id: "ai_generate",
+								label: "AI Generate"
+							}
+						].map((tab) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
-							"data-testid": "skill-filter-active",
-							onClick: () => setFilterScope("active"),
-							className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "active" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
-							children: activeApp.label
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							"data-testid": "skill-filter-all",
-							onClick: () => setFilterScope("all"),
-							className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "all" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
-							children: [
-								"All (",
-								totalCount,
-								")"
-							]
-						})]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						"data-testid": "skill-import-toggle-btn",
-						onClick: () => {
-							setImportOpen((v) => !v);
-							setImportErrors([]);
-						},
-						className: "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 cursor-pointer",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
-							className: "w-3.5 h-3.5",
-							"aria-hidden": "true"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Import" })]
-					})]
+							"data-testid": `skill-tab-${tab.id}`,
+							onClick: () => {
+								setActiveTab(tab.id);
+								setImportErrors([]);
+								setGenErrors([]);
+							},
+							className: `inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${activeTab === tab.id ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+							children: [tab.id === "ai_generate" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+								className: "w-3 h-3",
+								"aria-hidden": "true"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: tab.label })]
+						}, tab.id))
+					})
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 pb-[max(1rem,env(safe-area-inset-bottom))]",
@@ -86238,101 +86946,29 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 								})
 							})]
 						}),
-						importOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-testid": "skill-import-panel",
-							className: "rounded-xl border border-cyan-500/35 bg-slate-950/90 p-3 space-y-2.5",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center justify-between gap-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-xs font-semibold text-cyan-200",
-										children: "Import JSON or Markdown Skill Card"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
-										"aria-label": "Skill format hint",
-										value: formatHint,
-										onChange: (e) => setFormatHint(e.target.value),
-										className: "bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-[10px] font-mono text-slate-200",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "AUTO",
-												children: "Auto"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "JSON",
-												children: "JSON"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "MARKDOWN",
-												children: "Markdown"
-											})
-										]
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										ref: fileInputRef,
-										type: "file",
-										accept: ".json,.md,.markdown,.txt,application/json,text/markdown",
-										onChange: (e) => void handleFileSelected(e),
-										className: "hidden"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "button",
-										onClick: () => fileInputRef.current?.click(),
-										className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
-											className: "w-3.5 h-3.5 text-cyan-300",
-											"aria-hidden": "true"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .json / .md file" })]
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
-									"data-testid": "skill-import-textarea",
-									rows: 7,
-									value: importText,
-									onChange: (e) => {
-										setImportText(e.target.value);
-										if (importErrors.length > 0) setImportErrors([]);
-									},
-									placeholder: `Paste JSON or Markdown skill card...\n\n# My App Skill\n- appId: com.whatsapp\n- version: 1.0.0\n\n## Status Check\n- triggers: check status, unread count\n- route: SKILL_DOC\n- safety: SAFE\n- step: SCREEN_CHECK | Status tab`,
-									className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
-								}),
-								importErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									role: "alert",
-									"data-testid": "skill-import-errors",
-									className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
-											className: "w-3.5 h-3.5 shrink-0",
-											"aria-hidden": "true"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Validation failed" })]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-										className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
-										children: importErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center justify-end gap-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-										type: "button",
-										onClick: () => {
-											setImportOpen(false);
-											setImportErrors([]);
-										},
-										className: "px-3 py-1.5 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer",
-										children: "Cancel"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-										type: "button",
-										"data-testid": "skill-import-submit-btn",
-										onClick: handleImportSubmit,
-										className: "px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer",
-										children: "Import Skill"
-									})]
-								})
-							]
-						}),
-						visibleSkills.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						activeTab === "library" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "inline-flex rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									"data-testid": "skill-filter-active",
+									onClick: () => setFilterScope("active"),
+									className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "active" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+									children: activeApp.label
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									"data-testid": "skill-filter-all",
+									onClick: () => setFilterScope("all"),
+									className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "all" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+									children: [
+										"All (",
+										totalCount,
+										")"
+									]
+								})]
+							})
+						}), visibleSkills.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "rounded-xl border border-slate-800 bg-slate-950/60 p-5 text-center space-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 								className: "text-xs font-medium text-slate-300",
@@ -86346,7 +86982,7 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 								children: [
 									"Switch to All (",
 									totalCount,
-									") to inspect starter skills or import a custom .json / .md card."
+									"), import a .json / .md card, or use AI Generate."
 								]
 							})]
 						}) : visibleSkills.map((card) => {
@@ -86501,6 +87137,495 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 									})]
 								})
 							}, card.id);
+						})] }),
+						activeTab === "import" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-testid": "skill-import-panel",
+							className: "rounded-xl border border-cyan-500/35 bg-slate-950/90 p-3 space-y-2.5",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-xs font-semibold text-cyan-200",
+										children: "Import JSON or Markdown Skill Card"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+										"aria-label": "Skill format hint",
+										value: formatHint,
+										onChange: (e) => setFormatHint(e.target.value),
+										className: "bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-[10px] font-mono text-slate-200",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "AUTO",
+												children: "Auto"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "JSON",
+												children: "JSON"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "MARKDOWN",
+												children: "Markdown"
+											})
+										]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										ref: fileInputRef,
+										type: "file",
+										accept: ".json,.md,.markdown,.txt,application/json,text/markdown",
+										onChange: (e) => void handleFileSelected(e),
+										className: "hidden"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => fileInputRef.current?.click(),
+										className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
+											className: "w-3.5 h-3.5 text-cyan-300",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .json / .md file" })]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+									"data-testid": "skill-import-textarea",
+									rows: 9,
+									value: importText,
+									onChange: (e) => {
+										setImportText(e.target.value);
+										if (importErrors.length > 0) setImportErrors([]);
+									},
+									placeholder: `Paste JSON or Markdown skill card...\n\n# My App Skill\n- appId: com.whatsapp\n- version: 1.0.0\n\n## Status Check\n- triggers: check status, unread count\n- route: SKILL_DOC\n- safety: SAFE\n- step: SCREEN_CHECK | Status tab`,
+									className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
+								}),
+								importErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									role: "alert",
+									"data-testid": "skill-import-errors",
+									className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+											className: "w-3.5 h-3.5 shrink-0",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Validation failed" })]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+										className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
+										children: importErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-end gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											setImportText("");
+											setImportErrors([]);
+										},
+										className: "px-3 py-1.5 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer",
+										children: "Clear"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										"data-testid": "skill-import-submit-btn",
+										onClick: handleImportSubmit,
+										className: "px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer",
+										children: "Import Skill"
+									})]
+								})
+							]
+						}),
+						activeTab === "ai_generate" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-testid": "skill-ai-panel",
+							className: "space-y-3",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "rounded-xl border border-slate-800 bg-slate-950/85 overflow-hidden",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										"data-testid": "skill-ai-settings-toggle",
+										onClick: () => setAiSettingsOpen((v) => !v),
+										className: "w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-900/70 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200 min-w-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(KeyRound, {
+												className: "w-3.5 h-3.5 text-cyan-300 shrink-0",
+												"aria-hidden": "true"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "truncate",
+												children: "AI Provider Settings (BYOK)"
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "inline-flex items-center gap-1.5 shrink-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: `text-[9px] font-mono px-1.5 py-0.5 rounded border ${hasSavedKey ? "border-emerald-400/40 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-400"}`,
+												children: hasSavedKey ? "Key saved" : "No key"
+											}), aiSettingsOpen ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronUp, {
+												className: "w-3.5 h-3.5 text-slate-400",
+												"aria-hidden": "true"
+											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronDown, {
+												className: "w-3.5 h-3.5 text-slate-400",
+												"aria-hidden": "true"
+											})]
+										})]
+									}), aiSettingsOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "px-3 pb-3 pt-1 border-t border-slate-800/80 space-y-2",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "grid grid-cols-2 gap-2",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+													className: "space-y-1",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[10px] font-mono text-slate-400",
+														children: "Provider"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+														"aria-label": "AI provider",
+														value: aiConfig.provider,
+														onChange: (e) => {
+															const nextProvider = e.target.value;
+															setAiConfig((prev) => ({
+																...prev,
+																provider: nextProvider,
+																model: getDefaultModelForProvider(nextProvider)
+															}));
+														},
+														className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] text-slate-100",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: "gemini",
+															children: "Gemini"
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: "openai_compatible",
+															children: "OpenAI-Compatible"
+														})]
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+													className: "space-y-1",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[10px] font-mono text-slate-400",
+														children: "Model"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+														type: "text",
+														value: aiConfig.model,
+														onChange: (e) => setAiConfig((prev) => ({
+															...prev,
+															model: e.target.value
+														})),
+														placeholder: getDefaultModelForProvider(aiConfig.provider),
+														className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
+													})]
+												})]
+											}),
+											aiConfig.provider === "openai_compatible" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "block space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "Base URL (e.g., https://openrouter.ai/api/v1 or Ollama)"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "url",
+													value: aiConfig.baseUrl ?? "",
+													onChange: (e) => setAiConfig((prev) => ({
+														...prev,
+														baseUrl: e.target.value
+													})),
+													placeholder: "https://api.openai.com/v1",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "block space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "API Key (stored strictly in localStorage)"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "password",
+													value: aiConfig.apiKey,
+													onChange: (e) => setAiConfig((prev) => ({
+														...prev,
+														apiKey: e.target.value
+													})),
+													placeholder: "Paste your own API key...",
+													autoComplete: "off",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center justify-between gap-2 pt-0.5",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													"data-testid": "skill-ai-clear-key-btn",
+													onClick: handleClearAiKey,
+													className: "px-2.5 py-1 rounded-lg border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-[10px] font-medium text-rose-300 cursor-pointer",
+													children: "Clear Key"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													"data-testid": "skill-ai-save-config-btn",
+													onClick: handleSaveAiConfig,
+													className: "px-3 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[10px] font-semibold cursor-pointer",
+													children: "Save Settings"
+												})]
+											})
+										]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "grid grid-cols-2 gap-1 rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setAiSourceMode("describe");
+											setGenErrors([]);
+										},
+										className: `inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer ${aiSourceMode === "describe" ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40" : "text-slate-400 hover:text-white"}`,
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+											className: "w-3 h-3",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Describe App" })]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setAiSourceMode("doc");
+											setGenErrors([]);
+										},
+										className: `inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer ${aiSourceMode === "doc" ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40" : "text-slate-400 hover:text-white"}`,
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, {
+											className: "w-3 h-3",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "From Doc / PDF" })]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "rounded-xl border border-slate-800 bg-slate-950/75 p-3 space-y-2.5",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "grid grid-cols-2 gap-2",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "Display Name *"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "text",
+													value: genDisplayName,
+													onChange: (e) => setGenDisplayName(e.target.value),
+													placeholder: "e.g., Spotify",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-100"
+												})]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "App ID *"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "text",
+													value: genAppId,
+													onChange: (e) => setGenAppId(e.target.value),
+													placeholder: "com.spotify.music",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-100"
+												})]
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+											className: "block space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-[10px] font-mono text-slate-400",
+												children: "Package Name (optional)"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+												type: "text",
+												value: genPackageName,
+												onChange: (e) => setGenPackageName(e.target.value),
+												placeholder: "Defaults to App ID if dotted",
+												className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-100"
+											})]
+										}),
+										aiSourceMode === "describe" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+											className: "block space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-[10px] font-mono text-slate-400",
+												children: "Describe actions to generate *"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+												rows: 4,
+												value: genDescription,
+												onChange: (e) => setGenDescription(e.target.value),
+												placeholder: "Example: Spotify — play/pause music, search songs, skip track, add song to playlist, delete playlist",
+												className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] text-slate-100 placeholder:text-slate-500"
+											})]
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "space-y-2",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													ref: docFileInputRef,
+													type: "file",
+													accept: ".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown",
+													onChange: (e) => void handleDocFileSelected(e),
+													className: "hidden"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-between gap-2",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+														type: "button",
+														onClick: () => docFileInputRef.current?.click(),
+														className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
+															className: "w-3.5 h-3.5 text-cyan-300",
+															"aria-hidden": "true"
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .pdf / .txt / .md" })]
+													}), genDocName && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[10px] font-mono text-cyan-300 truncate",
+														children: genDocName
+													})]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+													rows: 5,
+													value: genDocText,
+													onChange: (e) => setGenDocText(e.target.value),
+													placeholder: "Extracted text appears here, or paste your app guide instructions directly (scanned PDFs require pasting text)...",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
+												})
+											]
+										}),
+										genErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											role: "alert",
+											"data-testid": "skill-ai-errors",
+											className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+													className: "w-3.5 h-3.5 shrink-0",
+													"aria-hidden": "true"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unable to generate Skill Card" })]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+												className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
+												children: genErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex flex-wrap items-center justify-between gap-2 pt-0.5",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "skill-ai-offline-template-btn",
+												onClick: handleUseOfflineTemplate,
+												className: "px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/45 text-[11px] text-slate-200 cursor-pointer",
+												children: "Use Offline Template"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												type: "button",
+												"data-testid": "skill-ai-generate-btn",
+												disabled: genLoading,
+												onClick: () => void handleGenerateDraft(),
+												className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-[11px] font-semibold cursor-pointer",
+												children: [genLoading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
+													className: "w-3.5 h-3.5 animate-spin",
+													"aria-hidden": "true"
+												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: genLoading ? "Generating..." : "Generate Draft" })]
+											})]
+										})
+									]
+								}),
+								previewCard && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									"data-testid": "skill-ai-preview-panel",
+									className: "rounded-xl border border-cyan-400/45 bg-slate-900/90 p-3 space-y-2.5",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-start justify-between gap-2",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "min-w-0",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-xs font-semibold text-white truncate",
+													children: ["Preview: ", previewCard.displayName]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-[10px] font-mono text-slate-400 truncate",
+													children: [
+														previewCard.appId,
+														" · ",
+														previewCard.sourceFormat,
+														" · ",
+														previewCard.actions.length,
+														" ",
+														"actions"
+													]
+												})]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => setPreviewShowJson((v) => !v),
+												className: "text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 bg-slate-950 text-cyan-200 cursor-pointer shrink-0",
+												children: previewShowJson ? "Summary" : "Edit JSON"
+											})]
+										}),
+										safetyUpgrades.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											"data-testid": "skill-ai-safety-upgrades",
+											className: "rounded-lg border border-amber-400/40 bg-amber-500/10 p-2 space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "text-[10px] font-semibold text-amber-200",
+												children: [
+													"Safety rules auto-upgraded (",
+													safetyUpgrades.length,
+													"):"
+												]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+												className: "space-y-0.5 text-[10px] text-amber-100/90",
+												children: safetyUpgrades.map((u, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
+													"• ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: u.actionName }),
+													": ",
+													u.from,
+													" → ",
+													u.to,
+													" (",
+													u.reason,
+													")"
+												] }, idx))
+											})]
+										}),
+										previewShowJson ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+											"data-testid": "skill-ai-preview-json",
+											rows: 10,
+											value: previewJson,
+											onChange: (e) => setPreviewJson(e.target.value),
+											className: "w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2 text-[10px] font-mono text-cyan-100"
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "space-y-2",
+											children: previewCard.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "rounded-lg bg-slate-950/85 border border-slate-800 p-2 space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex flex-wrap items-center justify-between gap-1",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[11px] font-semibold text-slate-100",
+														children: action.name
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: `text-[9px] font-mono px-1.5 py-0.5 rounded border ${getSafetyBadgeClasses(action.safetyLevel)}`,
+														children: action.safetyLevel
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+													className: "flex flex-wrap gap-1",
+													children: action.triggers.map((t, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300",
+														children: t
+													}, i))
+												})]
+											}, action.id))
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center justify-end gap-2 pt-0.5",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "skill-ai-discard-btn",
+												onClick: () => {
+													setPreviewCard(null);
+													setPreviewJson("");
+													setSafetyUpgrades([]);
+												},
+												className: "px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-[11px] text-slate-300 hover:text-white cursor-pointer",
+												children: "Discard"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "skill-ai-save-btn",
+												onClick: handleSavePreviewToLibrary,
+												className: "px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-[11px] font-semibold cursor-pointer",
+												children: "Save to Library"
+											})]
+										})
+									]
+								})
+							]
 						})
 					]
 				})
