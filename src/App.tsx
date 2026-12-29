@@ -429,7 +429,7 @@ export function AppContent() {
     };
   }, []);
   const [appMode, setAppMode] = useState<AppMode>('home');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('app_chat');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
   const [settings, setSettings] = useState<JarvisSettingsState>(loadLocalSettings);

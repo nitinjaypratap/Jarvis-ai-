@@ -149,6 +149,37 @@ export const STARTER_SKILL_CARDS: readonly SkillCard[] = [
           },
         ],
       },
+      {
+        id: 'youtube_open_home',
+        name: 'Open YouTube Home',
+        description: 'Launch YouTube home feed directly.',
+        triggers: ['open youtube', 'youtube home', 'home feed', 'open youtube home'],
+        routeHint: 'FAST_INTENT',
+        safetyLevel: 'SAFE',
+        steps: [
+          {
+            type: 'OPEN_INTENT',
+            target: 'https://www.youtube.com/',
+            note: 'Open YouTube home feed',
+          },
+        ],
+      },
+      {
+        id: 'youtube_playlists',
+        name: 'Open Playlist Shortcut',
+        description: 'Search and launch a saved YouTube playlist topic.',
+        triggers: ['playlist', 'playlists', 'open playlist', 'play playlist', 'saved playlists'],
+        routeHint: 'SKILL_DOC',
+        safetyLevel: 'SAFE',
+        steps: [
+          {
+            type: 'DEEP_LINK',
+            target: 'youtube://results',
+            value: 'playlist_query',
+            note: 'Open matching YouTube playlist search',
+          },
+        ],
+      },
     ],
   },
   {
@@ -281,6 +312,32 @@ export class SkillLibraryStore {
       const alreadySeeded = this.storage.getItem(APP_AWARE_SKILLS_SEEDED_KEY) === '1';
       const existingRaw = this.storage.getItem(APP_AWARE_SKILLS_STORAGE_KEY);
       if (alreadySeeded && existingRaw !== null) {
+        // Safely append any newly introduced starter actions without overwriting user edits/enabled state
+        const existingCards = this.readCardsRaw();
+        let mutated = false;
+        const upgraded = existingCards.map((card) => {
+          if (!card.isStarter) return card;
+          const starter = STARTER_SKILL_CARDS.find((s) => s.id === card.id);
+          if (!starter) return card;
+          const existingIds = new Set(card.actions.map((a) => a.id));
+          const missing = starter.actions.filter((a) => !existingIds.has(a.id));
+          if (missing.length === 0) return card;
+          mutated = true;
+          return {
+            ...card,
+            actions: [
+              ...card.actions,
+              ...missing.map((action) => ({
+                ...action,
+                triggers: [...action.triggers],
+                steps: action.steps.map((step) => ({ ...step })),
+              })),
+            ],
+          };
+        });
+        if (mutated) {
+          this.writeCardsRaw(upgraded);
+        }
         return;
       }
 

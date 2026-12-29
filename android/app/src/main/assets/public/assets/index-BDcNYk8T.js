@@ -13298,6 +13298,36 @@ var Link2 = createLucideIcon("link-2", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ListMusic = createLucideIcon("list-music", [
+	["path", {
+		d: "M16 5H3",
+		key: "m91uny"
+	}],
+	["path", {
+		d: "M11 12H3",
+		key: "51ecnj"
+	}],
+	["path", {
+		d: "M11 19H3",
+		key: "zflm78"
+	}],
+	["path", {
+		d: "M21 16V5",
+		key: "yxg4q8"
+	}],
+	["circle", {
+		cx: "18",
+		cy: "16",
+		r: "3",
+		key: "1hluhg"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var LoaderCircle = createLucideIcon("loader-circle", [["path", {
 	d: "M21 12a9 9 0 1 1-6.219-8.56",
 	key: "13zald"
@@ -13779,6 +13809,26 @@ var Pencil = createLucideIcon("pencil", [["path", {
 	d: "m15 5 4 4",
 	key: "1mk7zo"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var PhoneCall = createLucideIcon("phone-call", [
+	["path", {
+		d: "M13 2a9 9 0 0 1 9 9",
+		key: "1itnx2"
+	}],
+	["path", {
+		d: "M13 6a5 5 0 0 1 5 5",
+		key: "11nki7"
+	}],
+	["path", {
+		d: "M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384",
+		key: "9njp5v"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -60417,11 +60467,6 @@ function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, drawerO
 			title: "Core OS",
 			items: [
 				{
-					id: "app_chat",
-					label: "App-Aware Chat",
-					icon: MessageSquare
-				},
-				{
 					id: "command",
 					label: "Home Dashboard",
 					icon: Terminal
@@ -71855,6 +71900,3326 @@ function AppBrandIcon({ iconKey, className = "w-7 h-7" }) {
 		});
 	}
 }
+// src/appAware/automation/appRegistry.ts
+var GENERAL_APP_ID = "general";
+var GENERAL_APP = {
+	appId: GENERAL_APP_ID,
+	label: "General",
+	packageName: null
+};
+var QUICK_TARGET_APPS = [
+	GENERAL_APP,
+	{
+		appId: "com.android.settings",
+		label: "Settings",
+		packageName: "com.android.settings"
+	},
+	{
+		appId: "com.google.android.youtube",
+		label: "YouTube",
+		packageName: "com.google.android.youtube"
+	},
+	{
+		appId: "com.whatsapp",
+		label: "WhatsApp",
+		packageName: "com.whatsapp"
+	}
+];
+var KNOWN_PACKAGE_ALIASES = {
+	"com.android.settings": QUICK_TARGET_APPS[1],
+	"com.google.android.youtube": QUICK_TARGET_APPS[2],
+	"com.whatsapp": QUICK_TARGET_APPS[3],
+	"com.whatsapp.w4b": QUICK_TARGET_APPS[3]
+};
+function formatPackageDisplayName(packageName) {
+	const parts = packageName.split(".").filter(Boolean);
+	const cleaned = (parts[parts.length - 1] || packageName).replace(/[_-]+/g, " ").trim();
+	if (!cleaned) return packageName;
+	return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+/**
+* Resolves a detected Android foreground package name into a clean AppContextEntry.
+* Returns null if the package is empty, blank, or belongs to JARVIS itself so
+* launching JARVIS stays scoped to the previously opened target app.
+*/
+function resolveAppContextFromPackage(rawPackageName) {
+	const pkg = typeof rawPackageName === "string" ? rawPackageName.trim() : "";
+	if (!pkg || pkg === "com.jarvis.assistant") return null;
+	const known = KNOWN_PACKAGE_ALIASES[pkg];
+	if (known) return {
+		...known,
+		packageName: pkg,
+		isAutoDetected: true
+	};
+	return {
+		appId: pkg,
+		label: formatPackageDisplayName(pkg),
+		packageName: pkg,
+		isAutoDetected: true
+	};
+}
+function getAppById(appId) {
+	const clean = typeof appId === "string" ? appId.trim() : "";
+	if (!clean || clean === "general") return GENERAL_APP;
+	const quickMatch = QUICK_TARGET_APPS.find((entry) => entry.appId === clean);
+	if (quickMatch) return quickMatch;
+	const aliasMatch = KNOWN_PACKAGE_ALIASES[clean];
+	if (aliasMatch) return aliasMatch;
+	return {
+		appId: clean,
+		label: formatPackageDisplayName(clean),
+		packageName: clean.includes(".") ? clean : null
+	};
+}
+// src/appAware/skills/skillSchema.ts
+var VALID_SOURCE_FORMATS = [
+	"JSON",
+	"MARKDOWN",
+	"PDF_CONVERTED"
+];
+var VALID_ROUTE_HINTS = [
+	"FAST_INTENT",
+	"SKILL_DOC",
+	"VISUAL_FALLBACK"
+];
+var VALID_SAFETY_LEVELS = [
+	"SAFE",
+	"CONFIRM",
+	"BLOCKED"
+];
+var VALID_STEP_TYPES = [
+	"OPEN_INTENT",
+	"DEEP_LINK",
+	"TAP_TEXT",
+	"TYPE_TEXT",
+	"SCROLL",
+	"WAIT",
+	"SCREEN_CHECK"
+];
+function toSkillCardRef(card) {
+	return {
+		appId: card.appId,
+		packageName: card.packageName,
+		version: card.version,
+		sourceFormat: card.sourceFormat
+	};
+}
+function slugifySkillToken(input, fallback = "item") {
+	return input.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || fallback;
+}
+function formatSkillStepPreview(step) {
+	const valuePart = step.value ? ` = "${step.value}"` : "";
+	const notePart = step.note ? ` (${step.note})` : "";
+	return `${step.type}: ${step.target}${valuePart}${notePart}`;
+}
+function isRecord(value) {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+/**
+* Strictly validates an unknown object into a safe, strongly typed SkillCard.
+* Returns readable field errors and never throws on malformed data.
+*/
+function validateSkillCard(input) {
+	const errors = [];
+	if (!isRecord(input)) return {
+		ok: false,
+		errors: ["Skill card must be a JSON object."]
+	};
+	const id = typeof input.id === "string" ? input.id.trim() : "";
+	if (!id) errors.push("Missing or empty \"id\" field.");
+	const appId = typeof input.appId === "string" ? input.appId.trim() : "";
+	if (!appId) errors.push("Missing or empty \"appId\" field.");
+	let packageName = null;
+	if (input.packageName === null || input.packageName === void 0 || input.packageName === "") packageName = null;
+	else if (typeof input.packageName === "string") packageName = input.packageName.trim() || null;
+	else errors.push("\"packageName\" must be a string or null.");
+	const displayName = typeof input.displayName === "string" ? input.displayName.trim() : "";
+	if (!displayName) errors.push("Missing or empty \"displayName\" field.");
+	const version = typeof input.version === "string" ? input.version.trim() : "";
+	if (!version) errors.push("Missing or empty \"version\" field.");
+	const enabled = typeof input.enabled === "boolean" ? input.enabled : true;
+	if (input.enabled !== void 0 && typeof input.enabled !== "boolean") errors.push("\"enabled\" must be a boolean (true/false).");
+	const rawFormat = typeof input.sourceFormat === "string" ? input.sourceFormat.trim().toUpperCase() : "JSON";
+	if (!VALID_SOURCE_FORMATS.includes(rawFormat)) errors.push(`Invalid "sourceFormat": "${rawFormat}". Expected one of ${VALID_SOURCE_FORMATS.join(", ")}.`);
+	const sourceFormat = VALID_SOURCE_FORMATS.includes(rawFormat) ? rawFormat : "JSON";
+	const updatedAt = typeof input.updatedAt === "number" && Number.isFinite(input.updatedAt) && input.updatedAt > 0 ? input.updatedAt : Date.now();
+	const isStarter = typeof input.isStarter === "boolean" ? input.isStarter : void 0;
+	if (!Array.isArray(input.actions) || input.actions.length === 0) errors.push("\"actions\" must be a non-empty array.");
+	const actions = [];
+	if (Array.isArray(input.actions)) {
+		const seenActionIds = /* @__PURE__ */ new Set();
+		input.actions.forEach((rawAction, actionIdx) => {
+			const prefix = `actions[${actionIdx}]`;
+			if (!isRecord(rawAction)) {
+				errors.push(`${prefix} must be an object.`);
+				return;
+			}
+			const actionId = typeof rawAction.id === "string" ? rawAction.id.trim() : "";
+			if (!actionId) errors.push(`${prefix}.id is required.`);
+			else if (seenActionIds.has(actionId)) errors.push(`${prefix}.id "${actionId}" is duplicated.`);
+			else seenActionIds.add(actionId);
+			const name = typeof rawAction.name === "string" ? rawAction.name.trim() : "";
+			if (!name) errors.push(`${prefix}.name is required.`);
+			const description = typeof rawAction.description === "string" ? rawAction.description.trim() : name;
+			if (!Array.isArray(rawAction.triggers)) errors.push(`${prefix}.triggers must be an array of strings.`);
+			const triggers = Array.isArray(rawAction.triggers) ? rawAction.triggers.filter((t) => typeof t === "string").map((t) => t.trim()).filter(Boolean) : [];
+			if (triggers.length === 0) errors.push(`${prefix}.triggers must contain at least one non-empty trigger phrase.`);
+			const rawRoute = typeof rawAction.routeHint === "string" ? rawAction.routeHint.trim().toUpperCase() : "";
+			if (!VALID_ROUTE_HINTS.includes(rawRoute)) errors.push(`${prefix}.routeHint must be one of ${VALID_ROUTE_HINTS.join(", ")}.`);
+			const rawSafety = typeof rawAction.safetyLevel === "string" ? rawAction.safetyLevel.trim().toUpperCase() : "";
+			if (!VALID_SAFETY_LEVELS.includes(rawSafety)) errors.push(`${prefix}.safetyLevel must be one of ${VALID_SAFETY_LEVELS.join(", ")}.`);
+			if (!Array.isArray(rawAction.steps) || rawAction.steps.length === 0) errors.push(`${prefix}.steps must be a non-empty array.`);
+			const steps = [];
+			if (Array.isArray(rawAction.steps)) rawAction.steps.forEach((rawStep, stepIdx) => {
+				const stepPrefix = `${prefix}.steps[${stepIdx}]`;
+				if (!isRecord(rawStep)) {
+					errors.push(`${stepPrefix} must be an object.`);
+					return;
+				}
+				const rawType = typeof rawStep.type === "string" ? rawStep.type.trim().toUpperCase() : "";
+				if (!VALID_STEP_TYPES.includes(rawType)) errors.push(`${stepPrefix}.type "${rawType || "(empty)"}" is invalid. Expected one of ${VALID_STEP_TYPES.join(", ")}.`);
+				const target = typeof rawStep.target === "string" ? rawStep.target.trim() : "";
+				if (!target) errors.push(`${stepPrefix}.target is required.`);
+				const value = typeof rawStep.value === "string" && rawStep.value.trim().length > 0 ? rawStep.value.trim() : void 0;
+				const note = typeof rawStep.note === "string" && rawStep.note.trim().length > 0 ? rawStep.note.trim() : void 0;
+				if (VALID_STEP_TYPES.includes(rawType) && target) steps.push({
+					type: rawType,
+					target,
+					...value !== void 0 ? { value } : {},
+					...note !== void 0 ? { note } : {}
+				});
+			});
+			if (actionId && name && triggers.length > 0 && VALID_ROUTE_HINTS.includes(rawRoute) && VALID_SAFETY_LEVELS.includes(rawSafety) && steps.length > 0) actions.push({
+				id: actionId,
+				name,
+				description,
+				triggers,
+				routeHint: rawRoute,
+				safetyLevel: rawSafety,
+				steps
+			});
+		});
+	}
+	if (errors.length > 0) return {
+		ok: false,
+		errors
+	};
+	return {
+		ok: true,
+		card: {
+			id,
+			appId,
+			packageName,
+			displayName,
+			version,
+			enabled,
+			sourceFormat,
+			updatedAt,
+			...isStarter !== void 0 ? { isStarter } : {},
+			actions
+		}
+	};
+}
+/**
+* Safely parses a JSON string into a validated SkillCard.
+*/
+function parseJsonSkillCard(rawJson) {
+	const trimmed = rawJson.trim();
+	if (!trimmed) return {
+		ok: false,
+		errors: ["Skill JSON input is empty."]
+	};
+	try {
+		return validateSkillCard(JSON.parse(trimmed));
+	} catch (err) {
+		return {
+			ok: false,
+			errors: [`Invalid JSON syntax: ${err instanceof Error ? err.message : "Syntax error"}`]
+		};
+	}
+}
+/**
+* Lightweight Markdown -> SkillCard parser using headings and bullets.
+*
+* Example syntax:
+* # YouTube Quick Skill
+* - id: youtube_custom
+* - appId: com.google.android.youtube
+* - packageName: com.google.android.youtube
+* - version: 1.0.0
+*
+* ## Play Music
+* - description: Search and open music on YouTube
+* - triggers: play music, music video, open song
+* - route: SKILL_DOC
+* - safety: SAFE
+* - step: DEEP_LINK | youtube://results | music | Opens search results
+*/
+function parseMarkdownSkillCard(mdText) {
+	const trimmed = mdText.trim();
+	if (!trimmed) return {
+		ok: false,
+		errors: ["Markdown skill document is empty."]
+	};
+	const lines = trimmed.split(/\r?\n/);
+	let id = "";
+	let appId = "";
+	let packageName = null;
+	let displayName = "";
+	let version = "1.0.0";
+	let enabled = true;
+	const draftActions = [];
+	let current = null;
+	const commitCurrent = () => {
+		if (current) {
+			draftActions.push(current);
+			current = null;
+		}
+	};
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		if (/^#\s+/.test(line) && !/^##/.test(line)) {
+			displayName = line.replace(/^#\s+/, "").trim();
+			continue;
+		}
+		if (/^##\s+/.test(line)) {
+			commitCurrent();
+			current = {
+				name: line.replace(/^##\s+/, "").trim(),
+				triggers: [],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: []
+			};
+			continue;
+		}
+		const normalized = line.replace(/^[-*]\s+/, "");
+		const colonIdx = normalized.indexOf(":");
+		if (colonIdx <= 0) continue;
+		const key = normalized.slice(0, colonIdx).trim().toLowerCase().replace(/[\s_-]+/g, "");
+		const val = normalized.slice(colonIdx + 1).trim();
+		if (!val) continue;
+		if (!current) {
+			if (key === "id") id = val;
+			else if (key === "appid") appId = val;
+			else if (key === "packagename" || key === "package") packageName = val.toLowerCase() === "null" ? null : val;
+			else if (key === "displayname" || key === "name" || key === "title") displayName = val;
+			else if (key === "version") version = val;
+			else if (key === "enabled") enabled = val.toLowerCase() !== "false";
+			continue;
+		}
+		if (key === "id") current.id = val;
+		else if (key === "description" || key === "desc") current.description = val;
+		else if (key === "triggers" || key === "trigger") {
+			const items = val.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
+			current.triggers.push(...items);
+		} else if (key === "route" || key === "routehint") current.routeHint = val.toUpperCase();
+		else if (key === "safety" || key === "safetylevel") current.safetyLevel = val.toUpperCase();
+		else if (key === "step" || key === "steps") {
+			const parts = val.split("|").map((p) => p.trim());
+			if (parts.length >= 2) current.steps.push({
+				type: parts[0].toUpperCase(),
+				target: parts[1],
+				...parts[2] ? { value: parts[2] } : {},
+				...parts[3] ? { note: parts[3] } : {}
+			});
+			else current.steps.push({
+				type: "TAP_TEXT",
+				target: val
+			});
+		}
+	}
+	commitCurrent();
+	const resolvedAppId = appId || packageName || "";
+	return validateSkillCard({
+		id: id || (resolvedAppId && displayName ? `${slugifySkillToken(resolvedAppId)}_${slugifySkillToken(displayName)}` : ""),
+		appId: resolvedAppId,
+		packageName,
+		displayName,
+		version,
+		enabled,
+		sourceFormat: "MARKDOWN",
+		updatedAt: Date.now(),
+		actions: draftActions.map((act) => ({
+			id: act.id || slugifySkillToken(act.name, "action"),
+			name: act.name,
+			description: act.description || act.name,
+			triggers: act.triggers,
+			routeHint: act.routeHint,
+			safetyLevel: act.safetyLevel,
+			steps: act.steps
+		}))
+	});
+}
+// src/appAware/skills/skillStore.ts
+var APP_AWARE_SKILLS_STORAGE_KEY = "jarvis_app_aware_skills_v1";
+var APP_AWARE_SKILLS_SEEDED_KEY = "jarvis_app_aware_skills_seeded_v1";
+var STARTER_UPDATED_AT = 1735e9;
+/**
+* 3 lightweight starter Skill Cards (dry-run steps only) so users can test
+* FAST_INTENT, SKILL_DOC, CONFIRM, and BLOCKED routing immediately.
+*/
+var STARTER_SKILL_CARDS = [
+	{
+		id: "starter_settings",
+		appId: "com.android.settings",
+		packageName: "com.android.settings",
+		displayName: "Android Settings (Starter)",
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: STARTER_UPDATED_AT,
+		isStarter: true,
+		actions: [
+			{
+				id: "settings_wifi",
+				name: "Wi-Fi Settings",
+				description: "Open or toggle Wi-Fi settings panel.",
+				triggers: [
+					"wifi",
+					"wi-fi",
+					"turn on wifi",
+					"turn off wifi",
+					"wireless network"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "android.settings.WIFI_SETTINGS",
+					note: "Dry-run intent preview (Phase 03 executes)"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Wi-Fi toggle state"
+				}]
+			},
+			{
+				id: "settings_bluetooth",
+				name: "Bluetooth Settings",
+				description: "Open or toggle Bluetooth device settings.",
+				triggers: [
+					"bluetooth",
+					"turn on bluetooth",
+					"turn off bluetooth",
+					"pair device"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "android.settings.BLUETOOTH_SETTINGS",
+					note: "Dry-run intent preview (Phase 03 executes)"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Bluetooth status header"
+				}]
+			},
+			{
+				id: "settings_display",
+				name: "Display & Brightness",
+				description: "Open display brightness and theme controls.",
+				triggers: [
+					"display",
+					"brightness",
+					"screen brightness",
+					"dark mode",
+					"display settings"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "android.settings.DISPLAY_SETTINGS",
+					note: "Dry-run intent preview (Phase 03 executes)"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Brightness slider"
+				}]
+			}
+		]
+	},
+	{
+		id: "starter_youtube",
+		appId: "com.google.android.youtube",
+		packageName: "com.google.android.youtube",
+		displayName: "YouTube Controls (Starter)",
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: STARTER_UPDATED_AT,
+		isStarter: true,
+		actions: [
+			{
+				id: "youtube_search",
+				name: "Search Video",
+				description: "Open YouTube search and type the requested query.",
+				triggers: [
+					"search video",
+					"search youtube",
+					"find video",
+					"look up video",
+					"play video"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "DEEP_LINK",
+					target: "youtube://results",
+					value: "search_query",
+					note: "Dry-run deep link"
+				}, {
+					type: "SCREEN_CHECK",
+					target: "Video results list"
+				}]
+			},
+			{
+				id: "youtube_pause_play",
+				name: "Pause / Play Video",
+				description: "Toggle playback state of the active YouTube player.",
+				triggers: [
+					"pause",
+					"play",
+					"resume",
+					"pause video",
+					"resume video",
+					"toggle play"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "MEDIA_PLAY_PAUSE",
+					note: "Dry-run media key dispatch"
+				}]
+			},
+			{
+				id: "youtube_mute",
+				name: "Mute / Unmute Audio",
+				description: "Mute or unmute media audio playback.",
+				triggers: [
+					"mute",
+					"unmute",
+					"mute audio",
+					"mute video",
+					"silence youtube"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "MEDIA_VOLUME_MUTE",
+					note: "Dry-run audio mute dispatch"
+				}]
+			},
+			{
+				id: "youtube_open_home",
+				name: "Open YouTube Home",
+				description: "Launch YouTube home feed directly.",
+				triggers: [
+					"open youtube",
+					"youtube home",
+					"home feed",
+					"open youtube home"
+				],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: "https://www.youtube.com/",
+					note: "Open YouTube home feed"
+				}]
+			},
+			{
+				id: "youtube_playlists",
+				name: "Open Playlist Shortcut",
+				description: "Search and launch a saved YouTube playlist topic.",
+				triggers: [
+					"playlist",
+					"playlists",
+					"open playlist",
+					"play playlist",
+					"saved playlists"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "DEEP_LINK",
+					target: "youtube://results",
+					value: "playlist_query",
+					note: "Open matching YouTube playlist search"
+				}]
+			}
+		]
+	},
+	{
+		id: "starter_whatsapp",
+		appId: "com.whatsapp",
+		packageName: "com.whatsapp",
+		displayName: "WhatsApp Messaging (Starter)",
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: STARTER_UPDATED_AT,
+		isStarter: true,
+		actions: [
+			{
+				id: "whatsapp_open_chat",
+				name: "Open Chat",
+				description: "Search and open a WhatsApp conversation without sending.",
+				triggers: [
+					"open chat",
+					"show chat",
+					"read chat",
+					"find chat",
+					"open conversation"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: [
+					{
+						type: "TAP_TEXT",
+						target: "Search",
+						note: "Focus WhatsApp search bar"
+					},
+					{
+						type: "TYPE_TEXT",
+						target: "Search input",
+						value: "<contact_name>"
+					},
+					{
+						type: "TAP_TEXT",
+						target: "<contact_name>",
+						note: "Open matching thread"
+					}
+				]
+			},
+			{
+				id: "whatsapp_send_message",
+				name: "Send Message",
+				description: "Draft and send a WhatsApp message (requires explicit user confirmation).",
+				triggers: [
+					"send message",
+					"send whatsapp",
+					"reply to",
+					"text on whatsapp",
+					"send hi",
+					"send"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "CONFIRM",
+				steps: [
+					{
+						type: "TAP_TEXT",
+						target: "Message input"
+					},
+					{
+						type: "TYPE_TEXT",
+						target: "Message input",
+						value: "<message_body>"
+					},
+					{
+						type: "TAP_TEXT",
+						target: "Send",
+						note: "Confirmed outbound message send (dry-run in Phase 02)"
+					}
+				]
+			},
+			{
+				id: "whatsapp_delete_chat",
+				name: "Delete Chat",
+				description: "Permanently delete a WhatsApp conversation thread (blocked for safety).",
+				triggers: [
+					"delete chat",
+					"remove chat",
+					"clear conversation",
+					"wipe chat",
+					"delete thread"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "BLOCKED",
+				steps: [{
+					type: "TAP_TEXT",
+					target: "Delete chat",
+					note: "Destructive action blocked by Phase 02 safety policy"
+				}]
+			}
+		]
+	}
+];
+function getDefaultStorage$2() {
+	if (typeof window === "undefined") return null;
+	try {
+		return window.localStorage;
+	} catch {
+		return null;
+	}
+}
+function cloneCard(card) {
+	return {
+		...card,
+		actions: card.actions.map((action) => ({
+			...action,
+			triggers: [...action.triggers],
+			steps: action.steps.map((step) => ({ ...step }))
+		}))
+	};
+}
+/**
+* Persistent local Skill Card library backed by localStorage (injectable storage for tests).
+* Automatically seeds starter cards for Settings, YouTube, and WhatsApp once idempotently.
+*/
+var SkillLibraryStore = class {
+	constructor(storage) {
+		this.memoryFallback = null;
+		this.storage = storage === void 0 ? getDefaultStorage$2() : storage;
+		this.ensureSeeded();
+	}
+	ensureSeeded() {
+		if (!this.storage) {
+			if (!this.memoryFallback) this.memoryFallback = STARTER_SKILL_CARDS.map(cloneCard);
+			return;
+		}
+		try {
+			const alreadySeeded = this.storage.getItem(APP_AWARE_SKILLS_SEEDED_KEY) === "1";
+			const existingRaw = this.storage.getItem(APP_AWARE_SKILLS_STORAGE_KEY);
+			if (alreadySeeded && existingRaw !== null) {
+				const existingCards = this.readCardsRaw();
+				let mutated = false;
+				const upgraded = existingCards.map((card) => {
+					if (!card.isStarter) return card;
+					const starter = STARTER_SKILL_CARDS.find((s) => s.id === card.id);
+					if (!starter) return card;
+					const existingIds = new Set(card.actions.map((a) => a.id));
+					const missing = starter.actions.filter((a) => !existingIds.has(a.id));
+					if (missing.length === 0) return card;
+					mutated = true;
+					return {
+						...card,
+						actions: [...card.actions, ...missing.map((action) => ({
+							...action,
+							triggers: [...action.triggers],
+							steps: action.steps.map((step) => ({ ...step }))
+						}))]
+					};
+				});
+				if (mutated) this.writeCardsRaw(upgraded);
+				return;
+			}
+			const existingCards = this.readCardsRaw();
+			const byId = /* @__PURE__ */ new Map();
+			for (const card of existingCards) byId.set(card.id, card);
+			for (const starter of STARTER_SKILL_CARDS) if (!byId.has(starter.id)) byId.set(starter.id, cloneCard(starter));
+			this.writeCardsRaw(Array.from(byId.values()));
+			this.storage.setItem(APP_AWARE_SKILLS_SEEDED_KEY, "1");
+		} catch {
+			if (!this.memoryFallback) this.memoryFallback = STARTER_SKILL_CARDS.map(cloneCard);
+		}
+	}
+	readCardsRaw() {
+		if (!this.storage) return this.memoryFallback ? this.memoryFallback.map(cloneCard) : [];
+		try {
+			const raw = this.storage.getItem(APP_AWARE_SKILLS_STORAGE_KEY);
+			if (!raw) return [];
+			const parsed = JSON.parse(raw);
+			if (!Array.isArray(parsed)) return [];
+			const valid = [];
+			for (const item of parsed) {
+				const res = validateSkillCard(item);
+				if (res.ok) valid.push(res.card);
+			}
+			return valid;
+		} catch {
+			return [];
+		}
+	}
+	writeCardsRaw(cards) {
+		if (!this.storage) {
+			this.memoryFallback = cards.map(cloneCard);
+			return;
+		}
+		try {
+			this.storage.setItem(APP_AWARE_SKILLS_STORAGE_KEY, JSON.stringify(cards));
+		} catch {}
+	}
+	listSkills(appId) {
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const filter = typeof appId === "string" ? appId.trim() : "";
+		return (filter ? cards.filter((card) => card.appId === filter || card.packageName === filter) : cards).sort((a, b) => {
+			if (a.appId !== b.appId) return a.appId.localeCompare(b.appId);
+			return a.displayName.localeCompare(b.displayName);
+		});
+	}
+	getSkillById(id) {
+		const clean = id.trim();
+		if (!clean) return null;
+		return this.listSkills().find((card) => card.id === clean) ?? null;
+	}
+	getEnabledSkillsForApp(appId, packageName) {
+		const cleanApp = appId.trim() || "general";
+		const cleanPkg = typeof packageName === "string" ? packageName.trim() : "";
+		return this.listSkills().filter((card) => {
+			if (!card.enabled) return false;
+			if (cleanApp === "general" && !cleanPkg) return card.appId === GENERAL_APP_ID;
+			if (card.appId === cleanApp) return true;
+			if (cleanPkg && (card.packageName === cleanPkg || card.appId === cleanPkg)) return true;
+			return false;
+		});
+	}
+	upsertSkill(card) {
+		const validated = validateSkillCard({
+			...card,
+			updatedAt: Date.now()
+		});
+		if (!validated.ok) return validated;
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const idx = cards.findIndex((existing) => existing.id === validated.card.id);
+		if (idx >= 0) cards[idx] = validated.card;
+		else cards.push(validated.card);
+		this.writeCardsRaw(cards);
+		return validated;
+	}
+	toggleSkill(id, enabled) {
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const idx = cards.findIndex((card) => card.id === id);
+		if (idx < 0) return null;
+		const updated = {
+			...cards[idx],
+			enabled: Boolean(enabled),
+			updatedAt: Date.now()
+		};
+		cards[idx] = updated;
+		this.writeCardsRaw(cards);
+		return updated;
+	}
+	deleteSkill(id) {
+		this.ensureSeeded();
+		const cards = this.readCardsRaw();
+		const next = cards.filter((card) => card.id !== id);
+		if (next.length === cards.length) return false;
+		this.writeCardsRaw(next);
+		return true;
+	}
+	importSkillText(rawText, formatHint = "AUTO") {
+		const trimmed = rawText.trim();
+		if (!trimmed) return {
+			ok: false,
+			errors: ["Please paste or upload a JSON or Markdown skill card."]
+		};
+		const parsed = (formatHint === "AUTO" ? trimmed.startsWith("{") || trimmed.startsWith("[") ? "JSON" : "MARKDOWN" : formatHint) === "JSON" ? parseJsonSkillCard(trimmed) : parseMarkdownSkillCard(trimmed);
+		if (!parsed.ok) return parsed;
+		const toSave = {
+			...parsed.card,
+			isStarter: false,
+			updatedAt: Date.now()
+		};
+		return this.upsertSkill(toSave);
+	}
+	exportSkillJson(id) {
+		const card = this.getSkillById(id);
+		if (!card) return null;
+		return JSON.stringify(card, null, 2);
+	}
+};
+var defaultSkillLibraryStore = new SkillLibraryStore();
+// src/appAware/skills/skillAiClient.ts
+var SKILL_AI_CONFIG_STORAGE_KEY = "jarvis_app_aware_skill_ai_config_v1";
+var DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+var DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4o-mini";
+var DEFAULT_TIMEOUT_MS = 25e3;
+function getDefaultStorage$1() {
+	if (typeof window === "undefined") return null;
+	try {
+		return window.localStorage;
+	} catch {
+		return null;
+	}
+}
+function getDefaultModelForProvider(provider) {
+	return provider === "gemini" ? DEFAULT_GEMINI_MODEL : DEFAULT_OPENAI_COMPAT_MODEL;
+}
+function getDefaultSkillAiConfig() {
+	return {
+		provider: "gemini",
+		apiKey: "",
+		model: DEFAULT_GEMINI_MODEL,
+		baseUrl: ""
+	};
+}
+/**
+* Loads the user-supplied BYOK AI config from localStorage.
+* Never provides or falls back to any hardcoded API key.
+*/
+function loadSkillAiConfig(storage) {
+	const target = storage === void 0 ? getDefaultStorage$1() : storage;
+	if (!target) return getDefaultSkillAiConfig();
+	try {
+		const raw = target.getItem(SKILL_AI_CONFIG_STORAGE_KEY);
+		if (!raw) return getDefaultSkillAiConfig();
+		const parsed = JSON.parse(raw);
+		const provider = parsed.provider === "openai_compatible" ? "openai_compatible" : "gemini";
+		return {
+			provider,
+			apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "",
+			model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : getDefaultModelForProvider(provider),
+			baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl.trim() : ""
+		};
+	} catch {
+		return getDefaultSkillAiConfig();
+	}
+}
+function saveSkillAiConfig(config, storage) {
+	const target = storage === void 0 ? getDefaultStorage$1() : storage;
+	if (!target) return;
+	try {
+		target.setItem(SKILL_AI_CONFIG_STORAGE_KEY, JSON.stringify({
+			provider: config.provider,
+			apiKey: config.apiKey.trim(),
+			model: config.model.trim() || getDefaultModelForProvider(config.provider),
+			baseUrl: (config.baseUrl ?? "").trim()
+		}));
+	} catch {}
+}
+function clearSkillAiKey(storage) {
+	const cleared = {
+		...loadSkillAiConfig(storage),
+		apiKey: ""
+	};
+	saveSkillAiConfig(cleared, storage);
+	return cleared;
+}
+/**
+* Strips markdown fences (```json ... ```) and surrounding prose, then extracts
+* and parses the first balanced JSON object safely without throwing.
+*/
+function extractJsonObject$1(rawText) {
+	const trimmed = rawText.trim();
+	if (!trimmed) return {
+		ok: false,
+		error: "AI returned an empty response."
+	};
+	const fenceMatch = trimmed.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
+	const candidatePool = fenceMatch ? fenceMatch[1].trim() : trimmed;
+	if (candidatePool.startsWith("{") && candidatePool.endsWith("}")) try {
+		const parsed = JSON.parse(candidatePool);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return {
+			ok: true,
+			data: parsed,
+			rawJson: candidatePool
+		};
+	} catch {}
+	const start = candidatePool.indexOf("{");
+	if (start < 0) return {
+		ok: false,
+		error: "Could not find a JSON object in the AI response."
+	};
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	let end = -1;
+	for (let i = start; i < candidatePool.length; i += 1) {
+		const ch = candidatePool[i];
+		if (inString) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === "\"") inString = false;
+			continue;
+		}
+		if (ch === "\"") inString = true;
+		else if (ch === "{") depth += 1;
+		else if (ch === "}") {
+			depth -= 1;
+			if (depth === 0) {
+				end = i;
+				break;
+			}
+		}
+	}
+	if (end < 0) return {
+		ok: false,
+		error: "JSON object in AI response appears truncated or incomplete."
+	};
+	const slice = candidatePool.slice(start, end + 1);
+	try {
+		const parsed = JSON.parse(slice);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {
+			ok: false,
+			error: "Extracted JSON is not an object."
+		};
+		return {
+			ok: true,
+			data: parsed,
+			rawJson: slice
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			error: `Invalid JSON in AI response: ${err instanceof Error ? err.message : "Syntax error"}`
+		};
+	}
+}
+function isAllowedEndpointUrl(rawUrl) {
+	try {
+		const parsed = new URL(rawUrl);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+function formatHttpError(status, bodyText) {
+	if (status === 401 || status === 403) return `Authentication failed (HTTP ${status}). Check your API key in AI Provider Settings.`;
+	if (status === 429) return "Rate limit or quota reached (HTTP 429). Wait a moment and try again.";
+	const snippet = bodyText.trim().slice(0, 140);
+	return snippet ? `AI provider returned HTTP ${status}: ${snippet}` : `AI provider returned HTTP ${status}.`;
+}
+/**
+* Vendor-agnostic BYOK AI caller using plain fetch (no SDK dependencies).
+* Supports Gemini REST and OpenAI-compatible /chat/completions endpoints.
+*/
+async function callSkillAi(systemPrompt, userPrompt, config, options = {}) {
+	const apiKey = config.apiKey.trim();
+	const baseUrlRaw = (config.baseUrl ?? "").trim().replace(/\/+$/, "");
+	const isLocalEndpoint = config.provider === "openai_compatible" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(baseUrlRaw);
+	if (!apiKey && !isLocalEndpoint) return {
+		ok: false,
+		error: "No API key configured. Open AI Provider Settings to enter your own key, or use the Offline Template."
+	};
+	const fetchFn = options.fetchImpl ?? (typeof fetch !== "undefined" ? fetch : null);
+	if (!fetchFn) return {
+		ok: false,
+		error: "Fetch API is unavailable in this runtime."
+	};
+	const model = config.model.trim() || getDefaultModelForProvider(config.provider);
+	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		if (config.provider === "gemini") {
+			const response = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"x-goog-api-key": apiKey
+				},
+				signal: controller.signal,
+				body: JSON.stringify({
+					systemInstruction: { parts: [{ text: systemPrompt }] },
+					contents: [{
+						role: "user",
+						parts: [{ text: userPrompt }]
+					}],
+					generationConfig: {
+						temperature: .2,
+						responseMimeType: "application/json"
+					}
+				})
+			});
+			if (!response.ok) {
+				const bodyText = await response.text().catch(() => "");
+				return {
+					ok: false,
+					error: formatHttpError(response.status, bodyText)
+				};
+			}
+			const text = (await response.json()).candidates?.[0]?.content?.parts?.map((p) => typeof p.text === "string" ? p.text : "").join("").trim() ?? "";
+			if (!text) return {
+				ok: false,
+				error: "Gemini returned an empty response."
+			};
+			return {
+				ok: true,
+				text
+			};
+		}
+		const resolvedBase = baseUrlRaw || "https://api.openai.com/v1";
+		if (!isAllowedEndpointUrl(resolvedBase)) return {
+			ok: false,
+			error: "Base URL must be a valid http:// or https:// endpoint."
+		};
+		const endpoint = resolvedBase.endsWith("/chat/completions") ? resolvedBase : `${resolvedBase}/chat/completions`;
+		const headers = { "Content-Type": "application/json" };
+		if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+		const response = await fetchFn(endpoint, {
+			method: "POST",
+			headers,
+			signal: controller.signal,
+			body: JSON.stringify({
+				model,
+				temperature: .2,
+				messages: [{
+					role: "system",
+					content: systemPrompt
+				}, {
+					role: "user",
+					content: userPrompt
+				}]
+			})
+		});
+		if (!response.ok) {
+			const bodyText = await response.text().catch(() => "");
+			return {
+				ok: false,
+				error: formatHttpError(response.status, bodyText)
+			};
+		}
+		const text = (await response.json()).choices?.[0]?.message?.content?.trim() ?? "";
+		if (!text) return {
+			ok: false,
+			error: "AI endpoint returned an empty response."
+		};
+		return {
+			ok: true,
+			text
+		};
+	} catch (err) {
+		if (err instanceof Error && err.name === "AbortError") return {
+			ok: false,
+			error: `Request timed out after ${Math.round(timeoutMs / 1e3)}s. Check your network and try again.`
+		};
+		const msg = err instanceof Error ? err.message : "Network error";
+		if (/failed to fetch|networkerror|cors/i.test(msg)) return {
+			ok: false,
+			error: "Network or CORS error calling AI provider. Verify connectivity and endpoint URL."
+		};
+		return {
+			ok: false,
+			error: `AI request failed: ${msg}`
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+// src/appAware/skills/skillGenerator.ts
+var DESTRUCTIVE_VERB_PATTERN = /\b(delete|remove|uninstall|wipe|factory\s+reset|clear\s+all|erase|destroy|format\s+device)\b/i;
+var SENSITIVE_VERB_PATTERN = /\b(send|post|publish|reply|call|pay|buy|purchase|transfer|checkout|log\s*out|sign\s*out|change\s+password|reset\s+password)\b/i;
+var SKILL_CARD_SYSTEM_PROMPT = `You are a mobile automation Skill Card architect.
+Return ONLY a single valid JSON object (no prose, no markdown fences) matching this exact schema:
+{
+  "id": "lowercase_snake_id",
+  "appId": "com.example.app",
+  "packageName": "com.example.app",
+  "displayName": "Human Friendly Name",
+  "version": "1.0.0",
+  "enabled": true,
+  "sourceFormat": "JSON",
+  "actions": [
+    {
+      "id": "action_snake_id",
+      "name": "Short Action Name",
+      "description": "Clear one-line summary",
+      "triggers": ["phrase one", "phrase two"],
+      "routeHint": "FAST_INTENT" | "SKILL_DOC" | "VISUAL_FALLBACK",
+      "safetyLevel": "SAFE" | "CONFIRM" | "BLOCKED",
+      "steps": [
+        { "type": "OPEN_INTENT" | "DEEP_LINK" | "TAP_TEXT" | "TYPE_TEXT" | "SCROLL" | "WAIT" | "SCREEN_CHECK", "target": "UI label or intent target", "value": "optional", "note": "optional" }
+      ]
+    }
+  ]
+}
+Rules:
+- Keep triggers natural, concise (1-4 words), and distinct per action.
+- Mark destructive actions (delete/remove/uninstall/wipe/reset) as BLOCKED.
+- Mark outbound/sensitive actions (send/post/pay/buy/transfer/call/logout/password) as CONFIRM.
+- Never invent API keys or private credentials.`;
+/**
+* Deterministic safety post-processor. NEVER trusts the LLM alone for safety ratings.
+* Upgrades any destructive action to BLOCKED and any external/sensitive action to CONFIRM.
+*/
+function enforceSafetyDefaults(card) {
+	const upgrades = [];
+	const nextActions = card.actions.map((action) => {
+		const scanText = [
+			action.name,
+			action.description,
+			action.triggers.join(" "),
+			action.steps.map((s) => `${s.target} ${s.value ?? ""} ${s.note ?? ""}`).join(" ")
+		].join(" ");
+		const original = action.safetyLevel;
+		let enforced = original;
+		let reason = "";
+		const destructiveMatch = scanText.match(DESTRUCTIVE_VERB_PATTERN);
+		const sensitiveMatch = scanText.match(SENSITIVE_VERB_PATTERN);
+		if (destructiveMatch) {
+			if (original !== "BLOCKED") {
+				enforced = "BLOCKED";
+				reason = `Destructive keyword "${destructiveMatch[0]}" forced to BLOCKED.`;
+			}
+		} else if (sensitiveMatch) {
+			if (original === "SAFE") {
+				enforced = "CONFIRM";
+				reason = `Sensitive/outbound keyword "${sensitiveMatch[0]}" upgraded to CONFIRM.`;
+			}
+		}
+		if (enforced !== original) upgrades.push({
+			actionId: action.id,
+			actionName: action.name,
+			from: original,
+			to: enforced,
+			reason
+		});
+		return enforced === original ? action : {
+			...action,
+			safetyLevel: enforced
+		};
+	});
+	return {
+		card: {
+			...card,
+			actions: nextActions
+		},
+		upgrades
+	};
+}
+/**
+* Zero-Key offline starter Skill Card generator so users without an API key
+* can still scaffold, edit, and test a valid Skill Card immediately.
+*/
+function buildTemplateSkillCard(appInfo) {
+	const cleanAppId = appInfo.appId.trim() || "custom_app";
+	const cleanName = appInfo.displayName.trim() || "Custom App";
+	const cleanPkg = appInfo.packageName !== void 0 ? appInfo.packageName?.trim() || null : cleanAppId.includes(".") ? cleanAppId : null;
+	const baseSlug = slugifySkillToken(cleanAppId, "custom");
+	return {
+		id: `${baseSlug}_template`,
+		appId: cleanAppId,
+		packageName: cleanPkg,
+		displayName: `${cleanName} (Template)`,
+		version: "1.0.0",
+		enabled: true,
+		sourceFormat: "JSON",
+		updatedAt: Date.now(),
+		isStarter: false,
+		actions: [
+			{
+				id: `${baseSlug}_open`,
+				name: `Open ${cleanName}`,
+				description: `Launch ${cleanName} on the device.`,
+				triggers: [`open ${cleanName.toLowerCase()}`, `launch ${cleanName.toLowerCase()}`],
+				routeHint: "FAST_INTENT",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "OPEN_INTENT",
+					target: cleanPkg || cleanAppId,
+					note: "Replace with allowlisted intent or deep link as needed"
+				}, {
+					type: "SCREEN_CHECK",
+					target: `${cleanName} home screen`
+				}]
+			},
+			{
+				id: `${baseSlug}_search`,
+				name: `Search in ${cleanName}`,
+				description: `Tap search and enter a query inside ${cleanName}.`,
+				triggers: [
+					`search ${cleanName.toLowerCase()}`,
+					"find item",
+					"search"
+				],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "SAFE",
+				steps: [{
+					type: "TAP_TEXT",
+					target: "Search",
+					note: "Focus search input (Visual Fallback)"
+				}, {
+					type: "TYPE_TEXT",
+					target: "Search box",
+					value: "<query>"
+				}]
+			},
+			{
+				id: `${baseSlug}_send_action`,
+				name: `Submit / Send in ${cleanName}`,
+				description: "Sensitive action requiring user confirmation before execution.",
+				triggers: ["send item", "submit form"],
+				routeHint: "SKILL_DOC",
+				safetyLevel: "CONFIRM",
+				steps: [{
+					type: "TAP_TEXT",
+					target: "Send",
+					note: "Safety confirmation required first"
+				}]
+			}
+		]
+	};
+}
+function finalizeGeneratedCard(rawAiText, overrides) {
+	const extracted = extractJsonObject$1(rawAiText);
+	if (!extracted.ok) return {
+		ok: false,
+		errors: [extracted.error]
+	};
+	const rawObj = extracted.data;
+	const cleanAppId = overrides.appId.trim() || (typeof rawObj.appId === "string" ? rawObj.appId : "");
+	const cleanName = overrides.displayName.trim() || (typeof rawObj.displayName === "string" ? rawObj.displayName : "");
+	const cleanPkg = overrides.packageName !== void 0 ? overrides.packageName?.trim() || null : typeof rawObj.packageName === "string" ? rawObj.packageName.trim() || null : cleanAppId.includes(".") ? cleanAppId : null;
+	const validated = validateSkillCard({
+		...rawObj,
+		id: typeof rawObj.id === "string" && rawObj.id.trim() ? rawObj.id.trim() : `${slugifySkillToken(cleanAppId || cleanName)}_ai`,
+		appId: cleanAppId,
+		packageName: cleanPkg,
+		displayName: cleanName,
+		version: typeof rawObj.version === "string" && rawObj.version.trim() ? rawObj.version.trim() : "1.0.0",
+		enabled: true,
+		sourceFormat: overrides.sourceFormat,
+		updatedAt: Date.now(),
+		isStarter: false
+	});
+	if (!validated.ok) return {
+		ok: false,
+		errors: validated.errors
+	};
+	const enforced = enforceSafetyDefaults(validated.card);
+	return {
+		ok: true,
+		card: enforced.card,
+		safetyUpgrades: enforced.upgrades
+	};
+}
+/**
+* Generates a draft Skill Card from a short user description of an app.
+* Never saves automatically — caller displays preview before saving.
+*/
+async function generateSkillFromApp(input, config, deps = {}) {
+	if (!input.appId.trim() || !input.displayName.trim()) return {
+		ok: false,
+		errors: ["App ID and Display Name are required."]
+	};
+	if (!input.description.trim()) return {
+		ok: false,
+		errors: ["Please describe the actions you want JARVIS to learn."]
+	};
+	const aiResult = await (deps.aiCaller ?? callSkillAi)(SKILL_CARD_SYSTEM_PROMPT, [
+		`App Display Name: ${input.displayName.trim()}`,
+		`App ID: ${input.appId.trim()}`,
+		`Package Name: ${input.packageName?.trim() || "null"}`,
+		`Source Format: JSON`,
+		`Requested Actions / Guide:`,
+		input.description.trim()
+	].join("\n"), config, deps);
+	if (!aiResult.ok) return {
+		ok: false,
+		errors: [aiResult.error]
+	};
+	return finalizeGeneratedCard(aiResult.text, {
+		appId: input.appId,
+		displayName: input.displayName,
+		packageName: input.packageName,
+		sourceFormat: "JSON"
+	});
+}
+/**
+* Converts guide text (from .pdf, .txt, .md, or pasted prose) into a validated
+* SkillCard tagged with sourceFormat: 'PDF_CONVERTED'.
+*/
+async function convertDocToSkillCard(input, config, deps = {}) {
+	if (!input.appId.trim() || !input.displayName.trim()) return {
+		ok: false,
+		errors: ["App ID and Display Name are required."]
+	};
+	const cleanText = input.sourceText.trim();
+	if (!cleanText) return {
+		ok: false,
+		errors: ["Document text is empty. Paste readable instructions or upload a text-based .pdf / .md / .txt file."]
+	};
+	const clippedText = cleanText.slice(0, 12e3);
+	const aiResult = await (deps.aiCaller ?? callSkillAi)(SKILL_CARD_SYSTEM_PROMPT, [
+		`Convert the following app guide into a Skill Card JSON object.`,
+		`App Display Name: ${input.displayName.trim()}`,
+		`App ID: ${input.appId.trim()}`,
+		`Package Name: ${input.packageName?.trim() || "null"}`,
+		`Document Name: ${input.sourceName?.trim() || "pasted-guide"}`,
+		`Set sourceFormat to "PDF_CONVERTED".`,
+		``,
+		`--- DOCUMENT START ---`,
+		clippedText,
+		`--- DOCUMENT END ---`
+	].join("\n"), config, deps);
+	if (!aiResult.ok) return {
+		ok: false,
+		errors: [aiResult.error]
+	};
+	return finalizeGeneratedCard(aiResult.text, {
+		appId: input.appId,
+		displayName: input.displayName,
+		packageName: input.packageName,
+		sourceFormat: "PDF_CONVERTED"
+	});
+}
+function unescapePdfString(raw) {
+	return raw.replace(/\\n/g, "\n").replace(/\\r/g, "\n").replace(/\\t/g, " ").replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\\\\/g, "\\");
+}
+/**
+* Lightweight zero-dependency PDF text extractor.
+* Extracts literal PDF text strings inside Tj/TJ operators when uncompressed.
+* If the PDF is scanned, encrypted, or binary-compressed without readable text,
+* returns a helpful error prompting the user to paste the guide text directly.
+*/
+function extractReadableTextFromPdfBytes(rawBytes) {
+	if (!rawBytes || rawBytes.byteLength === 0) return {
+		ok: false,
+		error: "The selected file is empty. Please choose a valid .pdf, .txt, or .md file."
+	};
+	const raw = new TextDecoder("latin1").decode(rawBytes);
+	if (!raw.slice(0, 16).includes("%PDF-")) {
+		const utf8Text = new TextDecoder("utf-8", { fatal: false }).decode(rawBytes).trim();
+		const printableCount = (utf8Text.match(/[A-Za-z0-9]/g) ?? []).length;
+		if (utf8Text.length >= 10 && printableCount / Math.max(utf8Text.length, 1) > .35) return {
+			ok: true,
+			text: utf8Text
+		};
+		return {
+			ok: false,
+			error: "This file does not contain readable text. For scanned/image PDFs or binary files, please copy and paste the guide text directly."
+		};
+	}
+	const chunks = [];
+	const tjRegex = /\(((?:\\.|[^\\()])+)\)\s*Tj/g;
+	let match;
+	while ((match = tjRegex.exec(raw)) !== null) chunks.push(unescapePdfString(match[1]));
+	const tjArrayRegex = /\[((?:[^[\]]|\((?:\\.|[^\\()])*\))*)\]\s*TJ/g;
+	while ((match = tjArrayRegex.exec(raw)) !== null) {
+		const inner = match[1];
+		const strRegex = /\(((?:\\.|[^\\()])+)\)/g;
+		let innerMatch;
+		const parts = [];
+		while ((innerMatch = strRegex.exec(inner)) !== null) parts.push(unescapePdfString(innerMatch[1]));
+		if (parts.length > 0) chunks.push(parts.join(" "));
+	}
+	const combined = chunks.join("\n").replace(/[^\x20-\x7E\n]+/g, " ").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+	if ((combined.match(/[A-Za-z0-9]/g) ?? []).length < 12) return {
+		ok: false,
+		error: "Could not extract readable text from this PDF (it may be scanned, image-based, or compressed). Please paste the guide text into the editor below."
+	};
+	return {
+		ok: true,
+		text: combined
+	};
+}
+// src/appAware/ui/SkillLibraryDrawer.tsx
+function getSafetyBadgeClasses(level) {
+	switch (level) {
+		case "SAFE": return "border-emerald-400/40 bg-emerald-500/10 text-emerald-300";
+		case "CONFIRM": return "border-amber-400/40 bg-amber-500/10 text-amber-300";
+		case "BLOCKED": return "border-rose-400/45 bg-rose-500/12 text-rose-300";
+	}
+}
+function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersion, onSkillsChanged }) {
+	const [activeTab, setActiveTab] = (0, import_react.useState)("library");
+	const [filterScope, setFilterScope] = (0, import_react.useState)("active");
+	const [expandedIds, setExpandedIds] = (0, import_react.useState)({});
+	const [importText, setImportText] = (0, import_react.useState)("");
+	const [formatHint, setFormatHint] = (0, import_react.useState)("AUTO");
+	const [importErrors, setImportErrors] = (0, import_react.useState)([]);
+	const [notice, setNotice] = (0, import_react.useState)(null);
+	const fileInputRef = (0, import_react.useRef)(null);
+	const [aiConfig, setAiConfig] = (0, import_react.useState)(() => loadSkillAiConfig());
+	const [aiSettingsOpen, setAiSettingsOpen] = (0, import_react.useState)(false);
+	const [aiSourceMode, setAiSourceMode] = (0, import_react.useState)("describe");
+	const [genAppId, setGenAppId] = (0, import_react.useState)(activeApp.packageName || (activeApp.appId !== "general" ? activeApp.appId : ""));
+	const [genDisplayName, setGenDisplayName] = (0, import_react.useState)(activeApp.appId !== "general" ? activeApp.label : "");
+	const [genPackageName, setGenPackageName] = (0, import_react.useState)(activeApp.packageName || "");
+	const [genDescription, setGenDescription] = (0, import_react.useState)("");
+	const [genDocText, setGenDocText] = (0, import_react.useState)("");
+	const [genDocName, setGenDocName] = (0, import_react.useState)("");
+	const [genLoading, setGenLoading] = (0, import_react.useState)(false);
+	const [genErrors, setGenErrors] = (0, import_react.useState)([]);
+	const [previewCard, setPreviewCard] = (0, import_react.useState)(null);
+	const [previewJson, setPreviewJson] = (0, import_react.useState)("");
+	const [previewShowJson, setPreviewShowJson] = (0, import_react.useState)(false);
+	const [safetyUpgrades, setSafetyUpgrades] = (0, import_react.useState)([]);
+	const docFileInputRef = (0, import_react.useRef)(null);
+	const visibleSkills = (0, import_react.useMemo)(() => {
+		if (filterScope === "all") return skillStore.listSkills();
+		return skillStore.listSkills().filter((card) => {
+			if (card.appId === activeApp.appId) return true;
+			if (activeApp.packageName && (card.packageName === activeApp.packageName || card.appId === activeApp.packageName)) return true;
+			return false;
+		});
+	}, [
+		activeApp.appId,
+		activeApp.packageName,
+		filterScope,
+		skillStore,
+		skillsVersion
+	]);
+	const totalCount = (0, import_react.useMemo)(() => {
+		return skillStore.listSkills().length;
+	}, [skillStore, skillsVersion]);
+	if (!open) return null;
+	const toggleExpand = (id) => {
+		setExpandedIds((prev) => ({
+			...prev,
+			[id]: !prev[id]
+		}));
+	};
+	const handleToggleEnabled = (card) => {
+		skillStore.toggleSkill(card.id, !card.enabled);
+		setNotice(`${card.displayName} ${card.enabled ? "disabled" : "enabled"}.`);
+		onSkillsChanged();
+	};
+	const handleDelete = (card) => {
+		if (skillStore.deleteSkill(card.id)) {
+			setNotice(`Deleted "${card.displayName}".`);
+			onSkillsChanged();
+		}
+	};
+	const handleExportJson = (card) => {
+		const json = skillStore.exportSkillJson(card.id);
+		if (!json) return;
+		try {
+			const blob = new Blob([json], { type: "application/json" });
+			const url = URL.createObjectURL(blob);
+			const anchor = document.createElement("a");
+			anchor.href = url;
+			anchor.download = `${card.id}.skill.json`;
+			document.body.appendChild(anchor);
+			anchor.click();
+			document.body.removeChild(anchor);
+			URL.revokeObjectURL(url);
+			setNotice(`Exported ${card.id}.skill.json.`);
+		} catch {
+			setNotice(`Unable to download JSON for ${card.displayName}.`);
+		}
+	};
+	const handleCopyJson = async (card) => {
+		const json = skillStore.exportSkillJson(card.id);
+		if (!json) return;
+		try {
+			await navigator.clipboard.writeText(json);
+			setNotice(`Copied JSON for "${card.displayName}".`);
+		} catch {
+			setImportText(json);
+			setFormatHint("JSON");
+			setActiveTab("import");
+			setNotice(`Clipboard unavailable — loaded "${card.displayName}" JSON into Import tab.`);
+		}
+	};
+	const handleImportSubmit = () => {
+		setImportErrors([]);
+		setNotice(null);
+		const result = skillStore.importSkillText(importText, formatHint);
+		if (!result.ok) {
+			setImportErrors(result.errors);
+			return;
+		}
+		setNotice(`Imported "${result.card.displayName}" (${result.card.sourceFormat}).`);
+		setImportText("");
+		setImportErrors([]);
+		setActiveTab("library");
+		setExpandedIds((prev) => ({
+			...prev,
+			[result.card.id]: true
+		}));
+		onSkillsChanged();
+	};
+	const handleFileSelected = async (event) => {
+		const file = event.target.files?.[0];
+		event.target.value = "";
+		if (!file) return;
+		try {
+			const content = await file.text();
+			const lowerName = file.name.toLowerCase();
+			const inferredHint = lowerName.endsWith(".json") ? "JSON" : lowerName.endsWith(".md") || lowerName.endsWith(".markdown") ? "MARKDOWN" : "AUTO";
+			setFormatHint(inferredHint);
+			setImportText(content);
+			setImportErrors([]);
+			setNotice(`Loaded "${file.name}" — review and tap Import Skill.`);
+		} catch {
+			setImportErrors([`Could not read file "${file.name}".`]);
+		}
+	};
+	const handleSaveAiConfig = () => {
+		saveSkillAiConfig(aiConfig);
+		setNotice(`Saved BYOK AI settings (${aiConfig.provider}).`);
+		setAiSettingsOpen(false);
+	};
+	const handleClearAiKey = () => {
+		const cleared = clearSkillAiKey();
+		setAiConfig(cleared);
+		setNotice("API key cleared from localStorage.");
+	};
+	const handleDocFileSelected = async (event) => {
+		const file = event.target.files?.[0];
+		event.target.value = "";
+		if (!file) return;
+		setGenErrors([]);
+		setGenDocName(file.name);
+		const lower = file.name.toLowerCase();
+		try {
+			if (lower.endsWith(".pdf")) {
+				const buffer = await file.arrayBuffer();
+				const extracted = extractReadableTextFromPdfBytes(new Uint8Array(buffer));
+				if (!extracted.ok) {
+					setGenErrors([extracted.error]);
+					return;
+				}
+				setGenDocText(extracted.text);
+				setNotice(`Extracted text from "${file.name}". Review and tap Generate Draft.`);
+			} else {
+				const text = await file.text();
+				if (!text.trim()) {
+					setGenErrors([`File "${file.name}" is empty.`]);
+					return;
+				}
+				setGenDocText(text);
+				setNotice(`Loaded "${file.name}" (${text.trim().length} chars).`);
+			}
+			if (!genDisplayName.trim()) {
+				const inferred = file.name.replace(/\.(pdf|md|markdown|txt)$/i, "").replace(/[_-]+/g, " ").trim();
+				if (inferred) setGenDisplayName(inferred);
+			}
+		} catch {
+			setGenErrors([`Could not read file "${file.name}". Try pasting the guide text below.`]);
+		}
+	};
+	const applyDraftPreview = (card, upgrades) => {
+		setPreviewCard(card);
+		setPreviewJson(JSON.stringify(card, null, 2));
+		setSafetyUpgrades(upgrades);
+		setPreviewShowJson(false);
+		setGenErrors([]);
+	};
+	const handleUseOfflineTemplate = () => {
+		const appId = genAppId.trim() || activeApp.packageName || "com.example.custom";
+		const displayName = genDisplayName.trim() || (activeApp.appId !== "general" ? activeApp.label : "Custom App");
+		const enforced = enforceSafetyDefaults(buildTemplateSkillCard({
+			appId,
+			displayName,
+			packageName: genPackageName.trim() || (appId.includes(".") ? appId : null)
+		}));
+		applyDraftPreview(enforced.card, enforced.upgrades);
+		setNotice(`Generated offline template for "${displayName}" — preview before saving.`);
+	};
+	const handleGenerateDraft = async () => {
+		setGenErrors([]);
+		setNotice(null);
+		setGenLoading(true);
+		try {
+			const targetAppId = genAppId.trim() || genPackageName.trim();
+			const targetPkg = genPackageName.trim() || (targetAppId.includes(".") ? targetAppId : null);
+			const res = aiSourceMode === "describe" ? await generateSkillFromApp({
+				appId: targetAppId,
+				displayName: genDisplayName,
+				packageName: targetPkg,
+				description: genDescription
+			}, aiConfig) : await convertDocToSkillCard({
+				appId: targetAppId,
+				displayName: genDisplayName,
+				packageName: targetPkg,
+				sourceText: genDocText,
+				sourceName: genDocName || void 0
+			}, aiConfig);
+			if (!res.ok) {
+				setGenErrors(res.errors);
+				return;
+			}
+			applyDraftPreview(res.card, res.safetyUpgrades);
+			setNotice(res.safetyUpgrades.length > 0 ? `Draft ready — ${res.safetyUpgrades.length} safety rule(s) auto-upgraded.` : "Draft ready — review actions and tap Save to Library.");
+		} finally {
+			setGenLoading(false);
+		}
+	};
+	const handleSavePreviewToLibrary = () => {
+		setGenErrors([]);
+		const parsed = parseJsonSkillCard(previewJson);
+		if (!parsed.ok) {
+			setGenErrors(parsed.errors);
+			return;
+		}
+		const enforced = enforceSafetyDefaults(parsed.card);
+		const saved = skillStore.upsertSkill({
+			...enforced.card,
+			isStarter: false,
+			updatedAt: Date.now()
+		});
+		if (!saved.ok) {
+			setGenErrors(saved.errors);
+			return;
+		}
+		setNotice(enforced.upgrades.length > 0 ? `Saved "${saved.card.displayName}" (${enforced.upgrades.length} safety upgrade(s) applied).` : `Saved "${saved.card.displayName}" to Skill Library.`);
+		setPreviewCard(null);
+		setPreviewJson("");
+		setSafetyUpgrades([]);
+		setActiveTab("library");
+		setFilterScope("all");
+		setExpandedIds((prev) => ({
+			...prev,
+			[saved.card.id]: true
+		}));
+		onSkillsChanged();
+	};
+	const hasSavedKey = aiConfig.apiKey.trim().length > 0;
+	const drawerNode = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-testid": "skill-library-drawer",
+		className: "fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] flex justify-end bg-slate-950/75 backdrop-blur-sm overflow-hidden",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": "JARVIS Skill Card Library",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			type: "button",
+			"aria-label": "Close skill library backdrop",
+			onClick: onClose,
+			className: "flex-1 min-w-0 cursor-pointer"
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("aside", {
+			className: "jarvis-drawer bg-[#050c1d] border-l border-cyan-500/30 flex flex-col shadow-2xl",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "shrink-0 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))]",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, {
+							className: "w-4 h-4 text-cyan-400 shrink-0",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "min-w-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								className: "text-sm font-semibold text-white truncate",
+								children: "Skill Library"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-mono text-slate-400 truncate",
+								children: "JSON / Markdown / BYOK AI generator"
+							})]
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						"data-testid": "skill-drawer-close-btn",
+						onClick: onClose,
+						"aria-label": "Close skill library",
+						className: "p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+							className: "w-4 h-4",
+							"aria-hidden": "true"
+						})
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "shrink-0 px-4 pt-2.5 pb-2 border-b border-slate-800/80",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "grid grid-cols-3 gap-1 rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
+						children: [
+							{
+								id: "library",
+								label: "Library"
+							},
+							{
+								id: "import",
+								label: "Import"
+							},
+							{
+								id: "ai_generate",
+								label: "AI Generate"
+							}
+						].map((tab) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							"data-testid": `skill-tab-${tab.id}`,
+							onClick: () => {
+								setActiveTab(tab.id);
+								setImportErrors([]);
+								setGenErrors([]);
+							},
+							className: `inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${activeTab === tab.id ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+							children: [tab.id === "ai_generate" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+								className: "w-3 h-3",
+								"aria-hidden": "true"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: tab.label })]
+						}, tab.id))
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 pb-[max(1rem,env(safe-area-inset-bottom))]",
+					children: [
+						notice && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/35 text-[11px] text-emerald-200",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "inline-flex items-center gap-1.5 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+									className: "w-3.5 h-3.5 shrink-0",
+									"aria-hidden": "true"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "truncate",
+									children: notice
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setNotice(null),
+								"aria-label": "Dismiss notice",
+								className: "text-emerald-300/80 hover:text-white cursor-pointer",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+									className: "w-3 h-3",
+									"aria-hidden": "true"
+								})
+							})]
+						}),
+						activeTab === "library" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "inline-flex rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									"data-testid": "skill-filter-active",
+									onClick: () => setFilterScope("active"),
+									className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "active" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+									children: activeApp.label
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									"data-testid": "skill-filter-all",
+									onClick: () => setFilterScope("all"),
+									className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "all" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
+									children: [
+										"All (",
+										totalCount,
+										")"
+									]
+								})]
+							})
+						}), visibleSkills.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-slate-800 bg-slate-950/60 p-5 text-center space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-xs font-medium text-slate-300",
+								children: [
+									"No Skill Cards bound to ",
+									activeApp.label,
+									"."
+								]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-[11px] text-slate-500",
+								children: [
+									"Switch to All (",
+									totalCount,
+									"), import a .json / .md card, or use AI Generate."
+								]
+							})]
+						}) : visibleSkills.map((card) => {
+							const expanded = Boolean(expandedIds[card.id]);
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("article", {
+								"data-testid": `skill-card-${card.id}`,
+								className: `rounded-xl border transition-colors ${card.enabled ? "border-cyan-500/30 bg-slate-900/75" : "border-slate-800 bg-slate-950/60 opacity-75"}`,
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "p-3 space-y-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-start justify-between gap-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: () => toggleExpand(card.id),
+											className: "text-left min-w-0 flex-1 cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex flex-wrap items-center gap-1.5",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-xs font-semibold text-white truncate",
+														children: card.displayName
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300",
+														children: ["v", card.version]
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 text-cyan-200",
+														children: card.sourceFormat
+													}),
+													card.isStarter && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-600/60 text-slate-300",
+														children: "STARTER"
+													})
+												]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "text-[10px] font-mono text-slate-400 truncate mt-0.5",
+												children: [
+													card.packageName || card.appId,
+													" · ",
+													card.actions.length,
+													" action",
+													card.actions.length === 1 ? "" : "s"
+												]
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-1.5 shrink-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												role: "switch",
+												"aria-checked": card.enabled,
+												"data-testid": `skill-toggle-${card.id}`,
+												onClick: () => handleToggleEnabled(card),
+												className: `px-2 py-1 rounded-full text-[10px] font-mono border cursor-pointer transition-colors ${card.enabled ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-400"}`,
+												children: card.enabled ? "ON" : "OFF"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => toggleExpand(card.id),
+												"aria-label": expanded ? "Collapse skill card" : "Expand skill card",
+												className: "p-1 rounded-md text-slate-400 hover:text-white cursor-pointer",
+												children: expanded ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronUp, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronDown, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												})
+											})]
+										})]
+									}), expanded && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "pt-2 border-t border-slate-800/90 space-y-2",
+										children: [card.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "rounded-lg bg-slate-950/80 border border-slate-800 p-2.5 space-y-1.5",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex flex-wrap items-center justify-between gap-1.5",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[11px] font-semibold text-slate-100",
+														children: action.name
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: "flex items-center gap-1",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: "text-[9px] font-mono px-1.5 py-0.5 rounded border border-sky-400/35 bg-sky-500/10 text-sky-300",
+															children: action.routeHint
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+															className: `inline-flex items-center gap-0.5 text-[9px] font-mono px-1.5 py-0.5 rounded border ${getSafetyBadgeClasses(action.safetyLevel)}`,
+															children: [action.safetyLevel === "SAFE" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, {
+																className: "w-2.5 h-2.5",
+																"aria-hidden": "true"
+															}) : action.safetyLevel === "CONFIRM" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
+																className: "w-2.5 h-2.5",
+																"aria-hidden": "true"
+															}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+																className: "w-2.5 h-2.5",
+																"aria-hidden": "true"
+															}), action.safetyLevel]
+														})]
+													})]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "text-[10px] text-slate-400 break-words",
+													children: action.description
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-[10px] font-mono text-slate-500 break-words",
+													children: ["Triggers: ", action.triggers.join(", ")]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+													className: "space-y-0.5 pt-1 max-w-full overflow-x-auto",
+													children: action.steps.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+														className: "text-[10px] font-mono text-cyan-200/85 leading-snug break-words",
+														children: [
+															idx + 1,
+															". ",
+															formatSkillStepPreview(step)
+														]
+													}, idx))
+												})
+											]
+										}, action.id)), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center justify-between gap-2 pt-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-1.5",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => handleExportJson(card),
+													className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-slate-900 hover:border-cyan-400/40 text-[10px] text-slate-200 cursor-pointer",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, {
+														className: "w-3 h-3",
+														"aria-hidden": "true"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Export JSON" })]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => void handleCopyJson(card),
+													className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-slate-900 hover:border-cyan-400/40 text-[10px] text-slate-200 cursor-pointer",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Copy, {
+														className: "w-3 h-3",
+														"aria-hidden": "true"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Copy" })]
+												})]
+											}), !card.isStarter && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												type: "button",
+												"data-testid": `skill-delete-${card.id}`,
+												onClick: () => handleDelete(card),
+												className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-[10px] text-rose-300 cursor-pointer",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+													className: "w-3 h-3",
+													"aria-hidden": "true"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Delete" })]
+											})]
+										})]
+									})]
+								})
+							}, card.id);
+						})] }),
+						activeTab === "import" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-testid": "skill-import-panel",
+							className: "rounded-xl border border-cyan-500/35 bg-slate-950/90 p-3 space-y-2.5",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-xs font-semibold text-cyan-200",
+										children: "Import JSON or Markdown Skill Card"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+										"aria-label": "Skill format hint",
+										value: formatHint,
+										onChange: (e) => setFormatHint(e.target.value),
+										className: "bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-[10px] font-mono text-slate-200",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "AUTO",
+												children: "Auto"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "JSON",
+												children: "JSON"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+												value: "MARKDOWN",
+												children: "Markdown"
+											})
+										]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										ref: fileInputRef,
+										type: "file",
+										accept: ".json,.md,.markdown,.txt,application/json,text/markdown",
+										onChange: (e) => void handleFileSelected(e),
+										className: "hidden"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => fileInputRef.current?.click(),
+										className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
+											className: "w-3.5 h-3.5 text-cyan-300",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .json / .md file" })]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+									"data-testid": "skill-import-textarea",
+									rows: 9,
+									value: importText,
+									onChange: (e) => {
+										setImportText(e.target.value);
+										if (importErrors.length > 0) setImportErrors([]);
+									},
+									placeholder: `Paste JSON or Markdown skill card...\n\n# My App Skill\n- appId: com.whatsapp\n- version: 1.0.0\n\n## Status Check\n- triggers: check status, unread count\n- route: SKILL_DOC\n- safety: SAFE\n- step: SCREEN_CHECK | Status tab`,
+									className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
+								}),
+								importErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									role: "alert",
+									"data-testid": "skill-import-errors",
+									className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+											className: "w-3.5 h-3.5 shrink-0",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Validation failed" })]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+										className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
+										children: importErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-end gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											setImportText("");
+											setImportErrors([]);
+										},
+										className: "px-3 py-1.5 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer",
+										children: "Clear"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										"data-testid": "skill-import-submit-btn",
+										onClick: handleImportSubmit,
+										className: "px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer",
+										children: "Import Skill"
+									})]
+								})
+							]
+						}),
+						activeTab === "ai_generate" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-testid": "skill-ai-panel",
+							className: "space-y-3",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "rounded-xl border border-slate-800 bg-slate-950/85 overflow-hidden",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										"data-testid": "skill-ai-settings-toggle",
+										onClick: () => setAiSettingsOpen((v) => !v),
+										className: "w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-900/70 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200 min-w-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(KeyRound, {
+												className: "w-3.5 h-3.5 text-cyan-300 shrink-0",
+												"aria-hidden": "true"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "truncate",
+												children: "AI Provider Settings (BYOK)"
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "inline-flex items-center gap-1.5 shrink-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: `text-[9px] font-mono px-1.5 py-0.5 rounded border ${hasSavedKey ? "border-emerald-400/40 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-400"}`,
+												children: hasSavedKey ? "Key saved" : "No key"
+											}), aiSettingsOpen ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronUp, {
+												className: "w-3.5 h-3.5 text-slate-400",
+												"aria-hidden": "true"
+											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronDown, {
+												className: "w-3.5 h-3.5 text-slate-400",
+												"aria-hidden": "true"
+											})]
+										})]
+									}), aiSettingsOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "px-3 pb-3 pt-1 border-t border-slate-800/80 space-y-2",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "grid grid-cols-2 gap-2",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+													className: "space-y-1",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[10px] font-mono text-slate-400",
+														children: "Provider"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+														"aria-label": "AI provider",
+														value: aiConfig.provider,
+														onChange: (e) => {
+															const nextProvider = e.target.value;
+															setAiConfig((prev) => ({
+																...prev,
+																provider: nextProvider,
+																model: getDefaultModelForProvider(nextProvider)
+															}));
+														},
+														className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] text-slate-100",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: "gemini",
+															children: "Gemini"
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: "openai_compatible",
+															children: "OpenAI-Compatible"
+														})]
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+													className: "space-y-1",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[10px] font-mono text-slate-400",
+														children: "Model"
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+														type: "text",
+														value: aiConfig.model,
+														onChange: (e) => setAiConfig((prev) => ({
+															...prev,
+															model: e.target.value
+														})),
+														placeholder: getDefaultModelForProvider(aiConfig.provider),
+														className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
+													})]
+												})]
+											}),
+											aiConfig.provider === "openai_compatible" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "block space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "Base URL (e.g., https://openrouter.ai/api/v1 or Ollama)"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "url",
+													value: aiConfig.baseUrl ?? "",
+													onChange: (e) => setAiConfig((prev) => ({
+														...prev,
+														baseUrl: e.target.value
+													})),
+													placeholder: "https://api.openai.com/v1",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "block space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "API Key (stored strictly in localStorage)"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "password",
+													value: aiConfig.apiKey,
+													onChange: (e) => setAiConfig((prev) => ({
+														...prev,
+														apiKey: e.target.value
+													})),
+													placeholder: "Paste your own API key...",
+													autoComplete: "off",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center justify-between gap-2 pt-0.5",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													"data-testid": "skill-ai-clear-key-btn",
+													onClick: handleClearAiKey,
+													className: "px-2.5 py-1 rounded-lg border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-[10px] font-medium text-rose-300 cursor-pointer",
+													children: "Clear Key"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													"data-testid": "skill-ai-save-config-btn",
+													onClick: handleSaveAiConfig,
+													className: "px-3 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[10px] font-semibold cursor-pointer",
+													children: "Save Settings"
+												})]
+											})
+										]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "grid grid-cols-2 gap-1 rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setAiSourceMode("describe");
+											setGenErrors([]);
+										},
+										className: `inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer ${aiSourceMode === "describe" ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40" : "text-slate-400 hover:text-white"}`,
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+											className: "w-3 h-3",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Describe App" })]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setAiSourceMode("doc");
+											setGenErrors([]);
+										},
+										className: `inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer ${aiSourceMode === "doc" ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40" : "text-slate-400 hover:text-white"}`,
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, {
+											className: "w-3 h-3",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "From Doc / PDF" })]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "rounded-xl border border-slate-800 bg-slate-950/75 p-3 space-y-2.5",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "grid grid-cols-2 gap-2",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "Display Name *"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "text",
+													value: genDisplayName,
+													onChange: (e) => setGenDisplayName(e.target.value),
+													placeholder: "e.g., Spotify",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-100"
+												})]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+												className: "space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[10px] font-mono text-slate-400",
+													children: "App ID *"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "text",
+													value: genAppId,
+													onChange: (e) => setGenAppId(e.target.value),
+													placeholder: "com.spotify.music",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-100"
+												})]
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+											className: "block space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-[10px] font-mono text-slate-400",
+												children: "Package Name (optional)"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+												type: "text",
+												value: genPackageName,
+												onChange: (e) => setGenPackageName(e.target.value),
+												placeholder: "Defaults to App ID if dotted",
+												className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-100"
+											})]
+										}),
+										aiSourceMode === "describe" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+											className: "block space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-[10px] font-mono text-slate-400",
+												children: "Describe actions to generate *"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+												rows: 4,
+												value: genDescription,
+												onChange: (e) => setGenDescription(e.target.value),
+												placeholder: "Example: Spotify — play/pause music, search songs, skip track, add song to playlist, delete playlist",
+												className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] text-slate-100 placeholder:text-slate-500"
+											})]
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "space-y-2",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													ref: docFileInputRef,
+													type: "file",
+													accept: ".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown",
+													onChange: (e) => void handleDocFileSelected(e),
+													className: "hidden"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-between gap-2",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+														type: "button",
+														onClick: () => docFileInputRef.current?.click(),
+														className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
+															className: "w-3.5 h-3.5 text-cyan-300",
+															"aria-hidden": "true"
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .pdf / .txt / .md" })]
+													}), genDocName && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[10px] font-mono text-cyan-300 truncate",
+														children: genDocName
+													})]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+													rows: 5,
+													value: genDocText,
+													onChange: (e) => setGenDocText(e.target.value),
+													placeholder: "Extracted text appears here, or paste your app guide instructions directly (scanned PDFs require pasting text)...",
+													className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
+												})
+											]
+										}),
+										genErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											role: "alert",
+											"data-testid": "skill-ai-errors",
+											className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+													className: "w-3.5 h-3.5 shrink-0",
+													"aria-hidden": "true"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unable to generate Skill Card" })]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+												className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
+												children: genErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex flex-wrap items-center justify-between gap-2 pt-0.5",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "skill-ai-offline-template-btn",
+												onClick: handleUseOfflineTemplate,
+												className: "px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/45 text-[11px] text-slate-200 cursor-pointer",
+												children: "Use Offline Template"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												type: "button",
+												"data-testid": "skill-ai-generate-btn",
+												disabled: genLoading,
+												onClick: () => void handleGenerateDraft(),
+												className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-[11px] font-semibold cursor-pointer",
+												children: [genLoading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
+													className: "w-3.5 h-3.5 animate-spin",
+													"aria-hidden": "true"
+												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+													className: "w-3.5 h-3.5",
+													"aria-hidden": "true"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: genLoading ? "Generating..." : "Generate Draft" })]
+											})]
+										})
+									]
+								}),
+								previewCard && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									"data-testid": "skill-ai-preview-panel",
+									className: "rounded-xl border border-cyan-400/45 bg-slate-900/90 p-3 space-y-2.5",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-start justify-between gap-2",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "min-w-0",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-xs font-semibold text-white truncate",
+													children: ["Preview: ", previewCard.displayName]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-[10px] font-mono text-slate-400 truncate",
+													children: [
+														previewCard.appId,
+														" · ",
+														previewCard.sourceFormat,
+														" · ",
+														previewCard.actions.length,
+														" ",
+														"actions"
+													]
+												})]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => setPreviewShowJson((v) => !v),
+												className: "text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 bg-slate-950 text-cyan-200 cursor-pointer shrink-0",
+												children: previewShowJson ? "Summary" : "Edit JSON"
+											})]
+										}),
+										safetyUpgrades.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											"data-testid": "skill-ai-safety-upgrades",
+											className: "rounded-lg border border-amber-400/40 bg-amber-500/10 p-2 space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "text-[10px] font-semibold text-amber-200",
+												children: [
+													"Safety rules auto-upgraded (",
+													safetyUpgrades.length,
+													"):"
+												]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+												className: "space-y-0.5 text-[10px] text-amber-100/90",
+												children: safetyUpgrades.map((u, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
+													"• ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: u.actionName }),
+													": ",
+													u.from,
+													" → ",
+													u.to,
+													" (",
+													u.reason,
+													")"
+												] }, idx))
+											})]
+										}),
+										previewShowJson ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+											"data-testid": "skill-ai-preview-json",
+											rows: 10,
+											value: previewJson,
+											onChange: (e) => setPreviewJson(e.target.value),
+											className: "w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2 text-[10px] font-mono text-cyan-100"
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "space-y-2",
+											children: previewCard.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "rounded-lg bg-slate-950/85 border border-slate-800 p-2 space-y-1",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex flex-wrap items-center justify-between gap-1",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[11px] font-semibold text-slate-100",
+														children: action.name
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: `text-[9px] font-mono px-1.5 py-0.5 rounded border ${getSafetyBadgeClasses(action.safetyLevel)}`,
+														children: action.safetyLevel
+													})]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+													className: "flex flex-wrap gap-1",
+													children: action.triggers.map((t, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300",
+														children: t
+													}, i))
+												})]
+											}, action.id))
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center justify-end gap-2 pt-0.5",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "skill-ai-discard-btn",
+												onClick: () => {
+													setPreviewCard(null);
+													setPreviewJson("");
+													setSafetyUpgrades([]);
+												},
+												className: "px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-[11px] text-slate-300 hover:text-white cursor-pointer",
+												children: "Discard"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												"data-testid": "skill-ai-save-btn",
+												onClick: handleSavePreviewToLibrary,
+												className: "px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-[11px] font-semibold cursor-pointer",
+												children: "Save to Library"
+											})]
+										})
+									]
+								})
+							]
+						})
+					]
+				})
+			]
+		})]
+	});
+	if (typeof document !== "undefined") return (0, import_react_dom.createPortal)(drawerNode, document.body);
+	return drawerNode;
+}
+// src/utils/screenCoach.ts
+var SCREEN_COACH_STORAGE_KEY = "jarvis_screen_coach_prefs_v1";
+var SCREEN_COACH_EVENT = "jarvis-screen-coach-sync";
+var SCREEN_COACH_DURATION_OPTIONS = [
+	{
+		value: 3,
+		label: "3s"
+	},
+	{
+		value: 5,
+		label: "5s (Default)"
+	},
+	{
+		value: 8,
+		label: "8s"
+	},
+	{
+		value: 0,
+		label: "Manual"
+	}
+];
+var DEFAULT_SCREEN_COACH_SNAPSHOT = {
+	status: "off",
+	privacyPaused: false,
+	overlayDurationSec: 5,
+	hasProjection: false,
+	overlayVisible: false,
+	lastReply: "",
+	lastError: "",
+	lastModelUsed: "",
+	controlMode: "guide",
+	agentActive: false,
+	agentPaused: false,
+	agentGoal: "",
+	agentStep: 0,
+	agentMaxSteps: 10,
+	agentStatusText: "",
+	pendingApprovalReason: "",
+	agentPhase: "IDLE",
+	agentOutcome: "",
+	agentPlanSummary: "",
+	agentProgressPercent: 0,
+	routeLevel: 0,
+	routingLatencyMs: 0,
+	aiLatencyMs: 0,
+	screenAnalysisLatencyMs: 0,
+	actionLatencyMs: 0,
+	apiCallCount: 0,
+	failedActionCount: 0,
+	taskDurationMs: 0,
+	accessibilityEnabledInSettings: false,
+	permissions: {
+		overlay: false,
+		notifications: false,
+		mic: false,
+		projection: false,
+		accessibility: false
+	}
+};
+function normalizeOverlayDurationSec(raw) {
+	const num = Number(raw);
+	if (num === 0 || num === 3 || num === 5 || num === 8) return num;
+	return 5;
+}
+function normalizeControlMode(raw) {
+	return String(raw || "").trim().toLowerCase() === "auto" ? "auto" : "guide";
+}
+function readLocalPrefs() {
+	if (typeof window === "undefined") return {};
+	try {
+		const raw = window.localStorage.getItem(SCREEN_COACH_STORAGE_KEY);
+		if (!raw) return {};
+		return JSON.parse(raw);
+	} catch {
+		return {};
+	}
+}
+function writeLocalPrefs(patch) {
+	const current = loadScreenCoachSnapshot();
+	const next = {
+		...current,
+		...patch,
+		overlayDurationSec: normalizeOverlayDurationSec(patch.overlayDurationSec ?? current.overlayDurationSec),
+		controlMode: normalizeControlMode(patch.controlMode ?? current.controlMode),
+		permissions: {
+			...current.permissions,
+			...patch.permissions || {}
+		}
+	};
+	if (next.hasProjection) next.status = next.privacyPaused ? "paused" : "active";
+	else if (patch.status) next.status = patch.status;
+	else if (next.status !== "off" && next.privacyPaused) next.status = "paused";
+	if (typeof window !== "undefined") try {
+		window.localStorage.setItem(SCREEN_COACH_STORAGE_KEY, JSON.stringify(next));
+		window.dispatchEvent(new CustomEvent(SCREEN_COACH_EVENT, { detail: next }));
+	} catch {}
+	return next;
+}
+function loadScreenCoachSnapshot() {
+	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.getScreenCoachState === "function") try {
+		const parsed = JSON.parse(window.JarvisNative.getScreenCoachState());
+		const status = parsed.status === "active" || parsed.status === "paused" ? parsed.status : "off";
+		return {
+			...DEFAULT_SCREEN_COACH_SNAPSHOT,
+			...parsed,
+			status,
+			overlayDurationSec: normalizeOverlayDurationSec(parsed.overlayDurationSec),
+			controlMode: normalizeControlMode(parsed.controlMode),
+			permissions: {
+				...DEFAULT_SCREEN_COACH_SNAPSHOT.permissions,
+				...parsed.permissions || {}
+			}
+		};
+	} catch {}
+	const local = readLocalPrefs();
+	const status = local.status === "active" || local.status === "paused" ? local.status : "off";
+	return {
+		...DEFAULT_SCREEN_COACH_SNAPSHOT,
+		...local,
+		status,
+		overlayDurationSec: normalizeOverlayDurationSec(local.overlayDurationSec),
+		controlMode: normalizeControlMode(local.controlMode),
+		permissions: {
+			...DEFAULT_SCREEN_COACH_SNAPSHOT.permissions,
+			...local.permissions || {}
+		}
+	};
+}
+function startScreenCoachControl() {
+	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.startScreenCoach === "function") {
+		window.JarvisNative.startScreenCoach();
+		return loadScreenCoachSnapshot();
+	}
+	const current = loadScreenCoachSnapshot();
+	return writeLocalPrefs({
+		status: current.privacyPaused ? "paused" : "active",
+		hasProjection: true,
+		lastError: "",
+		permissions: {
+			...current.permissions,
+			projection: true
+		}
+	});
+}
+function stopScreenCoachControl() {
+	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.stopScreenCoach === "function") {
+		window.JarvisNative.stopScreenCoach();
+		return loadScreenCoachSnapshot();
+	}
+	return writeLocalPrefs({
+		status: "off",
+		hasProjection: false,
+		overlayVisible: false,
+		agentActive: false,
+		agentPaused: false
+	});
+}
+function setScreenCoachPrivacyPausedControl(paused) {
+	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.setScreenCoachPrivacyPaused === "function") {
+		window.JarvisNative.setScreenCoachPrivacyPaused(paused);
+		return loadScreenCoachSnapshot();
+	}
+	const current = loadScreenCoachSnapshot();
+	return writeLocalPrefs({
+		privacyPaused: paused,
+		status: paused ? "paused" : current.hasProjection ? "active" : "off",
+		overlayVisible: paused ? false : current.overlayVisible,
+		agentActive: paused ? false : current.agentActive,
+		agentPaused: paused ? true : false,
+		agentPhase: paused ? "PAUSED" : "IDLE",
+		agentStatusText: paused ? "Screen access paused." : ""
+	});
+}
+function setScreenCoachOverlayDurationControl(seconds) {
+	const normalized = normalizeOverlayDurationSec(seconds);
+	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.setScreenCoachOverlayDuration === "function") {
+		window.JarvisNative.setScreenCoachOverlayDuration(normalized);
+		return loadScreenCoachSnapshot();
+	}
+	return writeLocalPrefs({ overlayDurationSec: normalized });
+}
+function setScreenCoachControlModeControl(mode) {
+	const normalized = normalizeControlMode(mode);
+	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.setScreenCoachControlMode === "function") {
+		window.JarvisNative.setScreenCoachControlMode(normalized);
+		return loadScreenCoachSnapshot();
+	}
+	return writeLocalPrefs({ controlMode: normalized });
+}
+function stopActionAgentControl() {
+	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.stopActionAgent === "function") {
+		window.JarvisNative.stopActionAgent();
+		return loadScreenCoachSnapshot();
+	}
+	return writeLocalPrefs({
+		agentActive: false,
+		agentPaused: false,
+		agentStatusText: "Action Agent stopped."
+	});
+}
+function openAndroidAppInfoControl() {
+	return openAndroidAppInfoSettings();
+}
+function triggerScreenCoachPermission(permission) {
+	if (typeof window !== "undefined" && isNativeAndroid() && window.JarvisNative) {
+		if (permission === "overlay") window.JarvisNative.openOverlayPermissionSettings?.();
+		if (permission === "notifications") window.JarvisNative.requestScreenCoachNotifications?.();
+		if (permission === "mic") window.JarvisNative.requestScreenCoachMic?.();
+		if (permission === "projection") window.JarvisNative.startScreenCoach?.();
+		if (permission === "accessibility") window.JarvisNative.openAccessibilitySettings?.();
+		return loadScreenCoachSnapshot();
+	}
+	return writeLocalPrefs({ permissions: {
+		...loadScreenCoachSnapshot().permissions,
+		[permission]: true
+	} });
+}
+// src/appAware/automation/screenControlAdapter.ts
+function mapSnapshotToStatus(snapshot) {
+	const activePackage = getActiveTargetPackage();
+	return {
+		connected: snapshot.status === "active" || snapshot.hasProjection || snapshot.permissions.accessibility,
+		status: snapshot.status,
+		hasProjection: snapshot.hasProjection,
+		privacyPaused: snapshot.privacyPaused,
+		accessibilityConnected: snapshot.permissions.accessibility,
+		activePackageName: activePackage,
+		lastError: snapshot.lastError || ""
+	};
+}
+/**
+* Default ScreenControlAdapter wrapping existing JARVIS ScreenCoach / MediaProjection /
+* Accessibility services WITHOUT coupling Phase 01 UI directly to low-level control APIs.
+*/
+var JarvisScreenControlAdapter = class {
+	getStatus() {
+		return mapSnapshotToStatus(loadScreenCoachSnapshot());
+	}
+	getActivePackageName() {
+		return getActiveTargetPackage();
+	}
+	start() {
+		return mapSnapshotToStatus(startScreenCoachControl());
+	}
+	stop() {
+		return mapSnapshotToStatus(stopScreenCoachControl());
+	}
+	setPrivacyPaused(paused) {
+		return mapSnapshotToStatus(setScreenCoachPrivacyPausedControl(paused));
+	}
+	subscribe(listener) {
+		if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
+		const handleSync = () => {
+			listener(this.getStatus());
+		};
+		window.addEventListener(SCREEN_COACH_EVENT, handleSync);
+		window.addEventListener("jarvis-screen-coach-event", handleSync);
+		window.addEventListener("focus", handleSync);
+		return () => {
+			window.removeEventListener(SCREEN_COACH_EVENT, handleSync);
+			window.removeEventListener("jarvis-screen-coach-event", handleSync);
+			window.removeEventListener("focus", handleSync);
+		};
+	}
+};
+var defaultScreenControlAdapter = new JarvisScreenControlAdapter();
+// src/appAware/automation/actionExecutor.ts
+var defaultNativeActionBridge = {
+	isAvailable: () => hasNativeAppActionExecutor(),
+	execute: (payloadJson) => executeNativeAppAction(payloadJson)
+};
+var SETTINGS_ALLOWLIST = /* @__PURE__ */ new Set([
+	"wifi",
+	"bluetooth",
+	"display",
+	"brightness",
+	"sound",
+	"volume",
+	"battery",
+	"settings",
+	"app_settings"
+]);
+var YOUTUBE_ALLOWLIST = /* @__PURE__ */ new Set([
+	"open",
+	"search",
+	"play_pause",
+	"mute"
+]);
+var WHATSAPP_ALLOWLIST = /* @__PURE__ */ new Set(["open", "draft_message"]);
+var UI_ONLY_STEP_TYPES = /* @__PURE__ */ new Set([
+	"TAP_TEXT",
+	"TYPE_TEXT",
+	"SCROLL",
+	"WAIT"
+]);
+/**
+* Deterministic parameter extractor for YouTube search queries,
+* WhatsApp recipient/message drafts, and Settings panel targets.
+*/
+function extractActionParams(inputText, appId, actionId) {
+	const raw = inputText.trim();
+	const lower = raw.toLowerCase();
+	if (appId === "com.android.settings" || actionId.startsWith("settings_")) {
+		if (/\b(wi-?fi|wireless)\b/i.test(lower) || actionId.includes("wifi")) return { settingsTarget: "wifi" };
+		if (/\bbluetooth\b/i.test(lower) || actionId.includes("bluetooth")) return { settingsTarget: "bluetooth" };
+		if (/\bbrightness\b/i.test(lower)) return { settingsTarget: "brightness" };
+		if (/\b(display|dark mode|screen)\b/i.test(lower) || actionId.includes("display")) return { settingsTarget: "display" };
+		if (/\b(sound|volume|audio|ringer)\b/i.test(lower) || actionId.includes("sound")) return { settingsTarget: "sound" };
+		if (/\bbattery\b/i.test(lower) || actionId.includes("battery")) return { settingsTarget: "battery" };
+		return { settingsTarget: "settings" };
+	}
+	if (appId === "com.google.android.youtube" || actionId.startsWith("youtube_")) {
+		const cleaned = raw.replace(/^(?:please\s+)?(?:jarvis\s+)?/i, "").replace(/^(?:search\s+(?:for\s+)?(?:video|youtube)?|look\s+up\s+(?:video)?|find\s+(?:a\s+)?video|open\s+youtube\s+and\s+(?:search|play)|play(?:\s+video)?)\s*(?:for|about|of)?\s*/i, "").replace(/\s+on\s+youtube\s*$/i, "").replace(/[.!?]+$/g, "").trim();
+		if (cleaned) return { query: cleaned };
+		return {};
+	}
+	if (appId === "com.whatsapp" || appId === "com.whatsapp.w4b" || actionId.startsWith("whatsapp_")) {
+		const sayingMatch = raw.match(/(?:send(?:\s+(?:a|an))?(?:\s+whatsapp)?(?:\s+message)?\s+to|message(?:\s+to)?|text|reply\s+to)\s+([^:,]+?)\s+(?:saying|that|with\s+text|message)\s+(.+)$/i);
+		if (sayingMatch) return {
+			recipient: sayingMatch[1].trim(),
+			message: sayingMatch[2].trim()
+		};
+		const sendToMatch = raw.match(/^send\s+(?:whatsapp\s+)?(.+?)\s+to\s+([a-z0-9._\s-]{2,32}?)(?:\s+on\s+whatsapp)?$/i);
+		if (sendToMatch && !/^(?:a\s+)?(?:whatsapp\s+)?message$/i.test(sendToMatch[1].trim())) return {
+			message: sendToMatch[1].trim(),
+			recipient: sendToMatch[2].trim()
+		};
+		const waColonMatch = raw.match(/^(?:open\s+)?whatsapp\s+([^:]+?)\s*:\s*(.+)$/i);
+		if (waColonMatch) return {
+			recipient: waColonMatch[1].trim(),
+			message: waColonMatch[2].trim()
+		};
+		const waInlineMatch = raw.match(/^whatsapp\s+([a-zA-Z][a-zA-Z0-9._-]*)\s+(.+)$/i);
+		if (waInlineMatch) return {
+			recipient: waInlineMatch[1].trim(),
+			message: waInlineMatch[2].trim()
+		};
+		const recipientOnlyMatch = raw.match(/(?:send(?:\s+(?:a|an))?(?:\s+whatsapp)?(?:\s+message)?\s+to|open\s+chat\s+(?:with|for)?|show\s+chat\s+(?:with|for)?|reply\s+to)\s+(.+)$/i);
+		if (recipientOnlyMatch) {
+			const cleanRecipient = recipientOnlyMatch[1].replace(/\s+on\s+whatsapp$/i, "").trim();
+			if (cleanRecipient) return { recipient: cleanRecipient };
+		}
+	}
+	return {};
+}
+/**
+* Strictly maps a SkillAction step + extracted params to an allowlisted
+* native AppActionExecutor payload. Returns null for UI-only or un-allowlisted steps.
+*/
+function resolveAllowlistedNativePayload(appId, action, step, params) {
+	if (action.safetyLevel === "BLOCKED") return null;
+	if (appId === "com.android.settings") {
+		let target = params.settingsTarget || "settings";
+		const upperTarget = step.target.toUpperCase();
+		if (upperTarget.includes("WIFI")) target = "wifi";
+		else if (upperTarget.includes("BLUETOOTH")) target = "bluetooth";
+		else if (upperTarget.includes("DISPLAY")) target = "display";
+		else if (upperTarget.includes("SOUND")) target = "sound";
+		else if (upperTarget.includes("BATTERY")) target = "battery";
+		if (!SETTINGS_ALLOWLIST.has(target)) return null;
+		return {
+			appId: "com.android.settings",
+			action: target,
+			safetyLevel: action.safetyLevel,
+			params: {}
+		};
+	}
+	if (appId === "com.google.android.youtube") {
+		const idLower = action.id.toLowerCase();
+		const targetUpper = step.target.toUpperCase();
+		let ytAction = "";
+		if (targetUpper.includes("PLAY_PAUSE") || idLower.includes("pause")) ytAction = "play_pause";
+		else if (targetUpper.includes("MUTE") || idLower.includes("mute")) ytAction = "mute";
+		else if (step.type === "DEEP_LINK" || idLower.includes("search")) ytAction = "search";
+		else if (step.type === "OPEN_INTENT") ytAction = "open";
+		if (!YOUTUBE_ALLOWLIST.has(ytAction)) return null;
+		const outParams = {};
+		if (ytAction === "search" && params.query) outParams.query = params.query;
+		return {
+			appId: "com.google.android.youtube",
+			action: ytAction,
+			safetyLevel: action.safetyLevel,
+			params: outParams
+		};
+	}
+	if (appId === "com.whatsapp" || appId === "com.whatsapp.w4b") {
+		const idLower = action.id.toLowerCase();
+		let waAction = "";
+		if (idLower.includes("send") || idLower.includes("draft")) waAction = "draft_message";
+		else if (idLower.includes("open")) waAction = "open";
+		if (!WHATSAPP_ALLOWLIST.has(waAction)) return null;
+		const outParams = {};
+		if (waAction === "draft_message") {
+			if (params.recipient) outParams.recipient = params.recipient;
+			if (params.message) outParams.message = params.message;
+		}
+		return {
+			appId: "com.whatsapp",
+			action: waAction,
+			safetyLevel: action.safetyLevel,
+			params: outParams
+		};
+	}
+	return null;
+}
+function parseNativeResult(raw) {
+	if (!raw) return {
+		ok: false,
+		status: "EXECUTION_ERROR",
+		message: "Native executor bridge returned no response.",
+		fallbackNeeded: true
+	};
+	try {
+		const parsed = JSON.parse(raw);
+		const ok = Boolean(parsed.ok);
+		const statusRaw = typeof parsed.status === "string" ? parsed.status : "EXECUTION_ERROR";
+		return {
+			ok,
+			status: [
+				"OK",
+				"APP_NOT_INSTALLED",
+				"UNSUPPORTED_ACTION",
+				"SECURITY_ERROR",
+				"EXECUTION_ERROR"
+			].includes(statusRaw) ? statusRaw : "EXECUTION_ERROR",
+			message: typeof parsed.message === "string" && parsed.message.trim() ? parsed.message.trim() : ok ? "Action executed." : "Action failed.",
+			fallbackNeeded: typeof parsed.fallbackNeeded === "boolean" ? parsed.fallbackNeeded : !ok
+		};
+	} catch {
+		return {
+			ok: false,
+			status: "EXECUTION_ERROR",
+			message: "Malformed response from native executor.",
+			fallbackNeeded: true
+		};
+	}
+}
+/**
+* Phase 03 — Allowlisted Execution Layer supporting explicit DRY_RUN and LIVE modes.
+*
+* Safety invariants:
+* - BLOCKED actions NEVER execute (even if confirmedByUser is true).
+* - CONFIRM actions NEVER execute unless confirmedByUser is explicitly true.
+* - DRY_RUN mode NEVER invokes the native Android bridge.
+* - WhatsApp draft_message ALWAYS opens a pre-filled composer (never auto-sends).
+* - UI-only steps or failed native intents return fallbackNeeded=true pointing to Visual Fallback.
+*/
+var ActionExecutor = class {
+	constructor(options = {}) {
+		this.nativeBridge = options.nativeBridge ?? defaultNativeActionBridge;
+		this.screenControl = options.screenControl ?? defaultScreenControlAdapter;
+	}
+	isLiveBridgeAvailable() {
+		return this.nativeBridge.isAvailable();
+	}
+	execute(request) {
+		const params = extractActionParams(request.inputText, request.appId, request.action.id);
+		if (request.action.safetyLevel === "BLOCKED") return {
+			ok: false,
+			mode: request.mode,
+			usedFallbackMode: false,
+			fallbackNeeded: false,
+			summaryText: `Blocked by safety policy: "${request.action.name}" cannot be executed.`,
+			steps: [],
+			params
+		};
+		if (request.action.safetyLevel === "CONFIRM" && !request.confirmedByUser) return {
+			ok: false,
+			mode: request.mode,
+			usedFallbackMode: false,
+			fallbackNeeded: false,
+			summaryText: `Waiting for user confirmation before running "${request.action.name}".`,
+			steps: [],
+			params
+		};
+		const liveRequested = request.mode === "LIVE";
+		const bridgeAvailable = this.nativeBridge.isAvailable();
+		const usedFallbackMode = liveRequested && !bridgeAvailable;
+		if ((liveRequested && bridgeAvailable ? "LIVE" : "DRY_RUN") === "DRY_RUN") {
+			const steps = request.action.steps.map((step, idx) => ({
+				stepIndex: idx + 1,
+				stepType: step.type,
+				target: step.target,
+				status: "SKIPPED_DRY_RUN",
+				message: usedFallbackMode ? "Android native bridge unavailable — simulated in DRY_RUN." : "Simulated step (DRY_RUN mode)."
+			}));
+			const paramNote = this.formatParamNote(params);
+			return {
+				ok: true,
+				mode: "DRY_RUN",
+				usedFallbackMode,
+				fallbackNeeded: false,
+				summaryText: usedFallbackMode ? `[DRY_RUN fallback] Android bridge unavailable in browser — simulated "${request.action.name}"${paramNote}.` : `[DRY_RUN] Simulated "${request.action.name}" (${steps.length} step${steps.length === 1 ? "" : "s"})${paramNote}.`,
+				steps,
+				params
+			};
+		}
+		const stepResults = [];
+		let dispatchedNativeIntent = false;
+		let anyFailed = false;
+		let fallbackNeeded = false;
+		for (let idx = 0; idx < request.action.steps.length; idx += 1) {
+			const step = request.action.steps[idx];
+			if ((request.appId === "com.whatsapp" || request.appId === "com.whatsapp.w4b") && request.action.id.toLowerCase().includes("send")) {
+				if (!dispatchedNativeIntent) {
+					dispatchedNativeIntent = true;
+					const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
+					if (!payload) {
+						anyFailed = true;
+						fallbackNeeded = true;
+						stepResults.push({
+							stepIndex: idx + 1,
+							stepType: step.type,
+							target: step.target,
+							status: "FAILED",
+							nativeStatus: "UNSUPPORTED_ACTION",
+							message: "WhatsApp action payload rejected by allowlist."
+						});
+						break;
+					}
+					const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
+					if (!nativeRes.ok) {
+						anyFailed = true;
+						if (nativeRes.fallbackNeeded) fallbackNeeded = true;
+						stepResults.push({
+							stepIndex: idx + 1,
+							stepType: step.type,
+							target: step.target,
+							status: "FAILED",
+							nativeStatus: nativeRes.status,
+							message: nativeRes.message
+						});
+						break;
+					}
+					stepResults.push({
+						stepIndex: idx + 1,
+						stepType: "DEEP_LINK",
+						target: "com.whatsapp (draft composer)",
+						status: "OK",
+						nativeStatus: nativeRes.status,
+						message: nativeRes.message
+					});
+					if (idx + 1 < request.action.steps.length) stepResults.push({
+						stepIndex: idx + 2,
+						stepType: "SCREEN_CHECK",
+						target: "Manual Send confirmation",
+						status: "HANDOFF_VISUAL",
+						message: "Composer opened pre-filled. Please select contact & tap Send manually."
+					});
+					break;
+				}
+			}
+			if (step.type === "OPEN_INTENT" || step.type === "DEEP_LINK") {
+				const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
+				if (!payload) {
+					anyFailed = true;
+					fallbackNeeded = true;
+					stepResults.push({
+						stepIndex: idx + 1,
+						stepType: step.type,
+						target: step.target,
+						status: "FAILED",
+						nativeStatus: "UNSUPPORTED_ACTION",
+						message: `Step "${step.target}" is not in the Phase 03 native allowlist.`
+					});
+					continue;
+				}
+				dispatchedNativeIntent = true;
+				const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
+				if (nativeRes.ok) stepResults.push({
+					stepIndex: idx + 1,
+					stepType: step.type,
+					target: step.target,
+					status: "OK",
+					nativeStatus: nativeRes.status,
+					message: nativeRes.message
+				});
+				else {
+					anyFailed = true;
+					if (nativeRes.fallbackNeeded) fallbackNeeded = true;
+					stepResults.push({
+						stepIndex: idx + 1,
+						stepType: step.type,
+						target: step.target,
+						status: "FAILED",
+						nativeStatus: nativeRes.status,
+						message: nativeRes.message
+					});
+				}
+				continue;
+			}
+			if (UI_ONLY_STEP_TYPES.has(step.type)) {
+				if (!dispatchedNativeIntent && (request.appId === "com.whatsapp" || request.appId === "com.whatsapp.w4b") && request.action.id.toLowerCase().includes("open")) {
+					dispatchedNativeIntent = true;
+					const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
+					if (payload) {
+						const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
+						stepResults.push({
+							stepIndex: idx + 1,
+							stepType: "OPEN_INTENT",
+							target: "com.whatsapp",
+							status: nativeRes.ok ? "OK" : "FAILED",
+							nativeStatus: nativeRes.status,
+							message: nativeRes.message
+						});
+						if (!nativeRes.ok) {
+							anyFailed = true;
+							fallbackNeeded = true;
+							break;
+						}
+					}
+				}
+				fallbackNeeded = true;
+				stepResults.push({
+					stepIndex: idx + 1,
+					stepType: step.type,
+					target: step.target,
+					status: "HANDOFF_VISUAL",
+					message: "UI interaction step handed off to Visual Fallback (ScreenControlAdapter)."
+				});
+				continue;
+			}
+			stepResults.push({
+				stepIndex: idx + 1,
+				stepType: step.type,
+				target: step.target,
+				status: dispatchedNativeIntent ? "OK" : "HANDOFF_VISUAL",
+				message: dispatchedNativeIntent ? "Verify result on screen." : "Enable Screen Casting for visual verification."
+			});
+		}
+		const castStatus = this.screenControl.getStatus();
+		const visualTip = fallbackNeeded ? castStatus.connected ? " Visual Fallback is ready (Screen Casting connected)." : " Start Screen Casting via the top-bar toggle for Visual Fallback." : "";
+		const ok = !anyFailed && dispatchedNativeIntent;
+		const summaryText = anyFailed ? `[LIVE] "${request.action.name}" hit a native error or missing app.${visualTip}` : fallbackNeeded ? `[LIVE] Partial execution for "${request.action.name}" — UI step(s) need Visual Fallback.${visualTip}` : `[LIVE] Executed "${request.action.name}" successfully via Android native intent.`;
+		return {
+			ok,
+			mode: "LIVE",
+			usedFallbackMode: false,
+			fallbackNeeded,
+			summaryText,
+			steps: stepResults,
+			params
+		};
+	}
+	formatParamNote(params) {
+		const parts = [];
+		if (params.settingsTarget) parts.push(`target=${params.settingsTarget}`);
+		if (params.query) parts.push(`query="${params.query}"`);
+		if (params.recipient) parts.push(`recipient="${params.recipient}"`);
+		if (params.message) parts.push(`message="${params.message}"`);
+		return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
+	}
+};
+new ActionExecutor();
+// src/appAware/automation/hybridRouter.ts
+var STOP_WORDS = /* @__PURE__ */ new Set([
+	"a",
+	"an",
+	"the",
+	"to",
+	"in",
+	"on",
+	"for",
+	"of",
+	"and",
+	"or",
+	"me",
+	"my",
+	"please",
+	"can",
+	"you",
+	"jarvis",
+	"now",
+	"this",
+	"that",
+	"is"
+]);
+function normalizeText(raw) {
+	return raw.toLowerCase().replace(/[^a-z0-9\s-]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function tokenize$1(raw) {
+	return normalizeText(raw).split(" ").map((t) => t.trim()).filter((t) => t.length > 1 && !STOP_WORDS.has(t));
+}
+function createPendingActionId() {
+	return `confirm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+/**
+* Computes a deterministic match score between user input and a skill action's triggers.
+* Exact phrase hit > substring phrase hit > token overlap.
+*/
+function scoreActionMatch(normalizedInput, inputTokens, card, action) {
+	let bestScore = 0;
+	let bestConfidence = 0;
+	let bestTrigger = "";
+	const inputTokenSet = new Set(inputTokens);
+	for (const rawTrigger of action.triggers) {
+		const triggerNorm = normalizeText(rawTrigger);
+		if (!triggerNorm) continue;
+		let score = 0;
+		let confidence = 0;
+		if (normalizedInput === triggerNorm) {
+			score = 100 + triggerNorm.length;
+			confidence = .99;
+		} else if (normalizedInput.includes(` ${triggerNorm} `) || normalizedInput.startsWith(`${triggerNorm} `) || normalizedInput.endsWith(` ${triggerNorm}`)) {
+			score = 78 + triggerNorm.length * .6;
+			confidence = Math.min(.95, .8 + triggerNorm.length * .008);
+		} else if (triggerNorm.length >= 6 && normalizedInput.includes(triggerNorm)) {
+			score = 62 + triggerNorm.length * .5;
+			confidence = Math.min(.88, .7 + triggerNorm.length * .006);
+		} else {
+			const triggerTokens = tokenize$1(triggerNorm);
+			if (triggerTokens.length > 0 && inputTokenSet.size > 0) {
+				let overlap = 0;
+				for (const tok of triggerTokens) if (inputTokenSet.has(tok)) overlap += 1;
+				const ratio = overlap / triggerTokens.length;
+				if (triggerTokens.length === 1 ? overlap === 1 : triggerTokens.length === 2 ? overlap === 2 : overlap >= 2 && ratio >= .65) {
+					score = 35 + ratio * 25 + overlap * 4;
+					confidence = Math.min(.78, .44 + ratio * .32);
+				}
+			}
+		}
+		if (score > bestScore || score === bestScore && triggerNorm.length > bestTrigger.length) {
+			bestScore = score;
+			bestConfidence = confidence;
+			bestTrigger = rawTrigger;
+		}
+	}
+	if (bestScore <= 0) return null;
+	return {
+		card,
+		action,
+		score: bestScore,
+		confidence: Math.round(bestConfidence * 100) / 100,
+		matchedTrigger: bestTrigger
+	};
+}
+function findBestMatchForTier(normalizedInput, inputTokens, skills, routeHint) {
+	let best = null;
+	for (const card of skills) for (const action of card.actions) {
+		if (action.routeHint !== routeHint) continue;
+		const match = scoreActionMatch(normalizedInput, inputTokens, card, action);
+		if (!match) continue;
+		if (!best || match.score > best.score || match.score === best.score && match.matchedTrigger.length > best.matchedTrigger.length) best = match;
+	}
+	return best;
+}
+/**
+* Phase 02 — 3-Tier Hybrid Command Router with Safety Gate.
+*
+* Priority order:
+* 1. FAST_INTENT  (enabled skill actions marked FAST_INTENT)
+* 2. SKILL_DOC    (enabled skill actions marked SKILL_DOC, then custom VISUAL_FALLBACK actions)
+* 3. VISUAL_FALLBACK (references ScreenControlAdapter live status)
+*
+* Safety Gate:
+* - BLOCKED -> explicit refusal, no executable step preview
+* - CONFIRM -> NEEDS_CONFIRMATION + pendingAction card payload
+* - SAFE    -> dry-run plan preview (Phase 03 will execute live Android actions)
+*/
+var HybridCommandRouter = class {
+	constructor(options = {}) {
+		this.skillStore = options.skillStore ?? defaultSkillLibraryStore;
+		this.screenControl = options.screenControl ?? defaultScreenControlAdapter;
+		this.logger = options.logger ?? ((message, context) => {
+			if (typeof console !== "undefined" && typeof console.info === "function") console.info(message, context);
+		});
+	}
+	route(request) {
+		const loggedAt = Date.now();
+		const app = getAppById(request.appId);
+		const normalizedInput = normalizeText(request.inputText);
+		const inputTokens = tokenize$1(request.inputText);
+		const enabledSkills = this.skillStore.getEnabledSkillsForApp(request.appId, request.packageName);
+		const fastMatch = findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "FAST_INTENT");
+		const skillMatch = fastMatch ? null : findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "SKILL_DOC");
+		const customVisualMatch = fastMatch || skillMatch ? null : findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "VISUAL_FALLBACK");
+		const winner = fastMatch ?? skillMatch ?? customVisualMatch;
+		if (winner) return this.buildMatchedResult(request, app.label, winner, loggedAt);
+		const status = this.screenControl.getStatus();
+		const statusLine = status.privacyPaused ? "Screen Casting is currently paused — resume it to inspect the live screen." : status.connected ? `Screen Casting is connected${status.accessibilityConnected ? " (Accessibility ready)" : ""}. Ready for visual grounding in Phase 03.` : "Tip: Start Screen Casting using the top-bar status pill to enable visual screen fallback.";
+		const stepsPreview = [status.connected ? "SCREEN_CHECK: Inspect active foreground layout via ScreenControlAdapter" : "OPEN_INTENT: Request Screen Casting session via top-bar toggle"];
+		const replyText = [
+			`No enabled FAST_INTENT or SKILL_DOC action matched "${request.inputText.trim()}" for ${app.label}.`,
+			`Routed to VISUAL_FALLBACK.`,
+			statusLine,
+			`(Phase 02 dry-run only — no live screen action executed.)`
+		].join("\n");
+		this.logger("[JARVIS Phase02 HybridRouter] Visual fallback", {
+			appId: request.appId,
+			source: request.source,
+			castingConnected: status.connected,
+			accessibilityConnected: status.accessibilityConnected
+		});
+		return {
+			replyText,
+			routeDecision: "VISUAL_FALLBACK",
+			loggedAt,
+			confidence: 0,
+			stepsPreview
+		};
+	}
+	buildMatchedResult(request, appLabel, match, loggedAt) {
+		const { card, action, confidence, matchedTrigger } = match;
+		const skillCardRef = toSkillCardRef(card);
+		const stepsPreview = action.steps.map(formatSkillStepPreview);
+		this.logger("[JARVIS Phase02 HybridRouter] Matched skill action", {
+			appId: request.appId,
+			skillId: card.id,
+			actionId: action.id,
+			tier: action.routeHint,
+			safetyLevel: action.safetyLevel,
+			confidence,
+			matchedTrigger
+		});
+		if (action.safetyLevel === "BLOCKED") return {
+			replyText: [
+				`Blocked for safety: "${action.name}" in ${appLabel}.`,
+				`Reason: ${action.description || "This action is marked BLOCKED by the Skill Card safety policy."}`,
+				`Matched skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}".`,
+				`No steps were queued or executed.`
+			].join("\n"),
+			routeDecision: "BLOCKED",
+			skillCardRef,
+			matchedSkillId: card.id,
+			matchedActionId: action.id,
+			confidence,
+			loggedAt
+		};
+		if (action.safetyLevel === "CONFIRM") {
+			const riskReason = action.description || `Action "${action.name}" can send external data or modify state in ${appLabel}.`;
+			const pendingAction = {
+				id: createPendingActionId(),
+				appId: request.appId,
+				appLabel,
+				packageName: request.packageName,
+				skillId: card.id,
+				actionId: action.id,
+				actionName: action.name,
+				riskReason,
+				stepsPreview,
+				originalInputText: request.inputText.trim(),
+				status: "PENDING"
+			};
+			return {
+				replyText: [
+					`Confirmation required before running "${action.name}" in ${appLabel}.`,
+					`Matched skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}" · Confidence: ${Math.round(confidence * 100)}%.`,
+					`Review the step preview below and choose Confirm (Dry-Run) or Cancel.`
+				].join("\n"),
+				routeDecision: "NEEDS_CONFIRMATION",
+				skillCardRef,
+				matchedSkillId: card.id,
+				matchedActionId: action.id,
+				confidence,
+				stepsPreview,
+				pendingAction,
+				loggedAt
+			};
+		}
+		const decision = action.routeHint;
+		return {
+			replyText: [
+				`[${decision}] Matched "${action.name}" in ${appLabel} (dry-run plan ready).`,
+				`Skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}" · Confidence: ${Math.round(confidence * 100)}%.`,
+				`Source: ${request.source} · Safety: SAFE · No live Android action executed in Phase 02.`
+			].join("\n"),
+			routeDecision: decision,
+			skillCardRef,
+			matchedSkillId: card.id,
+			matchedActionId: action.id,
+			confidence,
+			stepsPreview,
+			loggedAt
+		};
+	}
+};
+new HybridCommandRouter();
 // src/components/WhatsAppCenterView.tsx
 var VOICE_STATUS_LABELS = {
 	idle: "",
@@ -73356,6 +76721,1090 @@ function WhatsAppScheduledSection({ contacts, scheduledMessages, onSaveScheduled
 		]
 	});
 }
+// src/components/appCentre/AskJarvisBar.tsx
+function getRouteStyle(route) {
+	switch (route) {
+		case "FAST_INTENT": return "border-emerald-400/40 bg-emerald-500/10 text-emerald-300";
+		case "SKILL_DOC": return "border-sky-400/40 bg-sky-500/10 text-sky-300";
+		case "NEEDS_CONFIRMATION": return "border-amber-400/50 bg-amber-500/12 text-amber-200";
+		case "BLOCKED": return "border-rose-400/50 bg-rose-500/12 text-rose-300";
+		default: return "border-amber-400/35 bg-amber-500/10 text-amber-200";
+	}
+}
+function getStepStyle(status) {
+	switch (status) {
+		case "OK": return "border-emerald-400/40 bg-emerald-500/12 text-emerald-300";
+		case "FAILED": return "border-rose-400/45 bg-rose-500/12 text-rose-300";
+		case "HANDOFF_VISUAL": return "border-amber-400/45 bg-amber-500/12 text-amber-200";
+		default: return "border-slate-600/60 bg-slate-800/80 text-slate-300";
+	}
+}
+/**
+* Shared mobile-safe bottom "Ask JARVIS" command bar for App Center workspaces.
+* Strictly clamped to viewport width (`w-full max-w-full min-w-0 overflow-x-hidden`).
+*/
+function AskJarvisBar({ appLabel, value, onChangeValue, onSubmit, executionMode, liveBridgeAvailable, onToggleMode, feedback, onDismissFeedback, placeholder, testIdPrefix }) {
+	const inputRef = (0, import_react.useRef)(null);
+	const canSend = value.trim().length > 0;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-testid": `${testIdPrefix}-ask-jarvis-bar`,
+		className: "sticky bottom-0 z-20 w-full max-w-full min-w-0 overflow-x-hidden rounded-2xl border border-cyan-500/30 bg-[#050c1d]/95 backdrop-blur-xl shadow-[0_-8px_28px_rgba(2,6,23,0.75)] pb-[max(0.5rem,env(safe-area-inset-bottom))]",
+		children: [feedback && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			role: "status",
+			"data-testid": `${testIdPrefix}-ask-jarvis-feedback`,
+			className: "px-3 pt-2.5 pb-1.5 border-b border-slate-800/80 space-y-1.5 min-w-0",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-start justify-between gap-2 min-w-0",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-start gap-1.5 min-w-0 flex-1",
+					children: [feedback.routeDecision === "BLOCKED" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
+						className: "w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5",
+						"aria-hidden": "true"
+					}) : feedback.routeDecision === "NEEDS_CONFIRMATION" || feedback.fallbackNeeded ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
+						className: "w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5",
+						"aria-hidden": "true"
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, {
+						className: "w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5",
+						"aria-hidden": "true"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "min-w-0 flex-1 space-y-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-1.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: `text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${getRouteStyle(feedback.routeDecision)}`,
+								children: feedback.routeDecision
+							}), feedback.mode && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-300",
+								children: feedback.mode
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-200 leading-snug break-words",
+							children: feedback.message
+						})]
+					})]
+				}), onDismissFeedback && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: onDismissFeedback,
+					"aria-label": "Dismiss command feedback",
+					className: "p-1 text-slate-400 hover:text-white rounded shrink-0 cursor-pointer",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+						className: "w-3.5 h-3.5",
+						"aria-hidden": "true"
+					})
+				})]
+			}), feedback.steps && feedback.steps.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+				className: "space-y-1 max-w-full overflow-x-auto",
+				children: feedback.steps.map((step) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+					className: "flex items-start justify-between gap-2 text-[10px] font-mono min-w-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "text-slate-300 min-w-0 break-words",
+						children: [
+							step.stepIndex,
+							". ",
+							step.stepType,
+							": ",
+							step.target
+						]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: `shrink-0 px-1.5 py-0.5 rounded border text-[9px] ${getStepStyle(step.status)}`,
+						children: step.status
+					})]
+				}, step.stepIndex))
+			})]
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+			onSubmit: (e) => {
+				e.preventDefault();
+				const cmd = value.trim();
+				if (!cmd) return;
+				onSubmit(cmd);
+			},
+			className: "w-full max-w-full min-w-0 p-2 sm:p-2.5 flex items-center gap-1.5 sm:gap-2",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					"data-testid": `${testIdPrefix}-mode-toggle`,
+					onClick: onToggleMode,
+					title: liveBridgeAvailable ? "Toggle between native LIVE and simulated DRY_RUN execution" : "Browser preview runs DRY_RUN safely; native Android enables LIVE",
+					className: `px-2 py-1.5 rounded-lg border text-[10px] font-mono font-semibold shrink-0 cursor-pointer transition-colors ${executionMode === "LIVE" ? liveBridgeAvailable ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-300" : "border-amber-400/45 bg-amber-500/12 text-amber-200" : "border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-400/45"}`,
+					children: executionMode
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "relative flex-1 min-w-0 flex items-center",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+						className: "w-3.5 h-3.5 text-cyan-400 absolute left-2.5 pointer-events-none",
+						"aria-hidden": "true"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+						ref: inputRef,
+						type: "text",
+						"data-testid": `${testIdPrefix}-ask-jarvis-input`,
+						value,
+						onChange: (e) => onChangeValue(e.target.value),
+						placeholder: placeholder || `Ask JARVIS for ${appLabel}…`,
+						"aria-label": `Ask JARVIS command for ${appLabel}`,
+						className: "w-full flex-1 min-w-0 h-10 pl-8 pr-2.5 rounded-xl bg-slate-950/90 border border-slate-700/90 focus:border-cyan-400 focus:outline-none text-xs sm:text-sm text-slate-100 placeholder:text-slate-500"
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
+					value,
+					onChangeValue,
+					inputRef,
+					size: "xs",
+					label: `Voice command for ${appLabel}`
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "submit",
+					"data-testid": `${testIdPrefix}-ask-jarvis-send`,
+					disabled: !canSend,
+					"aria-label": `Send command for ${appLabel}`,
+					className: "h-10 px-3 sm:px-3.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Send, {
+						className: "w-3.5 h-3.5",
+						"aria-hidden": "true"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "hidden sm:inline",
+						children: "Send"
+					})]
+				})
+			]
+		})]
+	});
+}
+// src/components/appCentre/WhatsAppWorkspacePanel.tsx
+var WHATSAPP_TABS = [
+	{
+		id: "chat",
+		label: "Current Chat"
+	},
+	{
+		id: "scheduled",
+		label: "Scheduled Messages"
+	},
+	{
+		id: "calls",
+		label: "Calls"
+	}
+];
+var WHATSAPP_PACKAGE = "com.whatsapp";
+/**
+* Tabbed / swipeable WhatsApp Workspace powered by HybridCommandRouter + ActionExecutor
+* with a centered, portaled Confirm/Cancel safety gate (never auto-sends silently).
+*/
+function WhatsAppWorkspacePanel({ contacts, threads, notifications, offlineModeForced, initialSelectedContact, scheduledMessages, skillStore = defaultSkillLibraryStore, skillsVersion = 0, onSaveScheduledMessage, onCancelScheduledMessage, onSendScheduledNow, onSelectThread, onMarkNotificationRead, onReadNotificationsAloud, onOpenWhatsAppDirect, onRequestExternalLaunch, onPlacePhoneCall, onOpenWhatsAppCall, onOpenWhatsAppVideo, onSpeakFeedback }) {
+	const [activeTab, setActiveTab] = (0, import_react.useState)("chat");
+	const [askInput, setAskInput] = (0, import_react.useState)("");
+	const [feedback, setFeedback] = (0, import_react.useState)(null);
+	const [pendingConfirm, setPendingConfirm] = (0, import_react.useState)(null);
+	const router = (0, import_react.useMemo)(() => new HybridCommandRouter({
+		skillStore,
+		screenControl: defaultScreenControlAdapter
+	}), [skillStore]);
+	const executor = (0, import_react.useMemo)(() => new ActionExecutor({ screenControl: defaultScreenControlAdapter }), []);
+	const liveBridgeAvailable = executor.isLiveBridgeAvailable();
+	const [executionMode, setExecutionMode] = (0, import_react.useState)(() => liveBridgeAvailable ? "LIVE" : "DRY_RUN");
+	const touchStartRef = (0, import_react.useRef)(null);
+	const handleTouchStart = (e) => {
+		if (e.target?.closest("input, textarea, select, button, a")) {
+			touchStartRef.current = null;
+			return;
+		}
+		if (e.touches.length !== 1) return;
+		touchStartRef.current = {
+			x: e.touches[0].clientX,
+			y: e.touches[0].clientY
+		};
+	};
+	const handleTouchEnd = (e) => {
+		const start = touchStartRef.current;
+		touchStartRef.current = null;
+		if (!start || e.changedTouches.length !== 1) return;
+		const dx = e.changedTouches[0].clientX - start.x;
+		const dy = e.changedTouches[0].clientY - start.y;
+		if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+		const idx = WHATSAPP_TABS.findIndex((t) => t.id === activeTab);
+		if (dx < 0 && idx < WHATSAPP_TABS.length - 1) setActiveTab(WHATSAPP_TABS[idx + 1].id);
+		else if (dx > 0 && idx > 0) setActiveTab(WHATSAPP_TABS[idx - 1].id);
+	};
+	const handleAskJarvis = (rawCommand) => {
+		const clean = rawCommand.trim();
+		if (!clean) return;
+		setAskInput("");
+		const lower = clean.toLowerCase();
+		if (/schedule|scheduled|later/i.test(lower) && !/\bdelete\b/i.test(lower)) setActiveTab("scheduled");
+		else if (/\b(call history|calls tab|video call|voice call)\b/i.test(lower)) setActiveTab("calls");
+		const routed = router.route({
+			appId: WHATSAPP_PACKAGE,
+			packageName: WHATSAPP_PACKAGE,
+			inputText: clean,
+			source: "TEXT",
+			history: []
+		});
+		if (routed.routeDecision === "BLOCKED") {
+			setFeedback({
+				id: `fb_${Date.now()}`,
+				commandText: clean,
+				routeDecision: "BLOCKED",
+				message: routed.replyText
+			});
+			onSpeakFeedback("That action is blocked for safety.");
+			return;
+		}
+		if (routed.routeDecision === "NEEDS_CONFIRMATION" && routed.pendingAction) {
+			setPendingConfirm(routed.pendingAction);
+			setFeedback({
+				id: `fb_${Date.now()}`,
+				commandText: clean,
+				routeDecision: "NEEDS_CONFIRMATION",
+				message: `Confirmation required before opening WhatsApp draft for "${routed.pendingAction.actionName}".`
+			});
+			onSpeakFeedback(`Please confirm before I draft that WhatsApp action.`);
+			return;
+		}
+		if ((routed.routeDecision === "FAST_INTENT" || routed.routeDecision === "SKILL_DOC") && routed.matchedSkillId && routed.matchedActionId) {
+			const action = skillStore.getSkillById(routed.matchedSkillId)?.actions.find((a) => a.id === routed.matchedActionId);
+			if (action && action.safetyLevel === "SAFE") {
+				const summary = executor.execute({
+					appId: WHATSAPP_PACKAGE,
+					action,
+					inputText: clean,
+					mode: executionMode,
+					confirmedByUser: false
+				});
+				setFeedback({
+					id: `fb_${Date.now()}`,
+					commandText: clean,
+					routeDecision: routed.routeDecision,
+					message: summary.summaryText,
+					mode: summary.mode,
+					steps: summary.steps,
+					fallbackNeeded: summary.fallbackNeeded
+				});
+				onSpeakFeedback(summary.summaryText);
+				return;
+			}
+		}
+		setFeedback({
+			id: `fb_${Date.now()}`,
+			commandText: clean,
+			routeDecision: routed.routeDecision,
+			message: routed.replyText
+		});
+		onSpeakFeedback(routed.replyText);
+	};
+	const handleConfirmPending = () => {
+		if (!pendingConfirm) return;
+		const actionPending = pendingConfirm;
+		setPendingConfirm(null);
+		const action = skillStore.getSkillById(actionPending.skillId)?.actions.find((a) => a.id === actionPending.actionId);
+		if (!action || action.safetyLevel === "BLOCKED") {
+			setFeedback({
+				id: `fb_${Date.now()}`,
+				commandText: actionPending.originalInputText || actionPending.actionName,
+				routeDecision: "BLOCKED",
+				message: `Action "${actionPending.actionName}" is unavailable or blocked by safety policy.`
+			});
+			return;
+		}
+		const summary = executor.execute({
+			appId: WHATSAPP_PACKAGE,
+			action,
+			inputText: actionPending.originalInputText || actionPending.actionName,
+			mode: executionMode,
+			confirmedByUser: true
+		});
+		setFeedback({
+			id: `fb_${Date.now()}`,
+			commandText: actionPending.originalInputText || actionPending.actionName,
+			routeDecision: "NEEDS_CONFIRMATION",
+			message: `[Confirmed] ${summary.summaryText}`,
+			mode: summary.mode,
+			steps: summary.steps,
+			fallbackNeeded: summary.fallbackNeeded
+		});
+		onSpeakFeedback(summary.summaryText);
+	};
+	const handleCancelPending = () => {
+		if (!pendingConfirm) return;
+		const name = pendingConfirm.actionName;
+		const orig = pendingConfirm.originalInputText || name;
+		setPendingConfirm(null);
+		setFeedback({
+			id: `fb_${Date.now()}`,
+			commandText: orig,
+			routeDecision: "NEEDS_CONFIRMATION",
+			message: `[Cancelled] "${name}" was cancelled safely — zero steps executed.`
+		});
+	};
+	const waContacts = (0, import_react.useMemo)(() => contacts.filter((c) => c.whatsappAvailable), [contacts]);
+	const unreadChats = threads.reduce((acc, t) => acc + t.unreadCount, 0);
+	const pendingScheduledCount = scheduledMessages.filter((m) => m.status === "scheduled").length;
+	const activeTabIndex = WHATSAPP_TABS.findIndex((t) => t.id === activeTab);
+	const confirmModal = pendingConfirm && (() => {
+		const node = /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-labelledby": "wa-confirm-title",
+			"data-testid": "whatsapp-confirm-modal",
+			className: "jarvis-modal-backdrop z-[90] bg-slate-950/80 backdrop-blur-sm",
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "jarvis-modal-card glass-panel rounded-2xl border border-amber-400/50 p-4 sm:p-5 space-y-3.5",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-start justify-between gap-2 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-start gap-2.5 min-w-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "p-2 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-300 shrink-0",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
+									className: "w-4 h-4",
+									"aria-hidden": "true"
+								})
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
+									id: "wa-confirm-title",
+									className: "text-sm font-semibold text-white break-words",
+									children: ["Confirm: ", pendingConfirm.actionName]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-300 mt-0.5 break-words",
+									children: pendingConfirm.riskReason
+								})]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: handleCancelPending,
+							"aria-label": "Cancel confirmation",
+							className: "p-1 text-slate-400 hover:text-white rounded shrink-0 cursor-pointer",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+								className: "w-4 h-4",
+								"aria-hidden": "true"
+							})
+						})]
+					}),
+					pendingConfirm.stepsPreview.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+						className: "rounded-lg border border-slate-800 bg-slate-950/85 px-3 py-2 space-y-1 max-w-full overflow-x-auto",
+						children: pendingConfirm.stepsPreview.map((step, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+							className: "text-[11px] font-mono text-cyan-200/90 break-words",
+							children: [
+								i + 1,
+								". ",
+								step
+							]
+						}, i))
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-end gap-2 pt-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							"data-testid": "whatsapp-confirm-cancel-btn",
+							onClick: handleCancelPending,
+							className: "px-4 py-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 cursor-pointer",
+							children: "Cancel"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							"data-testid": "whatsapp-confirm-approve-btn",
+							onClick: handleConfirmPending,
+							className: "px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold cursor-pointer",
+							children: executionMode === "LIVE" && liveBridgeAvailable ? "Confirm & Open Draft" : "Confirm (Dry-Run)"
+						})]
+					})
+				]
+			})
+		});
+		return typeof document !== "undefined" ? (0, import_react_dom.createPortal)(node, document.body) : node;
+	})();
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-testid": "whatsapp-workspace-panel",
+		className: "w-full max-w-full min-w-0 overflow-x-hidden flex flex-col gap-3.5",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("nav", {
+				"aria-label": "WhatsApp Workspace Tabs",
+				className: "w-full max-w-full min-w-0 overflow-x-hidden rounded-xl border border-emerald-500/25 bg-[#07161a]/90 p-1 grid grid-cols-3 gap-1",
+				children: WHATSAPP_TABS.map((tab) => {
+					const isSelected = activeTab === tab.id;
+					const badge = tab.id === "chat" ? unreadChats : tab.id === "scheduled" ? pendingScheduledCount : 0;
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						role: "tab",
+						"aria-selected": isSelected,
+						"data-testid": `wa-tab-${tab.id}`,
+						onClick: () => setActiveTab(tab.id),
+						className: `min-w-0 px-2 py-2 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${isSelected ? "bg-emerald-400 text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.3)]" : "text-slate-300 hover:text-white hover:bg-slate-900/60"}`,
+						children: [
+							tab.id === "chat" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MessageSquare, {
+								className: "w-3.5 h-3.5 shrink-0 hidden sm:inline",
+								"aria-hidden": "true"
+							}),
+							tab.id === "scheduled" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalendarClock, {
+								className: "w-3.5 h-3.5 shrink-0 hidden sm:inline",
+								"aria-hidden": "true"
+							}),
+							tab.id === "calls" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PhoneCall, {
+								className: "w-3.5 h-3.5 shrink-0 hidden sm:inline",
+								"aria-hidden": "true"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "truncate",
+								children: tab.label
+							}),
+							badge > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: `px-1 py-0.2 rounded text-[9px] font-mono tabular-nums shrink-0 ${isSelected ? "bg-slate-950/20 text-slate-950" : "bg-emerald-500/20 text-emerald-300"}`,
+								children: badge
+							})
+						]
+					}, tab.id);
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				onTouchStart: handleTouchStart,
+				onTouchEnd: handleTouchEnd,
+				"data-active-tab-index": activeTabIndex,
+				className: "w-full max-w-full min-w-0 overflow-x-hidden space-y-4",
+				children: [
+					activeTab === "chat" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						"data-testid": "wa-panel-chat",
+						className: "w-full max-w-full min-w-0 overflow-x-hidden",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WhatsAppCenterView, {
+							embedded: true,
+							contacts,
+							threads,
+							notifications,
+							offlineModeForced,
+							initialSelectedContact,
+							onSelectThread,
+							onMarkNotificationRead,
+							onReadNotificationsAloud,
+							onOpenWhatsAppDirect,
+							onRequestExternalLaunch,
+							onPlacePhoneCall,
+							onOpenWhatsAppCall,
+							onOpenWhatsAppVideo
+						})
+					}),
+					activeTab === "scheduled" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						"data-testid": "wa-panel-scheduled",
+						className: "w-full max-w-full min-w-0 overflow-x-hidden",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WhatsAppScheduledSection, {
+							contacts,
+							scheduledMessages,
+							onSaveScheduled: onSaveScheduledMessage,
+							onCancelScheduled: onCancelScheduledMessage,
+							onSendNow: onSendScheduledNow
+						})
+					}),
+					activeTab === "calls" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+						"data-testid": "wa-panel-calls",
+						className: "glass-panel rounded-xl p-4 sm:p-5 space-y-3 w-full max-w-full min-w-0 overflow-x-hidden",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2 min-w-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+									className: "text-sm font-semibold text-slate-100",
+									children: "WhatsApp & Phone Calls"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-xs text-slate-400",
+									children: "Quick one-tap voice, WhatsApp call, and video call actions (confirmation gates respected)."
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "text-[11px] font-mono text-emerald-300 shrink-0",
+								children: [waContacts.length, " ready"]
+							})]
+						}), waContacts.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-400 py-6 text-center",
+							children: "No WhatsApp-enabled contacts saved yet. Add contacts in Contacts Database."
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+							className: "divide-y divide-slate-800/80",
+							children: waContacts.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+								className: "py-3 flex flex-wrap items-center justify-between gap-2 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "min-w-0 flex-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm font-semibold text-slate-100 truncate",
+										children: c.name
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-xs font-mono text-slate-400 tabular-nums truncate",
+										children: [
+											c.phone,
+											" ",
+											c.label ? `· ${c.label}` : ""
+										]
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center gap-1.5 shrink-0",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: () => onPlacePhoneCall(c.phone, {
+												name: c.name,
+												label: c.label,
+												phones: [{ number: c.phone }],
+												whatsappAvailable: true
+											}),
+											className: "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Phone, {
+												className: "w-3.5 h-3.5",
+												"aria-hidden": "true"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Call" })]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: () => onOpenWhatsAppCall(c.phone, {
+												name: c.name,
+												label: c.label,
+												phones: [{ number: c.phone }],
+												whatsappAvailable: true
+											}),
+											className: "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PhoneCall, {
+												className: "w-3.5 h-3.5",
+												"aria-hidden": "true"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "WA" })]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: () => onOpenWhatsAppVideo(c.phone, {
+												name: c.name,
+												label: c.label,
+												phones: [{ number: c.phone }],
+												whatsappAvailable: true
+											}),
+											className: "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Video, {
+												className: "w-3.5 h-3.5",
+												"aria-hidden": "true"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Video" })]
+										})
+									]
+								})]
+							}, c.id))
+						})]
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AskJarvisBar, {
+				appLabel: "WhatsApp",
+				testIdPrefix: "wa",
+				value: askInput,
+				onChangeValue: setAskInput,
+				onSubmit: handleAskJarvis,
+				executionMode,
+				liveBridgeAvailable,
+				onToggleMode: () => setExecutionMode((m) => m === "DRY_RUN" ? "LIVE" : "DRY_RUN"),
+				feedback,
+				onDismissFeedback: () => setFeedback(null),
+				placeholder: "Ask JARVIS: \"open chat\", \"send message to Mom\"…"
+			}),
+			confirmModal
+		]
+	});
+}
+// src/components/appCentre/YouTubeWorkspacePanel.tsx
+var YOUTUBE_PACKAGE = "com.google.android.youtube";
+var YOUTUBE_PLAYLISTS_STORAGE_KEY = "jarvis_yt_saved_playlists_v1";
+var YOUTUBE_TABS = [
+	{
+		id: "search",
+		label: "Search & Play"
+	},
+	{
+		id: "playback",
+		label: "Playback Controls"
+	},
+	{
+		id: "playlists",
+		label: "Playlists"
+	}
+];
+var TOPIC_CHIPS = [
+	"Lo-Fi Beats",
+	"Coding Tutorials",
+	"Tech News",
+	"Workout Mix",
+	"Hindi Hits",
+	"Podcasts"
+];
+var DEFAULT_PLAYLISTS = [
+	{
+		id: "pl_lofi",
+		title: "Lo-Fi Focus",
+		query: "lofi hip hop focus beats playlist"
+	},
+	{
+		id: "pl_tech",
+		title: "Tech Deep Dives",
+		query: "software engineering tech talks playlist"
+	},
+	{
+		id: "pl_morning",
+		title: "Morning Energy",
+		query: "morning upbeat music mix playlist"
+	}
+];
+function loadSavedPlaylists() {
+	if (typeof window === "undefined") return [...DEFAULT_PLAYLISTS];
+	try {
+		const raw = window.localStorage.getItem(YOUTUBE_PLAYLISTS_STORAGE_KEY);
+		if (!raw) return [...DEFAULT_PLAYLISTS];
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed) || parsed.length === 0) return [...DEFAULT_PLAYLISTS];
+		return parsed.filter((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.query === "string");
+	} catch {
+		return [...DEFAULT_PLAYLISTS];
+	}
+}
+function savePlaylists(items) {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(YOUTUBE_PLAYLISTS_STORAGE_KEY, JSON.stringify(items));
+	} catch {}
+}
+/**
+* Matching tabbed/swipeable YouTube Workspace powered by HybridCommandRouter + ActionExecutor
+* with Search & Play, Playback Controls (+ visual-fallback guidance), Playlists, and
+* fixed bottom "Ask JARVIS" bar scoped to com.google.android.youtube.
+*/
+function YouTubeWorkspacePanel({ skillStore = defaultSkillLibraryStore, skillsVersion = 0, onSpeakFeedback }) {
+	const [activeTab, setActiveTab] = (0, import_react.useState)("search");
+	const [searchInput, setSearchInput] = (0, import_react.useState)("");
+	const [askInput, setAskInput] = (0, import_react.useState)("");
+	const [embedUrl, setEmbedUrl] = (0, import_react.useState)(null);
+	const [activeQueryLabel, setActiveQueryLabel] = (0, import_react.useState)(null);
+	const [feedback, setFeedback] = (0, import_react.useState)(null);
+	const [playlists, setPlaylists] = (0, import_react.useState)(() => loadSavedPlaylists());
+	const [newPlaylistTitle, setNewPlaylistTitle] = (0, import_react.useState)("");
+	const [newPlaylistQuery, setNewPlaylistQuery] = (0, import_react.useState)("");
+	(0, import_react.useEffect)(() => {
+		savePlaylists(playlists);
+	}, [playlists]);
+	const router = (0, import_react.useMemo)(() => new HybridCommandRouter({
+		skillStore,
+		screenControl: defaultScreenControlAdapter
+	}), [skillStore]);
+	const executor = (0, import_react.useMemo)(() => new ActionExecutor({ screenControl: defaultScreenControlAdapter }), []);
+	const liveBridgeAvailable = executor.isLiveBridgeAvailable();
+	const [executionMode, setExecutionMode] = (0, import_react.useState)(() => liveBridgeAvailable ? "LIVE" : "DRY_RUN");
+	const touchStartRef = (0, import_react.useRef)(null);
+	const handleTouchStart = (e) => {
+		if (e.target?.closest("input, textarea, select, button, a, iframe")) {
+			touchStartRef.current = null;
+			return;
+		}
+		if (e.touches.length !== 1) return;
+		touchStartRef.current = {
+			x: e.touches[0].clientX,
+			y: e.touches[0].clientY
+		};
+	};
+	const handleTouchEnd = (e) => {
+		const start = touchStartRef.current;
+		touchStartRef.current = null;
+		if (!start || e.changedTouches.length !== 1) return;
+		const dx = e.changedTouches[0].clientX - start.x;
+		const dy = e.changedTouches[0].clientY - start.y;
+		if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+		const idx = YOUTUBE_TABS.findIndex((t) => t.id === activeTab);
+		if (dx < 0 && idx < YOUTUBE_TABS.length - 1) setActiveTab(YOUTUBE_TABS[idx + 1].id);
+		else if (dx > 0 && idx > 0) setActiveTab(YOUTUBE_TABS[idx - 1].id);
+	};
+	const runYouTubeCommand = (rawCommand, options) => {
+		const clean = rawCommand.trim();
+		if (!clean) return;
+		const routed = router.route({
+			appId: YOUTUBE_PACKAGE,
+			packageName: YOUTUBE_PACKAGE,
+			inputText: clean,
+			source: "TEXT",
+			history: []
+		});
+		if ((routed.routeDecision === "FAST_INTENT" || routed.routeDecision === "SKILL_DOC") && routed.matchedSkillId && routed.matchedActionId) {
+			const action = skillStore.getSkillById(routed.matchedSkillId)?.actions.find((a) => a.id === routed.matchedActionId);
+			if (action && action.safetyLevel === "SAFE") {
+				const summary = executor.execute({
+					appId: YOUTUBE_PACKAGE,
+					action,
+					inputText: clean,
+					mode: executionMode,
+					confirmedByUser: false
+				});
+				setFeedback({
+					id: `yt_fb_${Date.now()}`,
+					commandText: clean,
+					routeDecision: routed.routeDecision,
+					message: summary.summaryText,
+					mode: summary.mode,
+					steps: summary.steps,
+					fallbackNeeded: summary.fallbackNeeded
+				});
+				onSpeakFeedback(summary.summaryText);
+				if (action.id === "youtube_search" || action.id === "youtube_playlists") {
+					const yt = buildYouTubeAutoPlayUrls(summary.params.query || extractYouTubeQuery(clean) || clean);
+					setEmbedUrl(yt.embedAutoPlayUrl);
+					setActiveQueryLabel(yt.query);
+					if (options?.openBrowserPreview && executionMode === "LIVE") openExternalUrl(yt.searchUrl);
+				} else if (action.id === "youtube_open_home" && executionMode === "LIVE") openExternalUrl("https://www.youtube.com/");
+				return;
+			}
+		}
+		const yt = buildYouTubeAutoPlayUrls(extractYouTubeQuery(clean) || clean);
+		setEmbedUrl(yt.embedAutoPlayUrl);
+		setActiveQueryLabel(yt.query);
+		setFeedback({
+			id: `yt_fb_${Date.now()}`,
+			commandText: clean,
+			routeDecision: routed.routeDecision,
+			message: executionMode === "LIVE" && liveBridgeAvailable ? `Prepared YouTube search for "${yt.query}".` : `[DRY_RUN] Previewed YouTube search for "${yt.query}".`,
+			mode: executionMode
+		});
+		onSpeakFeedback(`Searching YouTube for ${yt.query}.`);
+		if (options?.openBrowserPreview && executionMode === "LIVE") openExternalUrl(yt.searchUrl);
+	};
+	const handleAddPlaylist = (e) => {
+		e.preventDefault();
+		const title = newPlaylistTitle.trim();
+		const query = newPlaylistQuery.trim() || title;
+		if (!title) return;
+		setPlaylists((prev) => [{
+			id: `pl_${Date.now()}`,
+			title,
+			query
+		}, ...prev]);
+		setNewPlaylistTitle("");
+		setNewPlaylistQuery("");
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-testid": "youtube-workspace-panel",
+		className: "w-full max-w-full min-w-0 overflow-x-hidden flex flex-col gap-3.5",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("nav", {
+				"aria-label": "YouTube Workspace Tabs",
+				className: "w-full max-w-full min-w-0 overflow-x-hidden rounded-xl border border-rose-500/25 bg-[#190a10]/90 p-1 grid grid-cols-3 gap-1",
+				children: YOUTUBE_TABS.map((tab) => {
+					const isSelected = activeTab === tab.id;
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						role: "tab",
+						"aria-selected": isSelected,
+						"data-testid": `yt-tab-${tab.id}`,
+						onClick: () => setActiveTab(tab.id),
+						className: `min-w-0 px-2 py-2 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${isSelected ? "bg-rose-500 text-white shadow-[0_0_14px_rgba(244,63,94,0.32)]" : "text-slate-300 hover:text-white hover:bg-slate-900/60"}`,
+						children: [
+							tab.id === "search" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
+								className: "w-3.5 h-3.5 shrink-0 hidden sm:inline",
+								"aria-hidden": "true"
+							}),
+							tab.id === "playback" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, {
+								className: "w-3.5 h-3.5 shrink-0 hidden sm:inline",
+								"aria-hidden": "true"
+							}),
+							tab.id === "playlists" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ListMusic, {
+								className: "w-3.5 h-3.5 shrink-0 hidden sm:inline",
+								"aria-hidden": "true"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "truncate",
+								children: tab.label
+							})
+						]
+					}, tab.id);
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				onTouchStart: handleTouchStart,
+				onTouchEnd: handleTouchEnd,
+				className: "w-full max-w-full min-w-0 overflow-x-hidden space-y-4",
+				children: [
+					activeTab === "search" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+						"data-testid": "yt-panel-search",
+						className: "glass-panel rounded-xl p-4 sm:p-5 space-y-4 w-full max-w-full min-w-0 overflow-x-hidden",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+								onSubmit: (e) => {
+									e.preventDefault();
+									if (!searchInput.trim()) return;
+									runYouTubeCommand(`search video ${searchInput.trim()}`, { openBrowserPreview: true });
+								},
+								className: "flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "relative flex-1 min-w-0 w-full",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
+										className: "w-4 h-4 text-rose-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none",
+										"aria-hidden": "true"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										"data-testid": "yt-search-input",
+										value: searchInput,
+										onChange: (e) => setSearchInput(e.target.value),
+										placeholder: "Search songs, tutorials, podcasts…",
+										className: "w-full min-w-0 pl-9 pr-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 bg-slate-950/90 border border-slate-700 rounded-xl focus:outline-none focus:border-rose-400"
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "submit",
+									disabled: !searchInput.trim(),
+									className: "px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-rose-500 hover:bg-rose-400 disabled:bg-slate-800 disabled:text-slate-500 shrink-0 cursor-pointer",
+									children: "Search & Play"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-[11px] font-mono uppercase tracking-wider text-slate-400",
+									children: "Quick Topic Chips"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "flex flex-wrap gap-1.5",
+									children: TOPIC_CHIPS.map((topic) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										"data-testid": `yt-chip-${topic.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+										onClick: () => {
+											setSearchInput(topic);
+											runYouTubeCommand(`search video ${topic}`, { openBrowserPreview: true });
+										},
+										className: "px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900/90 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-400/50 text-slate-200 cursor-pointer transition-colors",
+										children: topic
+									}, topic))
+								})]
+							}),
+							embedUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-2 pt-1 border-t border-slate-800/80",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2 text-xs min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "font-semibold text-slate-100 truncate",
+										children: ["Preview: ", activeQueryLabel || "YouTube"]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2 shrink-0",
+										children: [activeQueryLabel && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: () => openExternalUrl(buildYouTubeAutoPlayUrls(activeQueryLabel).searchUrl),
+											className: "inline-flex items-center gap-1 text-rose-300 hover:underline cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Open App" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, {
+												className: "w-3 h-3",
+												"aria-hidden": "true"
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => setEmbedUrl(null),
+											className: "text-slate-400 hover:text-white cursor-pointer",
+											children: "Hide"
+										})]
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-800",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("iframe", {
+										src: embedUrl,
+										title: "YouTube Preview Player",
+										allow: "autoplay; encrypted-media; picture-in-picture",
+										allowFullScreen: true,
+										className: "w-full h-full"
+									})
+								})]
+							})
+						]
+					}),
+					activeTab === "playback" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+						"data-testid": "yt-panel-playback",
+						className: "glass-panel rounded-xl p-4 sm:p-5 space-y-4 w-full max-w-full min-w-0 overflow-x-hidden",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								className: "text-sm font-semibold text-slate-100",
+								children: "Predefined Playback Actions"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-xs text-slate-400",
+								children: [
+									"One-tap controls routed via ",
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono text-cyan-300",
+										children: "HybridCommandRouter"
+									}),
+									" and ",
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono text-emerald-300",
+										children: executionMode
+									}),
+									" mode."
+								]
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "grid grid-cols-1 sm:grid-cols-3 gap-2.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										"data-testid": "yt-ctrl-play-pause",
+										onClick: () => runYouTubeCommand("pause video"),
+										className: "flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/45 text-sm font-semibold text-rose-100 cursor-pointer transition-colors",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, {
+											className: "w-4 h-4",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Play / Pause" })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										"data-testid": "yt-ctrl-mute",
+										onClick: () => runYouTubeCommand("mute audio"),
+										className: "flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400/45 text-sm font-semibold text-slate-100 cursor-pointer transition-colors",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VolumeX, {
+											className: "w-4 h-4 text-cyan-300",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Mute / Unmute" })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										"data-testid": "yt-ctrl-home",
+										onClick: () => runYouTubeCommand("open youtube home"),
+										className: "flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-rose-400/45 text-sm font-semibold text-slate-100 cursor-pointer transition-colors",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(House, {
+											className: "w-4 h-4 text-rose-300",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Open YouTube Home" })]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5 space-y-1.5 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-1.5 text-xs font-semibold text-amber-200",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
+										className: "w-4 h-4 shrink-0",
+										"aria-hidden": "true"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Visual-Fallback Guidance (OS-Restricted Controls)" })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-xs text-amber-100/90 leading-relaxed break-words",
+									children: [
+										"Android OS restricts third-party apps from directly clicking ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Skip Ad" }),
+										", scrubbing the ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "seek bar" }),
+										", changing ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "playback speed" }),
+										", or toggling ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "fullscreen/PiP" }),
+										". Enable Screen Coach in ",
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Screencasting Guide" }),
+										" whenever you want visual highlight guidance inside YouTube."
+									]
+								})]
+							})
+						]
+					}),
+					activeTab === "playlists" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+						"data-testid": "yt-panel-playlists",
+						className: "glass-panel rounded-xl p-4 sm:p-5 space-y-4 w-full max-w-full min-w-0 overflow-x-hidden",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								className: "text-sm font-semibold text-slate-100",
+								children: "Saved Playlist Shortcuts"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-xs text-slate-400",
+								children: [
+									"Stored locally in ",
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono text-slate-300",
+										children: "localStorage"
+									}),
+									". Tap any shortcut to search and play."
+								]
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+								onSubmit: handleAddPlaylist,
+								className: "grid grid-cols-1 sm:grid-cols-12 gap-2 min-w-0",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										value: newPlaylistTitle,
+										onChange: (e) => setNewPlaylistTitle(e.target.value),
+										placeholder: "Shortcut name (e.g., Study Mix)",
+										className: "sm:col-span-5 min-w-0 px-3 py-2 text-xs text-slate-100 bg-slate-950/90 border border-slate-700 rounded-lg focus:outline-none focus:border-rose-400"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "text",
+										value: newPlaylistQuery,
+										onChange: (e) => setNewPlaylistQuery(e.target.value),
+										placeholder: "Search query (optional)",
+										className: "sm:col-span-5 min-w-0 px-3 py-2 text-xs text-slate-100 bg-slate-950/90 border border-slate-700 rounded-lg focus:outline-none focus:border-rose-400"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "submit",
+										disabled: !newPlaylistTitle.trim(),
+										className: "sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold text-white bg-rose-500 hover:bg-rose-400 disabled:bg-slate-800 disabled:text-slate-500 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
+											className: "w-3.5 h-3.5",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Add" })]
+									})
+								]
+							}),
+							playlists.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-400 py-6 text-center",
+								children: "No saved playlist shortcuts yet."
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+								className: "divide-y divide-slate-800/80",
+								children: playlists.map((pl) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
+									className: "py-2.5 flex items-center justify-between gap-2 min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setActiveTab("search");
+											setSearchInput(pl.query);
+											runYouTubeCommand(`open playlist ${pl.query}`, { openBrowserPreview: true });
+										},
+										className: "text-left min-w-0 flex-1 group cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-sm font-semibold text-slate-100 group-hover:text-rose-300 truncate",
+											children: pl.title
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-xs text-slate-400 truncate",
+											children: pl.query
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5 shrink-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => {
+												setActiveTab("search");
+												setSearchInput(pl.query);
+												runYouTubeCommand(`open playlist ${pl.query}`, { openBrowserPreview: true });
+											},
+											"aria-label": `Play playlist ${pl.title}`,
+											className: "p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 cursor-pointer",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, {
+												className: "w-3.5 h-3.5",
+												"aria-hidden": "true"
+											})
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => setPlaylists((prev) => prev.filter((item) => item.id !== pl.id)),
+											"aria-label": `Remove playlist ${pl.title}`,
+											className: "p-2 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800 cursor-pointer",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+												className: "w-3.5 h-3.5",
+												"aria-hidden": "true"
+											})
+										})]
+									})]
+								}, pl.id))
+							})
+						]
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AskJarvisBar, {
+				appLabel: "YouTube",
+				testIdPrefix: "yt",
+				value: askInput,
+				onChangeValue: setAskInput,
+				onSubmit: (cmd) => {
+					setAskInput("");
+					runYouTubeCommand(cmd, { openBrowserPreview: true });
+				},
+				executionMode,
+				liveBridgeAvailable,
+				onToggleMode: () => setExecutionMode((m) => m === "DRY_RUN" ? "LIVE" : "DRY_RUN"),
+				feedback,
+				onDismissFeedback: () => setFeedback(null),
+				placeholder: "Ask JARVIS: \"play lo-fi\", \"pause video\", \"mute\"…"
+			})
+		]
+	});
+}
 // src/components/AppCentreView.tsx
 function AppCentreView({ contacts, threads, notifications, offlineModeForced, initialSelectedContact, initialAppId, scheduledMessages, onSaveScheduledMessage, onCancelScheduledMessage, onSendScheduledNow, onSelectThread, onMarkNotificationRead, onReadNotificationsAloud, onOpenWhatsAppDirect, onRequestExternalLaunch, onPlacePhoneCall, onOpenWhatsAppCall, onOpenWhatsAppVideo, onDelegateCommand, onOpenDevicePanel, onSpeakFeedback, onOpenChronos, onOpenQuantum, blockedAppCentreIds = [], activeLockTaskTitle = null, onOpenFocusLock }) {
 	const [searchQuery, setSearchQuery] = (0, import_react.useState)("");
@@ -73365,12 +77814,28 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 	const [appHistory, setAppHistory] = (0, import_react.useState)([]);
 	const [lastGlobalNotice, setLastGlobalNotice] = (0, import_react.useState)(null);
 	const [ytEmbedUrl, setYtEmbedUrl] = (0, import_react.useState)(null);
+	const [skillDrawerOpen, setSkillDrawerOpen] = (0, import_react.useState)(false);
+	const [skillsVersion, setSkillsVersion] = (0, import_react.useState)(0);
 	const chatEndRef = (0, import_react.useRef)(null);
 	const appCmdRef = (0, import_react.useRef)(null);
 	const searchInputRef = (0, import_react.useRef)(null);
 	const globalInputRef = (0, import_react.useRef)(null);
 	const allApps = DEFAULT_PHONE_APPS;
 	const selectedApp = (0, import_react.useMemo)(() => selectedAppId ? allApps.find((a) => a.id === selectedAppId) || null : null, [allApps, selectedAppId]);
+	const activeSkillAppContext = (0, import_react.useMemo)(() => {
+		if (!selectedApp) return GENERAL_APP;
+		if (selectedApp.id === "whatsapp") return getAppById("com.whatsapp");
+		if (selectedApp.id === "youtube") return getAppById("com.google.android.youtube");
+		if (selectedApp.id === "settings") return getAppById("com.android.settings");
+		return getAppById(selectedApp.packageName || selectedApp.id);
+	}, [selectedApp]);
+	const enabledSkillsCount = (0, import_react.useMemo)(() => {
+		return defaultSkillLibraryStore.getEnabledSkillsForApp(activeSkillAppContext.appId, activeSkillAppContext.packageName).length;
+	}, [
+		activeSkillAppContext.appId,
+		activeSkillAppContext.packageName,
+		skillsVersion
+	]);
 	(0, import_react.useEffect)(() => {
 		if (initialSelectedContact) setSelectedAppId("whatsapp");
 	}, [initialSelectedContact]);
@@ -73495,60 +77960,79 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 		const chips = getAppCommandChips(selectedApp.id);
 		const launchUrl = selectedApp.fallbackUrl || selectedApp.deepLink;
 		const isMiniApp = selectedApp.id === "chronos" || selectedApp.id === "quantum";
+		const isWhatsApp = selectedApp.id === "whatsapp";
+		const isYouTube = selectedApp.id === "youtube";
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "space-y-5",
+			className: "w-full max-w-full min-w-0 overflow-x-hidden space-y-4",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-					className: "glass-panel rounded-xl p-5 flex flex-wrap items-center justify-between gap-4",
+					className: "glass-panel rounded-xl p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-3 w-full max-w-full min-w-0 overflow-x-hidden",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center gap-3 min-w-0",
+						className: "flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1",
 						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "button",
 								onClick: () => setSelectedAppId(null),
 								"aria-label": "Back to App Centre grid",
-								className: "p-2 text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-lg cursor-pointer",
+								className: "p-2 text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-lg shrink-0 cursor-pointer",
 								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowLeft, {
 									className: "w-4 h-4",
 									"aria-hidden": "true"
 								})
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center shrink-0",
+								className: "w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center shrink-0",
 								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AppBrandIcon, {
 									iconKey: selectedApp.iconKey,
-									className: "w-7 h-7"
+									className: "w-6 h-6 sm:w-7 sm:h-7"
 								})
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "min-w-0",
+								className: "min-w-0 flex-1",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center gap-2",
+									className: "flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-										className: "text-lg font-bold text-slate-100 truncate",
+										className: "text-base sm:text-lg font-bold text-slate-100 truncate",
 										children: selectedApp.name
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "px-2 py-0.5 text-[11px] font-semibold text-sky-200 bg-sky-500/20 border border-sky-400/40 rounded-md",
-										children: isMiniApp ? "Built-in HUD Mini-App" : "Selected App"
+										className: "px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-sky-200 bg-sky-500/20 border border-sky-400/40 rounded-md shrink-0",
+										children: isMiniApp ? "HUD Mini-App" : isWhatsApp || isYouTube ? "Workspace" : "Selected App"
 									})]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-xs text-slate-400",
-									children: isMiniApp ? `Running native in-app ${selectedApp.name} widget inside App Centre.` : `Every command typed here routes inside ${selectedApp.name} only.`
+									className: "text-xs text-slate-400 truncate",
+									children: isMiniApp ? `Running native in-app ${selectedApp.name} widget inside App Centre.` : `Scoped controls & Skill Cards for ${selectedApp.name}.`
 								})]
 							})
 						]
-					}), !isMiniApp && launchUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						onClick: () => openExternalUrl(launchUrl),
-						className: "inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer",
-						children: [
-							"Open ",
-							selectedApp.name,
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, {
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center gap-2 shrink-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							"data-testid": "app-centre-settings-btn",
+							onClick: () => setSkillDrawerOpen(true),
+							"aria-label": "Open App Center Settings & Skill Library",
+							title: "PDF/Doc → JSON Skill Card & Skill Library",
+							className: "inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-cyan-200 bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-400/40 rounded-lg cursor-pointer",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Settings, {
+									className: "w-3.5 h-3.5",
+									"aria-hidden": "true"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "px-1 rounded bg-cyan-400/20 text-[10px] font-mono text-cyan-100",
+									children: enabledSkillsCount
+								})
+							]
+						}), !isMiniApp && launchUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => openExternalUrl(launchUrl),
+							className: "inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Open" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, {
 								className: "w-3.5 h-3.5",
 								"aria-hidden": "true"
-							})
-						]
+							})]
+						})]
 					})]
 				}),
 				selectedApp.id === "chronos" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
@@ -73599,7 +78083,7 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 						})
 					})]
 				}),
-				!isMiniApp && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				!isMiniApp && !isWhatsApp && !isYouTube && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 					className: "glass-panel rounded-xl overflow-hidden flex flex-col",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -73701,13 +78185,18 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 						})
 					]
 				}),
-				selectedApp.id === "whatsapp" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WhatsAppCenterView, {
-					embedded: true,
+				isWhatsApp && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WhatsAppWorkspacePanel, {
 					contacts,
 					threads,
 					notifications,
 					offlineModeForced,
 					initialSelectedContact,
+					scheduledMessages,
+					skillStore: defaultSkillLibraryStore,
+					skillsVersion,
+					onSaveScheduledMessage,
+					onCancelScheduledMessage,
+					onSendScheduledNow,
 					onSelectThread,
 					onMarkNotificationRead,
 					onReadNotificationsAloud,
@@ -73716,27 +78205,50 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 					onPlacePhoneCall,
 					onOpenWhatsAppCall,
 					onOpenWhatsAppVideo,
-					scheduledSection: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WhatsAppScheduledSection, {
-						contacts,
-						scheduledMessages,
-						onSaveScheduled: onSaveScheduledMessage,
-						onCancelScheduled: onCancelScheduledMessage,
-						onSendNow: onSendScheduledNow
-					})
+					onSpeakFeedback
+				}),
+				isYouTube && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(YouTubeWorkspacePanel, {
+					skillStore: defaultSkillLibraryStore,
+					skillsVersion,
+					onSpeakFeedback
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkillLibraryDrawer, {
+					open: skillDrawerOpen,
+					onClose: () => setSkillDrawerOpen(false),
+					activeApp: activeSkillAppContext,
+					skillStore: defaultSkillLibraryStore,
+					skillsVersion,
+					onSkillsChanged: () => setSkillsVersion((v) => v + 1)
 				})
 			]
 		});
 	}
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: "space-y-6",
+		className: "w-full max-w-full min-w-0 overflow-x-hidden space-y-6",
 		children: [
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-				className: "text-xl font-bold text-slate-100",
-				children: "App Centre"
-			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-				className: "text-sm text-slate-400",
-				children: "Auto-populated installed apps with native brand icons, built-in CHRONOS & QUANTUM HUD modules, and smart auto-routing."
-			})] }),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-start justify-between gap-3 min-w-0",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 flex-1",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+						className: "text-xl font-bold text-slate-100",
+						children: "App Centre"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-sm text-slate-400",
+						children: "Auto-populated installed apps with native brand icons, tabbed WhatsApp & YouTube workspaces, and JSON Skill Card tools."
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					"data-testid": "app-centre-settings-btn",
+					onClick: () => setSkillDrawerOpen(true),
+					"aria-label": "Open App Center Settings & Skill Library",
+					className: "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-cyan-200 bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-400/40 shrink-0 cursor-pointer transition-colors",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Settings, {
+						className: "w-4 h-4",
+						"aria-hidden": "true"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings & Skills" })]
+				})]
+			}),
 			blockedAppCentreIds.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 				type: "button",
 				"data-testid": "app-centre-focus-lock-banner",
@@ -73918,6 +78430,14 @@ function AppCentreView({ contacts, threads, notifications, offlineModeForced, in
 						]
 					}, app.id);
 				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkillLibraryDrawer, {
+				open: skillDrawerOpen,
+				onClose: () => setSkillDrawerOpen(false),
+				activeApp: activeSkillAppContext,
+				skillStore: defaultSkillLibraryStore,
+				skillsVersion,
+				onSkillsChanged: () => setSkillsVersion((v) => v + 1)
 			})
 		]
 	});
@@ -76637,223 +81157,6 @@ function ActivityCenterView({ activities, onClearActivities }) {
 			})
 		]
 	});
-}
-// src/utils/screenCoach.ts
-var SCREEN_COACH_STORAGE_KEY = "jarvis_screen_coach_prefs_v1";
-var SCREEN_COACH_EVENT = "jarvis-screen-coach-sync";
-var SCREEN_COACH_DURATION_OPTIONS = [
-	{
-		value: 3,
-		label: "3s"
-	},
-	{
-		value: 5,
-		label: "5s (Default)"
-	},
-	{
-		value: 8,
-		label: "8s"
-	},
-	{
-		value: 0,
-		label: "Manual"
-	}
-];
-var DEFAULT_SCREEN_COACH_SNAPSHOT = {
-	status: "off",
-	privacyPaused: false,
-	overlayDurationSec: 5,
-	hasProjection: false,
-	overlayVisible: false,
-	lastReply: "",
-	lastError: "",
-	lastModelUsed: "",
-	controlMode: "guide",
-	agentActive: false,
-	agentPaused: false,
-	agentGoal: "",
-	agentStep: 0,
-	agentMaxSteps: 10,
-	agentStatusText: "",
-	pendingApprovalReason: "",
-	agentPhase: "IDLE",
-	agentOutcome: "",
-	agentPlanSummary: "",
-	agentProgressPercent: 0,
-	routeLevel: 0,
-	routingLatencyMs: 0,
-	aiLatencyMs: 0,
-	screenAnalysisLatencyMs: 0,
-	actionLatencyMs: 0,
-	apiCallCount: 0,
-	failedActionCount: 0,
-	taskDurationMs: 0,
-	accessibilityEnabledInSettings: false,
-	permissions: {
-		overlay: false,
-		notifications: false,
-		mic: false,
-		projection: false,
-		accessibility: false
-	}
-};
-function normalizeOverlayDurationSec(raw) {
-	const num = Number(raw);
-	if (num === 0 || num === 3 || num === 5 || num === 8) return num;
-	return 5;
-}
-function normalizeControlMode(raw) {
-	return String(raw || "").trim().toLowerCase() === "auto" ? "auto" : "guide";
-}
-function readLocalPrefs() {
-	if (typeof window === "undefined") return {};
-	try {
-		const raw = window.localStorage.getItem(SCREEN_COACH_STORAGE_KEY);
-		if (!raw) return {};
-		return JSON.parse(raw);
-	} catch {
-		return {};
-	}
-}
-function writeLocalPrefs(patch) {
-	const current = loadScreenCoachSnapshot();
-	const next = {
-		...current,
-		...patch,
-		overlayDurationSec: normalizeOverlayDurationSec(patch.overlayDurationSec ?? current.overlayDurationSec),
-		controlMode: normalizeControlMode(patch.controlMode ?? current.controlMode),
-		permissions: {
-			...current.permissions,
-			...patch.permissions || {}
-		}
-	};
-	if (next.hasProjection) next.status = next.privacyPaused ? "paused" : "active";
-	else if (patch.status) next.status = patch.status;
-	else if (next.status !== "off" && next.privacyPaused) next.status = "paused";
-	if (typeof window !== "undefined") try {
-		window.localStorage.setItem(SCREEN_COACH_STORAGE_KEY, JSON.stringify(next));
-		window.dispatchEvent(new CustomEvent(SCREEN_COACH_EVENT, { detail: next }));
-	} catch {}
-	return next;
-}
-function loadScreenCoachSnapshot() {
-	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.getScreenCoachState === "function") try {
-		const parsed = JSON.parse(window.JarvisNative.getScreenCoachState());
-		const status = parsed.status === "active" || parsed.status === "paused" ? parsed.status : "off";
-		return {
-			...DEFAULT_SCREEN_COACH_SNAPSHOT,
-			...parsed,
-			status,
-			overlayDurationSec: normalizeOverlayDurationSec(parsed.overlayDurationSec),
-			controlMode: normalizeControlMode(parsed.controlMode),
-			permissions: {
-				...DEFAULT_SCREEN_COACH_SNAPSHOT.permissions,
-				...parsed.permissions || {}
-			}
-		};
-	} catch {}
-	const local = readLocalPrefs();
-	const status = local.status === "active" || local.status === "paused" ? local.status : "off";
-	return {
-		...DEFAULT_SCREEN_COACH_SNAPSHOT,
-		...local,
-		status,
-		overlayDurationSec: normalizeOverlayDurationSec(local.overlayDurationSec),
-		controlMode: normalizeControlMode(local.controlMode),
-		permissions: {
-			...DEFAULT_SCREEN_COACH_SNAPSHOT.permissions,
-			...local.permissions || {}
-		}
-	};
-}
-function startScreenCoachControl() {
-	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.startScreenCoach === "function") {
-		window.JarvisNative.startScreenCoach();
-		return loadScreenCoachSnapshot();
-	}
-	const current = loadScreenCoachSnapshot();
-	return writeLocalPrefs({
-		status: current.privacyPaused ? "paused" : "active",
-		hasProjection: true,
-		lastError: "",
-		permissions: {
-			...current.permissions,
-			projection: true
-		}
-	});
-}
-function stopScreenCoachControl() {
-	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.stopScreenCoach === "function") {
-		window.JarvisNative.stopScreenCoach();
-		return loadScreenCoachSnapshot();
-	}
-	return writeLocalPrefs({
-		status: "off",
-		hasProjection: false,
-		overlayVisible: false,
-		agentActive: false,
-		agentPaused: false
-	});
-}
-function setScreenCoachPrivacyPausedControl(paused) {
-	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.setScreenCoachPrivacyPaused === "function") {
-		window.JarvisNative.setScreenCoachPrivacyPaused(paused);
-		return loadScreenCoachSnapshot();
-	}
-	const current = loadScreenCoachSnapshot();
-	return writeLocalPrefs({
-		privacyPaused: paused,
-		status: paused ? "paused" : current.hasProjection ? "active" : "off",
-		overlayVisible: paused ? false : current.overlayVisible,
-		agentActive: paused ? false : current.agentActive,
-		agentPaused: paused ? true : false,
-		agentPhase: paused ? "PAUSED" : "IDLE",
-		agentStatusText: paused ? "Screen access paused." : ""
-	});
-}
-function setScreenCoachOverlayDurationControl(seconds) {
-	const normalized = normalizeOverlayDurationSec(seconds);
-	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.setScreenCoachOverlayDuration === "function") {
-		window.JarvisNative.setScreenCoachOverlayDuration(normalized);
-		return loadScreenCoachSnapshot();
-	}
-	return writeLocalPrefs({ overlayDurationSec: normalized });
-}
-function setScreenCoachControlModeControl(mode) {
-	const normalized = normalizeControlMode(mode);
-	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.setScreenCoachControlMode === "function") {
-		window.JarvisNative.setScreenCoachControlMode(normalized);
-		return loadScreenCoachSnapshot();
-	}
-	return writeLocalPrefs({ controlMode: normalized });
-}
-function stopActionAgentControl() {
-	if (typeof window !== "undefined" && isNativeAndroid() && typeof window.JarvisNative?.stopActionAgent === "function") {
-		window.JarvisNative.stopActionAgent();
-		return loadScreenCoachSnapshot();
-	}
-	return writeLocalPrefs({
-		agentActive: false,
-		agentPaused: false,
-		agentStatusText: "Action Agent stopped."
-	});
-}
-function openAndroidAppInfoControl() {
-	return openAndroidAppInfoSettings();
-}
-function triggerScreenCoachPermission(permission) {
-	if (typeof window !== "undefined" && isNativeAndroid() && window.JarvisNative) {
-		if (permission === "overlay") window.JarvisNative.openOverlayPermissionSettings?.();
-		if (permission === "notifications") window.JarvisNative.requestScreenCoachNotifications?.();
-		if (permission === "mic") window.JarvisNative.requestScreenCoachMic?.();
-		if (permission === "projection") window.JarvisNative.startScreenCoach?.();
-		if (permission === "accessibility") window.JarvisNative.openAccessibilitySettings?.();
-		return loadScreenCoachSnapshot();
-	}
-	return writeLocalPrefs({ permissions: {
-		...loadScreenCoachSnapshot().permissions,
-		[permission]: true
-	} });
 }
 // src/components/SettingsCenterView.tsx
 var SECTIONS = [
@@ -84389,1431 +88692,6 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 	if (typeof document !== "undefined") return (0, import_react_dom.createPortal)(terminalNode, document.body);
 	return terminalNode;
 }
-// src/appAware/automation/appRegistry.ts
-var GENERAL_APP_ID = "general";
-var GENERAL_APP = {
-	appId: GENERAL_APP_ID,
-	label: "General",
-	packageName: null
-};
-var QUICK_TARGET_APPS = [
-	GENERAL_APP,
-	{
-		appId: "com.android.settings",
-		label: "Settings",
-		packageName: "com.android.settings"
-	},
-	{
-		appId: "com.google.android.youtube",
-		label: "YouTube",
-		packageName: "com.google.android.youtube"
-	},
-	{
-		appId: "com.whatsapp",
-		label: "WhatsApp",
-		packageName: "com.whatsapp"
-	}
-];
-var KNOWN_PACKAGE_ALIASES = {
-	"com.android.settings": QUICK_TARGET_APPS[1],
-	"com.google.android.youtube": QUICK_TARGET_APPS[2],
-	"com.whatsapp": QUICK_TARGET_APPS[3],
-	"com.whatsapp.w4b": QUICK_TARGET_APPS[3]
-};
-function formatPackageDisplayName(packageName) {
-	const parts = packageName.split(".").filter(Boolean);
-	const cleaned = (parts[parts.length - 1] || packageName).replace(/[_-]+/g, " ").trim();
-	if (!cleaned) return packageName;
-	return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-}
-/**
-* Resolves a detected Android foreground package name into a clean AppContextEntry.
-* Returns null if the package is empty, blank, or belongs to JARVIS itself so
-* launching JARVIS stays scoped to the previously opened target app.
-*/
-function resolveAppContextFromPackage(rawPackageName) {
-	const pkg = typeof rawPackageName === "string" ? rawPackageName.trim() : "";
-	if (!pkg || pkg === "com.jarvis.assistant") return null;
-	const known = KNOWN_PACKAGE_ALIASES[pkg];
-	if (known) return {
-		...known,
-		packageName: pkg,
-		isAutoDetected: true
-	};
-	return {
-		appId: pkg,
-		label: formatPackageDisplayName(pkg),
-		packageName: pkg,
-		isAutoDetected: true
-	};
-}
-function getAppById(appId) {
-	const clean = typeof appId === "string" ? appId.trim() : "";
-	if (!clean || clean === "general") return GENERAL_APP;
-	const quickMatch = QUICK_TARGET_APPS.find((entry) => entry.appId === clean);
-	if (quickMatch) return quickMatch;
-	const aliasMatch = KNOWN_PACKAGE_ALIASES[clean];
-	if (aliasMatch) return aliasMatch;
-	return {
-		appId: clean,
-		label: formatPackageDisplayName(clean),
-		packageName: clean.includes(".") ? clean : null
-	};
-}
-// src/appAware/automation/screenControlAdapter.ts
-function mapSnapshotToStatus(snapshot) {
-	const activePackage = getActiveTargetPackage();
-	return {
-		connected: snapshot.status === "active" || snapshot.hasProjection || snapshot.permissions.accessibility,
-		status: snapshot.status,
-		hasProjection: snapshot.hasProjection,
-		privacyPaused: snapshot.privacyPaused,
-		accessibilityConnected: snapshot.permissions.accessibility,
-		activePackageName: activePackage,
-		lastError: snapshot.lastError || ""
-	};
-}
-/**
-* Default ScreenControlAdapter wrapping existing JARVIS ScreenCoach / MediaProjection /
-* Accessibility services WITHOUT coupling Phase 01 UI directly to low-level control APIs.
-*/
-var JarvisScreenControlAdapter = class {
-	getStatus() {
-		return mapSnapshotToStatus(loadScreenCoachSnapshot());
-	}
-	getActivePackageName() {
-		return getActiveTargetPackage();
-	}
-	start() {
-		return mapSnapshotToStatus(startScreenCoachControl());
-	}
-	stop() {
-		return mapSnapshotToStatus(stopScreenCoachControl());
-	}
-	setPrivacyPaused(paused) {
-		return mapSnapshotToStatus(setScreenCoachPrivacyPausedControl(paused));
-	}
-	subscribe(listener) {
-		if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
-		const handleSync = () => {
-			listener(this.getStatus());
-		};
-		window.addEventListener(SCREEN_COACH_EVENT, handleSync);
-		window.addEventListener("jarvis-screen-coach-event", handleSync);
-		window.addEventListener("focus", handleSync);
-		return () => {
-			window.removeEventListener(SCREEN_COACH_EVENT, handleSync);
-			window.removeEventListener("jarvis-screen-coach-event", handleSync);
-			window.removeEventListener("focus", handleSync);
-		};
-	}
-};
-var defaultScreenControlAdapter = new JarvisScreenControlAdapter();
-// src/appAware/automation/actionExecutor.ts
-var defaultNativeActionBridge = {
-	isAvailable: () => hasNativeAppActionExecutor(),
-	execute: (payloadJson) => executeNativeAppAction(payloadJson)
-};
-var SETTINGS_ALLOWLIST = /* @__PURE__ */ new Set([
-	"wifi",
-	"bluetooth",
-	"display",
-	"brightness",
-	"sound",
-	"volume",
-	"battery",
-	"settings",
-	"app_settings"
-]);
-var YOUTUBE_ALLOWLIST = /* @__PURE__ */ new Set([
-	"open",
-	"search",
-	"play_pause",
-	"mute"
-]);
-var WHATSAPP_ALLOWLIST = /* @__PURE__ */ new Set(["open", "draft_message"]);
-var UI_ONLY_STEP_TYPES = /* @__PURE__ */ new Set([
-	"TAP_TEXT",
-	"TYPE_TEXT",
-	"SCROLL",
-	"WAIT"
-]);
-/**
-* Deterministic parameter extractor for YouTube search queries,
-* WhatsApp recipient/message drafts, and Settings panel targets.
-*/
-function extractActionParams(inputText, appId, actionId) {
-	const raw = inputText.trim();
-	const lower = raw.toLowerCase();
-	if (appId === "com.android.settings" || actionId.startsWith("settings_")) {
-		if (/\b(wi-?fi|wireless)\b/i.test(lower) || actionId.includes("wifi")) return { settingsTarget: "wifi" };
-		if (/\bbluetooth\b/i.test(lower) || actionId.includes("bluetooth")) return { settingsTarget: "bluetooth" };
-		if (/\bbrightness\b/i.test(lower)) return { settingsTarget: "brightness" };
-		if (/\b(display|dark mode|screen)\b/i.test(lower) || actionId.includes("display")) return { settingsTarget: "display" };
-		if (/\b(sound|volume|audio|ringer)\b/i.test(lower) || actionId.includes("sound")) return { settingsTarget: "sound" };
-		if (/\bbattery\b/i.test(lower) || actionId.includes("battery")) return { settingsTarget: "battery" };
-		return { settingsTarget: "settings" };
-	}
-	if (appId === "com.google.android.youtube" || actionId.startsWith("youtube_")) {
-		const cleaned = raw.replace(/^(?:please\s+)?(?:jarvis\s+)?/i, "").replace(/^(?:search\s+(?:for\s+)?(?:video|youtube)?|look\s+up\s+(?:video)?|find\s+(?:a\s+)?video|open\s+youtube\s+and\s+(?:search|play)|play(?:\s+video)?)\s*(?:for|about|of)?\s*/i, "").replace(/\s+on\s+youtube\s*$/i, "").replace(/[.!?]+$/g, "").trim();
-		if (cleaned) return { query: cleaned };
-		return {};
-	}
-	if (appId === "com.whatsapp" || appId === "com.whatsapp.w4b" || actionId.startsWith("whatsapp_")) {
-		const sayingMatch = raw.match(/(?:send(?:\s+(?:a|an))?(?:\s+whatsapp)?(?:\s+message)?\s+to|message(?:\s+to)?|text|reply\s+to)\s+([^:,]+?)\s+(?:saying|that|with\s+text|message)\s+(.+)$/i);
-		if (sayingMatch) return {
-			recipient: sayingMatch[1].trim(),
-			message: sayingMatch[2].trim()
-		};
-		const sendToMatch = raw.match(/^send\s+(?:whatsapp\s+)?(.+?)\s+to\s+([a-z0-9._\s-]{2,32}?)(?:\s+on\s+whatsapp)?$/i);
-		if (sendToMatch && !/^(?:a\s+)?(?:whatsapp\s+)?message$/i.test(sendToMatch[1].trim())) return {
-			message: sendToMatch[1].trim(),
-			recipient: sendToMatch[2].trim()
-		};
-		const waColonMatch = raw.match(/^(?:open\s+)?whatsapp\s+([^:]+?)\s*:\s*(.+)$/i);
-		if (waColonMatch) return {
-			recipient: waColonMatch[1].trim(),
-			message: waColonMatch[2].trim()
-		};
-		const waInlineMatch = raw.match(/^whatsapp\s+([a-zA-Z][a-zA-Z0-9._-]*)\s+(.+)$/i);
-		if (waInlineMatch) return {
-			recipient: waInlineMatch[1].trim(),
-			message: waInlineMatch[2].trim()
-		};
-		const recipientOnlyMatch = raw.match(/(?:send(?:\s+(?:a|an))?(?:\s+whatsapp)?(?:\s+message)?\s+to|open\s+chat\s+(?:with|for)?|show\s+chat\s+(?:with|for)?|reply\s+to)\s+(.+)$/i);
-		if (recipientOnlyMatch) {
-			const cleanRecipient = recipientOnlyMatch[1].replace(/\s+on\s+whatsapp$/i, "").trim();
-			if (cleanRecipient) return { recipient: cleanRecipient };
-		}
-	}
-	return {};
-}
-/**
-* Strictly maps a SkillAction step + extracted params to an allowlisted
-* native AppActionExecutor payload. Returns null for UI-only or un-allowlisted steps.
-*/
-function resolveAllowlistedNativePayload(appId, action, step, params) {
-	if (action.safetyLevel === "BLOCKED") return null;
-	if (appId === "com.android.settings") {
-		let target = params.settingsTarget || "settings";
-		const upperTarget = step.target.toUpperCase();
-		if (upperTarget.includes("WIFI")) target = "wifi";
-		else if (upperTarget.includes("BLUETOOTH")) target = "bluetooth";
-		else if (upperTarget.includes("DISPLAY")) target = "display";
-		else if (upperTarget.includes("SOUND")) target = "sound";
-		else if (upperTarget.includes("BATTERY")) target = "battery";
-		if (!SETTINGS_ALLOWLIST.has(target)) return null;
-		return {
-			appId: "com.android.settings",
-			action: target,
-			safetyLevel: action.safetyLevel,
-			params: {}
-		};
-	}
-	if (appId === "com.google.android.youtube") {
-		const idLower = action.id.toLowerCase();
-		const targetUpper = step.target.toUpperCase();
-		let ytAction = "";
-		if (targetUpper.includes("PLAY_PAUSE") || idLower.includes("pause")) ytAction = "play_pause";
-		else if (targetUpper.includes("MUTE") || idLower.includes("mute")) ytAction = "mute";
-		else if (step.type === "DEEP_LINK" || idLower.includes("search")) ytAction = "search";
-		else if (step.type === "OPEN_INTENT") ytAction = "open";
-		if (!YOUTUBE_ALLOWLIST.has(ytAction)) return null;
-		const outParams = {};
-		if (ytAction === "search" && params.query) outParams.query = params.query;
-		return {
-			appId: "com.google.android.youtube",
-			action: ytAction,
-			safetyLevel: action.safetyLevel,
-			params: outParams
-		};
-	}
-	if (appId === "com.whatsapp" || appId === "com.whatsapp.w4b") {
-		const idLower = action.id.toLowerCase();
-		let waAction = "";
-		if (idLower.includes("send") || idLower.includes("draft")) waAction = "draft_message";
-		else if (idLower.includes("open")) waAction = "open";
-		if (!WHATSAPP_ALLOWLIST.has(waAction)) return null;
-		const outParams = {};
-		if (waAction === "draft_message") {
-			if (params.recipient) outParams.recipient = params.recipient;
-			if (params.message) outParams.message = params.message;
-		}
-		return {
-			appId: "com.whatsapp",
-			action: waAction,
-			safetyLevel: action.safetyLevel,
-			params: outParams
-		};
-	}
-	return null;
-}
-function parseNativeResult(raw) {
-	if (!raw) return {
-		ok: false,
-		status: "EXECUTION_ERROR",
-		message: "Native executor bridge returned no response.",
-		fallbackNeeded: true
-	};
-	try {
-		const parsed = JSON.parse(raw);
-		const ok = Boolean(parsed.ok);
-		const statusRaw = typeof parsed.status === "string" ? parsed.status : "EXECUTION_ERROR";
-		return {
-			ok,
-			status: [
-				"OK",
-				"APP_NOT_INSTALLED",
-				"UNSUPPORTED_ACTION",
-				"SECURITY_ERROR",
-				"EXECUTION_ERROR"
-			].includes(statusRaw) ? statusRaw : "EXECUTION_ERROR",
-			message: typeof parsed.message === "string" && parsed.message.trim() ? parsed.message.trim() : ok ? "Action executed." : "Action failed.",
-			fallbackNeeded: typeof parsed.fallbackNeeded === "boolean" ? parsed.fallbackNeeded : !ok
-		};
-	} catch {
-		return {
-			ok: false,
-			status: "EXECUTION_ERROR",
-			message: "Malformed response from native executor.",
-			fallbackNeeded: true
-		};
-	}
-}
-/**
-* Phase 03 — Allowlisted Execution Layer supporting explicit DRY_RUN and LIVE modes.
-*
-* Safety invariants:
-* - BLOCKED actions NEVER execute (even if confirmedByUser is true).
-* - CONFIRM actions NEVER execute unless confirmedByUser is explicitly true.
-* - DRY_RUN mode NEVER invokes the native Android bridge.
-* - WhatsApp draft_message ALWAYS opens a pre-filled composer (never auto-sends).
-* - UI-only steps or failed native intents return fallbackNeeded=true pointing to Visual Fallback.
-*/
-var ActionExecutor = class {
-	constructor(options = {}) {
-		this.nativeBridge = options.nativeBridge ?? defaultNativeActionBridge;
-		this.screenControl = options.screenControl ?? defaultScreenControlAdapter;
-	}
-	isLiveBridgeAvailable() {
-		return this.nativeBridge.isAvailable();
-	}
-	execute(request) {
-		const params = extractActionParams(request.inputText, request.appId, request.action.id);
-		if (request.action.safetyLevel === "BLOCKED") return {
-			ok: false,
-			mode: request.mode,
-			usedFallbackMode: false,
-			fallbackNeeded: false,
-			summaryText: `Blocked by safety policy: "${request.action.name}" cannot be executed.`,
-			steps: [],
-			params
-		};
-		if (request.action.safetyLevel === "CONFIRM" && !request.confirmedByUser) return {
-			ok: false,
-			mode: request.mode,
-			usedFallbackMode: false,
-			fallbackNeeded: false,
-			summaryText: `Waiting for user confirmation before running "${request.action.name}".`,
-			steps: [],
-			params
-		};
-		const liveRequested = request.mode === "LIVE";
-		const bridgeAvailable = this.nativeBridge.isAvailable();
-		const usedFallbackMode = liveRequested && !bridgeAvailable;
-		if ((liveRequested && bridgeAvailable ? "LIVE" : "DRY_RUN") === "DRY_RUN") {
-			const steps = request.action.steps.map((step, idx) => ({
-				stepIndex: idx + 1,
-				stepType: step.type,
-				target: step.target,
-				status: "SKIPPED_DRY_RUN",
-				message: usedFallbackMode ? "Android native bridge unavailable — simulated in DRY_RUN." : "Simulated step (DRY_RUN mode)."
-			}));
-			const paramNote = this.formatParamNote(params);
-			return {
-				ok: true,
-				mode: "DRY_RUN",
-				usedFallbackMode,
-				fallbackNeeded: false,
-				summaryText: usedFallbackMode ? `[DRY_RUN fallback] Android bridge unavailable in browser — simulated "${request.action.name}"${paramNote}.` : `[DRY_RUN] Simulated "${request.action.name}" (${steps.length} step${steps.length === 1 ? "" : "s"})${paramNote}.`,
-				steps,
-				params
-			};
-		}
-		const stepResults = [];
-		let dispatchedNativeIntent = false;
-		let anyFailed = false;
-		let fallbackNeeded = false;
-		for (let idx = 0; idx < request.action.steps.length; idx += 1) {
-			const step = request.action.steps[idx];
-			if ((request.appId === "com.whatsapp" || request.appId === "com.whatsapp.w4b") && request.action.id.toLowerCase().includes("send")) {
-				if (!dispatchedNativeIntent) {
-					dispatchedNativeIntent = true;
-					const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
-					if (!payload) {
-						anyFailed = true;
-						fallbackNeeded = true;
-						stepResults.push({
-							stepIndex: idx + 1,
-							stepType: step.type,
-							target: step.target,
-							status: "FAILED",
-							nativeStatus: "UNSUPPORTED_ACTION",
-							message: "WhatsApp action payload rejected by allowlist."
-						});
-						break;
-					}
-					const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
-					if (!nativeRes.ok) {
-						anyFailed = true;
-						if (nativeRes.fallbackNeeded) fallbackNeeded = true;
-						stepResults.push({
-							stepIndex: idx + 1,
-							stepType: step.type,
-							target: step.target,
-							status: "FAILED",
-							nativeStatus: nativeRes.status,
-							message: nativeRes.message
-						});
-						break;
-					}
-					stepResults.push({
-						stepIndex: idx + 1,
-						stepType: "DEEP_LINK",
-						target: "com.whatsapp (draft composer)",
-						status: "OK",
-						nativeStatus: nativeRes.status,
-						message: nativeRes.message
-					});
-					if (idx + 1 < request.action.steps.length) stepResults.push({
-						stepIndex: idx + 2,
-						stepType: "SCREEN_CHECK",
-						target: "Manual Send confirmation",
-						status: "HANDOFF_VISUAL",
-						message: "Composer opened pre-filled. Please select contact & tap Send manually."
-					});
-					break;
-				}
-			}
-			if (step.type === "OPEN_INTENT" || step.type === "DEEP_LINK") {
-				const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
-				if (!payload) {
-					anyFailed = true;
-					fallbackNeeded = true;
-					stepResults.push({
-						stepIndex: idx + 1,
-						stepType: step.type,
-						target: step.target,
-						status: "FAILED",
-						nativeStatus: "UNSUPPORTED_ACTION",
-						message: `Step "${step.target}" is not in the Phase 03 native allowlist.`
-					});
-					continue;
-				}
-				dispatchedNativeIntent = true;
-				const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
-				if (nativeRes.ok) stepResults.push({
-					stepIndex: idx + 1,
-					stepType: step.type,
-					target: step.target,
-					status: "OK",
-					nativeStatus: nativeRes.status,
-					message: nativeRes.message
-				});
-				else {
-					anyFailed = true;
-					if (nativeRes.fallbackNeeded) fallbackNeeded = true;
-					stepResults.push({
-						stepIndex: idx + 1,
-						stepType: step.type,
-						target: step.target,
-						status: "FAILED",
-						nativeStatus: nativeRes.status,
-						message: nativeRes.message
-					});
-				}
-				continue;
-			}
-			if (UI_ONLY_STEP_TYPES.has(step.type)) {
-				if (!dispatchedNativeIntent && (request.appId === "com.whatsapp" || request.appId === "com.whatsapp.w4b") && request.action.id.toLowerCase().includes("open")) {
-					dispatchedNativeIntent = true;
-					const payload = resolveAllowlistedNativePayload(request.appId, request.action, step, params);
-					if (payload) {
-						const nativeRes = parseNativeResult(this.nativeBridge.execute(JSON.stringify(payload)));
-						stepResults.push({
-							stepIndex: idx + 1,
-							stepType: "OPEN_INTENT",
-							target: "com.whatsapp",
-							status: nativeRes.ok ? "OK" : "FAILED",
-							nativeStatus: nativeRes.status,
-							message: nativeRes.message
-						});
-						if (!nativeRes.ok) {
-							anyFailed = true;
-							fallbackNeeded = true;
-							break;
-						}
-					}
-				}
-				fallbackNeeded = true;
-				stepResults.push({
-					stepIndex: idx + 1,
-					stepType: step.type,
-					target: step.target,
-					status: "HANDOFF_VISUAL",
-					message: "UI interaction step handed off to Visual Fallback (ScreenControlAdapter)."
-				});
-				continue;
-			}
-			stepResults.push({
-				stepIndex: idx + 1,
-				stepType: step.type,
-				target: step.target,
-				status: dispatchedNativeIntent ? "OK" : "HANDOFF_VISUAL",
-				message: dispatchedNativeIntent ? "Verify result on screen." : "Enable Screen Casting for visual verification."
-			});
-		}
-		const castStatus = this.screenControl.getStatus();
-		const visualTip = fallbackNeeded ? castStatus.connected ? " Visual Fallback is ready (Screen Casting connected)." : " Start Screen Casting via the top-bar toggle for Visual Fallback." : "";
-		const ok = !anyFailed && dispatchedNativeIntent;
-		const summaryText = anyFailed ? `[LIVE] "${request.action.name}" hit a native error or missing app.${visualTip}` : fallbackNeeded ? `[LIVE] Partial execution for "${request.action.name}" — UI step(s) need Visual Fallback.${visualTip}` : `[LIVE] Executed "${request.action.name}" successfully via Android native intent.`;
-		return {
-			ok,
-			mode: "LIVE",
-			usedFallbackMode: false,
-			fallbackNeeded,
-			summaryText,
-			steps: stepResults,
-			params
-		};
-	}
-	formatParamNote(params) {
-		const parts = [];
-		if (params.settingsTarget) parts.push(`target=${params.settingsTarget}`);
-		if (params.query) parts.push(`query="${params.query}"`);
-		if (params.recipient) parts.push(`recipient="${params.recipient}"`);
-		if (params.message) parts.push(`message="${params.message}"`);
-		return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
-	}
-};
-new ActionExecutor();
-// src/appAware/skills/skillSchema.ts
-var VALID_SOURCE_FORMATS = [
-	"JSON",
-	"MARKDOWN",
-	"PDF_CONVERTED"
-];
-var VALID_ROUTE_HINTS = [
-	"FAST_INTENT",
-	"SKILL_DOC",
-	"VISUAL_FALLBACK"
-];
-var VALID_SAFETY_LEVELS = [
-	"SAFE",
-	"CONFIRM",
-	"BLOCKED"
-];
-var VALID_STEP_TYPES = [
-	"OPEN_INTENT",
-	"DEEP_LINK",
-	"TAP_TEXT",
-	"TYPE_TEXT",
-	"SCROLL",
-	"WAIT",
-	"SCREEN_CHECK"
-];
-function toSkillCardRef(card) {
-	return {
-		appId: card.appId,
-		packageName: card.packageName,
-		version: card.version,
-		sourceFormat: card.sourceFormat
-	};
-}
-function slugifySkillToken(input, fallback = "item") {
-	return input.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || fallback;
-}
-function formatSkillStepPreview(step) {
-	const valuePart = step.value ? ` = "${step.value}"` : "";
-	const notePart = step.note ? ` (${step.note})` : "";
-	return `${step.type}: ${step.target}${valuePart}${notePart}`;
-}
-function isRecord(value) {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-/**
-* Strictly validates an unknown object into a safe, strongly typed SkillCard.
-* Returns readable field errors and never throws on malformed data.
-*/
-function validateSkillCard(input) {
-	const errors = [];
-	if (!isRecord(input)) return {
-		ok: false,
-		errors: ["Skill card must be a JSON object."]
-	};
-	const id = typeof input.id === "string" ? input.id.trim() : "";
-	if (!id) errors.push("Missing or empty \"id\" field.");
-	const appId = typeof input.appId === "string" ? input.appId.trim() : "";
-	if (!appId) errors.push("Missing or empty \"appId\" field.");
-	let packageName = null;
-	if (input.packageName === null || input.packageName === void 0 || input.packageName === "") packageName = null;
-	else if (typeof input.packageName === "string") packageName = input.packageName.trim() || null;
-	else errors.push("\"packageName\" must be a string or null.");
-	const displayName = typeof input.displayName === "string" ? input.displayName.trim() : "";
-	if (!displayName) errors.push("Missing or empty \"displayName\" field.");
-	const version = typeof input.version === "string" ? input.version.trim() : "";
-	if (!version) errors.push("Missing or empty \"version\" field.");
-	const enabled = typeof input.enabled === "boolean" ? input.enabled : true;
-	if (input.enabled !== void 0 && typeof input.enabled !== "boolean") errors.push("\"enabled\" must be a boolean (true/false).");
-	const rawFormat = typeof input.sourceFormat === "string" ? input.sourceFormat.trim().toUpperCase() : "JSON";
-	if (!VALID_SOURCE_FORMATS.includes(rawFormat)) errors.push(`Invalid "sourceFormat": "${rawFormat}". Expected one of ${VALID_SOURCE_FORMATS.join(", ")}.`);
-	const sourceFormat = VALID_SOURCE_FORMATS.includes(rawFormat) ? rawFormat : "JSON";
-	const updatedAt = typeof input.updatedAt === "number" && Number.isFinite(input.updatedAt) && input.updatedAt > 0 ? input.updatedAt : Date.now();
-	const isStarter = typeof input.isStarter === "boolean" ? input.isStarter : void 0;
-	if (!Array.isArray(input.actions) || input.actions.length === 0) errors.push("\"actions\" must be a non-empty array.");
-	const actions = [];
-	if (Array.isArray(input.actions)) {
-		const seenActionIds = /* @__PURE__ */ new Set();
-		input.actions.forEach((rawAction, actionIdx) => {
-			const prefix = `actions[${actionIdx}]`;
-			if (!isRecord(rawAction)) {
-				errors.push(`${prefix} must be an object.`);
-				return;
-			}
-			const actionId = typeof rawAction.id === "string" ? rawAction.id.trim() : "";
-			if (!actionId) errors.push(`${prefix}.id is required.`);
-			else if (seenActionIds.has(actionId)) errors.push(`${prefix}.id "${actionId}" is duplicated.`);
-			else seenActionIds.add(actionId);
-			const name = typeof rawAction.name === "string" ? rawAction.name.trim() : "";
-			if (!name) errors.push(`${prefix}.name is required.`);
-			const description = typeof rawAction.description === "string" ? rawAction.description.trim() : name;
-			if (!Array.isArray(rawAction.triggers)) errors.push(`${prefix}.triggers must be an array of strings.`);
-			const triggers = Array.isArray(rawAction.triggers) ? rawAction.triggers.filter((t) => typeof t === "string").map((t) => t.trim()).filter(Boolean) : [];
-			if (triggers.length === 0) errors.push(`${prefix}.triggers must contain at least one non-empty trigger phrase.`);
-			const rawRoute = typeof rawAction.routeHint === "string" ? rawAction.routeHint.trim().toUpperCase() : "";
-			if (!VALID_ROUTE_HINTS.includes(rawRoute)) errors.push(`${prefix}.routeHint must be one of ${VALID_ROUTE_HINTS.join(", ")}.`);
-			const rawSafety = typeof rawAction.safetyLevel === "string" ? rawAction.safetyLevel.trim().toUpperCase() : "";
-			if (!VALID_SAFETY_LEVELS.includes(rawSafety)) errors.push(`${prefix}.safetyLevel must be one of ${VALID_SAFETY_LEVELS.join(", ")}.`);
-			if (!Array.isArray(rawAction.steps) || rawAction.steps.length === 0) errors.push(`${prefix}.steps must be a non-empty array.`);
-			const steps = [];
-			if (Array.isArray(rawAction.steps)) rawAction.steps.forEach((rawStep, stepIdx) => {
-				const stepPrefix = `${prefix}.steps[${stepIdx}]`;
-				if (!isRecord(rawStep)) {
-					errors.push(`${stepPrefix} must be an object.`);
-					return;
-				}
-				const rawType = typeof rawStep.type === "string" ? rawStep.type.trim().toUpperCase() : "";
-				if (!VALID_STEP_TYPES.includes(rawType)) errors.push(`${stepPrefix}.type "${rawType || "(empty)"}" is invalid. Expected one of ${VALID_STEP_TYPES.join(", ")}.`);
-				const target = typeof rawStep.target === "string" ? rawStep.target.trim() : "";
-				if (!target) errors.push(`${stepPrefix}.target is required.`);
-				const value = typeof rawStep.value === "string" && rawStep.value.trim().length > 0 ? rawStep.value.trim() : void 0;
-				const note = typeof rawStep.note === "string" && rawStep.note.trim().length > 0 ? rawStep.note.trim() : void 0;
-				if (VALID_STEP_TYPES.includes(rawType) && target) steps.push({
-					type: rawType,
-					target,
-					...value !== void 0 ? { value } : {},
-					...note !== void 0 ? { note } : {}
-				});
-			});
-			if (actionId && name && triggers.length > 0 && VALID_ROUTE_HINTS.includes(rawRoute) && VALID_SAFETY_LEVELS.includes(rawSafety) && steps.length > 0) actions.push({
-				id: actionId,
-				name,
-				description,
-				triggers,
-				routeHint: rawRoute,
-				safetyLevel: rawSafety,
-				steps
-			});
-		});
-	}
-	if (errors.length > 0) return {
-		ok: false,
-		errors
-	};
-	return {
-		ok: true,
-		card: {
-			id,
-			appId,
-			packageName,
-			displayName,
-			version,
-			enabled,
-			sourceFormat,
-			updatedAt,
-			...isStarter !== void 0 ? { isStarter } : {},
-			actions
-		}
-	};
-}
-/**
-* Safely parses a JSON string into a validated SkillCard.
-*/
-function parseJsonSkillCard(rawJson) {
-	const trimmed = rawJson.trim();
-	if (!trimmed) return {
-		ok: false,
-		errors: ["Skill JSON input is empty."]
-	};
-	try {
-		return validateSkillCard(JSON.parse(trimmed));
-	} catch (err) {
-		return {
-			ok: false,
-			errors: [`Invalid JSON syntax: ${err instanceof Error ? err.message : "Syntax error"}`]
-		};
-	}
-}
-/**
-* Lightweight Markdown -> SkillCard parser using headings and bullets.
-*
-* Example syntax:
-* # YouTube Quick Skill
-* - id: youtube_custom
-* - appId: com.google.android.youtube
-* - packageName: com.google.android.youtube
-* - version: 1.0.0
-*
-* ## Play Music
-* - description: Search and open music on YouTube
-* - triggers: play music, music video, open song
-* - route: SKILL_DOC
-* - safety: SAFE
-* - step: DEEP_LINK | youtube://results | music | Opens search results
-*/
-function parseMarkdownSkillCard(mdText) {
-	const trimmed = mdText.trim();
-	if (!trimmed) return {
-		ok: false,
-		errors: ["Markdown skill document is empty."]
-	};
-	const lines = trimmed.split(/\r?\n/);
-	let id = "";
-	let appId = "";
-	let packageName = null;
-	let displayName = "";
-	let version = "1.0.0";
-	let enabled = true;
-	const draftActions = [];
-	let current = null;
-	const commitCurrent = () => {
-		if (current) {
-			draftActions.push(current);
-			current = null;
-		}
-	};
-	for (const rawLine of lines) {
-		const line = rawLine.trim();
-		if (!line) continue;
-		if (/^#\s+/.test(line) && !/^##/.test(line)) {
-			displayName = line.replace(/^#\s+/, "").trim();
-			continue;
-		}
-		if (/^##\s+/.test(line)) {
-			commitCurrent();
-			current = {
-				name: line.replace(/^##\s+/, "").trim(),
-				triggers: [],
-				routeHint: "SKILL_DOC",
-				safetyLevel: "SAFE",
-				steps: []
-			};
-			continue;
-		}
-		const normalized = line.replace(/^[-*]\s+/, "");
-		const colonIdx = normalized.indexOf(":");
-		if (colonIdx <= 0) continue;
-		const key = normalized.slice(0, colonIdx).trim().toLowerCase().replace(/[\s_-]+/g, "");
-		const val = normalized.slice(colonIdx + 1).trim();
-		if (!val) continue;
-		if (!current) {
-			if (key === "id") id = val;
-			else if (key === "appid") appId = val;
-			else if (key === "packagename" || key === "package") packageName = val.toLowerCase() === "null" ? null : val;
-			else if (key === "displayname" || key === "name" || key === "title") displayName = val;
-			else if (key === "version") version = val;
-			else if (key === "enabled") enabled = val.toLowerCase() !== "false";
-			continue;
-		}
-		if (key === "id") current.id = val;
-		else if (key === "description" || key === "desc") current.description = val;
-		else if (key === "triggers" || key === "trigger") {
-			const items = val.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
-			current.triggers.push(...items);
-		} else if (key === "route" || key === "routehint") current.routeHint = val.toUpperCase();
-		else if (key === "safety" || key === "safetylevel") current.safetyLevel = val.toUpperCase();
-		else if (key === "step" || key === "steps") {
-			const parts = val.split("|").map((p) => p.trim());
-			if (parts.length >= 2) current.steps.push({
-				type: parts[0].toUpperCase(),
-				target: parts[1],
-				...parts[2] ? { value: parts[2] } : {},
-				...parts[3] ? { note: parts[3] } : {}
-			});
-			else current.steps.push({
-				type: "TAP_TEXT",
-				target: val
-			});
-		}
-	}
-	commitCurrent();
-	const resolvedAppId = appId || packageName || "";
-	return validateSkillCard({
-		id: id || (resolvedAppId && displayName ? `${slugifySkillToken(resolvedAppId)}_${slugifySkillToken(displayName)}` : ""),
-		appId: resolvedAppId,
-		packageName,
-		displayName,
-		version,
-		enabled,
-		sourceFormat: "MARKDOWN",
-		updatedAt: Date.now(),
-		actions: draftActions.map((act) => ({
-			id: act.id || slugifySkillToken(act.name, "action"),
-			name: act.name,
-			description: act.description || act.name,
-			triggers: act.triggers,
-			routeHint: act.routeHint,
-			safetyLevel: act.safetyLevel,
-			steps: act.steps
-		}))
-	});
-}
-// src/appAware/skills/skillStore.ts
-var APP_AWARE_SKILLS_STORAGE_KEY = "jarvis_app_aware_skills_v1";
-var APP_AWARE_SKILLS_SEEDED_KEY = "jarvis_app_aware_skills_seeded_v1";
-var STARTER_UPDATED_AT = 1735e9;
-/**
-* 3 lightweight starter Skill Cards (dry-run steps only) so users can test
-* FAST_INTENT, SKILL_DOC, CONFIRM, and BLOCKED routing immediately.
-*/
-var STARTER_SKILL_CARDS = [
-	{
-		id: "starter_settings",
-		appId: "com.android.settings",
-		packageName: "com.android.settings",
-		displayName: "Android Settings (Starter)",
-		version: "1.0.0",
-		enabled: true,
-		sourceFormat: "JSON",
-		updatedAt: STARTER_UPDATED_AT,
-		isStarter: true,
-		actions: [
-			{
-				id: "settings_wifi",
-				name: "Wi-Fi Settings",
-				description: "Open or toggle Wi-Fi settings panel.",
-				triggers: [
-					"wifi",
-					"wi-fi",
-					"turn on wifi",
-					"turn off wifi",
-					"wireless network"
-				],
-				routeHint: "FAST_INTENT",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "OPEN_INTENT",
-					target: "android.settings.WIFI_SETTINGS",
-					note: "Dry-run intent preview (Phase 03 executes)"
-				}, {
-					type: "SCREEN_CHECK",
-					target: "Wi-Fi toggle state"
-				}]
-			},
-			{
-				id: "settings_bluetooth",
-				name: "Bluetooth Settings",
-				description: "Open or toggle Bluetooth device settings.",
-				triggers: [
-					"bluetooth",
-					"turn on bluetooth",
-					"turn off bluetooth",
-					"pair device"
-				],
-				routeHint: "FAST_INTENT",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "OPEN_INTENT",
-					target: "android.settings.BLUETOOTH_SETTINGS",
-					note: "Dry-run intent preview (Phase 03 executes)"
-				}, {
-					type: "SCREEN_CHECK",
-					target: "Bluetooth status header"
-				}]
-			},
-			{
-				id: "settings_display",
-				name: "Display & Brightness",
-				description: "Open display brightness and theme controls.",
-				triggers: [
-					"display",
-					"brightness",
-					"screen brightness",
-					"dark mode",
-					"display settings"
-				],
-				routeHint: "FAST_INTENT",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "OPEN_INTENT",
-					target: "android.settings.DISPLAY_SETTINGS",
-					note: "Dry-run intent preview (Phase 03 executes)"
-				}, {
-					type: "SCREEN_CHECK",
-					target: "Brightness slider"
-				}]
-			}
-		]
-	},
-	{
-		id: "starter_youtube",
-		appId: "com.google.android.youtube",
-		packageName: "com.google.android.youtube",
-		displayName: "YouTube Controls (Starter)",
-		version: "1.0.0",
-		enabled: true,
-		sourceFormat: "JSON",
-		updatedAt: STARTER_UPDATED_AT,
-		isStarter: true,
-		actions: [
-			{
-				id: "youtube_search",
-				name: "Search Video",
-				description: "Open YouTube search and type the requested query.",
-				triggers: [
-					"search video",
-					"search youtube",
-					"find video",
-					"look up video",
-					"play video"
-				],
-				routeHint: "SKILL_DOC",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "DEEP_LINK",
-					target: "youtube://results",
-					value: "search_query",
-					note: "Dry-run deep link"
-				}, {
-					type: "SCREEN_CHECK",
-					target: "Video results list"
-				}]
-			},
-			{
-				id: "youtube_pause_play",
-				name: "Pause / Play Video",
-				description: "Toggle playback state of the active YouTube player.",
-				triggers: [
-					"pause",
-					"play",
-					"resume",
-					"pause video",
-					"resume video",
-					"toggle play"
-				],
-				routeHint: "FAST_INTENT",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "OPEN_INTENT",
-					target: "MEDIA_PLAY_PAUSE",
-					note: "Dry-run media key dispatch"
-				}]
-			},
-			{
-				id: "youtube_mute",
-				name: "Mute / Unmute Audio",
-				description: "Mute or unmute media audio playback.",
-				triggers: [
-					"mute",
-					"unmute",
-					"mute audio",
-					"mute video",
-					"silence youtube"
-				],
-				routeHint: "FAST_INTENT",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "OPEN_INTENT",
-					target: "MEDIA_VOLUME_MUTE",
-					note: "Dry-run audio mute dispatch"
-				}]
-			}
-		]
-	},
-	{
-		id: "starter_whatsapp",
-		appId: "com.whatsapp",
-		packageName: "com.whatsapp",
-		displayName: "WhatsApp Messaging (Starter)",
-		version: "1.0.0",
-		enabled: true,
-		sourceFormat: "JSON",
-		updatedAt: STARTER_UPDATED_AT,
-		isStarter: true,
-		actions: [
-			{
-				id: "whatsapp_open_chat",
-				name: "Open Chat",
-				description: "Search and open a WhatsApp conversation without sending.",
-				triggers: [
-					"open chat",
-					"show chat",
-					"read chat",
-					"find chat",
-					"open conversation"
-				],
-				routeHint: "SKILL_DOC",
-				safetyLevel: "SAFE",
-				steps: [
-					{
-						type: "TAP_TEXT",
-						target: "Search",
-						note: "Focus WhatsApp search bar"
-					},
-					{
-						type: "TYPE_TEXT",
-						target: "Search input",
-						value: "<contact_name>"
-					},
-					{
-						type: "TAP_TEXT",
-						target: "<contact_name>",
-						note: "Open matching thread"
-					}
-				]
-			},
-			{
-				id: "whatsapp_send_message",
-				name: "Send Message",
-				description: "Draft and send a WhatsApp message (requires explicit user confirmation).",
-				triggers: [
-					"send message",
-					"send whatsapp",
-					"reply to",
-					"text on whatsapp",
-					"send hi",
-					"send"
-				],
-				routeHint: "SKILL_DOC",
-				safetyLevel: "CONFIRM",
-				steps: [
-					{
-						type: "TAP_TEXT",
-						target: "Message input"
-					},
-					{
-						type: "TYPE_TEXT",
-						target: "Message input",
-						value: "<message_body>"
-					},
-					{
-						type: "TAP_TEXT",
-						target: "Send",
-						note: "Confirmed outbound message send (dry-run in Phase 02)"
-					}
-				]
-			},
-			{
-				id: "whatsapp_delete_chat",
-				name: "Delete Chat",
-				description: "Permanently delete a WhatsApp conversation thread (blocked for safety).",
-				triggers: [
-					"delete chat",
-					"remove chat",
-					"clear conversation",
-					"wipe chat",
-					"delete thread"
-				],
-				routeHint: "SKILL_DOC",
-				safetyLevel: "BLOCKED",
-				steps: [{
-					type: "TAP_TEXT",
-					target: "Delete chat",
-					note: "Destructive action blocked by Phase 02 safety policy"
-				}]
-			}
-		]
-	}
-];
-function getDefaultStorage$2() {
-	if (typeof window === "undefined") return null;
-	try {
-		return window.localStorage;
-	} catch {
-		return null;
-	}
-}
-function cloneCard(card) {
-	return {
-		...card,
-		actions: card.actions.map((action) => ({
-			...action,
-			triggers: [...action.triggers],
-			steps: action.steps.map((step) => ({ ...step }))
-		}))
-	};
-}
-/**
-* Persistent local Skill Card library backed by localStorage (injectable storage for tests).
-* Automatically seeds starter cards for Settings, YouTube, and WhatsApp once idempotently.
-*/
-var SkillLibraryStore = class {
-	constructor(storage) {
-		this.memoryFallback = null;
-		this.storage = storage === void 0 ? getDefaultStorage$2() : storage;
-		this.ensureSeeded();
-	}
-	ensureSeeded() {
-		if (!this.storage) {
-			if (!this.memoryFallback) this.memoryFallback = STARTER_SKILL_CARDS.map(cloneCard);
-			return;
-		}
-		try {
-			const alreadySeeded = this.storage.getItem(APP_AWARE_SKILLS_SEEDED_KEY) === "1";
-			const existingRaw = this.storage.getItem(APP_AWARE_SKILLS_STORAGE_KEY);
-			if (alreadySeeded && existingRaw !== null) return;
-			const existingCards = this.readCardsRaw();
-			const byId = /* @__PURE__ */ new Map();
-			for (const card of existingCards) byId.set(card.id, card);
-			for (const starter of STARTER_SKILL_CARDS) if (!byId.has(starter.id)) byId.set(starter.id, cloneCard(starter));
-			this.writeCardsRaw(Array.from(byId.values()));
-			this.storage.setItem(APP_AWARE_SKILLS_SEEDED_KEY, "1");
-		} catch {
-			if (!this.memoryFallback) this.memoryFallback = STARTER_SKILL_CARDS.map(cloneCard);
-		}
-	}
-	readCardsRaw() {
-		if (!this.storage) return this.memoryFallback ? this.memoryFallback.map(cloneCard) : [];
-		try {
-			const raw = this.storage.getItem(APP_AWARE_SKILLS_STORAGE_KEY);
-			if (!raw) return [];
-			const parsed = JSON.parse(raw);
-			if (!Array.isArray(parsed)) return [];
-			const valid = [];
-			for (const item of parsed) {
-				const res = validateSkillCard(item);
-				if (res.ok) valid.push(res.card);
-			}
-			return valid;
-		} catch {
-			return [];
-		}
-	}
-	writeCardsRaw(cards) {
-		if (!this.storage) {
-			this.memoryFallback = cards.map(cloneCard);
-			return;
-		}
-		try {
-			this.storage.setItem(APP_AWARE_SKILLS_STORAGE_KEY, JSON.stringify(cards));
-		} catch {}
-	}
-	listSkills(appId) {
-		this.ensureSeeded();
-		const cards = this.readCardsRaw();
-		const filter = typeof appId === "string" ? appId.trim() : "";
-		return (filter ? cards.filter((card) => card.appId === filter || card.packageName === filter) : cards).sort((a, b) => {
-			if (a.appId !== b.appId) return a.appId.localeCompare(b.appId);
-			return a.displayName.localeCompare(b.displayName);
-		});
-	}
-	getSkillById(id) {
-		const clean = id.trim();
-		if (!clean) return null;
-		return this.listSkills().find((card) => card.id === clean) ?? null;
-	}
-	getEnabledSkillsForApp(appId, packageName) {
-		const cleanApp = appId.trim() || "general";
-		const cleanPkg = typeof packageName === "string" ? packageName.trim() : "";
-		return this.listSkills().filter((card) => {
-			if (!card.enabled) return false;
-			if (cleanApp === "general" && !cleanPkg) return card.appId === GENERAL_APP_ID;
-			if (card.appId === cleanApp) return true;
-			if (cleanPkg && (card.packageName === cleanPkg || card.appId === cleanPkg)) return true;
-			return false;
-		});
-	}
-	upsertSkill(card) {
-		const validated = validateSkillCard({
-			...card,
-			updatedAt: Date.now()
-		});
-		if (!validated.ok) return validated;
-		this.ensureSeeded();
-		const cards = this.readCardsRaw();
-		const idx = cards.findIndex((existing) => existing.id === validated.card.id);
-		if (idx >= 0) cards[idx] = validated.card;
-		else cards.push(validated.card);
-		this.writeCardsRaw(cards);
-		return validated;
-	}
-	toggleSkill(id, enabled) {
-		this.ensureSeeded();
-		const cards = this.readCardsRaw();
-		const idx = cards.findIndex((card) => card.id === id);
-		if (idx < 0) return null;
-		const updated = {
-			...cards[idx],
-			enabled: Boolean(enabled),
-			updatedAt: Date.now()
-		};
-		cards[idx] = updated;
-		this.writeCardsRaw(cards);
-		return updated;
-	}
-	deleteSkill(id) {
-		this.ensureSeeded();
-		const cards = this.readCardsRaw();
-		const next = cards.filter((card) => card.id !== id);
-		if (next.length === cards.length) return false;
-		this.writeCardsRaw(next);
-		return true;
-	}
-	importSkillText(rawText, formatHint = "AUTO") {
-		const trimmed = rawText.trim();
-		if (!trimmed) return {
-			ok: false,
-			errors: ["Please paste or upload a JSON or Markdown skill card."]
-		};
-		const parsed = (formatHint === "AUTO" ? trimmed.startsWith("{") || trimmed.startsWith("[") ? "JSON" : "MARKDOWN" : formatHint) === "JSON" ? parseJsonSkillCard(trimmed) : parseMarkdownSkillCard(trimmed);
-		if (!parsed.ok) return parsed;
-		const toSave = {
-			...parsed.card,
-			isStarter: false,
-			updatedAt: Date.now()
-		};
-		return this.upsertSkill(toSave);
-	}
-	exportSkillJson(id) {
-		const card = this.getSkillById(id);
-		if (!card) return null;
-		return JSON.stringify(card, null, 2);
-	}
-};
-var defaultSkillLibraryStore = new SkillLibraryStore();
-// src/appAware/automation/hybridRouter.ts
-var STOP_WORDS = /* @__PURE__ */ new Set([
-	"a",
-	"an",
-	"the",
-	"to",
-	"in",
-	"on",
-	"for",
-	"of",
-	"and",
-	"or",
-	"me",
-	"my",
-	"please",
-	"can",
-	"you",
-	"jarvis",
-	"now",
-	"this",
-	"that",
-	"is"
-]);
-function normalizeText(raw) {
-	return raw.toLowerCase().replace(/[^a-z0-9\s-]+/g, " ").replace(/\s+/g, " ").trim();
-}
-function tokenize$1(raw) {
-	return normalizeText(raw).split(" ").map((t) => t.trim()).filter((t) => t.length > 1 && !STOP_WORDS.has(t));
-}
-function createPendingActionId() {
-	return `confirm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
-/**
-* Computes a deterministic match score between user input and a skill action's triggers.
-* Exact phrase hit > substring phrase hit > token overlap.
-*/
-function scoreActionMatch(normalizedInput, inputTokens, card, action) {
-	let bestScore = 0;
-	let bestConfidence = 0;
-	let bestTrigger = "";
-	const inputTokenSet = new Set(inputTokens);
-	for (const rawTrigger of action.triggers) {
-		const triggerNorm = normalizeText(rawTrigger);
-		if (!triggerNorm) continue;
-		let score = 0;
-		let confidence = 0;
-		if (normalizedInput === triggerNorm) {
-			score = 100 + triggerNorm.length;
-			confidence = .99;
-		} else if (normalizedInput.includes(` ${triggerNorm} `) || normalizedInput.startsWith(`${triggerNorm} `) || normalizedInput.endsWith(` ${triggerNorm}`)) {
-			score = 78 + triggerNorm.length * .6;
-			confidence = Math.min(.95, .8 + triggerNorm.length * .008);
-		} else if (triggerNorm.length >= 4 && normalizedInput.includes(triggerNorm)) {
-			score = 62 + triggerNorm.length * .5;
-			confidence = Math.min(.88, .7 + triggerNorm.length * .006);
-		} else {
-			const triggerTokens = tokenize$1(triggerNorm);
-			if (triggerTokens.length > 0 && inputTokenSet.size > 0) {
-				let overlap = 0;
-				for (const tok of triggerTokens) if (inputTokenSet.has(tok)) overlap += 1;
-				const ratio = overlap / triggerTokens.length;
-				if (triggerTokens.length === 1 ? overlap === 1 : triggerTokens.length === 2 ? overlap === 2 : overlap >= 2 && ratio >= .65) {
-					score = 35 + ratio * 25 + overlap * 4;
-					confidence = Math.min(.78, .44 + ratio * .32);
-				}
-			}
-		}
-		if (score > bestScore || score === bestScore && triggerNorm.length > bestTrigger.length) {
-			bestScore = score;
-			bestConfidence = confidence;
-			bestTrigger = rawTrigger;
-		}
-	}
-	if (bestScore <= 0) return null;
-	return {
-		card,
-		action,
-		score: bestScore,
-		confidence: Math.round(bestConfidence * 100) / 100,
-		matchedTrigger: bestTrigger
-	};
-}
-function findBestMatchForTier(normalizedInput, inputTokens, skills, routeHint) {
-	let best = null;
-	for (const card of skills) for (const action of card.actions) {
-		if (action.routeHint !== routeHint) continue;
-		const match = scoreActionMatch(normalizedInput, inputTokens, card, action);
-		if (!match) continue;
-		if (!best || match.score > best.score || match.score === best.score && match.matchedTrigger.length > best.matchedTrigger.length) best = match;
-	}
-	return best;
-}
-/**
-* Phase 02 — 3-Tier Hybrid Command Router with Safety Gate.
-*
-* Priority order:
-* 1. FAST_INTENT  (enabled skill actions marked FAST_INTENT)
-* 2. SKILL_DOC    (enabled skill actions marked SKILL_DOC, then custom VISUAL_FALLBACK actions)
-* 3. VISUAL_FALLBACK (references ScreenControlAdapter live status)
-*
-* Safety Gate:
-* - BLOCKED -> explicit refusal, no executable step preview
-* - CONFIRM -> NEEDS_CONFIRMATION + pendingAction card payload
-* - SAFE    -> dry-run plan preview (Phase 03 will execute live Android actions)
-*/
-var HybridCommandRouter = class {
-	constructor(options = {}) {
-		this.skillStore = options.skillStore ?? defaultSkillLibraryStore;
-		this.screenControl = options.screenControl ?? defaultScreenControlAdapter;
-		this.logger = options.logger ?? ((message, context) => {
-			if (typeof console !== "undefined" && typeof console.info === "function") console.info(message, context);
-		});
-	}
-	route(request) {
-		const loggedAt = Date.now();
-		const app = getAppById(request.appId);
-		const normalizedInput = normalizeText(request.inputText);
-		const inputTokens = tokenize$1(request.inputText);
-		const enabledSkills = this.skillStore.getEnabledSkillsForApp(request.appId, request.packageName);
-		const fastMatch = findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "FAST_INTENT");
-		const skillMatch = fastMatch ? null : findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "SKILL_DOC");
-		const customVisualMatch = fastMatch || skillMatch ? null : findBestMatchForTier(normalizedInput, inputTokens, enabledSkills, "VISUAL_FALLBACK");
-		const winner = fastMatch ?? skillMatch ?? customVisualMatch;
-		if (winner) return this.buildMatchedResult(request, app.label, winner, loggedAt);
-		const status = this.screenControl.getStatus();
-		const statusLine = status.privacyPaused ? "Screen Casting is currently paused — resume it to inspect the live screen." : status.connected ? `Screen Casting is connected${status.accessibilityConnected ? " (Accessibility ready)" : ""}. Ready for visual grounding in Phase 03.` : "Tip: Start Screen Casting using the top-bar status pill to enable visual screen fallback.";
-		const stepsPreview = [status.connected ? "SCREEN_CHECK: Inspect active foreground layout via ScreenControlAdapter" : "OPEN_INTENT: Request Screen Casting session via top-bar toggle"];
-		const replyText = [
-			`No enabled FAST_INTENT or SKILL_DOC action matched "${request.inputText.trim()}" for ${app.label}.`,
-			`Routed to VISUAL_FALLBACK.`,
-			statusLine,
-			`(Phase 02 dry-run only — no live screen action executed.)`
-		].join("\n");
-		this.logger("[JARVIS Phase02 HybridRouter] Visual fallback", {
-			appId: request.appId,
-			source: request.source,
-			castingConnected: status.connected,
-			accessibilityConnected: status.accessibilityConnected
-		});
-		return {
-			replyText,
-			routeDecision: "VISUAL_FALLBACK",
-			loggedAt,
-			confidence: 0,
-			stepsPreview
-		};
-	}
-	buildMatchedResult(request, appLabel, match, loggedAt) {
-		const { card, action, confidence, matchedTrigger } = match;
-		const skillCardRef = toSkillCardRef(card);
-		const stepsPreview = action.steps.map(formatSkillStepPreview);
-		this.logger("[JARVIS Phase02 HybridRouter] Matched skill action", {
-			appId: request.appId,
-			skillId: card.id,
-			actionId: action.id,
-			tier: action.routeHint,
-			safetyLevel: action.safetyLevel,
-			confidence,
-			matchedTrigger
-		});
-		if (action.safetyLevel === "BLOCKED") return {
-			replyText: [
-				`Blocked for safety: "${action.name}" in ${appLabel}.`,
-				`Reason: ${action.description || "This action is marked BLOCKED by the Skill Card safety policy."}`,
-				`Matched skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}".`,
-				`No steps were queued or executed.`
-			].join("\n"),
-			routeDecision: "BLOCKED",
-			skillCardRef,
-			matchedSkillId: card.id,
-			matchedActionId: action.id,
-			confidence,
-			loggedAt
-		};
-		if (action.safetyLevel === "CONFIRM") {
-			const riskReason = action.description || `Action "${action.name}" can send external data or modify state in ${appLabel}.`;
-			const pendingAction = {
-				id: createPendingActionId(),
-				appId: request.appId,
-				appLabel,
-				packageName: request.packageName,
-				skillId: card.id,
-				actionId: action.id,
-				actionName: action.name,
-				riskReason,
-				stepsPreview,
-				originalInputText: request.inputText.trim(),
-				status: "PENDING"
-			};
-			return {
-				replyText: [
-					`Confirmation required before running "${action.name}" in ${appLabel}.`,
-					`Matched skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}" · Confidence: ${Math.round(confidence * 100)}%.`,
-					`Review the step preview below and choose Confirm (Dry-Run) or Cancel.`
-				].join("\n"),
-				routeDecision: "NEEDS_CONFIRMATION",
-				skillCardRef,
-				matchedSkillId: card.id,
-				matchedActionId: action.id,
-				confidence,
-				stepsPreview,
-				pendingAction,
-				loggedAt
-			};
-		}
-		const decision = action.routeHint;
-		return {
-			replyText: [
-				`[${decision}] Matched "${action.name}" in ${appLabel} (dry-run plan ready).`,
-				`Skill: ${card.displayName} (v${card.version}) · Trigger: "${matchedTrigger}" · Confidence: ${Math.round(confidence * 100)}%.`,
-				`Source: ${request.source} · Safety: SAFE · No live Android action executed in Phase 02.`
-			].join("\n"),
-			routeDecision: decision,
-			skillCardRef,
-			matchedSkillId: card.id,
-			matchedActionId: action.id,
-			confidence,
-			stepsPreview,
-			loggedAt
-		};
-	}
-};
-new HybridCommandRouter();
 // src/appAware/data/appChatStore.ts
 var APP_AWARE_CHAT_STORAGE_KEY = "jarvis_app_aware_chat_v1";
 var APP_AWARE_LAST_APP_KEY = "jarvis_app_aware_last_app_v1";
@@ -85831,7 +88709,7 @@ var VALID_ROUTES = [
 	"BLOCKED",
 	"UNROUTED"
 ];
-function getDefaultStorage$1() {
+function getDefaultStorage() {
 	if (typeof window === "undefined") return null;
 	try {
 		return window.localStorage;
@@ -85940,7 +88818,7 @@ function createChatMessageId(prefix = "msg") {
 */
 var AppChatRepository = class {
 	constructor(storage) {
-		this.storage = storage === void 0 ? getDefaultStorage$1() : storage;
+		this.storage = storage === void 0 ? getDefaultStorage() : storage;
 	}
 	readAllThreads() {
 		if (!this.storage) return {};
@@ -86037,1624 +88915,6 @@ var AppChatRepository = class {
 	}
 };
 var defaultAppChatRepository = new AppChatRepository();
-// src/appAware/skills/skillAiClient.ts
-var SKILL_AI_CONFIG_STORAGE_KEY = "jarvis_app_aware_skill_ai_config_v1";
-var DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-var DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4o-mini";
-var DEFAULT_TIMEOUT_MS = 25e3;
-function getDefaultStorage() {
-	if (typeof window === "undefined") return null;
-	try {
-		return window.localStorage;
-	} catch {
-		return null;
-	}
-}
-function getDefaultModelForProvider(provider) {
-	return provider === "gemini" ? DEFAULT_GEMINI_MODEL : DEFAULT_OPENAI_COMPAT_MODEL;
-}
-function getDefaultSkillAiConfig() {
-	return {
-		provider: "gemini",
-		apiKey: "",
-		model: DEFAULT_GEMINI_MODEL,
-		baseUrl: ""
-	};
-}
-/**
-* Loads the user-supplied BYOK AI config from localStorage.
-* Never provides or falls back to any hardcoded API key.
-*/
-function loadSkillAiConfig(storage) {
-	const target = storage === void 0 ? getDefaultStorage() : storage;
-	if (!target) return getDefaultSkillAiConfig();
-	try {
-		const raw = target.getItem(SKILL_AI_CONFIG_STORAGE_KEY);
-		if (!raw) return getDefaultSkillAiConfig();
-		const parsed = JSON.parse(raw);
-		const provider = parsed.provider === "openai_compatible" ? "openai_compatible" : "gemini";
-		return {
-			provider,
-			apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "",
-			model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : getDefaultModelForProvider(provider),
-			baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl.trim() : ""
-		};
-	} catch {
-		return getDefaultSkillAiConfig();
-	}
-}
-function saveSkillAiConfig(config, storage) {
-	const target = storage === void 0 ? getDefaultStorage() : storage;
-	if (!target) return;
-	try {
-		target.setItem(SKILL_AI_CONFIG_STORAGE_KEY, JSON.stringify({
-			provider: config.provider,
-			apiKey: config.apiKey.trim(),
-			model: config.model.trim() || getDefaultModelForProvider(config.provider),
-			baseUrl: (config.baseUrl ?? "").trim()
-		}));
-	} catch {}
-}
-function clearSkillAiKey(storage) {
-	const cleared = {
-		...loadSkillAiConfig(storage),
-		apiKey: ""
-	};
-	saveSkillAiConfig(cleared, storage);
-	return cleared;
-}
-/**
-* Strips markdown fences (```json ... ```) and surrounding prose, then extracts
-* and parses the first balanced JSON object safely without throwing.
-*/
-function extractJsonObject$1(rawText) {
-	const trimmed = rawText.trim();
-	if (!trimmed) return {
-		ok: false,
-		error: "AI returned an empty response."
-	};
-	const fenceMatch = trimmed.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
-	const candidatePool = fenceMatch ? fenceMatch[1].trim() : trimmed;
-	if (candidatePool.startsWith("{") && candidatePool.endsWith("}")) try {
-		const parsed = JSON.parse(candidatePool);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return {
-			ok: true,
-			data: parsed,
-			rawJson: candidatePool
-		};
-	} catch {}
-	const start = candidatePool.indexOf("{");
-	if (start < 0) return {
-		ok: false,
-		error: "Could not find a JSON object in the AI response."
-	};
-	let depth = 0;
-	let inString = false;
-	let escaped = false;
-	let end = -1;
-	for (let i = start; i < candidatePool.length; i += 1) {
-		const ch = candidatePool[i];
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (ch === "\\") escaped = true;
-			else if (ch === "\"") inString = false;
-			continue;
-		}
-		if (ch === "\"") inString = true;
-		else if (ch === "{") depth += 1;
-		else if (ch === "}") {
-			depth -= 1;
-			if (depth === 0) {
-				end = i;
-				break;
-			}
-		}
-	}
-	if (end < 0) return {
-		ok: false,
-		error: "JSON object in AI response appears truncated or incomplete."
-	};
-	const slice = candidatePool.slice(start, end + 1);
-	try {
-		const parsed = JSON.parse(slice);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {
-			ok: false,
-			error: "Extracted JSON is not an object."
-		};
-		return {
-			ok: true,
-			data: parsed,
-			rawJson: slice
-		};
-	} catch (err) {
-		return {
-			ok: false,
-			error: `Invalid JSON in AI response: ${err instanceof Error ? err.message : "Syntax error"}`
-		};
-	}
-}
-function isAllowedEndpointUrl(rawUrl) {
-	try {
-		const parsed = new URL(rawUrl);
-		return parsed.protocol === "https:" || parsed.protocol === "http:";
-	} catch {
-		return false;
-	}
-}
-function formatHttpError(status, bodyText) {
-	if (status === 401 || status === 403) return `Authentication failed (HTTP ${status}). Check your API key in AI Provider Settings.`;
-	if (status === 429) return "Rate limit or quota reached (HTTP 429). Wait a moment and try again.";
-	const snippet = bodyText.trim().slice(0, 140);
-	return snippet ? `AI provider returned HTTP ${status}: ${snippet}` : `AI provider returned HTTP ${status}.`;
-}
-/**
-* Vendor-agnostic BYOK AI caller using plain fetch (no SDK dependencies).
-* Supports Gemini REST and OpenAI-compatible /chat/completions endpoints.
-*/
-async function callSkillAi(systemPrompt, userPrompt, config, options = {}) {
-	const apiKey = config.apiKey.trim();
-	const baseUrlRaw = (config.baseUrl ?? "").trim().replace(/\/+$/, "");
-	const isLocalEndpoint = config.provider === "openai_compatible" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(baseUrlRaw);
-	if (!apiKey && !isLocalEndpoint) return {
-		ok: false,
-		error: "No API key configured. Open AI Provider Settings to enter your own key, or use the Offline Template."
-	};
-	const fetchFn = options.fetchImpl ?? (typeof fetch !== "undefined" ? fetch : null);
-	if (!fetchFn) return {
-		ok: false,
-		error: "Fetch API is unavailable in this runtime."
-	};
-	const model = config.model.trim() || getDefaultModelForProvider(config.provider);
-	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	try {
-		if (config.provider === "gemini") {
-			const response = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"x-goog-api-key": apiKey
-				},
-				signal: controller.signal,
-				body: JSON.stringify({
-					systemInstruction: { parts: [{ text: systemPrompt }] },
-					contents: [{
-						role: "user",
-						parts: [{ text: userPrompt }]
-					}],
-					generationConfig: {
-						temperature: .2,
-						responseMimeType: "application/json"
-					}
-				})
-			});
-			if (!response.ok) {
-				const bodyText = await response.text().catch(() => "");
-				return {
-					ok: false,
-					error: formatHttpError(response.status, bodyText)
-				};
-			}
-			const text = (await response.json()).candidates?.[0]?.content?.parts?.map((p) => typeof p.text === "string" ? p.text : "").join("").trim() ?? "";
-			if (!text) return {
-				ok: false,
-				error: "Gemini returned an empty response."
-			};
-			return {
-				ok: true,
-				text
-			};
-		}
-		const resolvedBase = baseUrlRaw || "https://api.openai.com/v1";
-		if (!isAllowedEndpointUrl(resolvedBase)) return {
-			ok: false,
-			error: "Base URL must be a valid http:// or https:// endpoint."
-		};
-		const endpoint = resolvedBase.endsWith("/chat/completions") ? resolvedBase : `${resolvedBase}/chat/completions`;
-		const headers = { "Content-Type": "application/json" };
-		if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-		const response = await fetchFn(endpoint, {
-			method: "POST",
-			headers,
-			signal: controller.signal,
-			body: JSON.stringify({
-				model,
-				temperature: .2,
-				messages: [{
-					role: "system",
-					content: systemPrompt
-				}, {
-					role: "user",
-					content: userPrompt
-				}]
-			})
-		});
-		if (!response.ok) {
-			const bodyText = await response.text().catch(() => "");
-			return {
-				ok: false,
-				error: formatHttpError(response.status, bodyText)
-			};
-		}
-		const text = (await response.json()).choices?.[0]?.message?.content?.trim() ?? "";
-		if (!text) return {
-			ok: false,
-			error: "AI endpoint returned an empty response."
-		};
-		return {
-			ok: true,
-			text
-		};
-	} catch (err) {
-		if (err instanceof Error && err.name === "AbortError") return {
-			ok: false,
-			error: `Request timed out after ${Math.round(timeoutMs / 1e3)}s. Check your network and try again.`
-		};
-		const msg = err instanceof Error ? err.message : "Network error";
-		if (/failed to fetch|networkerror|cors/i.test(msg)) return {
-			ok: false,
-			error: "Network or CORS error calling AI provider. Verify connectivity and endpoint URL."
-		};
-		return {
-			ok: false,
-			error: `AI request failed: ${msg}`
-		};
-	} finally {
-		clearTimeout(timer);
-	}
-}
-// src/appAware/skills/skillGenerator.ts
-var DESTRUCTIVE_VERB_PATTERN = /\b(delete|remove|uninstall|wipe|factory\s+reset|clear\s+all|erase|destroy|format\s+device)\b/i;
-var SENSITIVE_VERB_PATTERN = /\b(send|post|publish|reply|call|pay|buy|purchase|transfer|checkout|log\s*out|sign\s*out|change\s+password|reset\s+password)\b/i;
-var SKILL_CARD_SYSTEM_PROMPT = `You are a mobile automation Skill Card architect.
-Return ONLY a single valid JSON object (no prose, no markdown fences) matching this exact schema:
-{
-  "id": "lowercase_snake_id",
-  "appId": "com.example.app",
-  "packageName": "com.example.app",
-  "displayName": "Human Friendly Name",
-  "version": "1.0.0",
-  "enabled": true,
-  "sourceFormat": "JSON",
-  "actions": [
-    {
-      "id": "action_snake_id",
-      "name": "Short Action Name",
-      "description": "Clear one-line summary",
-      "triggers": ["phrase one", "phrase two"],
-      "routeHint": "FAST_INTENT" | "SKILL_DOC" | "VISUAL_FALLBACK",
-      "safetyLevel": "SAFE" | "CONFIRM" | "BLOCKED",
-      "steps": [
-        { "type": "OPEN_INTENT" | "DEEP_LINK" | "TAP_TEXT" | "TYPE_TEXT" | "SCROLL" | "WAIT" | "SCREEN_CHECK", "target": "UI label or intent target", "value": "optional", "note": "optional" }
-      ]
-    }
-  ]
-}
-Rules:
-- Keep triggers natural, concise (1-4 words), and distinct per action.
-- Mark destructive actions (delete/remove/uninstall/wipe/reset) as BLOCKED.
-- Mark outbound/sensitive actions (send/post/pay/buy/transfer/call/logout/password) as CONFIRM.
-- Never invent API keys or private credentials.`;
-/**
-* Deterministic safety post-processor. NEVER trusts the LLM alone for safety ratings.
-* Upgrades any destructive action to BLOCKED and any external/sensitive action to CONFIRM.
-*/
-function enforceSafetyDefaults(card) {
-	const upgrades = [];
-	const nextActions = card.actions.map((action) => {
-		const scanText = [
-			action.name,
-			action.description,
-			action.triggers.join(" "),
-			action.steps.map((s) => `${s.target} ${s.value ?? ""} ${s.note ?? ""}`).join(" ")
-		].join(" ");
-		const original = action.safetyLevel;
-		let enforced = original;
-		let reason = "";
-		const destructiveMatch = scanText.match(DESTRUCTIVE_VERB_PATTERN);
-		const sensitiveMatch = scanText.match(SENSITIVE_VERB_PATTERN);
-		if (destructiveMatch) {
-			if (original !== "BLOCKED") {
-				enforced = "BLOCKED";
-				reason = `Destructive keyword "${destructiveMatch[0]}" forced to BLOCKED.`;
-			}
-		} else if (sensitiveMatch) {
-			if (original === "SAFE") {
-				enforced = "CONFIRM";
-				reason = `Sensitive/outbound keyword "${sensitiveMatch[0]}" upgraded to CONFIRM.`;
-			}
-		}
-		if (enforced !== original) upgrades.push({
-			actionId: action.id,
-			actionName: action.name,
-			from: original,
-			to: enforced,
-			reason
-		});
-		return enforced === original ? action : {
-			...action,
-			safetyLevel: enforced
-		};
-	});
-	return {
-		card: {
-			...card,
-			actions: nextActions
-		},
-		upgrades
-	};
-}
-/**
-* Zero-Key offline starter Skill Card generator so users without an API key
-* can still scaffold, edit, and test a valid Skill Card immediately.
-*/
-function buildTemplateSkillCard(appInfo) {
-	const cleanAppId = appInfo.appId.trim() || "custom_app";
-	const cleanName = appInfo.displayName.trim() || "Custom App";
-	const cleanPkg = appInfo.packageName !== void 0 ? appInfo.packageName?.trim() || null : cleanAppId.includes(".") ? cleanAppId : null;
-	const baseSlug = slugifySkillToken(cleanAppId, "custom");
-	return {
-		id: `${baseSlug}_template`,
-		appId: cleanAppId,
-		packageName: cleanPkg,
-		displayName: `${cleanName} (Template)`,
-		version: "1.0.0",
-		enabled: true,
-		sourceFormat: "JSON",
-		updatedAt: Date.now(),
-		isStarter: false,
-		actions: [
-			{
-				id: `${baseSlug}_open`,
-				name: `Open ${cleanName}`,
-				description: `Launch ${cleanName} on the device.`,
-				triggers: [`open ${cleanName.toLowerCase()}`, `launch ${cleanName.toLowerCase()}`],
-				routeHint: "FAST_INTENT",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "OPEN_INTENT",
-					target: cleanPkg || cleanAppId,
-					note: "Replace with allowlisted intent or deep link as needed"
-				}, {
-					type: "SCREEN_CHECK",
-					target: `${cleanName} home screen`
-				}]
-			},
-			{
-				id: `${baseSlug}_search`,
-				name: `Search in ${cleanName}`,
-				description: `Tap search and enter a query inside ${cleanName}.`,
-				triggers: [
-					`search ${cleanName.toLowerCase()}`,
-					"find item",
-					"search"
-				],
-				routeHint: "SKILL_DOC",
-				safetyLevel: "SAFE",
-				steps: [{
-					type: "TAP_TEXT",
-					target: "Search",
-					note: "Focus search input (Visual Fallback)"
-				}, {
-					type: "TYPE_TEXT",
-					target: "Search box",
-					value: "<query>"
-				}]
-			},
-			{
-				id: `${baseSlug}_send_action`,
-				name: `Submit / Send in ${cleanName}`,
-				description: "Sensitive action requiring user confirmation before execution.",
-				triggers: ["send item", "submit form"],
-				routeHint: "SKILL_DOC",
-				safetyLevel: "CONFIRM",
-				steps: [{
-					type: "TAP_TEXT",
-					target: "Send",
-					note: "Safety confirmation required first"
-				}]
-			}
-		]
-	};
-}
-function finalizeGeneratedCard(rawAiText, overrides) {
-	const extracted = extractJsonObject$1(rawAiText);
-	if (!extracted.ok) return {
-		ok: false,
-		errors: [extracted.error]
-	};
-	const rawObj = extracted.data;
-	const cleanAppId = overrides.appId.trim() || (typeof rawObj.appId === "string" ? rawObj.appId : "");
-	const cleanName = overrides.displayName.trim() || (typeof rawObj.displayName === "string" ? rawObj.displayName : "");
-	const cleanPkg = overrides.packageName !== void 0 ? overrides.packageName?.trim() || null : typeof rawObj.packageName === "string" ? rawObj.packageName.trim() || null : cleanAppId.includes(".") ? cleanAppId : null;
-	const validated = validateSkillCard({
-		...rawObj,
-		id: typeof rawObj.id === "string" && rawObj.id.trim() ? rawObj.id.trim() : `${slugifySkillToken(cleanAppId || cleanName)}_ai`,
-		appId: cleanAppId,
-		packageName: cleanPkg,
-		displayName: cleanName,
-		version: typeof rawObj.version === "string" && rawObj.version.trim() ? rawObj.version.trim() : "1.0.0",
-		enabled: true,
-		sourceFormat: overrides.sourceFormat,
-		updatedAt: Date.now(),
-		isStarter: false
-	});
-	if (!validated.ok) return {
-		ok: false,
-		errors: validated.errors
-	};
-	const enforced = enforceSafetyDefaults(validated.card);
-	return {
-		ok: true,
-		card: enforced.card,
-		safetyUpgrades: enforced.upgrades
-	};
-}
-/**
-* Generates a draft Skill Card from a short user description of an app.
-* Never saves automatically — caller displays preview before saving.
-*/
-async function generateSkillFromApp(input, config, deps = {}) {
-	if (!input.appId.trim() || !input.displayName.trim()) return {
-		ok: false,
-		errors: ["App ID and Display Name are required."]
-	};
-	if (!input.description.trim()) return {
-		ok: false,
-		errors: ["Please describe the actions you want JARVIS to learn."]
-	};
-	const aiResult = await (deps.aiCaller ?? callSkillAi)(SKILL_CARD_SYSTEM_PROMPT, [
-		`App Display Name: ${input.displayName.trim()}`,
-		`App ID: ${input.appId.trim()}`,
-		`Package Name: ${input.packageName?.trim() || "null"}`,
-		`Source Format: JSON`,
-		`Requested Actions / Guide:`,
-		input.description.trim()
-	].join("\n"), config, deps);
-	if (!aiResult.ok) return {
-		ok: false,
-		errors: [aiResult.error]
-	};
-	return finalizeGeneratedCard(aiResult.text, {
-		appId: input.appId,
-		displayName: input.displayName,
-		packageName: input.packageName,
-		sourceFormat: "JSON"
-	});
-}
-/**
-* Converts guide text (from .pdf, .txt, .md, or pasted prose) into a validated
-* SkillCard tagged with sourceFormat: 'PDF_CONVERTED'.
-*/
-async function convertDocToSkillCard(input, config, deps = {}) {
-	if (!input.appId.trim() || !input.displayName.trim()) return {
-		ok: false,
-		errors: ["App ID and Display Name are required."]
-	};
-	const cleanText = input.sourceText.trim();
-	if (!cleanText) return {
-		ok: false,
-		errors: ["Document text is empty. Paste readable instructions or upload a text-based .pdf / .md / .txt file."]
-	};
-	const clippedText = cleanText.slice(0, 12e3);
-	const aiResult = await (deps.aiCaller ?? callSkillAi)(SKILL_CARD_SYSTEM_PROMPT, [
-		`Convert the following app guide into a Skill Card JSON object.`,
-		`App Display Name: ${input.displayName.trim()}`,
-		`App ID: ${input.appId.trim()}`,
-		`Package Name: ${input.packageName?.trim() || "null"}`,
-		`Document Name: ${input.sourceName?.trim() || "pasted-guide"}`,
-		`Set sourceFormat to "PDF_CONVERTED".`,
-		``,
-		`--- DOCUMENT START ---`,
-		clippedText,
-		`--- DOCUMENT END ---`
-	].join("\n"), config, deps);
-	if (!aiResult.ok) return {
-		ok: false,
-		errors: [aiResult.error]
-	};
-	return finalizeGeneratedCard(aiResult.text, {
-		appId: input.appId,
-		displayName: input.displayName,
-		packageName: input.packageName,
-		sourceFormat: "PDF_CONVERTED"
-	});
-}
-function unescapePdfString(raw) {
-	return raw.replace(/\\n/g, "\n").replace(/\\r/g, "\n").replace(/\\t/g, " ").replace(/\\\(/g, "(").replace(/\\\)/g, ")").replace(/\\\\/g, "\\");
-}
-/**
-* Lightweight zero-dependency PDF text extractor.
-* Extracts literal PDF text strings inside Tj/TJ operators when uncompressed.
-* If the PDF is scanned, encrypted, or binary-compressed without readable text,
-* returns a helpful error prompting the user to paste the guide text directly.
-*/
-function extractReadableTextFromPdfBytes(rawBytes) {
-	if (!rawBytes || rawBytes.byteLength === 0) return {
-		ok: false,
-		error: "The selected file is empty. Please choose a valid .pdf, .txt, or .md file."
-	};
-	const raw = new TextDecoder("latin1").decode(rawBytes);
-	if (!raw.slice(0, 16).includes("%PDF-")) {
-		const utf8Text = new TextDecoder("utf-8", { fatal: false }).decode(rawBytes).trim();
-		const printableCount = (utf8Text.match(/[A-Za-z0-9]/g) ?? []).length;
-		if (utf8Text.length >= 10 && printableCount / Math.max(utf8Text.length, 1) > .35) return {
-			ok: true,
-			text: utf8Text
-		};
-		return {
-			ok: false,
-			error: "This file does not contain readable text. For scanned/image PDFs or binary files, please copy and paste the guide text directly."
-		};
-	}
-	const chunks = [];
-	const tjRegex = /\(((?:\\.|[^\\()])+)\)\s*Tj/g;
-	let match;
-	while ((match = tjRegex.exec(raw)) !== null) chunks.push(unescapePdfString(match[1]));
-	const tjArrayRegex = /\[((?:[^[\]]|\((?:\\.|[^\\()])*\))*)\]\s*TJ/g;
-	while ((match = tjArrayRegex.exec(raw)) !== null) {
-		const inner = match[1];
-		const strRegex = /\(((?:\\.|[^\\()])+)\)/g;
-		let innerMatch;
-		const parts = [];
-		while ((innerMatch = strRegex.exec(inner)) !== null) parts.push(unescapePdfString(innerMatch[1]));
-		if (parts.length > 0) chunks.push(parts.join(" "));
-	}
-	const combined = chunks.join("\n").replace(/[^\x20-\x7E\n]+/g, " ").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-	if ((combined.match(/[A-Za-z0-9]/g) ?? []).length < 12) return {
-		ok: false,
-		error: "Could not extract readable text from this PDF (it may be scanned, image-based, or compressed). Please paste the guide text into the editor below."
-	};
-	return {
-		ok: true,
-		text: combined
-	};
-}
-// src/appAware/ui/SkillLibraryDrawer.tsx
-function getSafetyBadgeClasses(level) {
-	switch (level) {
-		case "SAFE": return "border-emerald-400/40 bg-emerald-500/10 text-emerald-300";
-		case "CONFIRM": return "border-amber-400/40 bg-amber-500/10 text-amber-300";
-		case "BLOCKED": return "border-rose-400/45 bg-rose-500/12 text-rose-300";
-	}
-}
-function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersion, onSkillsChanged }) {
-	const [activeTab, setActiveTab] = (0, import_react.useState)("library");
-	const [filterScope, setFilterScope] = (0, import_react.useState)("active");
-	const [expandedIds, setExpandedIds] = (0, import_react.useState)({});
-	const [importText, setImportText] = (0, import_react.useState)("");
-	const [formatHint, setFormatHint] = (0, import_react.useState)("AUTO");
-	const [importErrors, setImportErrors] = (0, import_react.useState)([]);
-	const [notice, setNotice] = (0, import_react.useState)(null);
-	const fileInputRef = (0, import_react.useRef)(null);
-	const [aiConfig, setAiConfig] = (0, import_react.useState)(() => loadSkillAiConfig());
-	const [aiSettingsOpen, setAiSettingsOpen] = (0, import_react.useState)(false);
-	const [aiSourceMode, setAiSourceMode] = (0, import_react.useState)("describe");
-	const [genAppId, setGenAppId] = (0, import_react.useState)(activeApp.packageName || (activeApp.appId !== "general" ? activeApp.appId : ""));
-	const [genDisplayName, setGenDisplayName] = (0, import_react.useState)(activeApp.appId !== "general" ? activeApp.label : "");
-	const [genPackageName, setGenPackageName] = (0, import_react.useState)(activeApp.packageName || "");
-	const [genDescription, setGenDescription] = (0, import_react.useState)("");
-	const [genDocText, setGenDocText] = (0, import_react.useState)("");
-	const [genDocName, setGenDocName] = (0, import_react.useState)("");
-	const [genLoading, setGenLoading] = (0, import_react.useState)(false);
-	const [genErrors, setGenErrors] = (0, import_react.useState)([]);
-	const [previewCard, setPreviewCard] = (0, import_react.useState)(null);
-	const [previewJson, setPreviewJson] = (0, import_react.useState)("");
-	const [previewShowJson, setPreviewShowJson] = (0, import_react.useState)(false);
-	const [safetyUpgrades, setSafetyUpgrades] = (0, import_react.useState)([]);
-	const docFileInputRef = (0, import_react.useRef)(null);
-	const visibleSkills = (0, import_react.useMemo)(() => {
-		if (filterScope === "all") return skillStore.listSkills();
-		return skillStore.listSkills().filter((card) => {
-			if (card.appId === activeApp.appId) return true;
-			if (activeApp.packageName && (card.packageName === activeApp.packageName || card.appId === activeApp.packageName)) return true;
-			return false;
-		});
-	}, [
-		activeApp.appId,
-		activeApp.packageName,
-		filterScope,
-		skillStore,
-		skillsVersion
-	]);
-	const totalCount = (0, import_react.useMemo)(() => {
-		return skillStore.listSkills().length;
-	}, [skillStore, skillsVersion]);
-	if (!open) return null;
-	const toggleExpand = (id) => {
-		setExpandedIds((prev) => ({
-			...prev,
-			[id]: !prev[id]
-		}));
-	};
-	const handleToggleEnabled = (card) => {
-		skillStore.toggleSkill(card.id, !card.enabled);
-		setNotice(`${card.displayName} ${card.enabled ? "disabled" : "enabled"}.`);
-		onSkillsChanged();
-	};
-	const handleDelete = (card) => {
-		if (skillStore.deleteSkill(card.id)) {
-			setNotice(`Deleted "${card.displayName}".`);
-			onSkillsChanged();
-		}
-	};
-	const handleExportJson = (card) => {
-		const json = skillStore.exportSkillJson(card.id);
-		if (!json) return;
-		try {
-			const blob = new Blob([json], { type: "application/json" });
-			const url = URL.createObjectURL(blob);
-			const anchor = document.createElement("a");
-			anchor.href = url;
-			anchor.download = `${card.id}.skill.json`;
-			document.body.appendChild(anchor);
-			anchor.click();
-			document.body.removeChild(anchor);
-			URL.revokeObjectURL(url);
-			setNotice(`Exported ${card.id}.skill.json.`);
-		} catch {
-			setNotice(`Unable to download JSON for ${card.displayName}.`);
-		}
-	};
-	const handleCopyJson = async (card) => {
-		const json = skillStore.exportSkillJson(card.id);
-		if (!json) return;
-		try {
-			await navigator.clipboard.writeText(json);
-			setNotice(`Copied JSON for "${card.displayName}".`);
-		} catch {
-			setImportText(json);
-			setFormatHint("JSON");
-			setActiveTab("import");
-			setNotice(`Clipboard unavailable — loaded "${card.displayName}" JSON into Import tab.`);
-		}
-	};
-	const handleImportSubmit = () => {
-		setImportErrors([]);
-		setNotice(null);
-		const result = skillStore.importSkillText(importText, formatHint);
-		if (!result.ok) {
-			setImportErrors(result.errors);
-			return;
-		}
-		setNotice(`Imported "${result.card.displayName}" (${result.card.sourceFormat}).`);
-		setImportText("");
-		setImportErrors([]);
-		setActiveTab("library");
-		setExpandedIds((prev) => ({
-			...prev,
-			[result.card.id]: true
-		}));
-		onSkillsChanged();
-	};
-	const handleFileSelected = async (event) => {
-		const file = event.target.files?.[0];
-		event.target.value = "";
-		if (!file) return;
-		try {
-			const content = await file.text();
-			const lowerName = file.name.toLowerCase();
-			const inferredHint = lowerName.endsWith(".json") ? "JSON" : lowerName.endsWith(".md") || lowerName.endsWith(".markdown") ? "MARKDOWN" : "AUTO";
-			setFormatHint(inferredHint);
-			setImportText(content);
-			setImportErrors([]);
-			setNotice(`Loaded "${file.name}" — review and tap Import Skill.`);
-		} catch {
-			setImportErrors([`Could not read file "${file.name}".`]);
-		}
-	};
-	const handleSaveAiConfig = () => {
-		saveSkillAiConfig(aiConfig);
-		setNotice(`Saved BYOK AI settings (${aiConfig.provider}).`);
-		setAiSettingsOpen(false);
-	};
-	const handleClearAiKey = () => {
-		const cleared = clearSkillAiKey();
-		setAiConfig(cleared);
-		setNotice("API key cleared from localStorage.");
-	};
-	const handleDocFileSelected = async (event) => {
-		const file = event.target.files?.[0];
-		event.target.value = "";
-		if (!file) return;
-		setGenErrors([]);
-		setGenDocName(file.name);
-		const lower = file.name.toLowerCase();
-		try {
-			if (lower.endsWith(".pdf")) {
-				const buffer = await file.arrayBuffer();
-				const extracted = extractReadableTextFromPdfBytes(new Uint8Array(buffer));
-				if (!extracted.ok) {
-					setGenErrors([extracted.error]);
-					return;
-				}
-				setGenDocText(extracted.text);
-				setNotice(`Extracted text from "${file.name}". Review and tap Generate Draft.`);
-			} else {
-				const text = await file.text();
-				if (!text.trim()) {
-					setGenErrors([`File "${file.name}" is empty.`]);
-					return;
-				}
-				setGenDocText(text);
-				setNotice(`Loaded "${file.name}" (${text.trim().length} chars).`);
-			}
-			if (!genDisplayName.trim()) {
-				const inferred = file.name.replace(/\.(pdf|md|markdown|txt)$/i, "").replace(/[_-]+/g, " ").trim();
-				if (inferred) setGenDisplayName(inferred);
-			}
-		} catch {
-			setGenErrors([`Could not read file "${file.name}". Try pasting the guide text below.`]);
-		}
-	};
-	const applyDraftPreview = (card, upgrades) => {
-		setPreviewCard(card);
-		setPreviewJson(JSON.stringify(card, null, 2));
-		setSafetyUpgrades(upgrades);
-		setPreviewShowJson(false);
-		setGenErrors([]);
-	};
-	const handleUseOfflineTemplate = () => {
-		const appId = genAppId.trim() || activeApp.packageName || "com.example.custom";
-		const displayName = genDisplayName.trim() || (activeApp.appId !== "general" ? activeApp.label : "Custom App");
-		const enforced = enforceSafetyDefaults(buildTemplateSkillCard({
-			appId,
-			displayName,
-			packageName: genPackageName.trim() || (appId.includes(".") ? appId : null)
-		}));
-		applyDraftPreview(enforced.card, enforced.upgrades);
-		setNotice(`Generated offline template for "${displayName}" — preview before saving.`);
-	};
-	const handleGenerateDraft = async () => {
-		setGenErrors([]);
-		setNotice(null);
-		setGenLoading(true);
-		try {
-			const targetAppId = genAppId.trim() || genPackageName.trim();
-			const targetPkg = genPackageName.trim() || (targetAppId.includes(".") ? targetAppId : null);
-			const res = aiSourceMode === "describe" ? await generateSkillFromApp({
-				appId: targetAppId,
-				displayName: genDisplayName,
-				packageName: targetPkg,
-				description: genDescription
-			}, aiConfig) : await convertDocToSkillCard({
-				appId: targetAppId,
-				displayName: genDisplayName,
-				packageName: targetPkg,
-				sourceText: genDocText,
-				sourceName: genDocName || void 0
-			}, aiConfig);
-			if (!res.ok) {
-				setGenErrors(res.errors);
-				return;
-			}
-			applyDraftPreview(res.card, res.safetyUpgrades);
-			setNotice(res.safetyUpgrades.length > 0 ? `Draft ready — ${res.safetyUpgrades.length} safety rule(s) auto-upgraded.` : "Draft ready — review actions and tap Save to Library.");
-		} finally {
-			setGenLoading(false);
-		}
-	};
-	const handleSavePreviewToLibrary = () => {
-		setGenErrors([]);
-		const parsed = parseJsonSkillCard(previewJson);
-		if (!parsed.ok) {
-			setGenErrors(parsed.errors);
-			return;
-		}
-		const enforced = enforceSafetyDefaults(parsed.card);
-		const saved = skillStore.upsertSkill({
-			...enforced.card,
-			isStarter: false,
-			updatedAt: Date.now()
-		});
-		if (!saved.ok) {
-			setGenErrors(saved.errors);
-			return;
-		}
-		setNotice(enforced.upgrades.length > 0 ? `Saved "${saved.card.displayName}" (${enforced.upgrades.length} safety upgrade(s) applied).` : `Saved "${saved.card.displayName}" to Skill Library.`);
-		setPreviewCard(null);
-		setPreviewJson("");
-		setSafetyUpgrades([]);
-		setActiveTab("library");
-		setFilterScope("all");
-		setExpandedIds((prev) => ({
-			...prev,
-			[saved.card.id]: true
-		}));
-		onSkillsChanged();
-	};
-	const hasSavedKey = aiConfig.apiKey.trim().length > 0;
-	const drawerNode = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		"data-testid": "skill-library-drawer",
-		className: "fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] flex justify-end bg-slate-950/75 backdrop-blur-sm overflow-hidden",
-		role: "dialog",
-		"aria-modal": "true",
-		"aria-label": "JARVIS Skill Card Library",
-		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-			type: "button",
-			"aria-label": "Close skill library backdrop",
-			onClick: onClose,
-			className: "flex-1 min-w-0 cursor-pointer"
-		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("aside", {
-			className: "jarvis-drawer bg-[#050c1d] border-l border-cyan-500/30 flex flex-col shadow-2xl",
-			children: [
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "shrink-0 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))]",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center gap-2 min-w-0",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, {
-							className: "w-4 h-4 text-cyan-400 shrink-0",
-							"aria-hidden": "true"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "min-w-0",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-								className: "text-sm font-semibold text-white truncate",
-								children: "Skill Library"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "text-[10px] font-mono text-slate-400 truncate",
-								children: "JSON / Markdown / BYOK AI generator"
-							})]
-						})]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						"data-testid": "skill-drawer-close-btn",
-						onClick: onClose,
-						"aria-label": "Close skill library",
-						className: "p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer",
-						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
-							className: "w-4 h-4",
-							"aria-hidden": "true"
-						})
-					})]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "shrink-0 px-4 pt-2.5 pb-2 border-b border-slate-800/80",
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "grid grid-cols-3 gap-1 rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
-						children: [
-							{
-								id: "library",
-								label: "Library"
-							},
-							{
-								id: "import",
-								label: "Import"
-							},
-							{
-								id: "ai_generate",
-								label: "AI Generate"
-							}
-						].map((tab) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							"data-testid": `skill-tab-${tab.id}`,
-							onClick: () => {
-								setActiveTab(tab.id);
-								setImportErrors([]);
-								setGenErrors([]);
-							},
-							className: `inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${activeTab === tab.id ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
-							children: [tab.id === "ai_generate" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
-								className: "w-3 h-3",
-								"aria-hidden": "true"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: tab.label })]
-						}, tab.id))
-					})
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 pb-[max(1rem,env(safe-area-inset-bottom))]",
-					children: [
-						notice && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-400/35 text-[11px] text-emerald-200",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "inline-flex items-center gap-1.5 min-w-0",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
-									className: "w-3.5 h-3.5 shrink-0",
-									"aria-hidden": "true"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "truncate",
-									children: notice
-								})]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setNotice(null),
-								"aria-label": "Dismiss notice",
-								className: "text-emerald-300/80 hover:text-white cursor-pointer",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
-									className: "w-3 h-3",
-									"aria-hidden": "true"
-								})
-							})]
-						}),
-						activeTab === "library" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "flex items-center justify-between gap-2",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "inline-flex rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									"data-testid": "skill-filter-active",
-									onClick: () => setFilterScope("active"),
-									className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "active" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
-									children: activeApp.label
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									"data-testid": "skill-filter-all",
-									onClick: () => setFilterScope("all"),
-									className: `px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${filterScope === "all" ? "bg-cyan-400 text-slate-950 font-semibold" : "text-slate-300 hover:text-white"}`,
-									children: [
-										"All (",
-										totalCount,
-										")"
-									]
-								})]
-							})
-						}), visibleSkills.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-xl border border-slate-800 bg-slate-950/60 p-5 text-center space-y-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-								className: "text-xs font-medium text-slate-300",
-								children: [
-									"No Skill Cards bound to ",
-									activeApp.label,
-									"."
-								]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-								className: "text-[11px] text-slate-500",
-								children: [
-									"Switch to All (",
-									totalCount,
-									"), import a .json / .md card, or use AI Generate."
-								]
-							})]
-						}) : visibleSkills.map((card) => {
-							const expanded = Boolean(expandedIds[card.id]);
-							return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("article", {
-								"data-testid": `skill-card-${card.id}`,
-								className: `rounded-xl border transition-colors ${card.enabled ? "border-cyan-500/30 bg-slate-900/75" : "border-slate-800 bg-slate-950/60 opacity-75"}`,
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "p-3 space-y-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-start justify-between gap-2",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-											type: "button",
-											onClick: () => toggleExpand(card.id),
-											className: "text-left min-w-0 flex-1 cursor-pointer",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex flex-wrap items-center gap-1.5",
-												children: [
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-xs font-semibold text-white truncate",
-														children: card.displayName
-													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300",
-														children: ["v", card.version]
-													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 text-cyan-200",
-														children: card.sourceFormat
-													}),
-													card.isStarter && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-600/60 text-slate-300",
-														children: "STARTER"
-													})
-												]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-												className: "text-[10px] font-mono text-slate-400 truncate mt-0.5",
-												children: [
-													card.packageName || card.appId,
-													" · ",
-													card.actions.length,
-													" action",
-													card.actions.length === 1 ? "" : "s"
-												]
-											})]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center gap-1.5 shrink-0",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												role: "switch",
-												"aria-checked": card.enabled,
-												"data-testid": `skill-toggle-${card.id}`,
-												onClick: () => handleToggleEnabled(card),
-												className: `px-2 py-1 rounded-full text-[10px] font-mono border cursor-pointer transition-colors ${card.enabled ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-400"}`,
-												children: card.enabled ? "ON" : "OFF"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => toggleExpand(card.id),
-												"aria-label": expanded ? "Collapse skill card" : "Expand skill card",
-												className: "p-1 rounded-md text-slate-400 hover:text-white cursor-pointer",
-												children: expanded ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronUp, {
-													className: "w-3.5 h-3.5",
-													"aria-hidden": "true"
-												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronDown, {
-													className: "w-3.5 h-3.5",
-													"aria-hidden": "true"
-												})
-											})]
-										})]
-									}), expanded && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "pt-2 border-t border-slate-800/90 space-y-2",
-										children: [card.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "rounded-lg bg-slate-950/80 border border-slate-800 p-2.5 space-y-1.5",
-											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "flex flex-wrap items-center justify-between gap-1.5",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[11px] font-semibold text-slate-100",
-														children: action.name
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-														className: "flex items-center gap-1",
-														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-															className: "text-[9px] font-mono px-1.5 py-0.5 rounded border border-sky-400/35 bg-sky-500/10 text-sky-300",
-															children: action.routeHint
-														}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-															className: `inline-flex items-center gap-0.5 text-[9px] font-mono px-1.5 py-0.5 rounded border ${getSafetyBadgeClasses(action.safetyLevel)}`,
-															children: [action.safetyLevel === "SAFE" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, {
-																className: "w-2.5 h-2.5",
-																"aria-hidden": "true"
-															}) : action.safetyLevel === "CONFIRM" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
-																className: "w-2.5 h-2.5",
-																"aria-hidden": "true"
-															}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
-																className: "w-2.5 h-2.5",
-																"aria-hidden": "true"
-															}), action.safetyLevel]
-														})]
-													})]
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-													className: "text-[10px] text-slate-400 break-words",
-													children: action.description
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-													className: "text-[10px] font-mono text-slate-500 break-words",
-													children: ["Triggers: ", action.triggers.join(", ")]
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-													className: "space-y-0.5 pt-1 max-w-full overflow-x-auto",
-													children: action.steps.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
-														className: "text-[10px] font-mono text-cyan-200/85 leading-snug break-words",
-														children: [
-															idx + 1,
-															". ",
-															formatSkillStepPreview(step)
-														]
-													}, idx))
-												})
-											]
-										}, action.id)), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center justify-between gap-2 pt-1",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center gap-1.5",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-													type: "button",
-													onClick: () => handleExportJson(card),
-													className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-slate-900 hover:border-cyan-400/40 text-[10px] text-slate-200 cursor-pointer",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, {
-														className: "w-3 h-3",
-														"aria-hidden": "true"
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Export JSON" })]
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-													type: "button",
-													onClick: () => void handleCopyJson(card),
-													className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-slate-900 hover:border-cyan-400/40 text-[10px] text-slate-200 cursor-pointer",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Copy, {
-														className: "w-3 h-3",
-														"aria-hidden": "true"
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Copy" })]
-												})]
-											}), !card.isStarter && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-												type: "button",
-												"data-testid": `skill-delete-${card.id}`,
-												onClick: () => handleDelete(card),
-												className: "inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-[10px] text-rose-300 cursor-pointer",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
-													className: "w-3 h-3",
-													"aria-hidden": "true"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Delete" })]
-											})]
-										})]
-									})]
-								})
-							}, card.id);
-						})] }),
-						activeTab === "import" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-testid": "skill-import-panel",
-							className: "rounded-xl border border-cyan-500/35 bg-slate-950/90 p-3 space-y-2.5",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center justify-between gap-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "text-xs font-semibold text-cyan-200",
-										children: "Import JSON or Markdown Skill Card"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
-										"aria-label": "Skill format hint",
-										value: formatHint,
-										onChange: (e) => setFormatHint(e.target.value),
-										className: "bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-[10px] font-mono text-slate-200",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "AUTO",
-												children: "Auto"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "JSON",
-												children: "JSON"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-												value: "MARKDOWN",
-												children: "Markdown"
-											})
-										]
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										ref: fileInputRef,
-										type: "file",
-										accept: ".json,.md,.markdown,.txt,application/json,text/markdown",
-										onChange: (e) => void handleFileSelected(e),
-										className: "hidden"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "button",
-										onClick: () => fileInputRef.current?.click(),
-										className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
-											className: "w-3.5 h-3.5 text-cyan-300",
-											"aria-hidden": "true"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .json / .md file" })]
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
-									"data-testid": "skill-import-textarea",
-									rows: 9,
-									value: importText,
-									onChange: (e) => {
-										setImportText(e.target.value);
-										if (importErrors.length > 0) setImportErrors([]);
-									},
-									placeholder: `Paste JSON or Markdown skill card...\n\n# My App Skill\n- appId: com.whatsapp\n- version: 1.0.0\n\n## Status Check\n- triggers: check status, unread count\n- route: SKILL_DOC\n- safety: SAFE\n- step: SCREEN_CHECK | Status tab`,
-									className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
-								}),
-								importErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									role: "alert",
-									"data-testid": "skill-import-errors",
-									className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
-											className: "w-3.5 h-3.5 shrink-0",
-											"aria-hidden": "true"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Validation failed" })]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-										className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
-										children: importErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center justify-end gap-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-										type: "button",
-										onClick: () => {
-											setImportText("");
-											setImportErrors([]);
-										},
-										className: "px-3 py-1.5 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer",
-										children: "Clear"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-										type: "button",
-										"data-testid": "skill-import-submit-btn",
-										onClick: handleImportSubmit,
-										className: "px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer",
-										children: "Import Skill"
-									})]
-								})
-							]
-						}),
-						activeTab === "ai_generate" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-testid": "skill-ai-panel",
-							className: "space-y-3",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "rounded-xl border border-slate-800 bg-slate-950/85 overflow-hidden",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "button",
-										"data-testid": "skill-ai-settings-toggle",
-										onClick: () => setAiSettingsOpen((v) => !v),
-										className: "w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-900/70 cursor-pointer",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200 min-w-0",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(KeyRound, {
-												className: "w-3.5 h-3.5 text-cyan-300 shrink-0",
-												"aria-hidden": "true"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "truncate",
-												children: "AI Provider Settings (BYOK)"
-											})]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "inline-flex items-center gap-1.5 shrink-0",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: `text-[9px] font-mono px-1.5 py-0.5 rounded border ${hasSavedKey ? "border-emerald-400/40 bg-emerald-500/12 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-400"}`,
-												children: hasSavedKey ? "Key saved" : "No key"
-											}), aiSettingsOpen ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronUp, {
-												className: "w-3.5 h-3.5 text-slate-400",
-												"aria-hidden": "true"
-											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronDown, {
-												className: "w-3.5 h-3.5 text-slate-400",
-												"aria-hidden": "true"
-											})]
-										})]
-									}), aiSettingsOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "px-3 pb-3 pt-1 border-t border-slate-800/80 space-y-2",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "grid grid-cols-2 gap-2",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-													className: "space-y-1",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[10px] font-mono text-slate-400",
-														children: "Provider"
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
-														"aria-label": "AI provider",
-														value: aiConfig.provider,
-														onChange: (e) => {
-															const nextProvider = e.target.value;
-															setAiConfig((prev) => ({
-																...prev,
-																provider: nextProvider,
-																model: getDefaultModelForProvider(nextProvider)
-															}));
-														},
-														className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] text-slate-100",
-														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-															value: "gemini",
-															children: "Gemini"
-														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-															value: "openai_compatible",
-															children: "OpenAI-Compatible"
-														})]
-													})]
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-													className: "space-y-1",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[10px] font-mono text-slate-400",
-														children: "Model"
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-														type: "text",
-														value: aiConfig.model,
-														onChange: (e) => setAiConfig((prev) => ({
-															...prev,
-															model: e.target.value
-														})),
-														placeholder: getDefaultModelForProvider(aiConfig.provider),
-														className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
-													})]
-												})]
-											}),
-											aiConfig.provider === "openai_compatible" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-												className: "block space-y-1",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-[10px] font-mono text-slate-400",
-													children: "Base URL (e.g., https://openrouter.ai/api/v1 or Ollama)"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-													type: "url",
-													value: aiConfig.baseUrl ?? "",
-													onChange: (e) => setAiConfig((prev) => ({
-														...prev,
-														baseUrl: e.target.value
-													})),
-													placeholder: "https://api.openai.com/v1",
-													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
-												})]
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-												className: "block space-y-1",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-[10px] font-mono text-slate-400",
-													children: "API Key (stored strictly in localStorage)"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-													type: "password",
-													value: aiConfig.apiKey,
-													onChange: (e) => setAiConfig((prev) => ({
-														...prev,
-														apiKey: e.target.value
-													})),
-													placeholder: "Paste your own API key...",
-													autoComplete: "off",
-													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-[11px] font-mono text-slate-100"
-												})]
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center justify-between gap-2 pt-0.5",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-													type: "button",
-													"data-testid": "skill-ai-clear-key-btn",
-													onClick: handleClearAiKey,
-													className: "px-2.5 py-1 rounded-lg border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-[10px] font-medium text-rose-300 cursor-pointer",
-													children: "Clear Key"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-													type: "button",
-													"data-testid": "skill-ai-save-config-btn",
-													onClick: handleSaveAiConfig,
-													className: "px-3 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[10px] font-semibold cursor-pointer",
-													children: "Save Settings"
-												})]
-											})
-										]
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "grid grid-cols-2 gap-1 rounded-lg bg-slate-900 border border-slate-700/80 p-0.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "button",
-										onClick: () => {
-											setAiSourceMode("describe");
-											setGenErrors([]);
-										},
-										className: `inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer ${aiSourceMode === "describe" ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40" : "text-slate-400 hover:text-white"}`,
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
-											className: "w-3 h-3",
-											"aria-hidden": "true"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Describe App" })]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "button",
-										onClick: () => {
-											setAiSourceMode("doc");
-											setGenErrors([]);
-										},
-										className: `inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium cursor-pointer ${aiSourceMode === "doc" ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40" : "text-slate-400 hover:text-white"}`,
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, {
-											className: "w-3 h-3",
-											"aria-hidden": "true"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "From Doc / PDF" })]
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "rounded-xl border border-slate-800 bg-slate-950/75 p-3 space-y-2.5",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "grid grid-cols-2 gap-2",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-												className: "space-y-1",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-[10px] font-mono text-slate-400",
-													children: "Display Name *"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-													type: "text",
-													value: genDisplayName,
-													onChange: (e) => setGenDisplayName(e.target.value),
-													placeholder: "e.g., Spotify",
-													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-100"
-												})]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-												className: "space-y-1",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-[10px] font-mono text-slate-400",
-													children: "App ID *"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-													type: "text",
-													value: genAppId,
-													onChange: (e) => setGenAppId(e.target.value),
-													placeholder: "com.spotify.music",
-													className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-100"
-												})]
-											})]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-											className: "block space-y-1",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-[10px] font-mono text-slate-400",
-												children: "Package Name (optional)"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-												type: "text",
-												value: genPackageName,
-												onChange: (e) => setGenPackageName(e.target.value),
-												placeholder: "Defaults to App ID if dotted",
-												className: "w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-100"
-											})]
-										}),
-										aiSourceMode === "describe" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-											className: "block space-y-1",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-[10px] font-mono text-slate-400",
-												children: "Describe actions to generate *"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
-												rows: 4,
-												value: genDescription,
-												onChange: (e) => setGenDescription(e.target.value),
-												placeholder: "Example: Spotify — play/pause music, search songs, skip track, add song to playlist, delete playlist",
-												className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] text-slate-100 placeholder:text-slate-500"
-											})]
-										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "space-y-2",
-											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-													ref: docFileInputRef,
-													type: "file",
-													accept: ".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown",
-													onChange: (e) => void handleDocFileSelected(e),
-													className: "hidden"
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "flex items-center justify-between gap-2",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-														type: "button",
-														onClick: () => docFileInputRef.current?.click(),
-														className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/50 text-[11px] text-slate-200 cursor-pointer",
-														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, {
-															className: "w-3.5 h-3.5 text-cyan-300",
-															"aria-hidden": "true"
-														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Choose .pdf / .txt / .md" })]
-													}), genDocName && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[10px] font-mono text-cyan-300 truncate",
-														children: genDocName
-													})]
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
-													rows: 5,
-													value: genDocText,
-													onChange: (e) => setGenDocText(e.target.value),
-													placeholder: "Extracted text appears here, or paste your app guide instructions directly (scanned PDFs require pasting text)...",
-													className: "w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-500"
-												})
-											]
-										}),
-										genErrors.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											role: "alert",
-											"data-testid": "skill-ai-errors",
-											className: "rounded-lg border border-rose-400/45 bg-rose-500/12 p-2.5 space-y-1",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center gap-1.5 text-[11px] font-semibold text-rose-300",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, {
-													className: "w-3.5 h-3.5 shrink-0",
-													"aria-hidden": "true"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unable to generate Skill Card" })]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-												className: "list-disc list-inside text-[11px] text-rose-200 space-y-0.5",
-												children: genErrors.map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: err }, idx))
-											})]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex flex-wrap items-center justify-between gap-2 pt-0.5",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												"data-testid": "skill-ai-offline-template-btn",
-												onClick: handleUseOfflineTemplate,
-												className: "px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-cyan-400/45 text-[11px] text-slate-200 cursor-pointer",
-												children: "Use Offline Template"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-												type: "button",
-												"data-testid": "skill-ai-generate-btn",
-												disabled: genLoading,
-												onClick: () => void handleGenerateDraft(),
-												className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-[11px] font-semibold cursor-pointer",
-												children: [genLoading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
-													className: "w-3.5 h-3.5 animate-spin",
-													"aria-hidden": "true"
-												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
-													className: "w-3.5 h-3.5",
-													"aria-hidden": "true"
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: genLoading ? "Generating..." : "Generate Draft" })]
-											})]
-										})
-									]
-								}),
-								previewCard && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									"data-testid": "skill-ai-preview-panel",
-									className: "rounded-xl border border-cyan-400/45 bg-slate-900/90 p-3 space-y-2.5",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-start justify-between gap-2",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "min-w-0",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-													className: "text-xs font-semibold text-white truncate",
-													children: ["Preview: ", previewCard.displayName]
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-													className: "text-[10px] font-mono text-slate-400 truncate",
-													children: [
-														previewCard.appId,
-														" · ",
-														previewCard.sourceFormat,
-														" · ",
-														previewCard.actions.length,
-														" ",
-														"actions"
-													]
-												})]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => setPreviewShowJson((v) => !v),
-												className: "text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 bg-slate-950 text-cyan-200 cursor-pointer shrink-0",
-												children: previewShowJson ? "Summary" : "Edit JSON"
-											})]
-										}),
-										safetyUpgrades.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											"data-testid": "skill-ai-safety-upgrades",
-											className: "rounded-lg border border-amber-400/40 bg-amber-500/10 p-2 space-y-1",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-												className: "text-[10px] font-semibold text-amber-200",
-												children: [
-													"Safety rules auto-upgraded (",
-													safetyUpgrades.length,
-													"):"
-												]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-												className: "space-y-0.5 text-[10px] text-amber-100/90",
-												children: safetyUpgrades.map((u, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
-													"• ",
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: u.actionName }),
-													": ",
-													u.from,
-													" → ",
-													u.to,
-													" (",
-													u.reason,
-													")"
-												] }, idx))
-											})]
-										}),
-										previewShowJson ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
-											"data-testid": "skill-ai-preview-json",
-											rows: 10,
-											value: previewJson,
-											onChange: (e) => setPreviewJson(e.target.value),
-											className: "w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-cyan-400 focus:outline-none p-2 text-[10px] font-mono text-cyan-100"
-										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "space-y-2",
-											children: previewCard.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "rounded-lg bg-slate-950/85 border border-slate-800 p-2 space-y-1",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "flex flex-wrap items-center justify-between gap-1",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[11px] font-semibold text-slate-100",
-														children: action.name
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: `text-[9px] font-mono px-1.5 py-0.5 rounded border ${getSafetyBadgeClasses(action.safetyLevel)}`,
-														children: action.safetyLevel
-													})]
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-													className: "flex flex-wrap gap-1",
-													children: action.triggers.map((t, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300",
-														children: t
-													}, i))
-												})]
-											}, action.id))
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center justify-end gap-2 pt-0.5",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												"data-testid": "skill-ai-discard-btn",
-												onClick: () => {
-													setPreviewCard(null);
-													setPreviewJson("");
-													setSafetyUpgrades([]);
-												},
-												className: "px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-[11px] text-slate-300 hover:text-white cursor-pointer",
-												children: "Discard"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												"data-testid": "skill-ai-save-btn",
-												onClick: handleSavePreviewToLibrary,
-												className: "px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-[11px] font-semibold cursor-pointer",
-												children: "Save to Library"
-											})]
-										})
-									]
-								})
-							]
-						})
-					]
-				})
-			]
-		})]
-	});
-	if (typeof document !== "undefined") return (0, import_react_dom.createPortal)(drawerNode, document.body);
-	return drawerNode;
-}
 // src/appAware/ui/AppAwareChatScreen.tsx
 function getBrowserSpeechRecognitionCtor() {
 	if (typeof window === "undefined") return null;
@@ -99867,7 +101127,7 @@ function AppContent() {
 		};
 	}, []);
 	const [appMode, setAppMode] = (0, import_react.useState)("home");
-	const [activeTab, setActiveTab] = (0, import_react.useState)("app_chat");
+	const [activeTab, setActiveTab] = (0, import_react.useState)("command");
 	const [mobileMenuOpen, setMobileMenuOpen] = (0, import_react.useState)(false);
 	const [workspace, setWorkspace] = (0, import_react.useState)(loadLocalWorkspace);
 	const [settings, setSettings] = (0, import_react.useState)(loadLocalSettings);

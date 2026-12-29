@@ -99,7 +99,7 @@ function scoreActionMatch(
     ) {
       score = 78 + triggerNorm.length * 0.6;
       confidence = Math.min(0.95, 0.8 + triggerNorm.length * 0.008);
-    } else if (triggerNorm.length >= 4 && normalizedInput.includes(triggerNorm)) {
+    } else if (triggerNorm.length >= 6 && normalizedInput.includes(triggerNorm)) {
       score = 62 + triggerNorm.length * 0.5;
       confidence = Math.min(0.88, 0.7 + triggerNorm.length * 0.006);
     } else {

@@ -5,6 +5,7 @@ import {
   Lock,
   Search,
   Send,
+  Settings,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
@@ -27,9 +28,12 @@ import {
 import { buildYouTubeAutoPlayUrls, extractYouTubeQuery } from '../utils/commandRoutines';
 import { openExternalUrl } from '../lib/nativeBridge';
 import { AppBrandIcon } from './miniapps/AppBrandIcon';
-import { WhatsAppCenterView } from './WhatsAppCenterView';
-import { WhatsAppScheduledSection } from './WhatsAppScheduledSection';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import { GENERAL_APP, getAppById } from '../appAware/automation/appRegistry';
+import { defaultSkillLibraryStore } from '../appAware/skills/skillStore';
+import { SkillLibraryDrawer } from '../appAware/ui/SkillLibraryDrawer';
+import { WhatsAppWorkspacePanel } from './appCentre/WhatsAppWorkspacePanel';
+import { YouTubeWorkspacePanel } from './appCentre/YouTubeWorkspacePanel';
 import type { ChronosTabId } from '../chronos/types';
 
 interface AppCentreViewProps {
@@ -108,6 +112,8 @@ export function AppCentreView({
   const [appHistory, setAppHistory] = useState<AppChatMessage[]>([]);
   const [lastGlobalNotice, setLastGlobalNotice] = useState<string | null>(null);
   const [ytEmbedUrl, setYtEmbedUrl] = useState<string | null>(null);
+  const [skillDrawerOpen, setSkillDrawerOpen] = useState(false);
+  const [skillsVersion, setSkillsVersion] = useState(0);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const appCmdRef = useRef<HTMLInputElement | null>(null);
@@ -120,6 +126,20 @@ export function AppCentreView({
     () => (selectedAppId ? allApps.find((a) => a.id === selectedAppId) || null : null),
     [allApps, selectedAppId],
   );
+  const activeSkillAppContext = useMemo(() => {
+    if (!selectedApp) return GENERAL_APP;
+    if (selectedApp.id === 'whatsapp') return getAppById('com.whatsapp');
+    if (selectedApp.id === 'youtube') return getAppById('com.google.android.youtube');
+    if (selectedApp.id === 'settings') return getAppById('com.android.settings');
+    return getAppById(selectedApp.packageName || selectedApp.id);
+  }, [selectedApp]);
+  const enabledSkillsCount = useMemo(() => {
+    void skillsVersion;
+    return defaultSkillLibraryStore.getEnabledSkillsForApp(
+      activeSkillAppContext.appId,
+      activeSkillAppContext.packageName,
+    ).length;
+  }, [activeSkillAppContext.appId, activeSkillAppContext.packageName, skillsVersion]);
 
   useEffect(() => {
     if (initialSelectedContact) {
@@ -284,47 +304,68 @@ export function AppCentreView({
     const launchUrl = selectedApp.fallbackUrl || selectedApp.deepLink;
     const isMiniApp = selectedApp.id === 'chronos' || selectedApp.id === 'quantum';
 
+    const isWhatsApp = selectedApp.id === 'whatsapp';
+    const isYouTube = selectedApp.id === 'youtube';
+
     return (
-      <div className="space-y-5">
+      <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-4">
         {/* Dedicated App Header */}
-        <section className="glass-panel rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <section className="glass-panel rounded-xl p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-3 w-full max-w-full min-w-0 overflow-x-hidden">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSelectedAppId(null)}
               aria-label="Back to App Centre grid"
-              className="p-2 text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-lg cursor-pointer"
+              className="p-2 text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-lg shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             </button>
-            <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center shrink-0">
-              <AppBrandIcon iconKey={selectedApp.iconKey} className="w-7 h-7" />
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center shrink-0">
+              <AppBrandIcon iconKey={selectedApp.iconKey} className="w-6 h-6 sm:w-7 sm:h-7" />
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg font-bold text-slate-100 truncate">{selectedApp.name}</h1>
-                <span className="px-2 py-0.5 text-[11px] font-semibold text-sky-200 bg-sky-500/20 border border-sky-400/40 rounded-md">
-                  {isMiniApp ? 'Built-in HUD Mini-App' : 'Selected App'}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                <h1 className="text-base sm:text-lg font-bold text-slate-100 truncate">
+                  {selectedApp.name}
+                </h1>
+                <span className="px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-sky-200 bg-sky-500/20 border border-sky-400/40 rounded-md shrink-0">
+                  {isMiniApp ? 'HUD Mini-App' : isWhatsApp || isYouTube ? 'Workspace' : 'Selected App'}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate">
                 {isMiniApp
                   ? `Running native in-app ${selectedApp.name} widget inside App Centre.`
-                  : `Every command typed here routes inside ${selectedApp.name} only.`}
+                  : `Scoped controls & Skill Cards for ${selectedApp.name}.`}
               </p>
             </div>
           </div>
 
-          {!isMiniApp && launchUrl && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => openExternalUrl(launchUrl)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
+              data-testid="app-centre-settings-btn"
+              onClick={() => setSkillDrawerOpen(true)}
+              aria-label="Open App Center Settings & Skill Library"
+              title="PDF/Doc → JSON Skill Card & Skill Library"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-cyan-200 bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-400/40 rounded-lg cursor-pointer"
             >
-              Open {selectedApp.name}
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Settings</span>
+              <span className="px-1 rounded bg-cyan-400/20 text-[10px] font-mono text-cyan-100">
+                {enabledSkillsCount}
+              </span>
             </button>
-          )}
+            {!isMiniApp && launchUrl && (
+              <button
+                type="button"
+                onClick={() => openExternalUrl(launchUrl)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg cursor-pointer"
+              >
+                <span>Open</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </section>
 
         {/* Direct HUD Suite Launchers */}
@@ -382,8 +423,8 @@ export function AppCentreView({
           </section>
         )}
 
-        {/* Per-App Chat History + Command Bar (for external & comms apps) */}
-        {!isMiniApp && (
+        {/* Per-App Chat History + Command Bar (for external apps other than WhatsApp/YouTube) */}
+        {!isMiniApp && !isWhatsApp && !isYouTube && (
           <section className="glass-panel rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-3 border-b border-slate-800/80 flex items-center justify-between">
               <h2 className="text-xs font-semibold text-slate-200">
@@ -501,15 +542,20 @@ export function AppCentreView({
           </section>
         )}
 
-        {/* Full Preserved WhatsApp Workspace + Scheduled Messages */}
-        {selectedApp.id === 'whatsapp' && (
-          <WhatsAppCenterView
-            embedded
+        {/* Tabbed/Swipeable WhatsApp Workspace + Safety Confirmation Gate */}
+        {isWhatsApp && (
+          <WhatsAppWorkspacePanel
             contacts={contacts}
             threads={threads}
             notifications={notifications}
             offlineModeForced={offlineModeForced}
             initialSelectedContact={initialSelectedContact}
+            scheduledMessages={scheduledMessages}
+            skillStore={defaultSkillLibraryStore}
+            skillsVersion={skillsVersion}
+            onSaveScheduledMessage={onSaveScheduledMessage}
+            onCancelScheduledMessage={onCancelScheduledMessage}
+            onSendScheduledNow={onSendScheduledNow}
             onSelectThread={onSelectThread}
             onMarkNotificationRead={onMarkNotificationRead}
             onReadNotificationsAloud={onReadNotificationsAloud}
@@ -518,29 +564,52 @@ export function AppCentreView({
             onPlacePhoneCall={onPlacePhoneCall}
             onOpenWhatsAppCall={onOpenWhatsAppCall}
             onOpenWhatsAppVideo={onOpenWhatsAppVideo}
-            scheduledSection={
-              <WhatsAppScheduledSection
-                contacts={contacts}
-                scheduledMessages={scheduledMessages}
-                onSaveScheduled={onSaveScheduledMessage}
-                onCancelScheduled={onCancelScheduledMessage}
-                onSendNow={onSendScheduledNow}
-              />
-            }
+            onSpeakFeedback={onSpeakFeedback}
           />
         )}
+
+        {/* Matching Tabbed/Swipeable YouTube Workspace */}
+        {isYouTube && (
+          <YouTubeWorkspacePanel
+            skillStore={defaultSkillLibraryStore}
+            skillsVersion={skillsVersion}
+            onSpeakFeedback={onSpeakFeedback}
+          />
+        )}
+
+        {/* App Center Settings → PDF / Doc → JSON Skill Card & Skill Library */}
+        <SkillLibraryDrawer
+          open={skillDrawerOpen}
+          onClose={() => setSkillDrawerOpen(false)}
+          activeApp={activeSkillAppContext}
+          skillStore={defaultSkillLibraryStore}
+          skillsVersion={skillsVersion}
+          onSkillsChanged={() => setSkillsVersion((v) => v + 1)}
+        />
       </div>
     );
   }
 
   // APP CENTRE LANDING GRID (auto-populated installed apps + CHRONOS & QUANTUM HUD cards)
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-slate-100">App Centre</h1>
-        <p className="text-sm text-slate-400">
-          Auto-populated installed apps with native brand icons, built-in CHRONOS &amp; QUANTUM HUD modules, and smart auto-routing.
-        </p>
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-bold text-slate-100">App Centre</h1>
+          <p className="text-sm text-slate-400">
+            Auto-populated installed apps with native brand icons, tabbed WhatsApp &amp; YouTube workspaces, and JSON Skill Card tools.
+          </p>
+        </div>
+        <button
+          type="button"
+          data-testid="app-centre-settings-btn"
+          onClick={() => setSkillDrawerOpen(true)}
+          aria-label="Open App Center Settings & Skill Library"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-cyan-200 bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-400/40 shrink-0 cursor-pointer transition-colors"
+        >
+          <Settings className="w-4 h-4" aria-hidden="true" />
+          <span>Settings &amp; Skills</span>
+        </button>
       </div>
 
       {blockedAppCentreIds.length > 0 && (
@@ -748,6 +817,16 @@ export function AppCentreView({
           })}
         </div>
       )}
+
+      {/* App Center Settings → PDF / Doc → JSON Skill Card & Skill Library */}
+      <SkillLibraryDrawer
+        open={skillDrawerOpen}
+        onClose={() => setSkillDrawerOpen(false)}
+        activeApp={activeSkillAppContext}
+        skillStore={defaultSkillLibraryStore}
+        skillsVersion={skillsVersion}
+        onSkillsChanged={() => setSkillsVersion((v) => v + 1)}
+      />
     </div>
   );
 }

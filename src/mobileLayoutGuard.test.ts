@@ -55,6 +55,7 @@ test('All fixed dialogs/drawers rendered inside HorizontalModeDeck escape via cr
     'src/components/ai/JarvisAiShell.tsx',
     'src/components/ai/CameraCaptureModal.tsx',
     'src/components/VoicePresetBottomSheet.tsx',
+    'src/components/appCentre/WhatsAppWorkspacePanel.tsx',
   ];
 
   for (const rel of mustPortal) {

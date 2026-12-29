@@ -8,7 +8,6 @@ import {
   Cpu,
   Database,
   LayoutGrid,
-  MessageSquare,
   Mic,
   Palette,
   Settings,
@@ -68,7 +67,6 @@ export function SidebarNav({
     {
       title: 'Core OS',
       items: [
-        { id: 'app_chat', label: 'App-Aware Chat', icon: MessageSquare },
         { id: 'command', label: 'Home Dashboard', icon: Terminal },
         { id: 'home_studio', label: 'Home Studio', icon: Palette },
         { id: 'brain', label: 'AI Brain Center', icon: Brain },
