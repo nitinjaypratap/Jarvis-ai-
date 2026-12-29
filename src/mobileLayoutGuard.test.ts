@@ -56,6 +56,12 @@ test('All fixed dialogs/drawers rendered inside HorizontalModeDeck escape via cr
     'src/components/ai/CameraCaptureModal.tsx',
     'src/components/VoicePresetBottomSheet.tsx',
     'src/components/appCentre/WhatsAppWorkspacePanel.tsx',
+    'src/components/whatsapp/DualModeCameraModal.tsx',
+    'src/components/whatsapp/SmartAlbumSheet.tsx',
+    'src/components/whatsapp/MediaSendPreviewModal.tsx',
+    'src/components/whatsapp/WhatsAppCallModal.tsx',
+    'src/components/whatsapp/FloatingJarvisOrb.tsx',
+    'src/components/whatsapp/WhatsAppModeWorkspace.tsx',
   ];
 
   for (const rel of mustPortal) {

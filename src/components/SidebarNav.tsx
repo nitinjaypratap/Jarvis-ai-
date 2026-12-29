@@ -8,6 +8,7 @@ import {
   Cpu,
   Database,
   LayoutGrid,
+  MessageCircle,
   Mic,
   Palette,
   Settings,
@@ -35,15 +36,20 @@ interface SidebarNavProps {
   unreadNotifications: number;
   unreadWhatsapp: number;
   offlineMode: boolean;
+  isAppCentreView?: boolean;
+  onOpenWhatsAppDirect?: () => void;
+  onOpenAppCentreGrid?: () => void;
 }
 
 interface NavGroup {
   title: string;
   items: Array<{
     id: WorkspaceTab;
+    key?: string;
     label: string;
     icon: typeof Terminal;
     badge?: number;
+    action?: 'whatsapp_direct' | 'app_centre_grid';
   }>;
 }
 
@@ -62,6 +68,9 @@ export function SidebarNav({
   unreadNotifications,
   unreadWhatsapp,
   offlineMode,
+  isAppCentreView = false,
+  onOpenWhatsAppDirect,
+  onOpenAppCentreGrid,
 }: SidebarNavProps) {
   const groups: NavGroup[] = [
     {
@@ -77,15 +86,24 @@ export function SidebarNav({
     {
       title: 'Productivity & Comms',
       items: [
+        {
+          id: 'whatsapp',
+          key: 'whatsapp_direct',
+          label: 'WhatsApp',
+          icon: MessageCircle,
+          badge: unreadWhatsapp + unreadNotifications,
+          action: 'whatsapp_direct',
+        },
+        {
+          id: 'whatsapp',
+          key: 'app_centre_grid',
+          label: 'App Centre',
+          icon: LayoutGrid,
+          action: 'app_centre_grid',
+        },
         { id: 'commands', label: 'Automation Engine v2', icon: Workflow },
         { id: 'productivity', label: 'Productivity Suite', icon: CalendarCheck },
         { id: 'contacts', label: 'Contacts Database', icon: Users },
-        {
-          id: 'whatsapp',
-          label: 'App Centre',
-          icon: LayoutGrid,
-          badge: unreadWhatsapp + unreadNotifications,
-        },
       ],
     },
     {
@@ -202,13 +220,24 @@ export function SidebarNav({
           <ul className="space-y-0.5">
             {group.items.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive =
+                item.action === 'whatsapp_direct'
+                  ? activeTab === 'whatsapp' && !isAppCentreView
+                  : item.action === 'app_centre_grid'
+                    ? activeTab === 'whatsapp' && isAppCentreView
+                    : activeTab === item.id;
               return (
-                <li key={item.id}>
+                <li key={item.key ?? item.id}>
                   <button
                     type="button"
                     onClick={() => {
-                      onSelectTab(item.id);
+                      if (item.action === 'whatsapp_direct' && onOpenWhatsAppDirect) {
+                        onOpenWhatsAppDirect();
+                      } else if (item.action === 'app_centre_grid' && onOpenAppCentreGrid) {
+                        onOpenAppCentreGrid();
+                      } else {
+                        onSelectTab(item.id);
+                      }
                       if (isMobile) onCloseMobile();
                     }}
                     aria-current={isActive ? 'page' : undefined}

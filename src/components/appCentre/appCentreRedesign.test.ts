@@ -22,14 +22,17 @@ function createMemoryStorage(): KeyValueStorageLike {
   };
 }
 
-test('App launches on Home Dashboard (command) and removes App-Aware Chat from sidebar', () => {
+test('App launches directly in WhatsApp mode and removes App-Aware Chat from sidebar', () => {
   const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
-  assert.match(appSrc, /useState<WorkspaceTab>\('command'\)/);
+  assert.match(appSrc, /useState<WorkspaceTab>\('whatsapp'\)/);
+  assert.match(appSrc, /<WhatsAppModeWorkspace/);
   assert.doesNotMatch(appSrc, /useState<WorkspaceTab>\('app_chat'\)/);
 
   const sidebarSrc = fs.readFileSync(path.join(ROOT, 'src/components/SidebarNav.tsx'), 'utf8');
   assert.doesNotMatch(sidebarSrc, /App-Aware Chat/);
   assert.doesNotMatch(sidebarSrc, /id:\s*'app_chat'/);
+  assert.match(sidebarSrc, /label:\s*'WhatsApp'/);
+  assert.match(sidebarSrc, /label:\s*'App Centre'/);
 
   // Unmounted screen remains intact (not deleted)
   assert.equal(

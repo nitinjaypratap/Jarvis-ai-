@@ -24,7 +24,7 @@ import type {
   PendingConfirmationAction,
 } from '../../appAware/automation/types';
 import { defaultSkillLibraryStore, type SkillLibraryStore } from '../../appAware/skills/skillStore';
-import { WhatsAppCenterView } from '../WhatsAppCenterView';
+import { WhatsAppModeWorkspace } from '../whatsapp/WhatsAppModeWorkspace';
 import { WhatsAppScheduledSection } from '../WhatsAppScheduledSection';
 import { AskJarvisBar, type AskJarvisFeedback } from './AskJarvisBar';
 
@@ -423,21 +423,13 @@ export function WhatsAppWorkspacePanel({
       >
         {activeTab === 'chat' && (
           <div data-testid="wa-panel-chat" className="w-full max-w-full min-w-0 overflow-x-hidden">
-            <WhatsAppCenterView
-              embedded
+            <WhatsAppModeWorkspace
               contacts={contacts}
-              threads={threads}
-              notifications={notifications}
-              offlineModeForced={offlineModeForced}
-              initialSelectedContact={initialSelectedContact}
-              onSelectThread={onSelectThread}
-              onMarkNotificationRead={onMarkNotificationRead}
-              onReadNotificationsAloud={onReadNotificationsAloud}
-              onOpenWhatsAppDirect={onOpenWhatsAppDirect}
-              onRequestExternalLaunch={onRequestExternalLaunch}
-              onPlacePhoneCall={onPlacePhoneCall}
-              onOpenWhatsAppCall={onOpenWhatsAppCall}
-              onOpenWhatsAppVideo={onOpenWhatsAppVideo}
+              scheduledMessages={scheduledMessages}
+              onSaveScheduledMessage={onSaveScheduledMessage}
+              onCancelScheduledMessage={onCancelScheduledMessage}
+              onSendScheduledNow={onSendScheduledNow}
+              onSpeakFeedback={onSpeakFeedback}
             />
           </div>
         )}

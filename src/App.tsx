@@ -169,6 +169,7 @@ import { HorizontalModeDeck } from './components/HorizontalModeDeck';
 import { JarvisAiShell } from './components/ai/JarvisAiShell';
 import { JarvisTerminalDrawer } from './components/JarvisTerminalDrawer';
 import { AppAwareChatScreen } from './appAware/ui/AppAwareChatScreen';
+import { WhatsAppModeWorkspace } from './components/whatsapp/WhatsAppModeWorkspace';
 import { HomeStudioView } from './components/HomeStudioView';
 import { ChronosQuantumSuite } from './chronos/ChronosQuantumSuite';
 import type { ChronosTabId, SuiteModuleId } from './chronos/types';
@@ -429,7 +430,8 @@ export function AppContent() {
     };
   }, []);
   const [appMode, setAppMode] = useState<AppMode>('home');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('command');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('whatsapp');
+  const [showAppCentreGrid, setShowAppCentreGrid] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
   const [settings, setSettings] = useState<JarvisSettingsState>(loadLocalSettings);
@@ -3589,15 +3591,21 @@ export function AppContent() {
     bannerWallpaper.scope === 'fullscreen';
 
   const isAppChatScreen = activeTab === 'app_chat';
+  const isDirectWhatsAppMode = activeTab === 'whatsapp' && !showAppCentreGrid;
   const isCompactHomeHud = activeTab === 'command';
+
+  const handleSelectNavTab = useCallback((tab: WorkspaceTab) => {
+    setShowAppCentreGrid(false);
+    setActiveTab(tab);
+  }, []);
 
   const homeScreen = (
     <div
       className={`text-slate-100 w-full max-w-full overflow-x-hidden flex flex-col relative ${
-        isAppChatScreen || isCompactHomeHud ? 'h-[100dvh] overflow-hidden' : 'min-h-full'
+        isAppChatScreen || isDirectWhatsAppMode || isCompactHomeHud ? 'h-[100dvh] overflow-hidden' : 'min-h-full'
       }`}
     >
-      {hasFullscreenCustomWallpaper && !isAppChatScreen && (
+      {hasFullscreenCustomWallpaper && !isAppChatScreen && !isDirectWhatsAppMode && (
         <div
           aria-hidden="true"
           data-testid="fullscreen-wallpaper-layer"
@@ -3623,14 +3631,112 @@ export function AppContent() {
         </div>
       )}
 
-      {isAppChatScreen ? (
+      {isDirectWhatsAppMode ? (
         <>
           <SidebarNav
             activeTab={activeTab}
-            onSelectTab={setActiveTab}
+            onSelectTab={handleSelectNavTab}
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
             drawerOnly
+            isAppCentreView={false}
+            onOpenWhatsAppDirect={() => {
+              setShowAppCentreGrid(false);
+              setActiveTab('whatsapp');
+            }}
+            onOpenAppCentreGrid={() => {
+              setShowAppCentreGrid(true);
+              setActiveTab('whatsapp');
+            }}
+            onOpenAi={() => navigateAppMode('ai')}
+            onOpenTerminal={() => setTerminalOpen(true)}
+            fxEnabled={homeConfig.animationsEnabled}
+            onToggleFx={() => {
+              setHomeConfig((prev) => {
+                const next = { ...prev, animationsEnabled: !prev.animationsEnabled };
+                saveHomeStudioConfig(next);
+                return next;
+              });
+            }}
+            sfxMuted={sfxMuted}
+            onToggleSfxMute={toggleSfxMute}
+            unreadNotifications={unreadNotifCount}
+            unreadWhatsapp={unreadWhatsappCount}
+            offlineMode={settings.offlineModeForced || !brainTelemetry.online}
+          />
+          {ringingAlarm && (
+            <div
+              role="alert"
+              className="relative z-20 shrink-0 flex items-center justify-between gap-4 px-4 py-2.5 bg-sky-500/20 border-b border-sky-400/40"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BellRing className="w-4 h-4 text-sky-300 shrink-0" aria-hidden="true" />
+                <p className="text-xs font-semibold text-slate-100 truncate">
+                  Alarm: {ringingAlarm.label} · {formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopNativeAlarmSound();
+                  setRingingAlarm(null);
+                }}
+                className="px-3 py-1 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          <div className="relative z-10 flex-1 min-h-0">
+            <WhatsAppModeWorkspace
+              standalone
+              contacts={workspace.contacts}
+              scheduledMessages={scheduledMessages}
+              onSaveScheduledMessage={(msg) => {
+                setScheduledMessages((prev) => {
+                  const exists = prev.some((m) => m.id === msg.id);
+                  if (exists) return prev.map((m) => (m.id === msg.id ? msg : m));
+                  return [msg, ...prev];
+                });
+                logActivity('Scheduled WhatsApp Saved', `${msg.contactName}`, 'comms');
+              }}
+              onCancelScheduledMessage={(id) => {
+                setScheduledMessages((prev) =>
+                  prev.map((m) => (m.id === id ? { ...m, status: 'cancelled' } : m)),
+                );
+              }}
+              onSendScheduledNow={(msg) => {
+                const nowIso = new Date().toISOString();
+                setScheduledMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === msg.id ? { ...m, status: 'sent', sentAtIso: nowIso } : m,
+                  ),
+                );
+                speakText(`Sending scheduled message to ${msg.contactName}`);
+              }}
+              onOpenMenu={() => setMobileMenuOpen(true)}
+              onOpenAppCentre={() => setShowAppCentreGrid(true)}
+              onSpeakFeedback={speakText}
+            />
+          </div>
+        </>
+      ) : isAppChatScreen ? (
+        <>
+          <SidebarNav
+            activeTab={activeTab}
+            onSelectTab={handleSelectNavTab}
+            mobileOpen={mobileMenuOpen}
+            onCloseMobile={() => setMobileMenuOpen(false)}
+            drawerOnly
+            isAppCentreView={showAppCentreGrid}
+            onOpenWhatsAppDirect={() => {
+              setShowAppCentreGrid(false);
+              setActiveTab('whatsapp');
+            }}
+            onOpenAppCentreGrid={() => {
+              setShowAppCentreGrid(true);
+              setActiveTab('whatsapp');
+            }}
             onOpenAi={() => navigateAppMode('ai')}
             onOpenTerminal={() => setTerminalOpen(true)}
             fxEnabled={homeConfig.animationsEnabled}
@@ -3684,7 +3790,7 @@ export function AppContent() {
       <div className="relative z-10 shrink-0">
         <TopBar
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={handleSelectNavTab}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenAi={() => navigateAppMode('ai')}
           onOpenStudy={() => openChronosSuite('chronos', 'schedule')}
@@ -3718,9 +3824,18 @@ export function AppContent() {
       >
         <SidebarNav
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={handleSelectNavTab}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
+          isAppCentreView={showAppCentreGrid}
+          onOpenWhatsAppDirect={() => {
+            setShowAppCentreGrid(false);
+            setActiveTab('whatsapp');
+          }}
+          onOpenAppCentreGrid={() => {
+            setShowAppCentreGrid(true);
+            setActiveTab('whatsapp');
+          }}
           onOpenAi={() => navigateAppMode('ai')}
           onOpenTerminal={() => setTerminalOpen(true)}
           fxEnabled={homeConfig.animationsEnabled}
