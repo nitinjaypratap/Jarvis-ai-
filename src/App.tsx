@@ -125,10 +125,14 @@ import {
   type ScheduledWhatsAppMessage,
 } from './utils/appCentre';
 import {
-  buildYouTubeAutoPlayUrls,
   extractYouTubeQuery,
   type ExecutableCommandStep,
 } from './utils/commandRoutines';
+import {
+  buildYouTubePlaybackUrls,
+  executeYouTubeCommand,
+  parseYouTubeVoiceIntent,
+} from './utils/youtubeAutomation';
 import {
   createTerminalLog,
   parseJarvisCli,
@@ -3007,7 +3011,6 @@ export function AppContent() {
             break;
           }
           case 'SEARCH_WEB':
-          case 'PLAY_MUSIC':
             if (p?.url) {
               const label = p.appName
                 ? `Launch ${p.appName}`
@@ -3015,12 +3018,28 @@ export function AppContent() {
                   ? `Open "${p.searchQuery}"`
                   : 'Open Link';
               setLaunchAction({ label, url: p.url });
-              logActivity(plan.actionType === 'PLAY_MUSIC' ? 'Queued Music' : 'Web Search', label, 'system');
+              logActivity('Web Search', label, 'system');
               if (isNativeAndroid()) {
                 openExternalUrl(p.url);
               }
             }
             break;
+          case 'PLAY_MUSIC': {
+            const query = p?.searchQuery || extractYouTubeQuery(rawCommand) || 'focus instrumental music';
+            const report = executeYouTubeCommand({ action: 'youtube.autoplay', query });
+            const fallbackUrl = report.url || buildYouTubePlaybackUrls(query).searchUrl;
+            setLaunchAction({
+              label: report.statusLabel === 'Playing' ? `Playing "${query}"` : `Open "${query}"`,
+              url: fallbackUrl,
+            });
+            logActivity(
+              `YouTube: ${report.statusLabel}`,
+              `${query} [${report.mode}]`,
+              'automation',
+            );
+            spoken = `[${report.statusLabel}] ${report.message}`;
+            break;
+          }
           default:
             break;
         }
@@ -3264,6 +3283,42 @@ export function AppContent() {
         }
       }
 
+      const ytIntent = parseYouTubeVoiceIntent(rawCommand);
+      if (ytIntent && ytIntent.action !== 'youtube.volume') {
+        setFeelPhase('Executing');
+        const report = executeYouTubeCommand(ytIntent);
+        const targetUrl =
+          report.url ||
+          (ytIntent.query ? buildYouTubePlaybackUrls(ytIntent.query).searchUrl : undefined);
+        if (targetUrl) {
+          setLaunchAction({
+            label:
+              report.statusLabel === 'Playing'
+                ? `Playing "${ytIntent.query}"`
+                : `Open "${ytIntent.query || 'YouTube'}"`,
+            url: targetUrl,
+          });
+        }
+        logActivity(
+          `YouTube: ${report.statusLabel}`,
+          `${ytIntent.query || ytIntent.action} [${report.mode}]`,
+          'automation',
+        );
+        const spokenMsg = `[${report.statusLabel}] ${report.message}`;
+        appendMessage({
+          role: 'jarvis',
+          text: spokenMsg,
+          actionSummary: report.statusLabel.toLowerCase(),
+          source: 'local',
+        });
+        speakText(report.message);
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
+        return;
+      }
+
       const localPlan = parseLocalCommand(rawCommand, {
         tasks: workspace.tasks,
         notes: workspace.notes,
@@ -3274,6 +3329,44 @@ export function AppContent() {
       if (localPlan) {
         setFeelPhase('Executing');
         executePlan(localPlan, 'local', rawCommand);
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
+        return;
+      }
+
+      if (ytIntent && ytIntent.action === 'youtube.volume') {
+        setFeelPhase('Executing');
+        const report = executeYouTubeCommand(ytIntent, {
+          adjustLocalVolume: (direction, percent) => {
+            const cur = hardwareRef.current.volumePercent;
+            const next =
+              direction === 'set' && typeof percent === 'number'
+                ? percent
+                : direction === 'mute'
+                  ? 0
+                  : direction === 'unmute'
+                    ? 50
+                    : direction === 'up'
+                      ? Math.min(100, cur + 15)
+                      : Math.max(0, cur - 15);
+            handleSetVolumePercent(next);
+            return next;
+          },
+        });
+        logActivity(
+          `Volume: ${report.statusLabel}`,
+          `${report.message} [${report.mode}]`,
+          'system',
+        );
+        appendMessage({
+          role: 'jarvis',
+          text: `[${report.statusLabel}] ${report.message}`,
+          actionSummary: report.statusLabel.toLowerCase(),
+          source: 'local',
+        });
+        speakText(report.message);
         const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
         setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
         setOrbState('idle');
@@ -3541,10 +3634,12 @@ export function AppContent() {
       executePlan,
       handleCancelPending,
       handleConfirmPending,
+      handleSetVolumePercent,
       logActivity,
       memoryLayerSettings,
       settings.brain,
       settings.offlineModeForced,
+      speakText,
       workspace.alarms,
       workspace.events,
       workspace.memories,
@@ -4572,13 +4667,35 @@ export function AppContent() {
                   }
                   case 'youtube_search': {
                     const q = extractYouTubeQuery(param) || param;
-                    const yt = buildYouTubeAutoPlayUrls(q);
-                    openExternalUrl(yt.searchUrl);
-                    logActivity('Orchestrator: YouTube Auto-Play', yt.query, 'automation');
+                    const report = executeYouTubeCommand(
+                      { action: 'youtube.autoplay', query: q },
+                      {
+                        adjustLocalVolume: (direction, percent) => {
+                          const cur = hardwareRef.current.volumePercent;
+                          const next =
+                            direction === 'set' && typeof percent === 'number'
+                              ? percent
+                              : direction === 'mute'
+                                ? 0
+                                : direction === 'unmute'
+                                  ? 50
+                                  : direction === 'up'
+                                    ? Math.min(100, cur + 15)
+                                    : Math.max(0, cur - 15);
+                          handleSetVolumePercent(next);
+                          return next;
+                        },
+                      },
+                    );
+                    logActivity(
+                      `Orchestrator: YouTube (${report.statusLabel})`,
+                      `${q} [${report.mode}]`,
+                      'automation',
+                    );
                     return {
-                      ok: true,
-                      message: `Auto-playing "${yt.query}" on YouTube.`,
-                      embedUrl: yt.embedAutoPlayUrl,
+                      ok: report.ok,
+                      message: `[${report.statusLabel}] ${report.message}`,
+                      embedUrl: report.embedUrl,
                     };
                   }
                   case 'search': {
@@ -4901,12 +5018,22 @@ export function AppContent() {
           }
           const cmdText = parsed.kind === 'exec' ? parsed.command : parsed.command;
           if (/youtube/i.test(cmdText)) {
-            const q = extractYouTubeQuery(cmdText) || cmdText;
-            const yt = buildYouTubeAutoPlayUrls(q);
-            pushTerminalLog('agent', 'Device Agent', `YouTube Auto-Play intent: ${yt.searchUrl}`, {
-              jsonPayload: yt,
-            });
-            openExternalUrl(yt.searchUrl);
+            const ytIntent = parseYouTubeVoiceIntent(cmdText) ?? {
+              action: 'youtube.autoplay' as const,
+              query: extractYouTubeQuery(cmdText) || cmdText,
+            };
+            const report = executeYouTubeCommand(ytIntent);
+            pushTerminalLog(
+              'agent',
+              'Device Agent',
+              `YouTube [${report.statusLabel}] (${report.mode}): ${report.message}`,
+              { jsonPayload: { ...report } },
+            );
+            logActivity(
+              `Terminal: YouTube (${report.statusLabel})`,
+              `${ytIntent.query || ytIntent.action} [${report.mode}]`,
+              'automation',
+            );
             return;
           }
           pushTerminalLog('agent', 'Coordinator -> Planner', `Executing command: "${cmdText}"`);

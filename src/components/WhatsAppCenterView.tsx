@@ -4,7 +4,6 @@ import {
   Check,
   Contact,
   ExternalLink,
-  Mail,
   MessageSquare,
   Mic,
   MicOff,
@@ -129,7 +128,6 @@ export function WhatsAppCenterView({
   embedded = false,
   scheduledSection,
 }: WhatsAppCenterViewProps) {
-  const [platform, setPlatform] = useState<'whatsapp' | 'telegram' | 'email'>('whatsapp');
   const [recipient, setRecipient] = useState(initialSelectedContact?.phone || '');
   const [selectedProfile, setSelectedProfile] = useState<ContactProfile | null>(() =>
     initialSelectedContact
@@ -145,7 +143,6 @@ export function WhatsAppCenterView({
       : null,
   );
   const [selectedPhoneIndex, setSelectedPhoneIndex] = useState(0);
-  const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [drafting, setDrafting] = useState(false);
   const [rewritingTone, setRewritingTone] = useState<RewriteTone | null>(null);
@@ -178,7 +175,6 @@ export function WhatsAppCenterView({
 
   useEffect(() => {
     if (initialSelectedContact) {
-      setPlatform('whatsapp');
       setRecipient(initialSelectedContact.phone);
       setSelectedProfile({
         name: initialSelectedContact.name,
@@ -444,7 +440,6 @@ export function WhatsAppCenterView({
   );
 
   const beginContactListeningStep = useCallback(() => {
-    setPlatform('whatsapp');
     setComposerHint(null);
     setVoiceFlowState('listening_contact');
     voiceFlowRef.current = 'listening_contact';
@@ -547,7 +542,6 @@ export function WhatsAppCenterView({
   }, [stopAllVoiceListening]);
 
   const handleSelectSavedContact = (contact: JarvisContact) => {
-    setPlatform('whatsapp');
     setRecipient(contact.phone);
     setSelectedProfile({
       name: contact.name,
@@ -710,7 +704,7 @@ export function WhatsAppCenterView({
     setDrafting(true);
     setDraftError(null);
     try {
-      const prompt = `Draft a concise, polite ${platform} message to ${selectedProfile?.name || recipient || 'the recipient'}${subject ? ` regarding "${subject}"` : ''}. Context/notes: ${message || 'Follow up professionally.'}`;
+      const prompt = `Draft a concise, polite WhatsApp message to ${selectedProfile?.name || recipient || 'the recipient'}. Context/notes: ${message || 'Follow up professionally.'}`;
       const res = await fetch(resolveApiUrl('/api/jarvis/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -735,20 +729,14 @@ export function WhatsAppCenterView({
     }
   };
 
-  const buildLaunchUrl = () => {
-    const encodedBody = encodeURIComponent(message.trim());
-    if (platform === 'whatsapp') return buildWhatsAppUrl(recipient, message);
-    if (platform === 'telegram') return `https://t.me/share/url?url=&text=${encodedBody}`;
-    const encodedSubject = encodeURIComponent(subject.trim() || 'Message from JARVIS');
-    return `mailto:${encodeURIComponent(selectedProfile?.email || recipient.trim())}?subject=${encodedSubject}&body=${encodedBody}`;
-  };
+  const buildLaunchUrl = () => buildWhatsAppUrl(recipient, message);
 
   const handlePreviewLaunch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!message.trim()) return;
     if (isVoiceTyping || voiceFlowState !== 'idle') stopAllVoiceListening();
     onRequestExternalLaunch(
-      `Open ${platform === 'email' ? 'Email Client' : platform === 'whatsapp' ? 'WhatsApp' : 'Telegram'}`,
+      'Open WhatsApp',
       buildLaunchUrl(),
       selectedProfile,
       message.trim(),
@@ -794,7 +782,6 @@ export function WhatsAppCenterView({
                     if (matched) {
                       handleSelectSavedContact(matched);
                     } else {
-                      setPlatform('whatsapp');
                       setRecipient(thread.phone);
                       setSelectedProfile({
                         name: thread.contactName,
@@ -892,26 +879,12 @@ export function WhatsAppCenterView({
                 </h2>
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-slate-900/90 border border-slate-800 rounded-lg">
-                {(['whatsapp', 'telegram', 'email'] as const).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setPlatform(p)}
-                    className={`px-3 py-1 text-xs font-medium rounded-md capitalize transition-colors cursor-pointer ${
-                      platform === p
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
+              <span className="px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-400/35">
+                WhatsApp Only
+              </span>
             </div>
 
-            {platform === 'whatsapp' && (
-              <div className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-slate-200">
                     Voice-First Call &amp; WhatsApp Flow
@@ -954,16 +927,11 @@ export function WhatsAppCenterView({
                   )}
                 </button>
               </div>
-            )}
 
             <form onSubmit={handlePreviewLaunch} className="space-y-4">
               <div>
                 <label htmlFor="comm-recipient" className="block text-xs font-medium text-slate-300 mb-1.5">
-                  {platform === 'email'
-                    ? 'Recipient Email'
-                    : platform === 'whatsapp'
-                      ? 'Recipient Phone or Contact Name'
-                      : 'Recipient / Channel'}
+                  Recipient Phone or Contact Name
                 </label>
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                   <input
@@ -971,13 +939,7 @@ export function WhatsAppCenterView({
                     type="text"
                     value={recipient}
                     onChange={(e) => setRecipient(e.target.value)}
-                    placeholder={
-                      platform === 'email'
-                        ? 'colleague@company.com'
-                        : platform === 'whatsapp'
-                          ? '+919876543210 or contact name'
-                          : '@username'
-                    }
+                    placeholder="+919876543210 or contact name"
                     className="flex-1 min-w-0 w-full sm:w-auto px-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
                   />
                   <VoiceDictationButton
@@ -986,30 +948,26 @@ export function WhatsAppCenterView({
                     size="xs"
                     label="Dictate recipient"
                   />
-                  {platform === 'whatsapp' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleLookupTypedContact}
-                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Search className="w-3.5 h-3.5" aria-hidden="true" />
-                        Find
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handlePickFromContacts()}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Contact className="w-3.5 h-3.5" aria-hidden="true" />
-                        Pick from Contacts
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleLookupTypedContact}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                    Find
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePickFromContacts()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Contact className="w-3.5 h-3.5" aria-hidden="true" />
+                    Pick from Contacts
+                  </button>
                 </div>
               </div>
 
-              {selectedProfile && platform === 'whatsapp' && (
+              {selectedProfile && (
                 <ContactProfileCard
                   profile={selectedProfile}
                   selectedPhoneIndex={selectedPhoneIndex}
@@ -1028,30 +986,6 @@ export function WhatsAppCenterView({
                     }
                   }}
                 />
-              )}
-
-              {platform === 'email' && (
-                <div>
-                  <label htmlFor="comm-subject" className="block text-xs font-medium text-slate-300 mb-1.5">
-                    Subject
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="comm-subject"
-                      type="text"
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      placeholder="Project status update"
-                      className="flex-1 min-w-0 px-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
-                    />
-                    <VoiceDictationButton
-                      value={subject}
-                      onChangeValue={setSubject}
-                      size="xs"
-                      label="Dictate email subject"
-                    />
-                  </div>
-                </div>
               )}
 
               <div className="space-y-2.5">
@@ -1153,11 +1087,7 @@ export function WhatsAppCenterView({
                   disabled={!message.trim()}
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:bg-slate-700 disabled:text-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {platform === 'email' ? (
-                    <Mail className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <Send className="w-4 h-4" aria-hidden="true" />
-                  )}
+                  <Send className="w-4 h-4" aria-hidden="true" />
                   Review &amp; Open
                 </button>
               </div>

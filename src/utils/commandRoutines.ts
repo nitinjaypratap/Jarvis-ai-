@@ -1,4 +1,5 @@
 import { parseAlarmTime, parseTimerDurationSeconds } from './jarvisCommands';
+import { buildYouTubePlaybackUrls, cleanYouTubeSearchQuery } from './youtubeAutomation';
 
 export type ExecutableStepActionType =
   | 'summarize_notes'
@@ -115,23 +116,11 @@ export function buildYouTubeAutoPlayUrls(query: string): {
   searchUrl: string;
   embedAutoPlayUrl: string;
 } {
-  const clean = query.trim();
-  const encoded = encodeURIComponent(clean);
-  return {
-    query: clean,
-    searchUrl: `https://www.youtube.com/results?search_query=${encoded}`,
-    embedAutoPlayUrl: `https://www.youtube.com/embed?listType=search&list=${encoded}&autoplay=1`,
-  };
+  return buildYouTubePlaybackUrls(query);
 }
 
 export function extractYouTubeQuery(rawText: string): string {
-  return rawText
-    .replace(
-      /\b(open|on|in|youtube|yt|search|karke|kar\s+ke|play|karo|chalao|bajao|kholo|for|par|pe|please|video|song|gaana)\b/gi,
-      ' ',
-    )
-    .replace(/\s+/g, ' ')
-    .trim();
+  return cleanYouTubeSearchQuery(rawText);
 }
 
 export function requiresStepConfirmation(action: ExecutableStepActionType): boolean {

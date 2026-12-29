@@ -28,7 +28,12 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { speakNativeOrWeb } from '../lib/nativeBridge';
+import {
+  hasNativeAndroidTts,
+  isNativeAndroid,
+  resolveActiveVoiceSourceBadge,
+  speakNativeOrWeb,
+} from '../lib/nativeBridge';
 import type { VoiceSettings, VoiceTelemetry } from '../types/jarvis';
 import { isSafeAppUrl } from '../utils/appCentre';
 import {
@@ -61,6 +66,7 @@ import {
   VOICE_ENGINES_COMPAT,
   buildSubPresetDirective,
   loadCustomVoiceProfiles,
+  loadUnifiedVoiceProfile,
   saveCustomVoiceProfiles,
   saveSelectedSubPresetId,
   saveUnifiedVoiceProfile,
@@ -70,14 +76,20 @@ import {
 import {
   ANDROID_LAN_SERVER_HINT,
   DEFAULT_LOCAL_VOICE_SERVER_URL,
-  LOCAL_VOICE_START_COMMAND,
-  checkLocalVoiceHealth,
   cloneVoiceOnLocalServer,
+  getLocalVoiceStartCommand,
+  isLocalVoiceHealthEqual,
   loadLocalVoiceServerUrl,
+  probeLocalVoiceCapabilities,
   saveLocalVoiceServerUrl,
   transcribeViaLocalWhisper,
   type LocalVoiceHealth,
 } from '../lib/localVoiceServer';
+import {
+  createDualModeMicController,
+  formatMicDurationMs,
+  type DualModeMicController,
+} from '../utils/dualModeMic';
 import { VoiceDictationButton } from './VoiceDictationButton';
 import {
   VoicePresetBottomSheet,
@@ -229,28 +241,78 @@ export function VoiceCenterView({
   const [isCheckingLocal, setIsCheckingLocal] = useState(false);
   const [isCloningRemote, setIsCloningRemote] = useState(false);
   const [copiedStartCmd, setCopiedStartCmd] = useState(false);
+  const [useLanStartCmd, setUseLanStartCmd] = useState(() => isNativeAndroid());
   const [isWhisperRecording, setIsWhisperRecording] = useState(false);
   const [isWhisperTranscribing, setIsWhisperTranscribing] = useState(false);
+  const [whisperDurationMs, setWhisperDurationMs] = useState(0);
   const [whisperTranscript, setWhisperTranscript] = useState<string>('');
   const [whisperError, setWhisperError] = useState<string | null>(null);
-  const whisperRecorderRef = useRef<MediaRecorder | null>(null);
-  const whisperChunksRef = useRef<Blob[]>([]);
+  const [hasActiveClonedVoice, setHasActiveClonedVoice] = useState<boolean>(() => {
+    const unified = loadUnifiedVoiceProfile();
+    return Boolean(unified?.ttsEngine === 'local_neural' && unified.localVoiceId);
+  });
+  const [lastProbeMessage, setLastProbeMessage] = useState<string>('');
+  const [loopbackOnAndroidWarning, setLoopbackOnAndroidWarning] = useState<boolean>(false);
+  const healthCheckInFlightRef = useRef<Promise<LocalVoiceHealth> | null>(null);
+  const healthDebounceRef = useRef<number | null>(null);
+  const dualMicRef = useRef<DualModeMicController | null>(null);
+  const localHealthRef = useRef<LocalVoiceHealth>(localHealth);
+  localHealthRef.current = localHealth;
+  const localServerUrlRef = useRef<string>(localServerUrl);
+  localServerUrlRef.current = localServerUrl;
 
-  const refreshLocalHealth = useCallback(async (urlOverride?: string) => {
-    setIsCheckingLocal(true);
-    const target = saveLocalVoiceServerUrl(urlOverride ?? localServerUrl);
-    setLocalServerUrl(target);
-    const status = await checkLocalVoiceHealth(target);
-    setLocalHealth(status);
-    setIsCheckingLocal(false);
-    return status;
-  }, [localServerUrl]);
+  const refreshLocalHealth = useCallback(
+    async (urlOverride?: string): Promise<LocalVoiceHealth> => {
+      if (healthCheckInFlightRef.current && !urlOverride) {
+        return healthCheckInFlightRef.current;
+      }
+      const target = saveLocalVoiceServerUrl(urlOverride ?? localServerUrlRef.current);
+      setLocalServerUrl((prev) => (prev === target ? prev : target));
+      setIsCheckingLocal(true);
+      const task = probeLocalVoiceCapabilities({
+        baseUrl: target,
+        timeoutMs: 2500,
+        isNativeAndroid: isNativeAndroid(),
+      }).then((probe) => {
+        const nextHealth: LocalVoiceHealth = {
+          connected: probe.connected,
+          url: probe.serverUrl,
+          xtts: probe.xttsReady,
+          whisper: probe.whisperReady,
+          xttsLoaded: probe.xttsLoaded,
+          whisperLoaded: probe.whisperLoaded,
+          voicesCount: probe.voicesCount,
+          error: probe.error,
+        };
+        setLocalHealth((prev) => (isLocalVoiceHealthEqual(prev, nextHealth) ? prev : nextHealth));
+        setLastProbeMessage((prev) => (prev === probe.message ? prev : probe.message));
+        setLoopbackOnAndroidWarning(probe.isLoopbackOnAndroid);
+        return nextHealth;
+      }).finally(() => {
+        healthCheckInFlightRef.current = null;
+        if (healthDebounceRef.current !== null) {
+          window.clearTimeout(healthDebounceRef.current);
+        }
+        healthDebounceRef.current = window.setTimeout(() => {
+          setIsCheckingLocal(false);
+          healthDebounceRef.current = null;
+        }, 200);
+      });
+      healthCheckInFlightRef.current = task;
+      return task;
+    },
+    [],
+  );
 
   useEffect(() => {
-    void checkLocalVoiceHealth(loadLocalVoiceServerUrl(), 1500).then((status) => {
-      setLocalHealth(status);
-    });
-  }, []);
+    void refreshLocalHealth(loadLocalVoiceServerUrl());
+    return () => {
+      if (healthDebounceRef.current !== null) {
+        window.clearTimeout(healthDebounceRef.current);
+        healthDebounceRef.current = null;
+      }
+    };
+  }, [refreshLocalHealth]);
 
   // User Input & Habits
   const [habits, setHabits] = useState<VoiceHabitStore>(() => loadVoiceHabitStore());
@@ -286,6 +348,18 @@ export function VoiceCenterView({
 
   useEffect(() => {
     saveVoiceTtsConfig(ttsConfig);
+    const unified = loadUnifiedVoiceProfile();
+    if (unified) {
+      saveUnifiedVoiceProfile({
+        ...unified,
+        speed: ttsConfig.rate,
+        pitch: ttsConfig.pitch,
+        volume: ttsConfig.volume,
+        warmth: ttsConfig.warmth ?? unified.warmth ?? 0.72,
+        expressiveness: ttsConfig.expressiveness ?? unified.expressiveness ?? 0.72,
+        updatedAtIso: new Date().toISOString(),
+      });
+    }
   }, [ttsConfig]);
 
   useEffect(() => {
@@ -328,6 +402,8 @@ export function VoiceCenterView({
           : next,
       );
       setDnaProfile(loadNeuralVoiceDnaProfile());
+      const unified = loadUnifiedVoiceProfile();
+      setHasActiveClonedVoice(Boolean(unified?.ttsEngine === 'local_neural' && unified.localVoiceId));
     };
     window.addEventListener('jarvis-tts-state', onTtsState);
     window.addEventListener('jarvis-persona-changed', onPersonaSync);
@@ -391,6 +467,8 @@ export function VoiceCenterView({
       if (recTimerRef.current !== null) window.clearInterval(recTimerRef.current);
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
       if (audioCtxRef.current) void audioCtxRef.current.close().catch(() => undefined);
+      dualMicRef.current?.dispose();
+      dualMicRef.current = null;
     };
   }, []);
 
@@ -443,6 +521,7 @@ export function VoiceCenterView({
       aiGeneratedDisclosure: true,
       updatedAtIso: new Date().toISOString(),
     });
+    setHasActiveClonedVoice(false);
     if (personaId === 'girlfriend' || personaId === 'bestie') {
       setPresetSheetMode(personaId);
     }
@@ -505,6 +584,7 @@ export function VoiceCenterView({
       aiGeneratedDisclosure: true,
       updatedAtIso: new Date().toISOString(),
     });
+    setHasActiveClonedVoice(false);
     setStudioNotice(
       `Activated "${preset.name}" — Pitch ${params.pitch.toFixed(2)} · Speed ${params.rate.toFixed(2)}× · Warmth ${Math.round(params.warmth * 100)}%.`,
     );
@@ -544,6 +624,7 @@ export function VoiceCenterView({
       aiGeneratedDisclosure: true,
       updatedAtIso: new Date().toISOString(),
     });
+    setHasActiveClonedVoice(isLocalNeural);
     setStudioNotice(
       isLocalNeural
         ? localHealth.connected
@@ -557,6 +638,10 @@ export function VoiceCenterView({
     const next = customProfiles.filter((p) => p.id !== id);
     setCustomProfiles(next);
     saveCustomVoiceProfiles(next);
+    const unified = loadUnifiedVoiceProfile();
+    if (unified?.customProfileId === id || unified?.profileId === id) {
+      setHasActiveClonedVoice(false);
+    }
     setStudioNotice('Deleted custom voice profile from local storage.');
   };
 
@@ -834,59 +919,80 @@ export function VoiceCenterView({
   };
 
   const stopWhisperRecording = () => {
-    if (whisperRecorderRef.current && whisperRecorderRef.current.state !== 'inactive') {
-      whisperRecorderRef.current.stop();
-    }
+    dualMicRef.current?.stop();
     setIsWhisperRecording(false);
+    setWhisperDurationMs(0);
+  };
+
+  const cancelWhisperRecording = () => {
+    dualMicRef.current?.cancel();
+    setIsWhisperRecording(false);
+    setIsWhisperTranscribing(false);
+    setWhisperDurationMs(0);
+  };
+
+  const getOrCreateDualMic = () => {
+    if (!dualMicRef.current) {
+      dualMicRef.current = createDualModeMicController(
+        {
+          onSnapshot: (snap) => {
+            setIsWhisperRecording(snap.phase === 'dictating' || snap.phase === 'recording');
+            setIsWhisperTranscribing(snap.phase === 'transcribing');
+            setWhisperDurationMs(snap.durationMs);
+            if (snap.error) {
+              setWhisperError(snap.error);
+            }
+          },
+          onDictationResult: (res) => {
+            setIsWhisperTranscribing(false);
+            if (!res.ok) {
+              setWhisperError(res.error || 'Dictation failed.');
+              return;
+            }
+            setWhisperError(null);
+            setWhisperTranscript(res.text || '(No speech detected)');
+            if (res.text) {
+              setCommandInput(res.text);
+            }
+          },
+          onVoiceNoteComplete: (note) => {
+            setWhisperTranscript(
+              `Voice note captured (${formatMicDurationMs(note.durationMs)}, ${Math.max(1, Math.round(note.blob.size / 1024))} KB).`,
+            );
+          },
+          onVoiceNoteCancelled: () => {
+            setWhisperError(null);
+          },
+        },
+        {
+          isLocalWhisperReady: () => localHealthRef.current.connected && localHealthRef.current.whisper,
+          transcribeWithWhisper: async (blob) =>
+            transcribeViaLocalWhisper({
+              blob,
+              filename: 'dictation.webm',
+              language: voice.language,
+              baseUrl: localServerUrlRef.current,
+            }),
+        },
+        { lang: voice.language },
+      );
+    }
+    return dualMicRef.current;
   };
 
   const startWhisperRecording = async () => {
     setWhisperError(null);
     const health = await refreshLocalHealth(localServerUrl);
-    if (!health.connected) {
+    if (!health.connected || !health.whisper) {
       setWhisperError(
-        `Disconnected — start local_voice_server/server.py on ${localServerUrl} to use local Whisper STT.`,
+        health.connected
+          ? `Connected to ${localServerUrl}, but faster-whisper is unavailable on the server.`
+          : `Disconnected — start local_voice_server/server.py on ${localServerUrl} to use local Whisper STT.`,
       );
       return;
     }
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setWhisperError('Microphone recording is unavailable in this browser.');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      whisperChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) whisperChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(whisperChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-        setIsWhisperTranscribing(true);
-        const res = await transcribeViaLocalWhisper({
-          blob,
-          filename: 'dictation.webm',
-          language: voice.language,
-          baseUrl: localServerUrl,
-        });
-        setIsWhisperTranscribing(false);
-        if (!res.ok) {
-          setWhisperError(res.error || 'Whisper transcription failed.');
-          return;
-        }
-        setWhisperTranscript(res.text || '(No speech detected)');
-        if (res.text) {
-          setCommandInput(res.text);
-        }
-      };
-      whisperRecorderRef.current = recorder;
-      recorder.start();
-      setIsWhisperRecording(true);
-    } catch {
-      setWhisperError('Microphone permission denied for local Whisper dictation.');
-      setIsWhisperRecording(false);
-    }
+    const ctrl = getOrCreateDualMic();
+    await ctrl.startDictation();
   };
 
   const handleSaveYouTubeReference = (e: React.FormEvent) => {
@@ -1008,6 +1114,12 @@ export function VoiceCenterView({
   const activeDeviceKind = classifyAudioInputDevice(voice.selectedMicLabel);
   const currentMoodPreset = getVoiceMoodPreset(ttsConfig.personaId);
   const heroActive = isRecordingSample || isSpeakingPreview || isCapturing;
+  const activeVoiceSourceBadge = resolveActiveVoiceSourceBadge({
+    localXttsConnected: localHealth.connected && localHealth.xtts,
+    hasActiveClonedVoice,
+    hasNativeAndroidTts: hasNativeAndroidTts(),
+  });
+  const activeStartCommand = getLocalVoiceStartCommand({ lan: useLanStartCmd });
 
   return (
     <div className="space-y-6">
@@ -1057,6 +1169,18 @@ export function VoiceCenterView({
                 </span>
                 <span className="px-2.5 py-1 rounded-md bg-slate-900/90 text-slate-300 border border-slate-700 font-mono tabular-nums">
                   P {ttsConfig.pitch.toFixed(2)} · R {ttsConfig.rate.toFixed(2)} · V {Math.round(ttsConfig.volume * 100)}%
+                </span>
+                <span
+                  data-testid="hero-voice-source-badge"
+                  className={`px-2.5 py-1 rounded-md border font-medium ${
+                    activeVoiceSourceBadge === 'Local XTTSv2 Cloned'
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40'
+                      : activeVoiceSourceBadge === 'Android TTS (Preset Applied)'
+                        ? 'bg-sky-500/15 text-sky-200 border-sky-400/40'
+                        : 'bg-slate-900/90 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  {activeVoiceSourceBadge}
                 </span>
                 <span
                   className={`px-2.5 py-1 rounded-md border font-medium ${
@@ -1304,6 +1428,44 @@ export function VoiceCenterView({
                   />
                 </label>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1.5 text-xs text-slate-300">
+                  <span className="flex items-center justify-between">
+                    <span>Warmth</span>
+                    <span className="font-mono text-amber-300 tabular-nums">
+                      {Math.round((ttsConfig.warmth ?? 0.7) * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={ttsConfig.warmth ?? 0.7}
+                    onChange={(e) => setTtsConfig((prev) => ({ ...prev, warmth: Number(e.target.value) }))}
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </label>
+                <label className="space-y-1.5 text-xs text-slate-300">
+                  <span className="flex items-center justify-between">
+                    <span>Expressiveness</span>
+                    <span className="font-mono text-violet-300 tabular-nums">
+                      {Math.round((ttsConfig.expressiveness ?? 0.72) * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1}
+                    step={0.02}
+                    value={ttsConfig.expressiveness ?? 0.72}
+                    onChange={(e) =>
+                      setTtsConfig((prev) => ({ ...prev, expressiveness: Number(e.target.value) }))
+                    }
+                    className="w-full accent-violet-400 cursor-pointer"
+                  />
+                </label>
+              </div>
             </div>
 
             {/* Audition Phrase with VoiceDictationButton */}
@@ -1342,7 +1504,21 @@ export function VoiceCenterView({
 
           {/* Right: Honest Custom Voice Lab */}
           <section className="lg:col-span-6 glass-panel rounded-xl p-5 sm:p-6 space-y-5">
-            <h2 className="text-sm font-semibold text-slate-100">Custom Voice Lab</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-100">Custom Voice Lab</h2>
+              <span
+                data-testid="active-voice-source-badge"
+                className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
+                  activeVoiceSourceBadge === 'Local XTTSv2 Cloned'
+                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40'
+                    : activeVoiceSourceBadge === 'Android TTS (Preset Applied)'
+                      ? 'bg-sky-500/15 text-sky-200 border-sky-400/40'
+                      : 'bg-slate-900/90 text-slate-200 border-slate-700'
+                }`}
+              >
+                {activeVoiceSourceBadge}
+              </span>
+            </div>
 
             <div
               data-testid="local-voice-backend-status"
@@ -1390,9 +1566,10 @@ export function VoiceCenterView({
               </div>
 
               <p className="text-[11px] leading-relaxed opacity-90">
-                {localHealth.connected
-                  ? `Zero cloud API keys active at ${localHealth.url} (${localHealth.voicesCount} cloned ${localHealth.voicesCount === 1 ? 'voice' : 'voices'} saved). Uploads and recordings clone locally via Coqui XTTSv2.`
-                  : 'Local neural voice cloning (Coqui XTTSv2) & Whisper STT require no paid API keys, but the local Python FastAPI server is currently offline. Cloning will not pretend to succeed until connected.'}
+                {lastProbeMessage ||
+                  (localHealth.connected
+                    ? `Zero cloud API keys active at ${localHealth.url} (${localHealth.voicesCount} cloned ${localHealth.voicesCount === 1 ? 'voice' : 'voices'} saved). Uploads and recordings clone locally via Coqui XTTSv2.`
+                    : 'Local neural voice cloning (Coqui XTTSv2) & Whisper STT require no paid API keys, but the local Python FastAPI server is currently offline. Cloning will not pretend to succeed until connected.')}
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1415,25 +1592,39 @@ export function VoiceCenterView({
                   {isCheckingLocal ? 'Checking…' : 'Check Connection'}
                 </button>
               </div>
-              <p className="text-[10px] opacity-80 leading-snug">
+              <p className={`text-[10px] leading-snug ${loopbackOnAndroidWarning ? 'text-amber-200 font-medium' : 'opacity-80'}`}>
                 {ANDROID_LAN_SERVER_HINT}
               </p>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
                 <code className="text-[10px] font-mono text-slate-200 break-all">
-                  {LOCAL_VOICE_START_COMMAND}
+                  {activeStartCommand}
                 </code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(LOCAL_VOICE_START_COMMAND);
-                    setCopiedStartCmd(true);
-                    setTimeout(() => setCopiedStartCmd(false), 1800);
-                  }}
-                  className="px-2 py-1 text-[10px] font-semibold rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-200 cursor-pointer shrink-0"
-                >
-                  {copiedStartCmd ? 'Copied!' : 'Copy Command'}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="toggle-lan-start-cmd-btn"
+                    onClick={() => setUseLanStartCmd((prev) => !prev)}
+                    className={`px-2 py-1 text-[10px] font-semibold rounded border cursor-pointer ${
+                      useLanStartCmd
+                        ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                        : 'bg-slate-900 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {useLanStartCmd ? 'LAN 0.0.0.0' : 'Localhost'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(activeStartCommand);
+                      setCopiedStartCmd(true);
+                      setTimeout(() => setCopiedStartCmd(false), 1800);
+                    }}
+                    className="px-2 py-1 text-[10px] font-semibold rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-200 cursor-pointer shrink-0"
+                  >
+                    {copiedStartCmd ? 'Copied!' : 'Copy Command'}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1448,14 +1639,26 @@ export function VoiceCenterView({
                   </p>
                 </div>
                 {isWhisperRecording ? (
-                  <button
-                    type="button"
-                    onClick={stopWhisperRecording}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
-                  >
-                    <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                    Stop &amp; Transcribe
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] text-rose-300 tabular-nums">
+                      {formatMicDurationMs(whisperDurationMs)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={cancelWhisperRecording}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopWhisperRecording}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                      Stop &amp; Transcribe
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"

@@ -1,11 +1,13 @@
 package com.jarvis.assistant;
 
+import android.app.SearchManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.KeyEvent;
 
@@ -149,131 +151,280 @@ public final class AppActionExecutor {
             case "open": {
                 Intent launch = pm.getLaunchIntentForPackage(PKG_YOUTUBE);
                 if (launch == null) {
-                    return buildResult(
+                    return buildYouTubeResult(
                         false,
                         "APP_NOT_INSTALLED",
+                        "open",
+                        "failed",
                         "YouTube is not installed on this device.",
-                        true
+                        true,
+                        null
                     );
                 }
                 if (tryStartActivity(context, launch)) {
-                    return buildResult(true, "OK", "Opened YouTube.", false);
+                    return buildYouTubeResult(true, "OK", "open", "native_control", "Opened YouTube.", false, null);
                 }
-                return buildResult(false, "EXECUTION_ERROR", "Failed to launch YouTube.", true);
+                return buildYouTubeResult(false, "EXECUTION_ERROR", "open", "failed", "Failed to launch YouTube.", true, null);
             }
             case "search": {
                 String query = params != null ? params.optString("query", "").trim() : "";
-                String encoded = Uri.encode(query);
-                String url = query.isEmpty()
-                    ? "https://www.youtube.com/"
-                    : "https://www.youtube.com/results?search_query=" + encoded;
-                Uri uri = Uri.parse(url);
+                return openYouTubeSearchFallback(context, "search", query, "Opened YouTube search");
+            }
+            case "autoplay": {
+                String query = params != null ? params.optString("query", "").trim() : "";
+                if (query.isEmpty()) {
+                    return openYouTubeSearchFallback(context, "autoplay", "", "No query supplied — opened YouTube");
+                }
 
-                Intent targeted = new Intent(Intent.ACTION_VIEW, uri);
-                targeted.setPackage(PKG_YOUTUBE);
-                if (tryStartActivity(context, targeted)) {
-                    return buildResult(
+                // Attempt native direct playback via ACTION_MEDIA_PLAY_FROM_SEARCH targeted to YouTube
+                Intent playIntent = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
+                playIntent.setPackage(PKG_YOUTUBE);
+                playIntent.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*");
+                playIntent.putExtra(SearchManager.QUERY, query);
+                if (tryStartActivity(context, playIntent)) {
+                    return buildYouTubeResult(
                         true,
                         "OK",
-                        query.isEmpty()
-                            ? "Opened YouTube."
-                            : "Opened YouTube search for \"" + query + "\".",
-                        false
+                        "autoplay",
+                        "native_autoplay",
+                        "Started YouTube playback for \"" + query + "\".",
+                        false,
+                        null
                     );
                 }
 
-                Intent untargeted = new Intent(Intent.ACTION_VIEW, uri);
-                if (tryStartActivity(context, untargeted)) {
-                    return buildResult(
-                        true,
-                        "OK",
-                        query.isEmpty()
-                            ? "Opened YouTube in browser."
-                            : "Opened YouTube search for \"" + query + "\" in browser (YouTube app missing).",
-                        false
-                    );
-                }
-
-                return buildResult(
-                    false,
-                    "APP_NOT_INSTALLED",
-                    "No app or browser available to handle YouTube search.",
-                    true
+                // Honest fallback: direct autoplay unsupported/unresolved, open search results instead
+                return openYouTubeSearchFallback(
+                    context,
+                    "autoplay",
+                    query,
+                    "Direct YouTube autoplay unavailable — opened search results"
                 );
             }
+            case "pause": {
+                return dispatchYouTubeMediaKey(context, "pause", KeyEvent.KEYCODE_MEDIA_PAUSE, "Sent media pause key.");
+            }
+            case "resume": {
+                return dispatchYouTubeMediaKey(context, "resume", KeyEvent.KEYCODE_MEDIA_PLAY, "Sent media resume/play key.");
+            }
             case "play_pause": {
-                try {
-                    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-                    if (am == null) {
-                        return buildResult(
-                            false,
-                            "UNSUPPORTED_ACTION",
-                            "AudioManager is unavailable for media playback control.",
-                            true
-                        );
-                    }
-                    long now = android.os.SystemClock.uptimeMillis();
-                    KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0);
-                    KeyEvent up = new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0);
-                    am.dispatchMediaKeyEvent(down);
-                    am.dispatchMediaKeyEvent(up);
-                    return buildResult(true, "OK", "Dispatched media play/pause key.", false);
-                } catch (SecurityException se) {
-                    return buildResult(
-                        false,
-                        "SECURITY_ERROR",
-                        "OS blocked media key dispatch. Use Visual Fallback to tap play/pause.",
-                        true
-                    );
-                } catch (Throwable t) {
-                    return buildResult(
-                        false,
-                        "UNSUPPORTED_ACTION",
-                        "Media play/pause key unsupported by current player.",
-                        true
-                    );
-                }
+                return dispatchYouTubeMediaKey(context, "play_pause", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "Dispatched media play/pause key.");
             }
             case "mute": {
                 try {
                     AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
                     if (am == null) {
-                        return buildResult(
+                        return buildYouTubeResult(
                             false,
                             "UNSUPPORTED_ACTION",
+                            "mute",
+                            "failed",
                             "AudioManager is unavailable for mute control.",
-                            true
+                            true,
+                            null
                         );
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0);
-                        return buildResult(true, "OK", "Toggled media audio mute.", false);
+                        return buildYouTubeResult(true, "OK", "mute", "native_control", "Toggled media audio mute.", false, null);
                     }
                     am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
-                    return buildResult(true, "OK", "Muted media audio volume.", false);
+                    return buildYouTubeResult(true, "OK", "mute", "native_control", "Muted media audio volume.", false, 0);
                 } catch (SecurityException se) {
-                    return buildResult(
+                    return buildYouTubeResult(
                         false,
                         "SECURITY_ERROR",
+                        "mute",
+                        "failed",
                         "OS blocked volume mute adjustment (Do Not Disturb policy).",
-                        true
+                        true,
+                        null
                     );
                 } catch (Throwable t) {
-                    return buildResult(
+                    return buildYouTubeResult(
                         false,
                         "EXECUTION_ERROR",
+                        "mute",
+                        "failed",
                         "Could not toggle media mute on this device.",
-                        true
+                        true,
+                        null
+                    );
+                }
+            }
+            case "volume": {
+                try {
+                    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                    if (am == null) {
+                        return buildYouTubeResult(
+                            false,
+                            "UNSUPPORTED_ACTION",
+                            "volume",
+                            "failed",
+                            "AudioManager is unavailable for volume control.",
+                            true,
+                            null
+                        );
+                    }
+                    int maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    if (maxVol <= 0) {
+                        return buildYouTubeResult(false, "UNSUPPORTED_ACTION", "volume", "failed", "Media volume stream unavailable.", true, null);
+                    }
+                    int current = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    String direction = params != null ? params.optString("direction", "").trim().toLowerCase() : "";
+                    int next = current;
+
+                    if ("mute".equals(direction)) {
+                        next = 0;
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, next, AudioManager.FLAG_SHOW_UI);
+                    } else if ("unmute".equals(direction)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                        }
+                        next = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    } else if ("up".equals(direction)) {
+                        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                        next = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    } else if ("down".equals(direction)) {
+                        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                        next = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    } else if (params != null && params.has("percent")) {
+                        int rawPercent = params.optInt("percent", 50);
+                        int clampedPercent = Math.max(0, Math.min(100, rawPercent));
+                        next = Math.max(0, Math.min(maxVol, Math.round((clampedPercent / 100.0f) * maxVol)));
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, next, AudioManager.FLAG_SHOW_UI);
+                    } else {
+                        return buildYouTubeResult(
+                            false,
+                            "UNSUPPORTED_ACTION",
+                            "volume",
+                            "failed",
+                            "Provide a volume direction (up/down/mute/unmute) or percent (0-100).",
+                            false,
+                            null
+                        );
+                    }
+
+                    int resultPercent = Math.max(0, Math.min(100, Math.round((next * 100.0f) / maxVol)));
+                    return buildYouTubeResult(
+                        true,
+                        "OK",
+                        "volume",
+                        "native_control",
+                        "Media volume set to " + resultPercent + "%.",
+                        false,
+                        resultPercent
+                    );
+                } catch (SecurityException se) {
+                    return buildYouTubeResult(
+                        false,
+                        "SECURITY_ERROR",
+                        "volume",
+                        "failed",
+                        "OS blocked media volume adjustment (Do Not Disturb policy).",
+                        true,
+                        null
+                    );
+                } catch (Throwable t) {
+                    return buildYouTubeResult(
+                        false,
+                        "EXECUTION_ERROR",
+                        "volume",
+                        "failed",
+                        "Could not adjust media volume on this device.",
+                        true,
+                        null
                     );
                 }
             }
             default:
-                return buildResult(
+                return buildYouTubeResult(
                     false,
                     "UNSUPPORTED_ACTION",
+                    action,
+                    "failed",
                     "YouTube action \"" + action + "\" is not allowlisted.",
-                    true
+                    true,
+                    null
                 );
+        }
+    }
+
+    private static String openYouTubeSearchFallback(Context context, String action, String query, String prefix) {
+        String encoded = Uri.encode(query);
+        String url = query.isEmpty()
+            ? "https://www.youtube.com/"
+            : "https://www.youtube.com/results?search_query=" + encoded;
+        Uri uri = Uri.parse(url);
+
+        Intent targeted = new Intent(Intent.ACTION_VIEW, uri);
+        targeted.setPackage(PKG_YOUTUBE);
+        if (tryStartActivity(context, targeted)) {
+            String msg = query.isEmpty()
+                ? prefix + "."
+                : prefix + " for \"" + query + "\".";
+            return buildYouTubeResult(true, "OK", action, "search_fallback", msg, false, null);
+        }
+
+        Intent untargeted = new Intent(Intent.ACTION_VIEW, uri);
+        if (tryStartActivity(context, untargeted)) {
+            String msg = query.isEmpty()
+                ? prefix + " in browser (YouTube app missing)."
+                : prefix + " for \"" + query + "\" in browser (YouTube app missing).";
+            return buildYouTubeResult(true, "OK", action, "search_fallback", msg, true, null);
+        }
+
+        return buildYouTubeResult(
+            false,
+            "APP_NOT_INSTALLED",
+            action,
+            "failed",
+            "No app or browser available to handle YouTube search.",
+            true,
+            null
+        );
+    }
+
+    private static String dispatchYouTubeMediaKey(Context context, String action, int keyCode, String okMessage) {
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                return buildYouTubeResult(
+                    false,
+                    "UNSUPPORTED_ACTION",
+                    action,
+                    "failed",
+                    "AudioManager is unavailable for media playback control.",
+                    true,
+                    null
+                );
+            }
+            long now = android.os.SystemClock.uptimeMillis();
+            KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0);
+            KeyEvent up = new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0);
+            am.dispatchMediaKeyEvent(down);
+            am.dispatchMediaKeyEvent(up);
+            return buildYouTubeResult(true, "OK", action, "native_control", okMessage, false, null);
+        } catch (SecurityException se) {
+            return buildYouTubeResult(
+                false,
+                "SECURITY_ERROR",
+                action,
+                "failed",
+                "OS blocked media key dispatch. Use Visual Fallback to control playback.",
+                true,
+                null
+            );
+        } catch (Throwable t) {
+            return buildYouTubeResult(
+                false,
+                "UNSUPPORTED_ACTION",
+                action,
+                "failed",
+                "Media key control unsupported by current player.",
+                true,
+                null
+            );
         }
     }
 
@@ -387,6 +538,32 @@ public final class AppActionExecutor {
             return false;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    private static String buildYouTubeResult(
+        boolean ok,
+        String status,
+        String action,
+        String mode,
+        String message,
+        boolean fallbackNeeded,
+        Integer volumePercent
+    ) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", ok);
+            obj.put("status", status);
+            obj.put("action", action);
+            obj.put("mode", mode);
+            obj.put("message", message);
+            obj.put("fallbackNeeded", fallbackNeeded);
+            if (volumePercent != null) {
+                obj.put("volumePercent", volumePercent.intValue());
+            }
+            return obj.toString();
+        } catch (Throwable ignored) {
+            return "{\"ok\":false,\"status\":\"EXECUTION_ERROR\",\"action\":\"" + action + "\",\"mode\":\"failed\",\"message\":\"JSON serialization error\",\"fallbackNeeded\":true}";
         }
     }
 

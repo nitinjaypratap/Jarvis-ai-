@@ -24,6 +24,14 @@ import {
   formatScheduledCountdown,
   type ScheduledWhatsAppMessage,
 } from '../../utils/appCentre';
+import { loadExcludedChats } from '../../utils/jarvisV2Engine';
+import {
+  createWhatsAppPendingQueue,
+  normalizeIncomingWaNotification,
+  parseWhatsAppAutomationCommand,
+  summarizeWhatsAppIntelligence,
+  type RawIncomingWaNotification,
+} from '../../utils/whatsappAutomation';
 import {
   SMART_QUICK_REPLIES,
   appendMessageAndBumpThread,
@@ -53,6 +61,7 @@ import { WhatsAppCallModal, type ActiveWaCall } from './WhatsAppCallModal';
 import { StatusTicks, WhatsAppThreadView } from './WhatsAppThreadView';
 
 interface UndoToastState {
+  queueId?: string;
   messageId: string;
   threadId: string;
   label: string;
@@ -144,6 +153,18 @@ export function WhatsAppModeWorkspace({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const schedNoteRef = useRef<HTMLInputElement | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingQueueRef = useRef<ReturnType<typeof createWhatsAppPendingQueue> | null>(null);
+  const threadsRef = useRef<WaThreadRecord[]>(threads);
+  threadsRef.current = threads;
+
+  if (!pendingQueueRef.current) {
+    pendingQueueRef.current = createWhatsAppPendingQueue({
+      onFlushed: (_item, result) => {
+        setUndoToast((curr) => (curr?.queueId === _item.queueId ? null : curr));
+        setVoiceConfirmHint(`[${result.status}] ${result.message}`);
+      },
+    });
+  }
 
   useEffect(() => {
     saveWaThreads(threads);
@@ -163,9 +184,25 @@ export function WhatsAppModeWorkspace({
     }
   }, [composerRecipientId, threads]);
 
+  // Live native WhatsApp notification bridge (respects Privacy Shield exclusions)
+  useEffect(() => {
+    const onNativeWaNotif = (ev: Event) => {
+      const detail = (ev as CustomEvent<RawIncomingWaNotification>).detail;
+      if (!detail) return;
+      const normalized = normalizeIncomingWaNotification(detail, loadExcludedChats());
+      if (!normalized) return;
+      setNotifications((prev) => [normalized, ...prev.filter((n) => n.id !== normalized.id)].slice(0, 40));
+    };
+    window.addEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
+    return () => {
+      window.removeEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
+    };
+  }, []);
+
   useEffect(() => {
     return () => {
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+      pendingQueueRef.current?.dispose();
     };
   }, []);
 
@@ -180,7 +217,11 @@ export function WhatsAppModeWorkspace({
   const handleUndoSend = () => {
     if (!undoToast) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    if (undoToast.queueId) {
+      pendingQueueRef.current?.cancelPending(undoToast.queueId);
+    }
     setThreads(undoToast.previousThreads);
+    setVoiceConfirmHint('Send cancelled within 3-second undo window.');
     setUndoToast(null);
   };
 
@@ -199,6 +240,13 @@ export function WhatsAppModeWorkspace({
   const sendTextToThread = (threadId: string, rawText: string) => {
     const text = rawText.trim();
     if (!text || !threadId) return;
+    const target = threadsRef.current.find((t) => t.id === threadId);
+    const queued = pendingQueueRef.current?.enqueue({
+      recipientName: target?.contactName || 'WhatsApp Contact',
+      recipientPhone: target?.phone || '',
+      threadId,
+      text,
+    });
     const now = new Date();
     const msg: WaMessage = {
       id: `msg-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -208,14 +256,15 @@ export function WhatsAppModeWorkspace({
       text,
       timestampMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
-      status: 'read',
+      status: 'sent',
     };
     setThreads((prev) => {
       const next = appendMessageAndBumpThread(prev, threadId, msg);
       showUndo({
+        queueId: queued?.queueId,
         messageId: msg.id,
         threadId,
-        label: 'Message sent',
+        label: 'Draft queued (3s undo)',
         previousThreads: prev,
       });
       return next;
@@ -237,14 +286,14 @@ export function WhatsAppModeWorkspace({
       waveform,
       timestampMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
-      status: 'read',
+      status: 'sent',
     };
     setThreads((prev) => {
       const next = appendMessageAndBumpThread(prev, threadId, msg);
       showUndo({
         messageId: msg.id,
         threadId,
-        label: 'Voice note sent',
+        label: 'Voice note saved locally',
         previousThreads: prev,
       });
       return next;
@@ -277,7 +326,7 @@ export function WhatsAppModeWorkspace({
       viewOnce: payload.viewOnce,
       timestampMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
-      status: 'read',
+      status: 'sent',
     };
     setThreads((prev) => appendMessageAndBumpThread(prev, payload.threadId, msg));
     setPreviewOpen(false);
@@ -349,6 +398,44 @@ export function WhatsAppModeWorkspace({
   };
 
   const handleJarvisVoiceCommand = (rawCommand: string) => {
+    const autoIntent = parseWhatsAppAutomationCommand(rawCommand, contacts, threads);
+
+    if (autoIntent.kind === 'UNREAD_SUMMARY') {
+      const intel = summarizeWhatsAppIntelligence({
+        mode: 'unread',
+        threads,
+        notifications,
+        excludedChats: loadExcludedChats(),
+      });
+      setVoiceConfirmHint(intel.summaryText);
+      onSpeakFeedback?.(intel.summaryText);
+      return;
+    }
+
+    if (autoIntent.kind === 'CONTACT_CONTEXT') {
+      const intel = summarizeWhatsAppIntelligence({
+        mode: 'contact',
+        contactQuery: autoIntent.contactQuery,
+        threads,
+        notifications,
+        excludedChats: loadExcludedChats(),
+      });
+      setVoiceConfirmHint(intel.summaryText);
+      onSpeakFeedback?.(intel.summaryText);
+      return;
+    }
+
+    if (
+      (autoIntent.kind === 'SEND_MESSAGE' || autoIntent.kind === 'OPEN_CHAT' || autoIntent.kind === 'SEND_LAST_PHOTO') &&
+      autoIntent.resolution.status === 'NEEDS_DISAMBIGUATION'
+    ) {
+      const names = autoIntent.resolution.candidates.map((c) => c.name).join(', ');
+      const prompt = `Multiple contacts match "${autoIntent.contactQuery}": ${names}. Choose one before sending.`;
+      setVoiceConfirmHint(prompt);
+      onSpeakFeedback?.(prompt);
+      return;
+    }
+
     const parsed = parseJarvisWaCommand(rawCommand, threads, contacts);
 
     if (parsed.kind === 'OPEN_CAMERA') {

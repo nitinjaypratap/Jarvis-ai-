@@ -319,6 +319,59 @@ export function setNativeForegroundMicService(enabled: boolean): boolean {
   }
 }
 
+export type VoiceSourceBadgeLabel =
+  | 'Local XTTSv2 Cloned'
+  | 'Android TTS (Preset Applied)'
+  | 'Browser Speech';
+
+export function hasNativeAndroidTts(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    window.JarvisNative &&
+      (typeof window.JarvisNative.speakWithParams === 'function' ||
+        typeof window.JarvisNative.speak === 'function'),
+  );
+}
+
+export function resolveActiveVoiceSourceBadge(params: {
+  localXttsConnected: boolean;
+  hasActiveClonedVoice: boolean;
+  hasNativeAndroidTts: boolean;
+}): VoiceSourceBadgeLabel {
+  if (params.localXttsConnected && params.hasActiveClonedVoice) {
+    return 'Local XTTSv2 Cloned';
+  }
+  if (params.hasNativeAndroidTts) {
+    return 'Android TTS (Preset Applied)';
+  }
+  return 'Browser Speech';
+}
+
+export function computeXttsTemperatureFromPreset(params: {
+  warmth?: number;
+  expressiveness?: number;
+}): number {
+  const warmth =
+    typeof params.warmth === 'number' && Number.isFinite(params.warmth)
+      ? Math.max(0, Math.min(1, params.warmth))
+      : 0.7;
+  const expressiveness =
+    typeof params.expressiveness === 'number' && Number.isFinite(params.expressiveness)
+      ? Math.max(0.2, Math.min(1, params.expressiveness))
+      : 0.72;
+  const temp = 0.55 + (expressiveness - 0.5) * 0.65 + (warmth - 0.5) * 0.15;
+  return Number(Math.max(0.15, Math.min(1.15, temp)).toFixed(2));
+}
+
+function dispatchVoiceSource(source: VoiceSourceBadgeLabel): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent('jarvis-voice-source', { detail: { source } }));
+  } catch {
+    // Ignore dispatch errors in restricted environments
+  }
+}
+
 export function speakNativeOrWeb(
   text: string,
   enabled: boolean,
@@ -357,13 +410,15 @@ export function speakNativeOrWeb(
   const basePitch = ov?.pitch ?? (usingActivePersonaCfg ? cfg.pitch : activePreset.pitch);
   const baseRate = ov?.rate ?? (usingActivePersonaCfg ? cfg.rate : activePreset.rate);
   const baseVolume = ov?.volume ?? (usingActivePersonaCfg ? cfg.volume : activePreset.volume);
+  const effectiveWarmth = ov?.warmth ?? (usingActivePersonaCfg ? cfg.warmth : undefined);
+  const effectiveExpressiveness =
+    ov?.expressiveness ?? (usingActivePersonaCfg ? cfg.expressiveness : undefined);
   const effectiveAudio = computeEffectiveVoiceAudioParams({
     pitch: basePitch,
     rate: baseRate,
     volume: baseVolume,
-    warmth: ov?.warmth ?? (usingActivePersonaCfg ? cfg.warmth : undefined),
-    expressiveness:
-      ov?.expressiveness ?? (usingActivePersonaCfg ? cfg.expressiveness : undefined),
+    warmth: effectiveWarmth,
+    expressiveness: effectiveExpressiveness,
   });
 
   const speakFallback = () => {
@@ -372,6 +427,7 @@ export function speakNativeOrWeb(
       typeof window.JarvisNative.speakWithParams === 'function'
     ) {
       try {
+        dispatchVoiceSource('Android TTS (Preset Applied)');
         dispatchTtsState(true);
         window.JarvisNative.speakWithParams(
           text,
@@ -389,6 +445,7 @@ export function speakNativeOrWeb(
 
     if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
       try {
+        dispatchVoiceSource('Android TTS (Preset Applied)');
         dispatchTtsState(true);
         window.JarvisNative.speak(text);
         const estMs = Math.min(9000, Math.max(1200, text.length * 60));
@@ -426,7 +483,10 @@ export function speakNativeOrWeb(
           finish,
           Math.min(12000, Math.max(2000, text.length * 85)),
         );
-        utterance.onstart = () => dispatchTtsState(true);
+        utterance.onstart = () => {
+          dispatchVoiceSource('Browser Speech');
+          dispatchTtsState(true);
+        };
         utterance.onend = () => {
           clearTimeout(safetyTimer);
           finish();
@@ -435,6 +495,7 @@ export function speakNativeOrWeb(
           clearTimeout(safetyTimer);
           finish();
         };
+        dispatchVoiceSource('Browser Speech');
         dispatchTtsState(true);
         window.speechSynthesis.speak(utterance);
         return;
@@ -453,13 +514,20 @@ export function speakNativeOrWeb(
     (!ov?.skipLocalXtts && unified?.ttsEngine === 'local_neural' ? unified.localVoiceId : undefined);
 
   if (xttsVoiceId) {
+    const xttsTemp = computeXttsTemperatureFromPreset({
+      warmth: effectiveWarmth,
+      expressiveness: effectiveExpressiveness,
+    });
     void speakViaLocalXtts({
       text,
       voiceId: xttsVoiceId,
       language: activePreset.langHint,
       speed: effectiveAudio.rate,
-      temperature: ov?.expressiveness ?? 0.72,
-      onStart: () => dispatchTtsState(true),
+      temperature: xttsTemp,
+      onStart: () => {
+        dispatchVoiceSource('Local XTTSv2 Cloned');
+        dispatchTtsState(true);
+      },
       onEnd: finish,
     }).then((res) => {
       if (!res.ok) {

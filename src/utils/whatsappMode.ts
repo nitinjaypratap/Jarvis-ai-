@@ -535,7 +535,7 @@ export function appendMessageAndBumpThread(
     ...target,
     lastMessage: preview,
     lastMessageFromMe: message.sender === 'me',
-    lastMessageStatus: message.sender === 'me' ? message.status ?? 'read' : undefined,
+    lastMessageStatus: message.sender === 'me' ? message.status ?? 'sent' : undefined,
     timeLabel: message.timeLabel,
     timestampMs: message.timestampMs,
     unreadCount: message.sender === 'me' ? 0 : target.unreadCount + 1,
