@@ -201,9 +201,9 @@ export function CameraCaptureModal({
       aria-modal="true"
       aria-label="JARVIS Camera Capture"
       data-testid="camera-capture-modal"
-      className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4"
+      className="jarvis-modal-backdrop z-50 bg-slate-950/90"
     >
-      <div className="glass-panel rounded-2xl w-full max-w-md border border-cyan-500/35 p-4 space-y-4">
+      <div className="jarvis-modal-card glass-panel rounded-2xl border border-cyan-500/35 p-4 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button

@@ -973,9 +973,9 @@ export function SchedulePanel({
           aria-modal="true"
           aria-labelledby="proof-modal-title"
           data-testid="proof-verification-modal"
-          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#02050c]/90 backdrop-blur-xl"
+          className="jarvis-modal-backdrop z-[80] bg-[#02050c]/90 backdrop-blur-xl"
         >
-          <div className="relative w-full max-w-md cq-glass-accent rounded-3xl p-5 sm:p-6 space-y-4 overflow-hidden">
+          <div className="jarvis-modal-card relative cq-glass-accent rounded-3xl p-4 sm:p-6 space-y-4">
             {/* Subtle neon confetti burst on PASS */}
             {showConfetti && (
               <div
@@ -1069,7 +1069,7 @@ export function SchedulePanel({
                           boxShadow: `0 0 22px ${theme.hex}`,
                         }}
                       />
-                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg bg-slate-950/90 border border-cyan-400/60 text-[11px] font-mono text-cyan-200 flex items-center gap-1.5 whitespace-nowrap">
+                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[calc(100%-1.5rem)] px-3 py-1 rounded-lg bg-slate-950/90 border border-cyan-400/60 text-[11px] font-mono text-cyan-200 flex items-center gap-1.5 whitespace-nowrap truncate">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                         Scanning proof photo…
                       </div>

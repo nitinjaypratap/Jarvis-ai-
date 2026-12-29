@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Lock, Phone, Video } from 'lucide-react';
 import type { ContactProfile, PendingConfirmation } from '../types/jarvis';
 import { toContactProfile } from '../utils/jarvisCommands';
@@ -82,16 +83,16 @@ export function ConfirmationDialog({
     fn();
   };
 
-  return (
+  const dialogContent = (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="jarvis-modal-backdrop z-50 bg-slate-950/75 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
       aria-describedby="confirm-dialog-desc"
     >
-      <div className="glass-panel rounded-xl max-w-lg w-full p-6 space-y-4">
-        <div className="flex items-start gap-3">
+      <div className="jarvis-modal-card glass-panel rounded-xl p-4 sm:p-6 space-y-4">
+        <div className="flex items-start gap-3 min-w-0">
           <div
             className={`p-2 rounded-lg shrink-0 border ${
               isCallConfirm
@@ -107,16 +108,16 @@ export function ConfirmationDialog({
               <AlertTriangle className="w-5 h-5" aria-hidden="true" />
             )}
           </div>
-          <div className="space-y-1 min-w-0">
+          <div className="space-y-1 min-w-0 flex-1">
             <h2
               id="confirm-dialog-title"
-              className="text-base font-semibold text-slate-100"
+              className="text-base font-semibold text-slate-100 break-words"
             >
               {isCallConfirm ? 'Confirm call?' : confirmation.title}
             </h2>
             <p
               id="confirm-dialog-desc"
-              className="text-sm text-slate-300 leading-relaxed"
+              className="text-sm text-slate-300 leading-relaxed break-words"
             >
               {confirmation.description}
             </p>
@@ -204,11 +205,11 @@ export function ConfirmationDialog({
           />
         )}
 
-        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 min-w-0">
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-2 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3.5 py-2 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 rounded-lg transition-colors max-w-full cursor-pointer"
           >
             Cancel
           </button>
@@ -220,7 +221,7 @@ export function ConfirmationDialog({
                   type="button"
                   disabled={needsOwnerAuth}
                   onClick={() => guardAction(() => onDirectCall(activePhone, activeProfile))}
-                  className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors max-w-full cursor-pointer"
                 >
                   Call
                 </button>
@@ -232,7 +233,7 @@ export function ConfirmationDialog({
                   onClick={() =>
                     guardAction(() => onDirectWhatsAppCall(activePhone, activeProfile))
                   }
-                  className="px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-400/30 rounded-lg transition-colors max-w-full cursor-pointer"
                 >
                   WhatsApp Call
                 </button>
@@ -244,7 +245,7 @@ export function ConfirmationDialog({
                   onClick={() =>
                     guardAction(() => onDirectVideoCall(activePhone, activeProfile))
                   }
-                  className="px-3.5 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 rounded-lg transition-colors max-w-full cursor-pointer"
                 >
                   Video Call
                 </button>
@@ -257,7 +258,7 @@ export function ConfirmationDialog({
               type="button"
               disabled={needsOwnerAuth}
               onClick={() => guardAction(onConfirm)}
-              className="px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors max-w-full cursor-pointer"
             >
               Confirm
             </button>
@@ -266,4 +267,9 @@ export function ConfirmationDialog({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(dialogContent, document.body);
+  }
+  return dialogContent;
 }

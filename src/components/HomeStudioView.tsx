@@ -1106,7 +1106,7 @@ export function HomeStudioView({
           onSubmit={handleApplyWebVideoUrl}
           className="flex flex-wrap sm:flex-nowrap items-center gap-2"
         >
-          <div className="flex items-center gap-2 flex-1 min-w-[210px]">
+          <div className="flex items-center gap-2 flex-1 min-w-0 w-full sm:w-auto">
             <Link2 className="w-4 h-4 text-[#00f0ff] shrink-0" aria-hidden="true" />
             <input
               ref={webVideoUrlRef}

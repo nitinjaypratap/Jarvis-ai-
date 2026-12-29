@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -365,10 +366,10 @@ export function SkillLibraryDrawer({
 
   const hasSavedKey = aiConfig.apiKey.trim().length > 0;
 
-  return (
+  const drawerNode = (
     <div
       data-testid="skill-library-drawer"
-      className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm"
+      className="fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] flex justify-end bg-slate-950/75 backdrop-blur-sm overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="JARVIS Skill Card Library"
@@ -377,10 +378,10 @@ export function SkillLibraryDrawer({
         type="button"
         aria-label="Close skill library backdrop"
         onClick={onClose}
-        className="flex-1 cursor-pointer"
+        className="flex-1 min-w-0 cursor-pointer"
       />
 
-      <aside className="w-full max-w-md h-full bg-[#050c1d] border-l border-cyan-500/30 flex flex-col shadow-2xl">
+      <aside className="jarvis-drawer bg-[#050c1d] border-l border-cyan-500/30 flex flex-col shadow-2xl">
         {/* Drawer Header */}
         <div className="shrink-0 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <div className="flex items-center gap-2 min-w-0">
@@ -600,16 +601,16 @@ export function SkillLibraryDrawer({
                                   </div>
                                 </div>
 
-                                <p className="text-[10px] text-slate-400">{action.description}</p>
-                                <p className="text-[10px] font-mono text-slate-500">
+                                <p className="text-[10px] text-slate-400 break-words">{action.description}</p>
+                                <p className="text-[10px] font-mono text-slate-500 break-words">
                                   Triggers: {action.triggers.join(', ')}
                                 </p>
 
-                                <ul className="space-y-0.5 pt-1">
+                                <ul className="space-y-0.5 pt-1 max-w-full overflow-x-auto">
                                   {action.steps.map((step, idx) => (
                                     <li
                                       key={idx}
-                                      className="text-[10px] font-mono text-cyan-200/85 leading-snug"
+                                      className="text-[10px] font-mono text-cyan-200/85 leading-snug break-words"
                                     >
                                       {idx + 1}. {formatSkillStepPreview(step)}
                                     </li>
@@ -1153,4 +1154,9 @@ export function SkillLibraryDrawer({
       </aside>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(drawerNode, document.body);
+  }
+  return drawerNode;
 }

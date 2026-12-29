@@ -39,13 +39,13 @@ export class ErrorBoundary extends React.Component<
       }
 
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-3 text-red-700">
+        <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-slate-50 flex items-center justify-center p-4">
+          <div className="jarvis-modal-card bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-3 text-red-700 min-w-0">
               <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
-              <h1 className="text-lg font-semibold text-slate-900">Application Error</h1>
+              <h1 className="text-lg font-semibold text-slate-900 break-words">Application Error</h1>
             </div>
-            <p className="text-sm text-slate-600 leading-relaxed">{displayMessage}</p>
+            <p className="text-sm text-slate-600 leading-relaxed break-words">{displayMessage}</p>
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}

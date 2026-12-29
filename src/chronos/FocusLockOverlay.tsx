@@ -31,14 +31,14 @@ export function FocusLockOverlay({
       aria-modal="true"
       aria-labelledby="focus-lock-title"
       data-testid="focus-lock-overlay"
-      className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-[#070204]/92 backdrop-blur-xl overflow-y-auto"
+      className="jarvis-modal-backdrop z-[75] bg-[#070204]/92 backdrop-blur-xl"
     >
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(244,63,94,0.22),transparent_55%),radial-gradient(circle_at_50%_90%,rgba(245,158,11,0.16),transparent_55%)]"
       />
 
-      <div className="relative w-full max-w-md rounded-3xl bg-[#0c070c]/95 border border-rose-500/70 cq-focus-lock-pulse p-6 sm:p-7 space-y-5 text-center my-auto">
+      <div className="jarvis-modal-card relative rounded-3xl bg-[#0c070c]/95 border border-rose-500/70 cq-focus-lock-pulse p-5 sm:p-7 space-y-5 text-center my-auto">
         <button
           type="button"
           onClick={onMinimize}

@@ -323,7 +323,7 @@ export function HorizontalModeDeck({
       {isDraggingHorizontal && Math.abs(dragOffsetPx) > 12 && (
         <div
           aria-live="polite"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-950/90 border border-sky-400/40 text-xs font-medium text-sky-300 shadow-lg flex items-center gap-2 pointer-events-none"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2 rounded-full bg-slate-950/90 border border-sky-400/40 text-xs font-medium text-sky-300 shadow-lg flex items-center gap-2 pointer-events-none"
         >
           {mode === 'home' ? (
             <>

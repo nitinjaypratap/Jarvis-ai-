@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Download,
   RotateCcw,
@@ -73,22 +74,22 @@ export function JarvisTerminalDrawer({
 
   const lastCmd = history[history.length - 1] || '';
 
-  return (
+  const terminalNode = (
     <div
       data-testid="jarvis-terminal-drawer"
       role="region"
       aria-label="JARVIS Developer Terminal"
-      className="fixed bottom-4 right-4 z-50 w-[min(680px,calc(100vw-2rem))] h-[min(460px,70vh)] rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-cyan-400/40 shadow-2xl flex flex-col overflow-hidden"
+      className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:right-4 z-50 sm:w-[min(680px,calc(100vw-2rem))] max-w-[calc(100vw-1.5rem)] h-[min(460px,70dvh)] rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-cyan-400/40 shadow-2xl flex flex-col overflow-hidden"
     >
       {/* Header */}
-      <div className="px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2">
+      <div className="px-3 sm:px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <Terminal className="w-4 h-4 text-cyan-300 shrink-0" aria-hidden="true" />
           <span className="font-mono text-xs font-bold text-slate-100 truncate">
             JARVIS Terminal / CLI Console
           </span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             disabled={!lastCmd}
@@ -174,7 +175,7 @@ export function JarvisTerminalDrawer({
                 )}
               </div>
               {entry.jsonPayload && expandedJsonId === entry.id && (
-                <pre className="mt-1 ml-16 p-2 rounded bg-slate-900/90 border border-slate-800 text-[11px] text-sky-200 overflow-x-auto">
+                <pre className="mt-1 sm:ml-10 p-2 rounded bg-slate-900/90 border border-slate-800 text-[11px] text-sky-200 max-w-full overflow-x-auto">
                   {JSON.stringify(entry.jsonPayload, null, 2)}
                 </pre>
               )}
@@ -231,4 +232,9 @@ export function JarvisTerminalDrawer({
       </form>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(terminalNode, document.body);
+  }
+  return terminalNode;
 }

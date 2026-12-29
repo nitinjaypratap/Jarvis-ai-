@@ -987,13 +987,13 @@ export function QuantumCalcModule({
       {/* Slide-out History Drawer */}
       {historyOpen && (
         <div
-          className="fixed inset-0 z-[60] flex justify-end bg-black/60 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] w-full max-w-[100vw] h-[100dvh] flex justify-end bg-black/60 backdrop-blur-xs overflow-hidden"
           onClick={() => setHistoryOpen(false)}
         >
           <aside
             data-testid="calc-history-drawer"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm h-full cq-glass-accent border-l border-slate-700/60 p-5 flex flex-col gap-4"
+            className="jarvis-drawer max-w-[min(24rem,100vw)] cq-glass-accent border-l border-slate-700/60 p-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-4"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">

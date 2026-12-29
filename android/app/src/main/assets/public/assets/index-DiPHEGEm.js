@@ -58323,22 +58323,22 @@ var ErrorBoundary = class extends import_react.Component {
 				if (parsed && parsed.error) displayMessage = `${parsed.error}${parsed.path ? ` (${parsed.operationType ?? "op"} on ${parsed.path})` : ""}`;
 			} catch {}
 			return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "min-h-screen bg-slate-50 flex items-center justify-center p-6",
+				className: "min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-slate-50 flex items-center justify-center p-4",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "max-w-lg w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4",
+					className: "jarvis-modal-card bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-3 text-red-700",
+							className: "flex items-center gap-3 text-red-700 min-w-0",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, {
 								className: "w-5 h-5 shrink-0",
 								"aria-hidden": "true"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-								className: "text-lg font-semibold text-slate-900",
+								className: "text-lg font-semibold text-slate-900 break-words",
 								children: "Application Error"
 							})]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-sm text-slate-600 leading-relaxed",
+							className: "text-sm text-slate-600 leading-relaxed break-words",
 							children: displayMessage
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -60250,12 +60250,12 @@ var PRIMARY_LINKS = [
 function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenStudy, sfxMuted = true, onToggleSfxMute, user, authReady, isSigningIn = false, isSyncing = false, onSignIn, onSyncGoogle, onSignOut, isGuestMode = false, animationSettings = DEFAULT_SHARED_ANIMATION_SETTINGS, replayKey = 0 }) {
 	const firstName = user?.displayName?.split(" ")[0] || user?.email?.split("@")[0] || "Account";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", {
-		className: "bg-[#030916]/90 backdrop-blur-xl border-b border-[#00f0ff]/25 sticky top-0 z-30 pt-[env(safe-area-inset-top)] shadow-[0_6px_28px_rgba(0,0,0,0.45)]",
+		className: "w-full max-w-full overflow-x-hidden bg-[#030916]/90 backdrop-blur-xl border-b border-[#00f0ff]/25 sticky top-0 z-30 pt-[env(safe-area-inset-top)] shadow-[0_6px_28px_rgba(0,0,0,0.45)]",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "max-w-[1440px] mx-auto px-2.5 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-5",
+			className: "max-w-[1440px] w-full mx-auto px-2 sm:px-6 h-14 flex items-center justify-between gap-1.5 sm:gap-5 min-w-0",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0",
+					className: "flex items-center gap-1 sm:gap-3 shrink-0 min-w-0",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 						type: "button",
 						onClick: onOpenMobileMenu,
@@ -60310,14 +60310,14 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenStud
 					})
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-center gap-1.5 sm:gap-2 shrink-0",
+					className: "flex items-center gap-1 sm:gap-2 shrink-0 min-w-0",
 					children: [
 						onOpenStudy && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							"data-testid": "topbar-study-btn",
 							onClick: onOpenStudy,
 							title: "Open Study & Schedule HUD",
-							className: "jarvis-chamfer-sm relative inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.14em] text-[#f8fafc] bg-gradient-to-b from-[#0b1f3b]/95 to-[#061224]/95 border border-[#00f0ff]/65 hover:border-[#ffd700] shadow-[0_0_12px_rgba(0,240,255,0.28),inset_0_-2px_0_rgba(255,215,0,0.65)] transition-all whitespace-nowrap shrink-0 cursor-pointer",
+							className: "jarvis-chamfer-sm relative inline-flex items-center justify-center px-2 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.1em] sm:tracking-[0.14em] text-[#f8fafc] bg-gradient-to-b from-[#0b1f3b]/95 to-[#061224]/95 border border-[#00f0ff]/65 hover:border-[#ffd700] shadow-[0_0_12px_rgba(0,240,255,0.28),inset_0_-2px_0_rgba(255,215,0,0.65)] transition-all whitespace-nowrap shrink-0 cursor-pointer",
 							children: "STUDY"
 						}),
 						onOpenAi && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -60325,7 +60325,7 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenStud
 							"data-testid": "open-ai-btn",
 							onClick: onOpenAi,
 							title: "Open JARVIS AI (or swipe right / Alt+→)",
-							className: "jarvis-chamfer-sm relative inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.14em] text-[#e0fbff] bg-gradient-to-b from-[#09294f]/95 to-[#06172d]/95 border border-[#00f0ff]/75 hover:border-[#ffd700] shadow-[0_0_14px_rgba(0,240,255,0.34),inset_0_-2px_0_rgba(255,215,0,0.55)] transition-all whitespace-nowrap shrink-0 cursor-pointer",
+							className: "jarvis-chamfer-sm relative inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.1em] sm:tracking-[0.14em] text-[#e0fbff] bg-gradient-to-b from-[#09294f]/95 to-[#06172d]/95 border border-[#00f0ff]/75 hover:border-[#ffd700] shadow-[0_0_14px_rgba(0,240,255,0.34),inset_0_-2px_0_rgba(255,215,0,0.55)] transition-all whitespace-nowrap shrink-0 cursor-pointer",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
 								className: "w-3 h-3 text-[#00f0ff]",
 								"aria-hidden": "true"
@@ -60372,11 +60372,21 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenStud
 							onClick: onSignIn,
 							disabled: isSigningIn || isSyncing,
 							"aria-label": "Sync or Sign in with Google",
-							className: "jarvis-chamfer-sm inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.09em] text-[#f8fafc] bg-gradient-to-b from-[#0b2342]/95 to-[#061326]/95 border border-[#00f0ff]/70 hover:border-[#ffd700] shadow-[0_0_14px_rgba(0,240,255,0.28),inset_0_-2px_0_rgba(255,215,0,0.65)] disabled:opacity-60 transition-all whitespace-nowrap shrink-0 cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleUserRound, {
-								className: "w-3 h-3 text-[#00f0ff] shrink-0",
-								"aria-hidden": "true"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isSigningIn ? "SYNC..." : "SYNC / LOGIN" })]
+							className: "jarvis-chamfer-sm inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.06em] sm:tracking-[0.09em] text-[#f8fafc] bg-gradient-to-b from-[#0b2342]/95 to-[#061326]/95 border border-[#00f0ff]/70 hover:border-[#ffd700] shadow-[0_0_14px_rgba(0,240,255,0.28),inset_0_-2px_0_rgba(255,215,0,0.65)] disabled:opacity-60 transition-all whitespace-nowrap shrink-0 cursor-pointer",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleUserRound, {
+									className: "w-3 h-3 text-[#00f0ff] shrink-0",
+									"aria-hidden": "true"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "sm:hidden",
+									children: isSigningIn ? "..." : "SYNC"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "hidden sm:inline",
+									children: isSigningIn ? "SYNC..." : "SYNC / LOGIN"
+								})
+							]
 						})),
 						onToggleSfxMute && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
@@ -60400,6 +60410,7 @@ function TopBar({ activeTab, onSelectTab, onOpenMobileMenu, onOpenAi, onOpenStud
 	});
 }
 // src/components/SidebarNav.tsx
+var import_react_dom = require_react_dom();
 function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, drawerOnly = false, onOpenAi, onOpenTerminal, fxEnabled = true, onToggleFx, sfxMuted = true, onToggleSfxMute, unreadNotifications, unreadWhatsapp, offlineMode }) {
 	const groups = [
 		{
@@ -60621,36 +60632,39 @@ function SidebarNav({ activeTab, onSelectTab, mobileOpen, onCloseMobile, drawerO
 		"aria-label": "JARVIS OS Modules",
 		className: "hidden lg:block w-60 shrink-0 glass-panel rounded-xl p-4 self-start sticky top-20",
 		children: renderLinks(false)
-	}), mobileOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: `fixed inset-0 z-50 ${drawerOnly ? "" : "lg:hidden"} bg-slate-950/80 backdrop-blur-sm flex`,
-		role: "dialog",
-		"aria-modal": "true",
-		"aria-label": "JARVIS OS Navigation Menu",
-		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "w-72 max-w-[84vw] h-full bg-slate-950 border-r border-slate-800 p-4 overflow-y-auto space-y-4",
+	}), mobileOpen && (() => {
+		const drawerNode = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: `fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] ${drawerOnly ? "" : "lg:hidden"} bg-slate-950/80 backdrop-blur-sm flex overflow-hidden`,
+			role: "dialog",
+			"aria-modal": "true",
+			"aria-label": "JARVIS OS Navigation Menu",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "flex items-center justify-between gap-2 pb-3 border-b border-slate-800",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-					className: "font-display text-base font-bold text-slate-100",
-					children: "JARVIS OS v2"
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-					type: "button",
-					onClick: onCloseMobile,
-					"aria-label": "Close navigation menu",
-					className: "p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer",
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
-						className: "w-4 h-4",
-						"aria-hidden": "true"
-					})
-				})]
-			}), renderLinks(true)]
-		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-			type: "button",
-			"aria-label": "Close overlay",
-			onClick: onCloseMobile,
-			className: "flex-1 cursor-pointer"
-		})]
-	})] });
+				className: "jarvis-drawer max-w-[min(18rem,84vw)] bg-slate-950 border-r border-slate-800 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto overflow-x-hidden space-y-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-between gap-2 pb-3 border-b border-slate-800 min-w-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "font-display text-base font-bold text-slate-100 truncate",
+						children: "JARVIS OS v2"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onCloseMobile,
+						"aria-label": "Close navigation menu",
+						className: "p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 shrink-0 cursor-pointer",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+							className: "w-4 h-4",
+							"aria-hidden": "true"
+						})
+					})]
+				}), renderLinks(true)]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				"aria-label": "Close overlay",
+				onClick: onCloseMobile,
+				className: "flex-1 min-w-0 cursor-pointer"
+			})]
+		});
+		return typeof document !== "undefined" ? (0, import_react_dom.createPortal)(drawerNode, document.body) : drawerNode;
+	})()] });
 }
 // src/utils/homeStudio.ts
 var HOME_STUDIO_STORAGE_KEY = "jarvis_home_studio_v3";
@@ -66961,7 +66975,6 @@ function BrainCenterView({ brain, telemetry, offlineModeForced, memoryDigest, on
 	});
 }
 // src/components/VoicePresetBottomSheet.tsx
-var import_react_dom = require_react_dom();
 function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate }) {
 	const presets = mode ? getSubPresetsForMode(mode) : [];
 	const [selectedId, setSelectedId] = (0, import_react.useState)("");
@@ -66996,10 +67009,10 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 		role: "dialog",
 		"aria-modal": "true",
 		"aria-label": isGirlfriend ? "Sweet Companion Voice Studio" : "Bestie Voice Studio",
-		className: "fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-0 sm:p-4",
+		className: "fixed inset-0 z-[100] w-full max-w-[100vw] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-0 sm:p-4 overflow-hidden",
 		onClick: onClose,
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "w-full sm:max-w-xl max-h-[90vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-sky-400/30 bg-[#071024] p-5 sm:p-6 shadow-[0_-12px_48px_rgba(2,6,23,0.75)] gap-4",
+			className: "w-full max-w-full sm:max-w-xl max-h-[85dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-sky-400/30 bg-[#071024] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_-12px_48px_rgba(2,6,23,0.75)] gap-4",
 			onClick: (e) => e.stopPropagation(),
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -72621,7 +72634,7 @@ function WhatsAppCenterView({ contacts, threads, notifications, offlineModeForce
 												value: recipient,
 												onChange: (e) => setRecipient(e.target.value),
 												placeholder: platform === "email" ? "colleague@company.com" : platform === "whatsapp" ? "+919876543210 or contact name" : "@username",
-												className: "flex-1 min-w-[160px] px-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
+												className: "flex-1 min-w-0 w-full sm:w-auto px-3.5 py-2 text-sm text-slate-100 bg-slate-900/90 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400"
 											}),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
 												value: recipient,
@@ -78195,7 +78208,7 @@ function ScreencastingGuideView({ onNavigateTab }) {
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900/75 border border-slate-800 p-3.5",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "min-w-[160px] flex-1",
+									className: "min-w-0 flex-1",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 										className: "text-sm font-medium text-slate-100",
 										children: "Dock Control Mode"
@@ -79141,17 +79154,17 @@ function ConfirmationDialog({ confirmation, onSelectContact, onSelectPhone, onDi
 		if (needsOwnerAuth && !tryUnlock()) return;
 		fn();
 	};
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-		className: "fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4",
+	const dialogContent = /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "jarvis-modal-backdrop z-50 bg-slate-950/75 backdrop-blur-sm",
 		role: "dialog",
 		"aria-modal": "true",
 		"aria-labelledby": "confirm-dialog-title",
 		"aria-describedby": "confirm-dialog-desc",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "glass-panel rounded-xl max-w-lg w-full p-6 space-y-4",
+			className: "jarvis-modal-card glass-panel rounded-xl p-4 sm:p-6 space-y-4",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-start gap-3",
+					className: "flex items-start gap-3 min-w-0",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: `p-2 rounded-lg shrink-0 border ${isCallConfirm ? "bg-sky-500/15 border-sky-400/30 text-sky-300" : "bg-amber-500/15 border-amber-400/30 text-amber-300"}`,
 						children: confirmation.actionType === "CONFIRM_WHATSAPP_VIDEO_CALL" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Video, {
@@ -79165,14 +79178,14 @@ function ConfirmationDialog({ confirmation, onSelectContact, onSelectPhone, onDi
 							"aria-hidden": "true"
 						})
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-1 min-w-0",
+						className: "space-y-1 min-w-0 flex-1",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 							id: "confirm-dialog-title",
-							className: "text-base font-semibold text-slate-100",
+							className: "text-base font-semibold text-slate-100 break-words",
 							children: isCallConfirm ? "Confirm call?" : confirmation.title
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							id: "confirm-dialog-desc",
-							className: "text-sm text-slate-300 leading-relaxed",
+							className: "text-sm text-slate-300 leading-relaxed break-words",
 							children: confirmation.description
 						})]
 					})]
@@ -79247,12 +79260,12 @@ function ConfirmationDialog({ confirmation, onSelectContact, onSelectPhone, onDi
 					onVideoCall: onDirectVideoCall ? (ph, pr) => guardAction(() => onDirectVideoCall(ph, pr)) : void 0
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex flex-wrap items-center justify-end gap-2.5 pt-2",
+					className: "flex flex-wrap items-center justify-end gap-2 pt-2 min-w-0",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							onClick: onCancel,
-							className: "px-4 py-2 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+							className: "px-3.5 py-2 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 hover:bg-slate-700 rounded-lg transition-colors max-w-full cursor-pointer",
 							children: "Cancel"
 						}),
 						isCallConfirm && activeProfile && activePhone && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
@@ -79260,21 +79273,21 @@ function ConfirmationDialog({ confirmation, onSelectContact, onSelectPhone, onDi
 								type: "button",
 								disabled: needsOwnerAuth,
 								onClick: () => guardAction(() => onDirectCall(activePhone, activeProfile)),
-								className: "px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+								className: "px-3.5 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors max-w-full cursor-pointer",
 								children: "Call"
 							}),
 							onDirectWhatsAppCall && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "button",
 								disabled: needsOwnerAuth,
 								onClick: () => guardAction(() => onDirectWhatsAppCall(activePhone, activeProfile)),
-								className: "px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+								className: "px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-400/30 rounded-lg transition-colors max-w-full cursor-pointer",
 								children: "WhatsApp Call"
 							}),
 							onDirectVideoCall && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "button",
 								disabled: needsOwnerAuth,
 								onClick: () => guardAction(() => onDirectVideoCall(activePhone, activeProfile)),
-								className: "px-3.5 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+								className: "px-3.5 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 rounded-lg transition-colors max-w-full cursor-pointer",
 								children: "Video Call"
 							})
 						] }),
@@ -79282,7 +79295,7 @@ function ConfirmationDialog({ confirmation, onSelectContact, onSelectPhone, onDi
 							type: "button",
 							disabled: needsOwnerAuth,
 							onClick: () => guardAction(onConfirm),
-							className: "px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+							className: "px-4 py-2 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 disabled:opacity-40 rounded-lg transition-colors max-w-full cursor-pointer",
 							children: "Confirm"
 						})
 					]
@@ -79290,6 +79303,8 @@ function ConfirmationDialog({ confirmation, onSelectContact, onSelectPhone, onDi
 			]
 		})
 	});
+	if (typeof document !== "undefined") return (0, import_react_dom.createPortal)(dialogContent, document.body);
+	return dialogContent;
 }
 var INTERACTIVE_TAGS = /* @__PURE__ */ new Set([
 	"INPUT",
@@ -79575,7 +79590,7 @@ function HorizontalModeDeck({ mode, onChangeMode, hasBlockingOverlay = false, ho
 		className: "relative w-full h-dvh overflow-clip",
 		children: [isDraggingHorizontal && Math.abs(dragOffsetPx) > 12 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			"aria-live": "polite",
-			className: "fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-950/90 border border-sky-400/40 text-xs font-medium text-sky-300 shadow-lg flex items-center gap-2 pointer-events-none",
+			className: "fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2 rounded-full bg-slate-950/90 border border-sky-400/40 text-xs font-medium text-sky-300 shadow-lg flex items-center gap-2 pointer-events-none",
 			children: mode === "home" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
 					className: "w-3.5 h-3.5 text-cyan-300",
@@ -80927,7 +80942,7 @@ function VoiceMoodBubble({ voiceMood, onAskAi }) {
 	];
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		"data-testid": `voice-mood-bubble-${mood.id}`,
-		className: `rounded-xl border ${mood.borderClass} bg-gradient-to-br ${mood.gradientClass} p-3 space-y-2.5 min-w-[230px] sm:min-w-[280px]`,
+		className: `rounded-xl border ${mood.borderClass} bg-gradient-to-br ${mood.gradientClass} p-3 space-y-2.5 w-full min-w-0 max-w-full sm:min-w-[260px]`,
 		children: [
 			voiceMood.audioUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("audio", {
 				ref: audioRef,
@@ -81594,9 +81609,9 @@ function CameraCaptureModal({ initialMode = "photo", onCapturePhoto, onCaptureVi
 		"aria-modal": "true",
 		"aria-label": "JARVIS Camera Capture",
 		"data-testid": "camera-capture-modal",
-		className: "fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4",
+		className: "jarvis-modal-backdrop z-50 bg-slate-950/90",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "glass-panel rounded-2xl w-full max-w-md border border-cyan-500/35 p-4 space-y-4",
+			className: "jarvis-modal-card glass-panel rounded-2xl border border-cyan-500/35 p-4 space-y-4",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center justify-between gap-2",
@@ -83982,171 +83997,174 @@ function JarvisAiShell({ onReturnHome, brain, onUpdateBrain, offlineModeForced, 
 					})
 				]
 			}),
-			historyOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				role: "dialog",
-				"aria-modal": "true",
-				"aria-label": "Conversation History",
-				className: "absolute inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "w-80 max-w-[88vw] h-full bg-[#070d1d] border-r border-slate-800 p-4 flex flex-col gap-4",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-2 pb-2 border-b border-slate-800",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-								className: "text-sm font-bold text-slate-100",
-								children: "Conversations"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setHistoryOpen(false),
-								"aria-label": "Close history drawer",
-								className: "p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
-									className: "w-4 h-4",
-									"aria-hidden": "true"
-								})
-							})]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-1.5",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "relative flex-1 min-w-0",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
-										className: "w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2",
-										"aria-hidden": "true"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										type: "search",
-										value: historySearch,
-										onChange: (e) => setHistorySearch(e.target.value),
-										placeholder: "Search chats...",
-										"aria-label": "Search conversations",
-										className: "w-full pl-8 pr-3 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-400"
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
-									value: historySearch,
-									onChangeValue: setHistorySearch,
-									size: "xs",
-									label: "Search chats by voice"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			historyOpen && (() => {
+				const drawerNode = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					role: "dialog",
+					"aria-modal": "true",
+					"aria-label": "Conversation History",
+					className: "fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] bg-slate-950/80 backdrop-blur-sm flex overflow-hidden",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "jarvis-drawer max-w-[min(20rem,88vw)] bg-[#070d1d] border-r border-slate-800 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-4",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2 pb-2 border-b border-slate-800 min-w-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+									className: "text-sm font-bold text-slate-100",
+									children: "Conversations"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
-									onClick: handleNewChat,
-									className: "px-2.5 py-1.5 text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-lg cursor-pointer shrink-0",
-									children: "+ New"
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-							className: "flex-1 overflow-y-auto space-y-1.5",
-							children: filteredSessions.map((sess) => {
-								const isSelected = sess.id === activeSession.id;
-								const isRenaming = renamingId === sess.id;
-								return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", {
-									className: `rounded-lg border p-2.5 space-y-1 ${isSelected ? "bg-sky-500/15 border-sky-400/40" : "bg-slate-900/60 border-slate-800/80 hover:border-slate-700"}`,
-									children: isRenaming ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-1",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-												type: "text",
-												value: renameDraft,
-												onChange: (e) => setRenameDraft(e.target.value),
-												"aria-label": "Rename conversation",
-												className: "flex-1 min-w-0 px-2 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-slate-100"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
-												value: renameDraft,
-												onChangeValue: setRenameDraft,
-												size: "xs",
-												label: "Dictate conversation name"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => {
-													setSessions((prev) => renameAiSession(prev, sess.id, renameDraft));
-													setRenamingId(null);
-												},
-												"aria-label": "Confirm rename",
-												className: "p-1 text-emerald-300 cursor-pointer",
-												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
-													className: "w-3.5 h-3.5",
-													"aria-hidden": "true"
-												})
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => setRenamingId(null),
-												"aria-label": "Cancel rename",
-												className: "p-1 text-slate-400 cursor-pointer",
-												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
-													className: "w-3.5 h-3.5",
-													"aria-hidden": "true"
-												})
-											})
-										]
-									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-start justify-between gap-2",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-											type: "button",
-											onClick: () => {
-												setActiveSessionId(sess.id);
-												setHistoryOpen(false);
-											},
-											className: "flex-1 min-w-0 text-left cursor-pointer",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												className: "text-xs font-semibold text-slate-100 truncate",
-												children: sess.title
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-												className: "text-[11px] text-slate-400",
-												children: [sess.messages.length, " messages"]
-											})]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center gap-1 shrink-0",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => {
-													setRenamingId(sess.id);
-													setRenameDraft(sess.title);
-												},
-												"aria-label": `Rename ${sess.title}`,
-												className: "p-1 text-slate-400 hover:text-cyan-300 cursor-pointer",
-												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pencil, {
-													className: "w-3.5 h-3.5",
-													"aria-hidden": "true"
-												})
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => {
-													const remaining = deleteAiSession(sessions, sess.id);
-													if (remaining.length === 0) {
-														const fresh = createEmptyAiSession(false);
-														setSessions([fresh]);
-														setActiveSessionId(fresh.id);
-													} else {
-														setSessions(remaining);
-														if (sess.id === activeSession.id) setActiveSessionId(remaining[0].id);
-													}
-												},
-												"aria-label": `Delete ${sess.title}`,
-												className: "p-1 text-slate-400 hover:text-rose-400 cursor-pointer",
-												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
-													className: "w-3.5 h-3.5",
-													"aria-hidden": "true"
-												})
-											})]
-										})]
+									onClick: () => setHistoryOpen(false),
+									"aria-label": "Close history drawer",
+									className: "p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+										className: "w-4 h-4",
+										"aria-hidden": "true"
 									})
-								}, sess.id);
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "relative flex-1 min-w-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
+											className: "w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2",
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											type: "search",
+											value: historySearch,
+											onChange: (e) => setHistorySearch(e.target.value),
+											placeholder: "Search chats...",
+											"aria-label": "Search conversations",
+											className: "w-full pl-8 pr-3 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-400"
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
+										value: historySearch,
+										onChangeValue: setHistorySearch,
+										size: "xs",
+										label: "Search chats by voice"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: handleNewChat,
+										className: "px-2.5 py-1.5 text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-lg cursor-pointer shrink-0",
+										children: "+ New"
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+								className: "flex-1 overflow-y-auto space-y-1.5",
+								children: filteredSessions.map((sess) => {
+									const isSelected = sess.id === activeSession.id;
+									const isRenaming = renamingId === sess.id;
+									return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", {
+										className: `rounded-lg border p-2.5 space-y-1 ${isSelected ? "bg-sky-500/15 border-sky-400/40" : "bg-slate-900/60 border-slate-800/80 hover:border-slate-700"}`,
+										children: isRenaming ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-1",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+													type: "text",
+													value: renameDraft,
+													onChange: (e) => setRenameDraft(e.target.value),
+													"aria-label": "Rename conversation",
+													className: "flex-1 min-w-0 px-2 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-slate-100"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceDictationButton, {
+													value: renameDraft,
+													onChangeValue: setRenameDraft,
+													size: "xs",
+													label: "Dictate conversation name"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => {
+														setSessions((prev) => renameAiSession(prev, sess.id, renameDraft));
+														setRenamingId(null);
+													},
+													"aria-label": "Confirm rename",
+													className: "p-1 text-emerald-300 cursor-pointer",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+														className: "w-3.5 h-3.5",
+														"aria-hidden": "true"
+													})
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => setRenamingId(null),
+													"aria-label": "Cancel rename",
+													className: "p-1 text-slate-400 cursor-pointer",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
+														className: "w-3.5 h-3.5",
+														"aria-hidden": "true"
+													})
+												})
+											]
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-start justify-between gap-2",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												type: "button",
+												onClick: () => {
+													setActiveSessionId(sess.id);
+													setHistoryOpen(false);
+												},
+												className: "flex-1 min-w-0 text-left cursor-pointer",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "text-xs font-semibold text-slate-100 truncate",
+													children: sess.title
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+													className: "text-[11px] text-slate-400",
+													children: [sess.messages.length, " messages"]
+												})]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-1 shrink-0",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => {
+														setRenamingId(sess.id);
+														setRenameDraft(sess.title);
+													},
+													"aria-label": `Rename ${sess.title}`,
+													className: "p-1 text-slate-400 hover:text-cyan-300 cursor-pointer",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pencil, {
+														className: "w-3.5 h-3.5",
+														"aria-hidden": "true"
+													})
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => {
+														const remaining = deleteAiSession(sessions, sess.id);
+														if (remaining.length === 0) {
+															const fresh = createEmptyAiSession(false);
+															setSessions([fresh]);
+															setActiveSessionId(fresh.id);
+														} else {
+															setSessions(remaining);
+															if (sess.id === activeSession.id) setActiveSessionId(remaining[0].id);
+														}
+													},
+													"aria-label": `Delete ${sess.title}`,
+													className: "p-1 text-slate-400 hover:text-rose-400 cursor-pointer",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+														className: "w-3.5 h-3.5",
+														"aria-hidden": "true"
+													})
+												})]
+											})]
+										})
+									}, sess.id);
+								})
 							})
-						})
-					]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-					type: "button",
-					"aria-label": "Close drawer overlay",
-					onClick: () => setHistoryOpen(false),
-					className: "flex-1 cursor-pointer"
-				})]
-			}),
+						]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						"aria-label": "Close drawer overlay",
+						onClick: () => setHistoryOpen(false),
+						className: "flex-1 min-w-0 cursor-pointer"
+					})]
+				});
+				return typeof document !== "undefined" ? (0, import_react_dom.createPortal)(drawerNode, document.body) : drawerNode;
+			})(),
 			cameraModalMode && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CameraCaptureModal, {
 				initialMode: cameraModalMode,
 				onCapturePhoto: handleCameraPhotoCaptured,
@@ -84197,14 +84215,14 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 		URL.revokeObjectURL(url);
 	};
 	const lastCmd = history[history.length - 1] || "";
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+	const terminalNode = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		"data-testid": "jarvis-terminal-drawer",
 		role: "region",
 		"aria-label": "JARVIS Developer Terminal",
-		className: "fixed bottom-4 right-4 z-50 w-[min(680px,calc(100vw-2rem))] h-[min(460px,70vh)] rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-cyan-400/40 shadow-2xl flex flex-col overflow-hidden",
+		className: "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:right-4 z-50 sm:w-[min(680px,calc(100vw-2rem))] max-w-[calc(100vw-1.5rem)] h-[min(460px,70dvh)] rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-cyan-400/40 shadow-2xl flex flex-col overflow-hidden",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2",
+				className: "px-3 sm:px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 min-w-0",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center gap-2 min-w-0",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Terminal, {
@@ -84215,7 +84233,7 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 						children: "JARVIS Terminal / CLI Console"
 					})]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-center gap-1.5 shrink-0",
+					className: "flex flex-wrap items-center gap-1.5 shrink-0",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
@@ -84314,7 +84332,7 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 							})
 						]
 					}), entry.jsonPayload && expandedJsonId === entry.id && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", {
-						className: "mt-1 ml-16 p-2 rounded bg-slate-900/90 border border-slate-800 text-[11px] text-sky-200 overflow-x-auto",
+						className: "mt-1 sm:ml-10 p-2 rounded bg-slate-900/90 border border-slate-800 text-[11px] text-sky-200 max-w-full overflow-x-auto",
 						children: JSON.stringify(entry.jsonPayload, null, 2)
 					})]
 				}, entry.id)), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref: endRef })]
@@ -84368,6 +84386,8 @@ function JarvisTerminalDrawer({ open, onClose, logs, onClearLogs, onExecuteCli }
 			})
 		]
 	});
+	if (typeof document !== "undefined") return (0, import_react_dom.createPortal)(terminalNode, document.body);
+	return terminalNode;
 }
 // src/appAware/automation/appRegistry.ts
 var GENERAL_APP_ID = "general";
@@ -86845,9 +86865,9 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 		onSkillsChanged();
 	};
 	const hasSavedKey = aiConfig.apiKey.trim().length > 0;
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+	const drawerNode = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		"data-testid": "skill-library-drawer",
-		className: "fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm",
+		className: "fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] flex justify-end bg-slate-950/75 backdrop-blur-sm overflow-hidden",
 		role: "dialog",
 		"aria-modal": "true",
 		"aria-label": "JARVIS Skill Card Library",
@@ -86855,9 +86875,9 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 			type: "button",
 			"aria-label": "Close skill library backdrop",
 			onClick: onClose,
-			className: "flex-1 cursor-pointer"
+			className: "flex-1 min-w-0 cursor-pointer"
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("aside", {
-			className: "w-full max-w-md h-full bg-[#050c1d] border-l border-cyan-500/30 flex flex-col shadow-2xl",
+			className: "jarvis-drawer bg-[#050c1d] border-l border-cyan-500/30 flex flex-col shadow-2xl",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "shrink-0 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 pt-[max(0.75rem,env(safe-area-inset-top))]",
@@ -87083,17 +87103,17 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 													})]
 												}),
 												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-													className: "text-[10px] text-slate-400",
+													className: "text-[10px] text-slate-400 break-words",
 													children: action.description
 												}),
 												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-													className: "text-[10px] font-mono text-slate-500",
+													className: "text-[10px] font-mono text-slate-500 break-words",
 													children: ["Triggers: ", action.triggers.join(", ")]
 												}),
 												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-													className: "space-y-0.5 pt-1",
+													className: "space-y-0.5 pt-1 max-w-full overflow-x-auto",
 													children: action.steps.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
-														className: "text-[10px] font-mono text-cyan-200/85 leading-snug",
+														className: "text-[10px] font-mono text-cyan-200/85 leading-snug break-words",
 														children: [
 															idx + 1,
 															". ",
@@ -87632,6 +87652,8 @@ function SkillLibraryDrawer({ open, onClose, activeApp, skillStore, skillsVersio
 			]
 		})]
 	});
+	if (typeof document !== "undefined") return (0, import_react_dom.createPortal)(drawerNode, document.body);
+	return drawerNode;
 }
 // src/appAware/ui/AppAwareChatScreen.tsx
 function getBrowserSpeechRecognitionCtor() {
@@ -88018,15 +88040,15 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 	const controlLabel = controlStatus.privacyPaused ? "Paused" : controlStatus.connected ? "Connected" : "Inactive";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		"data-testid": "app-aware-chat-screen",
-		className: "h-[100dvh] w-full flex flex-col bg-[#030712] text-slate-100 overflow-hidden",
+		className: "h-[100dvh] w-full max-w-[100vw] flex flex-col bg-[#030712] text-slate-100 overflow-hidden",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", {
-				className: "shrink-0 bg-[#050c1d]/95 backdrop-blur-xl border-b border-cyan-500/25 pt-[env(safe-area-inset-top)]",
+				className: "shrink-0 w-full max-w-full overflow-x-hidden bg-[#050c1d]/95 backdrop-blur-xl border-b border-cyan-500/25 pt-[env(safe-area-inset-top)]",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "max-w-3xl mx-auto px-3 sm:px-5 pt-2.5 pb-2 space-y-2",
+					className: "max-w-3xl w-full mx-auto px-2.5 sm:px-5 pt-2.5 pb-2 space-y-2 min-w-0",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-2",
+							className: "flex items-center justify-between gap-1.5 sm:gap-2 min-w-0",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "flex items-center gap-2 min-w-0",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
@@ -88054,7 +88076,7 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 												children: activeApp.label
 											}),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0",
+												className: "hidden xs:inline-block sm:inline-block text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0",
 												children: "Phase 03"
 											})
 										]
@@ -88262,7 +88284,7 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 							"data-testid": `chat-msg-${msg.role.toLowerCase()}`,
 							className: `flex ${isUser ? "justify-end" : "justify-start"}`,
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: `max-w-[88%] sm:max-w-[80%] rounded-2xl px-3.5 py-2.5 border space-y-2 ${isUser ? "bg-cyan-500/16 border-cyan-400/40 text-slate-50 rounded-br-md" : msg.routeHint === "BLOCKED" ? "bg-rose-950/40 border-rose-400/40 text-rose-100 rounded-bl-md" : "bg-slate-900/90 border-slate-700/80 text-slate-100 rounded-bl-md"}`,
+								className: `max-w-[88%] sm:max-w-[80%] min-w-0 rounded-2xl px-3.5 py-2.5 border space-y-2 ${isUser ? "bg-cyan-500/16 border-cyan-400/40 text-slate-50 rounded-br-md" : msg.routeHint === "BLOCKED" ? "bg-rose-950/40 border-rose-400/40 text-rose-100 rounded-bl-md" : "bg-slate-900/90 border-slate-700/80 text-slate-100 rounded-bl-md"}`,
 								children: [
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 										className: "text-sm whitespace-pre-wrap break-words leading-relaxed",
@@ -88355,13 +88377,13 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 												})]
 											}),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												className: "text-[11px] text-slate-300 leading-snug",
+												className: "text-[11px] text-slate-300 leading-snug break-words",
 												children: msg.pendingAction.riskReason
 											}),
 											msg.pendingAction.stepsPreview.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
-												className: "rounded-lg bg-slate-950/75 border border-slate-800 px-2.5 py-1.5 space-y-0.5",
+												className: "rounded-lg bg-slate-950/75 border border-slate-800 px-2.5 py-1.5 space-y-0.5 max-w-full overflow-x-auto",
 												children: msg.pendingAction.stepsPreview.map((step, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", {
-													className: "text-[10px] font-mono text-cyan-200/90",
+													className: "text-[10px] font-mono text-cyan-200/90 break-words",
 													children: [
 														idx + 1,
 														". ",
@@ -88370,18 +88392,18 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 												}, idx))
 											}),
 											msg.pendingAction.status === "PENDING" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center gap-2 pt-0.5",
+												className: "flex flex-wrap items-center gap-2 pt-0.5 min-w-0",
 												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 													type: "button",
 													"data-testid": "confirm-action-approve-btn",
 													onClick: () => handleResolvePendingAction(msg, "CONFIRMED"),
-													className: "flex-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors",
+													className: "flex-1 min-w-[120px] px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors",
 													children: executionMode === "LIVE" && liveBridgeAvailable ? "Confirm & Open Draft" : "Confirm (Dry-Run)"
 												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 													type: "button",
 													"data-testid": "confirm-action-cancel-btn",
 													onClick: () => handleResolvePendingAction(msg, "CANCELLED"),
-													className: "px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200 text-[11px] font-medium cursor-pointer transition-colors",
+													className: "px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200 text-[11px] font-medium cursor-pointer transition-colors shrink-0",
 													children: "Cancel"
 												})]
 											})
@@ -88435,7 +88457,7 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 							children: ["Auto-send: ", autoSendVoice ? "ON" : "OFF"]
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-end gap-2",
+						className: "w-full min-w-0 flex items-end gap-2",
 						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "button",
@@ -88468,7 +88490,7 @@ function AppAwareChatScreen({ onOpenMenu, onOpenHomeDashboard, onOpenLegacyAi, r
 								},
 								placeholder: `Ask or command for ${activeApp.label}...`,
 								"aria-label": `Command input for ${activeApp.label}`,
-								className: "flex-1 min-h-[44px] max-h-28 resize-none rounded-xl bg-slate-950/90 border border-slate-700/90 focus:border-cyan-400 focus:outline-none px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
+								className: "w-full flex-1 min-w-0 min-h-[44px] max-h-28 resize-none rounded-xl bg-slate-950/90 border border-slate-700/90 focus:border-cyan-400 focus:outline-none px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
@@ -89429,7 +89451,7 @@ function HomeStudioView({ config, onUpdateConfig, bannerWallpaper: externalBanne
 						onSubmit: handleApplyWebVideoUrl,
 						className: "flex flex-wrap sm:flex-nowrap items-center gap-2",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-2 flex-1 min-w-[210px]",
+							className: "flex items-center gap-2 flex-1 min-w-0 w-full sm:w-auto",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Link2, {
 									className: "w-4 h-4 text-[#00f0ff] shrink-0",
@@ -91738,7 +91760,7 @@ function ClockPanel({ theme, clockFace, use24Hour, showMilliseconds, zenMode, on
 			}
 		},
 		"aria-label": "Exit Focus Mode",
-		className: "fixed inset-0 z-[60] flex flex-col items-center justify-center bg-[#02050d]/96 backdrop-blur-xl cursor-pointer px-4",
+		className: "fixed inset-0 z-[60] w-full max-w-[100vw] h-[100dvh] overflow-hidden flex flex-col items-center justify-center bg-[#02050d]/96 backdrop-blur-xl cursor-pointer px-4",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			"aria-hidden": "true",
 			className: "pointer-events-none absolute w-[520px] h-[520px] rounded-full blur-[140px] opacity-20",
@@ -92402,12 +92424,12 @@ function FocusLockOverlay({ task, overdueSeconds, onSubmitProof, onMinimize, onC
 		"aria-modal": "true",
 		"aria-labelledby": "focus-lock-title",
 		"data-testid": "focus-lock-overlay",
-		className: "fixed inset-0 z-[75] flex items-center justify-center p-4 bg-[#070204]/92 backdrop-blur-xl overflow-y-auto",
+		className: "jarvis-modal-backdrop z-[75] bg-[#070204]/92 backdrop-blur-xl",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			"aria-hidden": "true",
 			className: "pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(244,63,94,0.22),transparent_55%),radial-gradient(circle_at_50%_90%,rgba(245,158,11,0.16),transparent_55%)]"
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "relative w-full max-w-md rounded-3xl bg-[#0c070c]/95 border border-rose-500/70 cq-focus-lock-pulse p-6 sm:p-7 space-y-5 text-center my-auto",
+			className: "jarvis-modal-card relative rounded-3xl bg-[#0c070c]/95 border border-rose-500/70 cq-focus-lock-pulse p-5 sm:p-7 space-y-5 text-center my-auto",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",
@@ -95056,7 +95078,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 								type: "button",
 								"data-testid": "ar-lock-distance-btn",
 								onClick: handleLockDistance,
-								className: "cq-accent-btn flex-1 min-w-[160px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer",
+								className: "cq-accent-btn flex-1 min-w-0 sm:min-w-[160px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
 									className: "w-3.5 h-3.5",
 									"aria-hidden": "true"
@@ -95232,7 +95254,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 									type: "button",
 									"data-testid": "ar-capture-speed-btn",
 									onClick: handleCaptureSpeed,
-									className: "cq-accent-btn flex-1 min-w-[140px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer",
+									className: "cq-accent-btn flex-1 min-w-0 sm:min-w-[140px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Gauge, {
 										className: "w-3.5 h-3.5",
 										"aria-hidden": "true"
@@ -95300,7 +95322,7 @@ function QuantumArHud({ theme, activeTool, angleMode, onChangeTool, onSendValueT
 							"data-testid": "ar-ocr-scan-btn",
 							disabled: ocrScanning,
 							onClick: handleScanLiveFrame,
-							className: "cq-accent-btn flex-1 min-w-[160px] py-3 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer",
+							className: "cq-accent-btn flex-1 min-w-0 sm:min-w-[160px] py-3 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer",
 							children: ocrScanning ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
 								className: "w-4 h-4 animate-spin",
 								"aria-hidden": "true"
@@ -97034,12 +97056,12 @@ function QuantumCalcModule({ theme, mode, angleMode, memory, history, soundMuted
 			}, errorAnimKey)
 		]
 	}), historyOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-		className: "fixed inset-0 z-[60] flex justify-end bg-black/60 backdrop-blur-xs",
+		className: "fixed inset-0 z-[60] w-full max-w-[100vw] h-[100dvh] flex justify-end bg-black/60 backdrop-blur-xs overflow-hidden",
 		onClick: () => setHistoryOpen(false),
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("aside", {
 			"data-testid": "calc-history-drawer",
 			onClick: (e) => e.stopPropagation(),
-			className: "w-full max-w-sm h-full cq-glass-accent border-l border-slate-700/60 p-5 flex flex-col gap-4",
+			className: "jarvis-drawer max-w-[min(24rem,100vw)] cq-glass-accent border-l border-slate-700/60 p-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-4",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center justify-between",
@@ -97977,9 +97999,9 @@ function SchedulePanel({ theme, use24Hour, tasks, streak, now, proofModalTaskId,
 				"aria-modal": "true",
 				"aria-labelledby": "proof-modal-title",
 				"data-testid": "proof-verification-modal",
-				className: "fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#02050c]/90 backdrop-blur-xl",
+				className: "jarvis-modal-backdrop z-[80] bg-[#02050c]/90 backdrop-blur-xl",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "relative w-full max-w-md cq-glass-accent rounded-3xl p-5 sm:p-6 space-y-4 overflow-hidden",
+					className: "jarvis-modal-card relative cq-glass-accent rounded-3xl p-4 sm:p-6 space-y-4",
 					children: [
 						showConfetti && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							"aria-hidden": "true",
@@ -98061,7 +98083,7 @@ function SchedulePanel({ theme, use24Hour, tasks, streak, now, proofModalTaskId,
 									}
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg bg-slate-950/90 border border-cyan-400/60 text-[11px] font-mono text-cyan-200 flex items-center gap-1.5 whitespace-nowrap",
+									className: "absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[calc(100%-1.5rem)] px-3 py-1 rounded-lg bg-slate-950/90 border border-cyan-400/60 text-[11px] font-mono text-cyan-200 flex items-center gap-1.5 whitespace-nowrap truncate",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
 										className: "w-3.5 h-3.5 animate-spin",
 										"aria-hidden": "true"
@@ -99628,9 +99650,9 @@ function ChronosQuantumSuite({ onOpenJarvisOs, initialModule, initialChronosTab,
 				role: "alertdialog",
 				"aria-modal": "true",
 				"data-testid": "cq-alarm-overlay",
-				className: "fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#02050c]/92 backdrop-blur-xl",
+				className: "jarvis-modal-backdrop z-[70] bg-[#02050c]/92 backdrop-blur-xl",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "cq-glass-accent cq-urgent-pulse rounded-3xl p-8 sm:p-10 max-w-md w-full text-center space-y-6 border-rose-500/70",
+					className: "jarvis-modal-card cq-glass-accent cq-urgent-pulse rounded-3xl p-6 sm:p-10 text-center space-y-6 border-rose-500/70",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "w-16 h-16 mx-auto rounded-full bg-rose-500/20 border border-rose-400/60 flex items-center justify-center",
@@ -99678,7 +99700,7 @@ function ChronosQuantumSuite({ onOpenJarvisOs, initialModule, initialChronosTab,
 			toast && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				role: "status",
 				"data-testid": "cq-toast",
-				className: "cq-toast-enter fixed bottom-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2 rounded-xl cq-glass-accent text-xs font-medium text-slate-100 whitespace-nowrap",
+				className: "cq-toast-enter fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[80] max-w-[calc(100vw-2rem)] px-4 py-2 rounded-xl cq-glass-accent text-xs font-medium text-slate-100 text-center break-words",
 				children: toast
 			})
 		]
@@ -102471,7 +102493,7 @@ function AppContent() {
 	const isAppChatScreen = activeTab === "app_chat";
 	const isCompactHomeHud = activeTab === "command";
 	const homeScreen = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: `text-slate-100 flex flex-col relative ${isAppChatScreen || isCompactHomeHud ? "h-[100dvh] overflow-hidden" : "min-h-full"}`,
+		className: `text-slate-100 w-full max-w-full overflow-x-hidden flex flex-col relative ${isAppChatScreen || isCompactHomeHud ? "h-[100dvh] overflow-hidden" : "min-h-full"}`,
 		children: [
 			hasFullscreenCustomWallpaper && !isAppChatScreen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				"aria-hidden": "true",
@@ -102609,43 +102631,46 @@ function AppContent() {
 					children: [
 						ringingAlarm && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							role: "alert",
-							className: "flex items-center justify-between gap-4 p-4 bg-sky-500/15 border border-sky-400/40 rounded-xl",
+							className: "flex flex-wrap items-center justify-between gap-3 p-3.5 sm:p-4 bg-sky-500/15 border border-sky-400/40 rounded-xl min-w-0",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center gap-3",
+								className: "flex items-center gap-3 min-w-0 flex-1",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BellRing, {
 									className: "w-5 h-5 text-sky-300 shrink-0",
 									"aria-hidden": "true"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-									className: "text-sm font-semibold text-slate-100",
-									children: ["Alarm: ", ringingAlarm.label]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-									className: "text-xs text-slate-300 font-mono tabular-nums",
-									children: [formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute), " · Ringing for 1 min"]
-								})] })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-sm font-semibold text-slate-100 break-words",
+										children: ["Alarm: ", ringingAlarm.label]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-xs text-slate-300 font-mono tabular-nums",
+										children: [formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute), " · Ringing for 1 min"]
+									})]
+								})]
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "button",
 								onClick: () => {
 									stopNativeAlarmSound();
 									setRingingAlarm(null);
 								},
-								className: "px-4 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer",
+								className: "px-4 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors shrink-0 cursor-pointer",
 								children: "Dismiss Alarm"
 							})]
 						}),
 						launchAction && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-4 p-3.5 glass-panel rounded-xl border border-sky-400/30",
+							className: "flex flex-wrap items-center justify-between gap-3 p-3.5 glass-panel rounded-xl border border-sky-400/30 min-w-0",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-								className: "text-sm text-slate-300",
+								className: "text-sm text-slate-300 min-w-0 flex-1 break-words",
 								children: [
 									"Ready to open external destination:",
 									" ",
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "font-medium text-slate-100",
+										className: "font-medium text-slate-100 break-words",
 										children: launchAction.label
 									})
 								]
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center gap-2 shrink-0",
+								className: "flex flex-wrap items-center gap-2 shrink-0 max-w-full",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
 									href: launchAction.url,
 									target: "_blank",
@@ -102656,16 +102681,19 @@ function AppContent() {
 											openExternalUrl(launchAction.url);
 										}
 									},
-									className: "inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors",
-									children: [launchAction.label, /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, {
-										className: "w-3.5 h-3.5",
+									className: "inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors max-w-full break-words",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "truncate max-w-[200px] sm:max-w-none",
+										children: launchAction.label
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, {
+										className: "w-3.5 h-3.5 shrink-0",
 										"aria-hidden": "true"
 									})]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
 									onClick: () => setLaunchAction(null),
 									"aria-label": "Dismiss launch bar",
-									className: "p-1 text-slate-400 hover:text-slate-100 cursor-pointer",
+									className: "p-1 text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, {
 										className: "w-4 h-4",
 										"aria-hidden": "true"
@@ -103536,13 +103564,16 @@ function AppContent() {
 		role: "status",
 		"aria-live": "polite",
 		"data-testid": "hybrid-fallback-toast",
-		className: "fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] max-w-[92vw] px-4 py-2.5 rounded-xl border border-amber-400/40 bg-slate-950/95 text-amber-200 text-xs font-medium shadow-xl backdrop-blur-md flex items-center gap-2.5",
+		className: "fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[120] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl border border-amber-400/40 bg-slate-950/95 text-amber-200 text-xs font-medium shadow-xl backdrop-blur-md flex items-center gap-2.5",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 				className: "w-2 h-2 rounded-full bg-amber-400 shrink-0",
 				"aria-hidden": "true"
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: hybridFallbackToast }),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				className: "min-w-0 break-words",
+				children: hybridFallbackToast
+			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 				type: "button",
 				onClick: () => setHybridFallbackToast(null),

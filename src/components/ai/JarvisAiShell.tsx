@@ -7,6 +7,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlarmClock,
   AlertTriangle,
@@ -2850,15 +2851,16 @@ export function JarvisAiShell({
       </div>
 
       {/* Conversation History Drawer */}
-      {historyOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Conversation History"
-          className="absolute inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex"
-        >
-          <div className="w-80 max-w-[88vw] h-full bg-[#070d1d] border-r border-slate-800 p-4 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+      {historyOpen && (() => {
+        const drawerNode = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Conversation History"
+            className="fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] bg-slate-950/80 backdrop-blur-sm flex overflow-hidden"
+          >
+            <div className="jarvis-drawer max-w-[min(20rem,88vw)] bg-[#070d1d] border-r border-slate-800 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800 min-w-0">
               <h2 className="text-sm font-bold text-slate-100">Conversations</h2>
               <button
                 type="button"
@@ -2996,10 +2998,14 @@ export function JarvisAiShell({
             type="button"
             aria-label="Close drawer overlay"
             onClick={() => setHistoryOpen(false)}
-            className="flex-1 cursor-pointer"
+            className="flex-1 min-w-0 cursor-pointer"
           />
         </div>
-      )}
+        );
+        return typeof document !== 'undefined'
+          ? createPortal(drawerNode, document.body)
+          : drawerNode;
+      })()}
 
       {/* Instant Camera Photo & Circular Video Note Modal */}
       {cameraModalMode && (

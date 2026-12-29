@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Download,
@@ -505,7 +506,7 @@ export function MacroCatalogView({
 
             <div className="space-y-1.5">
               <div className="text-xs font-semibold text-slate-700">Deterministic Output JSON</div>
-              <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-[11px] leading-relaxed overflow-x-auto max-h-64">
+              <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-[11px] leading-relaxed max-w-full overflow-x-auto max-h-64">
                 {JSON.stringify(buildPlanFromMacro(inspectedMacro), null, 2)}
               </pre>
             </div>
@@ -523,14 +524,15 @@ export function MacroCatalogView({
       </div>
 
       {/* Custom Macro Modal */}
-      {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="custom-macro-modal-title"
-          className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4">
+      {modalOpen && (() => {
+        const modalNode = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="custom-macro-modal-title"
+            className="jarvis-modal-backdrop z-50 bg-slate-900/40"
+          >
+            <div className="jarvis-modal-card bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h2 id="custom-macro-modal-title" className="text-lg font-semibold text-slate-900">
                 {editingDocId ? `Edit Custom Macro #${formState.predefinedId}` : 'Create Custom Macro'}
@@ -697,7 +699,11 @@ export function MacroCatalogView({
             </form>
           </div>
         </div>
-      )}
+        );
+        return typeof document !== 'undefined'
+          ? createPortal(modalNode, document.body)
+          : modalNode;
+      })()}
     </div>
   );
 }

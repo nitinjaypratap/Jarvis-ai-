@@ -779,7 +779,7 @@ export function ActionEngineView({
               {/* Strict JSON Inspector */}
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-slate-700">Strict JSON Output</div>
-                <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-[11px] leading-relaxed overflow-x-auto max-h-60">
+                <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-[11px] leading-relaxed max-w-full overflow-x-auto max-h-60">
                   {JSON.stringify(actionPlan, null, 2)}
                 </pre>
               </div>

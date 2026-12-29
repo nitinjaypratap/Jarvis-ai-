@@ -973,7 +973,7 @@ export function CommsView({
                         ? '+919876543210 or contact name'
                         : '@username'
                   }
-                  className="flex-1 min-w-[160px] px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+                  className="flex-1 min-w-0 w-full sm:w-auto px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
                 {platform === 'whatsapp' && (
                   <>

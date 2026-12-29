@@ -55,7 +55,7 @@ export function VoiceMoodBubble({ voiceMood, onAskAi }: VoiceMoodBubbleProps) {
   return (
     <div
       data-testid={`voice-mood-bubble-${mood.id}`}
-      className={`rounded-xl border ${mood.borderClass} bg-gradient-to-br ${mood.gradientClass} p-3 space-y-2.5 min-w-[230px] sm:min-w-[280px]`}
+      className={`rounded-xl border ${mood.borderClass} bg-gradient-to-br ${mood.gradientClass} p-3 space-y-2.5 w-full min-w-0 max-w-full sm:min-w-[260px]`}
     >
       {voiceMood.audioUrl && (
         <audio

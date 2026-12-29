@@ -294,7 +294,7 @@ export function ClockPanel({
           }
         }}
         aria-label="Exit Focus Mode"
-        className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-[#02050d]/96 backdrop-blur-xl cursor-pointer px-4"
+        className="fixed inset-0 z-[60] w-full max-w-[100vw] h-[100dvh] overflow-hidden flex flex-col items-center justify-center bg-[#02050d]/96 backdrop-blur-xl cursor-pointer px-4"
       >
         <div
           aria-hidden="true"

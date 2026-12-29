@@ -223,7 +223,7 @@ export function ScreencastingGuideView({ onNavigateTab }: ScreencastingGuideView
         {/* Floating Dock Default Mode + Privacy Pause + Overlay Duration */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-4 border-t border-slate-800/80">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900/75 border border-slate-800 p-3.5">
-            <div className="min-w-[160px] flex-1">
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-slate-100">Dock Control Mode</p>
               <p className="text-xs text-slate-400">
                 Highlights only vs. guarded taps &amp; typing.

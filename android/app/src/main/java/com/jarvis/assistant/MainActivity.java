@@ -430,6 +430,8 @@ public class MainActivity extends BridgeActivity {
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
+            webView.getSettings().setUseWideViewPort(false);
+            webView.getSettings().setLoadWithOverviewMode(false);
             webView.addJavascriptInterface(new JarvisNativeBridge(), "JarvisNative");
         }
 

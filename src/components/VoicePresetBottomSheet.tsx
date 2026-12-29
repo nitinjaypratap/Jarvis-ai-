@@ -59,11 +59,11 @@ export function VoicePresetBottomSheet({
       role="dialog"
       aria-modal="true"
       aria-label={isGirlfriend ? 'Sweet Companion Voice Studio' : 'Bestie Voice Studio'}
-      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[100] w-full max-w-[100vw] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-0 sm:p-4 overflow-hidden"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-xl max-h-[90vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-sky-400/30 bg-[#071024] p-5 sm:p-6 shadow-[0_-12px_48px_rgba(2,6,23,0.75)] gap-4"
+        className="w-full max-w-full sm:max-w-xl max-h-[85dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-sky-400/30 bg-[#071024] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_-12px_48px_rgba(2,6,23,0.75)] gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag handle for mobile feel */}

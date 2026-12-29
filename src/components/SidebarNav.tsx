@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import {
   Activity,
   Brain,
@@ -269,37 +270,42 @@ export function SidebarNav({
       )}
 
       {/* Slide-over navigation drawer */}
-      {mobileOpen && (
-        <div
-          className={`fixed inset-0 z-50 ${drawerOnly ? '' : 'lg:hidden'} bg-slate-950/80 backdrop-blur-sm flex`}
-          role="dialog"
-          aria-modal="true"
-          aria-label="JARVIS OS Navigation Menu"
-        >
-          <div className="w-72 max-w-[84vw] h-full bg-slate-950 border-r border-slate-800 p-4 overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
-              <span className="font-display text-base font-bold text-slate-100">
-                JARVIS OS v2
-              </span>
-              <button
-                type="button"
-                onClick={onCloseMobile}
-                aria-label="Close navigation menu"
-                className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
+      {mobileOpen && (() => {
+        const drawerNode = (
+          <div
+            className={`fixed inset-0 z-50 w-full max-w-[100vw] h-[100dvh] ${drawerOnly ? '' : 'lg:hidden'} bg-slate-950/80 backdrop-blur-sm flex overflow-hidden`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="JARVIS OS Navigation Menu"
+          >
+            <div className="jarvis-drawer max-w-[min(18rem,84vw)] bg-slate-950 border-r border-slate-800 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto overflow-x-hidden space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800 min-w-0">
+                <span className="font-display text-base font-bold text-slate-100 truncate">
+                  JARVIS OS v2
+                </span>
+                <button
+                  type="button"
+                  onClick={onCloseMobile}
+                  aria-label="Close navigation menu"
+                  className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+              {renderLinks(true)}
             </div>
-            {renderLinks(true)}
+            <button
+              type="button"
+              aria-label="Close overlay"
+              onClick={onCloseMobile}
+              className="flex-1 min-w-0 cursor-pointer"
+            />
           </div>
-          <button
-            type="button"
-            aria-label="Close overlay"
-            onClick={onCloseMobile}
-            className="flex-1 cursor-pointer"
-          />
-        </div>
-      )}
+        );
+        return typeof document !== 'undefined'
+          ? createPortal(drawerNode, document.body)
+          : drawerNode;
+      })()}
     </>
   );
 }

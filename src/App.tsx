@@ -3593,7 +3593,7 @@ export function AppContent() {
 
   const homeScreen = (
     <div
-      className={`text-slate-100 flex flex-col relative ${
+      className={`text-slate-100 w-full max-w-full overflow-x-hidden flex flex-col relative ${
         isAppChatScreen || isCompactHomeHud ? 'h-[100dvh] overflow-hidden' : 'min-h-full'
       }`}
     >
@@ -3747,12 +3747,12 @@ export function AppContent() {
           {ringingAlarm && (
             <div
               role="alert"
-              className="flex items-center justify-between gap-4 p-4 bg-sky-500/15 border border-sky-400/40 rounded-xl"
+              className="flex flex-wrap items-center justify-between gap-3 p-3.5 sm:p-4 bg-sky-500/15 border border-sky-400/40 rounded-xl min-w-0"
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <BellRing className="w-5 h-5 text-sky-300 shrink-0" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-semibold text-slate-100">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-100 break-words">
                     Alarm: {ringingAlarm.label}
                   </p>
                   <p className="text-xs text-slate-300 font-mono tabular-nums">
@@ -3766,7 +3766,7 @@ export function AppContent() {
                   stopNativeAlarmSound();
                   setRingingAlarm(null);
                 }}
-                className="px-4 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors shrink-0 cursor-pointer"
               >
                 Dismiss Alarm
               </button>
@@ -3775,12 +3775,12 @@ export function AppContent() {
 
           {/* Quick External Launch Banner */}
           {launchAction && (
-            <div className="flex items-center justify-between gap-4 p-3.5 glass-panel rounded-xl border border-sky-400/30">
-              <p className="text-sm text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 glass-panel rounded-xl border border-sky-400/30 min-w-0">
+              <p className="text-sm text-slate-300 min-w-0 flex-1 break-words">
                 Ready to open external destination:{' '}
-                <span className="font-medium text-slate-100">{launchAction.label}</span>
+                <span className="font-medium text-slate-100 break-words">{launchAction.label}</span>
               </p>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
                 <a
                   href={launchAction.url}
                   target="_blank"
@@ -3791,16 +3791,16 @@ export function AppContent() {
                       openExternalUrl(launchAction.url);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-lg transition-colors max-w-full break-words"
                 >
-                  {launchAction.label}
-                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="truncate max-w-[200px] sm:max-w-none">{launchAction.label}</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 </a>
                 <button
                   type="button"
                   onClick={() => setLaunchAction(null)}
                   aria-label="Dismiss launch bar"
-                  className="p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+                  className="p-1 text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -4823,10 +4823,10 @@ export function AppContent() {
           role="status"
           aria-live="polite"
           data-testid="hybrid-fallback-toast"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] max-w-[92vw] px-4 py-2.5 rounded-xl border border-amber-400/40 bg-slate-950/95 text-amber-200 text-xs font-medium shadow-xl backdrop-blur-md flex items-center gap-2.5"
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[120] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl border border-amber-400/40 bg-slate-950/95 text-amber-200 text-xs font-medium shadow-xl backdrop-blur-md flex items-center gap-2.5"
         >
           <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
-          <span>{hybridFallbackToast}</span>
+          <span className="min-w-0 break-words">{hybridFallbackToast}</span>
           <button
             type="button"
             onClick={() => setHybridFallbackToast(null)}

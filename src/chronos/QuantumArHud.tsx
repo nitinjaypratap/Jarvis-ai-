@@ -1504,7 +1504,7 @@ export function QuantumArHud({
               type="button"
               data-testid="ar-lock-distance-btn"
               onClick={handleLockDistance}
-              className="cq-accent-btn flex-1 min-w-[160px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="cq-accent-btn flex-1 min-w-0 sm:min-w-[160px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
@@ -1663,7 +1663,7 @@ export function QuantumArHud({
                 type="button"
                 data-testid="ar-capture-speed-btn"
                 onClick={handleCaptureSpeed}
-                className="cq-accent-btn flex-1 min-w-[140px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="cq-accent-btn flex-1 min-w-0 sm:min-w-[140px] py-2.5 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Gauge className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Capture Speed</span>
@@ -1722,7 +1722,7 @@ export function QuantumArHud({
               data-testid="ar-ocr-scan-btn"
               disabled={ocrScanning}
               onClick={handleScanLiveFrame}
-              className="cq-accent-btn flex-1 min-w-[160px] py-3 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              className="cq-accent-btn flex-1 min-w-0 sm:min-w-[160px] py-3 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               {ocrScanning ? (
                 <>

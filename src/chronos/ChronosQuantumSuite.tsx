@@ -935,9 +935,9 @@ export function ChronosQuantumSuite({
           role="alertdialog"
           aria-modal="true"
           data-testid="cq-alarm-overlay"
-          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#02050c]/92 backdrop-blur-xl"
+          className="jarvis-modal-backdrop z-[70] bg-[#02050c]/92 backdrop-blur-xl"
         >
-          <div className="cq-glass-accent cq-urgent-pulse rounded-3xl p-8 sm:p-10 max-w-md w-full text-center space-y-6 border-rose-500/70">
+          <div className="jarvis-modal-card cq-glass-accent cq-urgent-pulse rounded-3xl p-6 sm:p-10 text-center space-y-6 border-rose-500/70">
             <div className="w-16 h-16 mx-auto rounded-full bg-rose-500/20 border border-rose-400/60 flex items-center justify-center">
               <BellRing className="w-8 h-8 text-rose-300 animate-bounce" aria-hidden="true" />
             </div>
@@ -980,7 +980,7 @@ export function ChronosQuantumSuite({
         <div
           role="status"
           data-testid="cq-toast"
-          className="cq-toast-enter fixed bottom-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2 rounded-xl cq-glass-accent text-xs font-medium text-slate-100 whitespace-nowrap"
+          className="cq-toast-enter fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[80] max-w-[calc(100vw-2rem)] px-4 py-2 rounded-xl cq-glass-accent text-xs font-medium text-slate-100 text-center break-words"
         >
           {toast}
         </div>

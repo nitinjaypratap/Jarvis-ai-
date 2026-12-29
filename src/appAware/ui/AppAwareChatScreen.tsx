@@ -598,12 +598,12 @@ export function AppAwareChatScreen({
   return (
     <div
       data-testid="app-aware-chat-screen"
-      className="h-[100dvh] w-full flex flex-col bg-[#030712] text-slate-100 overflow-hidden"
+      className="h-[100dvh] w-full max-w-[100vw] flex flex-col bg-[#030712] text-slate-100 overflow-hidden"
     >
       {/* Compact Top App-Context Bar */}
-      <header className="shrink-0 bg-[#050c1d]/95 backdrop-blur-xl border-b border-cyan-500/25 pt-[env(safe-area-inset-top)]">
-        <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-2.5 pb-2 space-y-2">
-          <div className="flex items-center justify-between gap-2">
+      <header className="shrink-0 w-full max-w-full overflow-x-hidden bg-[#050c1d]/95 backdrop-blur-xl border-b border-cyan-500/25 pt-[env(safe-area-inset-top)]">
+        <div className="max-w-3xl w-full mx-auto px-2.5 sm:px-5 pt-2.5 pb-2 space-y-2 min-w-0">
+          <div className="flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -624,7 +624,7 @@ export function AppAwareChatScreen({
                   >
                     {activeApp.label}
                   </span>
-                  <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0">
+                  <span className="hidden xs:inline-block sm:inline-block text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 shrink-0">
                     Phase 03
                   </span>
                 </div>
@@ -835,7 +835,7 @@ export function AppAwareChatScreen({
                   className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[88%] sm:max-w-[80%] rounded-2xl px-3.5 py-2.5 border space-y-2 ${
+                    className={`max-w-[88%] sm:max-w-[80%] min-w-0 rounded-2xl px-3.5 py-2.5 border space-y-2 ${
                       isUser
                         ? 'bg-cyan-500/16 border-cyan-400/40 text-slate-50 rounded-br-md'
                         : msg.routeHint === 'BLOCKED'
@@ -940,14 +940,14 @@ export function AppAwareChatScreen({
                           </span>
                         </div>
 
-                        <p className="text-[11px] text-slate-300 leading-snug">
+                        <p className="text-[11px] text-slate-300 leading-snug break-words">
                           {msg.pendingAction.riskReason}
                         </p>
 
                         {msg.pendingAction.stepsPreview.length > 0 && (
-                          <ul className="rounded-lg bg-slate-950/75 border border-slate-800 px-2.5 py-1.5 space-y-0.5">
+                          <ul className="rounded-lg bg-slate-950/75 border border-slate-800 px-2.5 py-1.5 space-y-0.5 max-w-full overflow-x-auto">
                             {msg.pendingAction.stepsPreview.map((step, idx) => (
-                              <li key={idx} className="text-[10px] font-mono text-cyan-200/90">
+                              <li key={idx} className="text-[10px] font-mono text-cyan-200/90 break-words">
                                 {idx + 1}. {step}
                               </li>
                             ))}
@@ -955,12 +955,12 @@ export function AppAwareChatScreen({
                         )}
 
                         {msg.pendingAction.status === 'PENDING' && (
-                          <div className="flex items-center gap-2 pt-0.5">
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5 min-w-0">
                             <button
                               type="button"
                               data-testid="confirm-action-approve-btn"
                               onClick={() => handleResolvePendingAction(msg, 'CONFIRMED')}
-                              className="flex-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors"
+                              className="flex-1 min-w-[120px] px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-semibold cursor-pointer transition-colors"
                             >
                               {executionMode === 'LIVE' && liveBridgeAvailable
                                 ? 'Confirm & Open Draft'
@@ -970,7 +970,7 @@ export function AppAwareChatScreen({
                               type="button"
                               data-testid="confirm-action-cancel-btn"
                               onClick={() => handleResolvePendingAction(msg, 'CANCELLED')}
-                              className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200 text-[11px] font-medium cursor-pointer transition-colors"
+                              className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-200 text-[11px] font-medium cursor-pointer transition-colors shrink-0"
                             >
                               Cancel
                             </button>
@@ -1053,7 +1053,7 @@ export function AppAwareChatScreen({
             </div>
           )}
 
-          <div className="flex items-end gap-2">
+          <div className="w-full min-w-0 flex items-end gap-2">
             <button
               type="button"
               data-testid="app-chat-mic-btn"
@@ -1095,7 +1095,7 @@ export function AppAwareChatScreen({
               }}
               placeholder={`Ask or command for ${activeApp.label}...`}
               aria-label={`Command input for ${activeApp.label}`}
-              className="flex-1 min-h-[44px] max-h-28 resize-none rounded-xl bg-slate-950/90 border border-slate-700/90 focus:border-cyan-400 focus:outline-none px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
+              className="w-full flex-1 min-w-0 min-h-[44px] max-h-28 resize-none rounded-xl bg-slate-950/90 border border-slate-700/90 focus:border-cyan-400 focus:outline-none px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
             />
 
             <button
