@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Keep cleartext HTTP disabled globally for security. -->
+    <base-config cleartextTrafficPermitted="false" />
+
+    <!-- Allow loopback HTTP for local development/testing only.
+         For LAN testing against a PC running local_voice_server/server.py,
+         prefer HTTPS or add your specific LAN IP (e.g. <domain>192.168.1.50</domain>)
+         here during local testing rather than enabling global cleartext. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

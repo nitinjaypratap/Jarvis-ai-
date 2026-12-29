@@ -218,10 +218,20 @@ export function CommandsView({
     setEmbedPreviewUrl(null);
     onLogTerminal?.('agent', 'Coordinator', `Decomposing multi-intent goal: "${goal}"`);
 
-    const matchedPreset = matchPresetSkillByVoice(goal);
+    const hasSavedPrimaryAction = steps.length > 0 && steps[0].action !== 'summarize_screen_speak';
+    const matchedPreset = matchPresetSkillByVoice(goal, {
+      allowScreenSummary: !hasSavedPrimaryAction && /^summarize\s+screen\b/i.test(goal),
+    });
     if (matchedPreset) {
+      const nextSteps = matchedPreset.steps.map((s) => ({
+        ...s,
+        status: 'pending' as const,
+        resultNote: undefined,
+      }));
+      setActiveRoutineId(null);
       setRoutineTitle(matchedPreset.title);
-      setSteps(matchedPreset.steps.map((s) => ({ ...s, status: 'pending', resultNote: undefined })));
+      setSteps(nextSteps);
+      persistActiveDraft(nextSteps, matchedPreset.title, goal, null);
       setStatusNote(`Matched preset Skill "${matchedPreset.title}". Review or run below.`);
       setIsDecomposing(false);
       return;
@@ -234,8 +244,10 @@ export function CommandsView({
       /whatsapp/i.test(goal);
 
     if (isExplicitComposite) {
+      setActiveRoutineId(null);
       setRoutineTitle(localPlan.title);
       setSteps(localPlan.steps);
+      persistActiveDraft(localPlan.steps, localPlan.title, goal, null);
       setStatusNote('Multi-agent pipeline staged: Brain → Device Clipboard → WhatsApp.');
       onLogTerminal?.('agent', 'Planner', `Chained ${localPlan.steps.length} composite steps`, {
         jsonPayload: { steps: localPlan.steps.map((s) => ({ agent: s.agent, action: s.action, param: s.param })) },
@@ -291,19 +303,26 @@ export function CommandsView({
         : [];
 
       if (parsedSteps.length === 0) {
+        setActiveRoutineId(null);
         setRoutineTitle(localPlan.title);
         setSteps(localPlan.steps);
+        persistActiveDraft(localPlan.steps, localPlan.title, goal, null);
         setUsingFallback(true);
         setStatusNote('Generated with local multi-agent planner. Edit, reorder, or run below.');
       } else {
-        setRoutineTitle(data.title?.trim() || goal.slice(0, 48));
+        const nextTitle = data.title?.trim() || goal.slice(0, 48);
+        setActiveRoutineId(null);
+        setRoutineTitle(nextTitle);
         setSteps(parsedSteps);
+        persistActiveDraft(parsedSteps, nextTitle, goal, null);
         setUsingFallback(Boolean(data.fallback));
         setStatusNote(`Orchestrator prepared ${parsedSteps.length} chained steps.`);
       }
     } catch {
+      setActiveRoutineId(null);
       setRoutineTitle(localPlan.title);
       setSteps(localPlan.steps);
+      persistActiveDraft(localPlan.steps, localPlan.title, goal, null);
       setUsingFallback(true);
       setStatusNote('Server unreachable — planned locally with Multi-Agent Engine.');
     } finally {
@@ -469,6 +488,10 @@ export function CommandsView({
       risks: evalRes.risks,
       onApprove: () => {
         setRoutines((prev) => prev.filter((r) => r.id !== routine.id));
+        if (activeRoutineId === routine.id) {
+          setActiveRoutineId(null);
+          persistActiveDraft(steps, routineTitle, goalInput, null);
+        }
         setPendingApproval(null);
         setStatusNote(`Deleted saved skill "${routine.title}".`);
       },
@@ -647,9 +670,12 @@ export function CommandsView({
   };
 
   const handleRunRoutine = (startFrom = 0) => {
+    const resolvedSkillId =
+      activeRoutineId ||
+      `custom_${(routineTitle || 'pipeline').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
     requestGuardedRun(
       steps,
-      `custom_${(routineTitle || 'pipeline').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+      resolvedSkillId,
       routineTitle.trim() || goalInput.trim() || 'Active Routine',
       startFrom,
     );
@@ -662,9 +688,11 @@ export function CommandsView({
       status: 'pending' as const,
       resultNote: undefined,
     }));
+    setActiveRoutineId(null);
     setGoalInput(preset.voicePhrase);
     setRoutineTitle(preset.title);
     setSteps(clonedSteps);
+    persistActiveDraft(clonedSteps, preset.title, preset.voicePhrase, null);
     requestGuardedRun(clonedSteps, preset.id, preset.title, 0);
   };
 

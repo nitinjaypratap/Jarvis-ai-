@@ -1,7 +1,18 @@
 export const LOCAL_VOICE_SERVER_URL_KEY = 'jarvis_local_voice_url_v1';
 export const DEFAULT_LOCAL_VOICE_SERVER_URL = 'http://127.0.0.1:8000';
+export const ANDROID_LAN_SERVER_HINT =
+  'On Android devices, use your PC LAN IP (e.g. http://192.168.x.x:8000) instead of 127.0.0.1.';
 export const LOCAL_VOICE_START_COMMAND =
   'pip install -r local_voice_server/requirements.txt && uvicorn server:app --host 127.0.0.1 --port 8000';
+
+export function isLoopbackVoiceServerUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+  } catch {
+    return false;
+  }
+}
 
 export interface LocalVoiceHealth {
   connected: boolean;
@@ -121,13 +132,14 @@ export async function checkLocalVoiceHealth(
       voicesCount: Number(data.voices_count || 0),
     };
   } catch {
+    const lanNote = isLoopbackVoiceServerUrl(url) ? ` ${ANDROID_LAN_SERVER_HINT}` : '';
     return {
       connected: false,
       url,
       xtts: false,
       whisper: false,
       voicesCount: 0,
-      error: `Disconnected — start local_voice_server/server.py on ${url} for XTTSv2 cloning & Whisper STT.`,
+      error: `Disconnected — start local_voice_server/server.py on ${url} for XTTSv2 cloning & Whisper STT.${lanNote}`,
     };
   } finally {
     clearTimeout(timer);

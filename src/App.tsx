@@ -139,7 +139,9 @@ import {
   clearMemoriesForLayer,
   contactToMatch,
   createActivityEntry,
+  isChatExcluded,
   isMemoryLayerEnabled,
+  loadExcludedChats,
   loadMemoryLayerSettings,
   saveMemoryLayerSettings,
   searchJarvisContacts,
@@ -1062,11 +1064,28 @@ export function AppContent() {
     }
   }, [googleSyncStatus.needsReauth, runGoogleWorkspaceSync]);
 
-  // Live incoming Android WhatsApp notifications sync
+  // Live incoming Android WhatsApp notifications sync (filtered through Per-Chat Privacy Shield)
   useEffect(() => {
+    const syncExclusionsToNative = () => {
+      if (!isNativeAndroid()) return;
+      const cfg = loadExcludedChats();
+      try {
+        window.JarvisNative?.setExcludedChats?.(
+          JSON.stringify(cfg.excludedChatSenders),
+          JSON.stringify(cfg.excludedChatIds),
+        );
+      } catch {
+        // Ignore native sync errors
+      }
+    };
+
     const syncFromNative = () => {
       if (!isNativeAndroid()) return;
-      const incoming = getIncomingNativeNotifications();
+      syncExclusionsToNative();
+      const cfg = loadExcludedChats();
+      const incoming = getIncomingNativeNotifications().filter(
+        (n) => !isChatExcluded({ sender: n.sender, chatId: n.id }, cfg),
+      );
       if (incoming.length > 0) {
         setWorkspace((prev) => ({
           ...prev,
@@ -1076,8 +1095,13 @@ export function AppContent() {
     };
 
     const handleLiveNotification = (event: Event) => {
-      const detail = (event as CustomEvent<JarvisWorkspaceState['notifications'][number]>).detail;
-      if (detail && detail.sender && detail.preview) {
+      const detail = (event as CustomEvent<JarvisWorkspaceState['notifications'][number] & { chatKey?: string }>).detail;
+      if (
+        detail &&
+        detail.sender &&
+        detail.preview &&
+        !isChatExcluded({ sender: detail.sender, chatId: detail.id, chatKey: detail.chatKey })
+      ) {
         setWorkspace((prev) => ({
           ...prev,
           notifications: mergeIncomingNotifications(prev.notifications, [detail]),

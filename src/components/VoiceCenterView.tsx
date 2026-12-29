@@ -68,6 +68,7 @@ import {
   type VoiceSubPreset,
 } from '../utils/v4Experience';
 import {
+  ANDROID_LAN_SERVER_HINT,
   DEFAULT_LOCAL_VOICE_SERVER_URL,
   LOCAL_VOICE_START_COMMAND,
   checkLocalVoiceHealth,
@@ -1414,6 +1415,9 @@ export function VoiceCenterView({
                   {isCheckingLocal ? 'Checking…' : 'Check Connection'}
                 </button>
               </div>
+              <p className="text-[10px] opacity-80 leading-snug">
+                {ANDROID_LAN_SERVER_HINT}
+              </p>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
                 <code className="text-[10px] font-mono text-slate-200 break-all">

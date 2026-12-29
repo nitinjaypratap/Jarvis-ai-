@@ -17,7 +17,10 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
 
     private static final String PREFS_NAME = "jarvis_whatsapp_notifs";
     private static final String KEY_ITEMS = "items_json";
+    private static final String KEY_EXCLUDED_SENDERS = "excluded_senders_json";
+    private static final String KEY_EXCLUDED_IDS = "excluded_chat_ids_json";
     private static final int MAX_ITEMS = 25;
+    private static final int MAX_EXCLUDED_ENTRIES = 100;
 
     private static volatile ListenerCallback activeCallback;
     private static volatile CallCallback activeCallCallback;
@@ -38,9 +41,106 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
         activeCallCallback = callback;
     }
 
-    public static String getStoredNotificationsJson(Context context) {
+    public static String getExcludedSendersJson(Context context) {
+        if (context == null) return "[]";
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        return prefs.getString(KEY_ITEMS, "[]");
+        return prefs.getString(KEY_EXCLUDED_SENDERS, "[]");
+    }
+
+    public static String getExcludedIdsJson(Context context) {
+        if (context == null) return "[]";
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getString(KEY_EXCLUDED_IDS, "[]");
+    }
+
+    public static void setExcludedChats(Context context, String sendersJson, String idsJson) {
+        if (context == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (sendersJson != null) {
+            editor.putString(KEY_EXCLUDED_SENDERS, sanitizeExclusionArray(sendersJson));
+        }
+        if (idsJson != null) {
+            editor.putString(KEY_EXCLUDED_IDS, sanitizeExclusionArray(idsJson));
+        }
+        editor.apply();
+    }
+
+    private static String sanitizeExclusionArray(String rawJson) {
+        JSONArray clean = new JSONArray();
+        try {
+            JSONArray parsed = new JSONArray(rawJson);
+            for (int i = 0; i < parsed.length() && clean.length() < MAX_EXCLUDED_ENTRIES; i++) {
+                String val = parsed.optString(i, "").trim();
+                if (!val.isEmpty() && val.length() <= 160) {
+                    clean.put(val);
+                }
+            }
+        } catch (Exception ignored) {
+            // Return empty array on malformed input
+        }
+        return clean.toString();
+    }
+
+    public static boolean isExcludedChat(Context context, String sender, String chatId) {
+        if (context == null) return false;
+        String normSender = sender != null ? sender.trim().toLowerCase(Locale.US) : "";
+        String normId = chatId != null ? chatId.trim().toLowerCase(Locale.US) : "";
+        if (normSender.isEmpty() && normId.isEmpty()) return false;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!normId.isEmpty()) {
+            try {
+                JSONArray ids = new JSONArray(prefs.getString(KEY_EXCLUDED_IDS, "[]"));
+                for (int i = 0; i < ids.length(); i++) {
+                    String entry = ids.optString(i, "").trim().toLowerCase(Locale.US);
+                    if (!entry.isEmpty() && entry.equals(normId)) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Ignore malformed exclusion list
+            }
+        }
+        if (!normSender.isEmpty()) {
+            try {
+                JSONArray senders = new JSONArray(prefs.getString(KEY_EXCLUDED_SENDERS, "[]"));
+                for (int i = 0; i < senders.length(); i++) {
+                    String entry = senders.optString(i, "").trim().toLowerCase(Locale.US);
+                    if (entry.isEmpty()) continue;
+                    if (normSender.equals(entry) || (entry.length() >= 3 && normSender.contains(entry))) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Ignore malformed exclusion list
+            }
+        }
+        return false;
+    }
+
+    public static String getStoredNotificationsJson(Context context) {
+        if (context == null) return "[]";
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_ITEMS, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            JSONArray filtered = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String sender = obj.optString("sender", "");
+                String id = obj.optString("id", "");
+                String chatKey = obj.optString("chatKey", "");
+                if (isExcludedChat(context, sender, id) || (!chatKey.isEmpty() && isExcludedChat(context, sender, chatKey))) {
+                    continue;
+                }
+                filtered.put(obj);
+            }
+            return filtered.toString();
+        } catch (Exception ignored) {
+            return raw;
+        }
     }
 
     public static void markStoredNotificationRead(Context context, String id) {
@@ -137,6 +237,13 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
         long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
         String timeLabel = new SimpleDateFormat("h:mm a", Locale.US).format(new Date(postTime));
         String id = "wa_" + postTime + "_" + Math.abs((sender + "|" + preview).hashCode());
+        String chatKey = sbn.getKey() != null ? sbn.getKey() : "";
+
+        // Privacy Shield: drop excluded OTP/bank/private chats before storing or dispatching
+        if (isExcludedChat(getApplicationContext(), sender, chatKey)
+            || isExcludedChat(getApplicationContext(), sender, id)) {
+            return;
+        }
 
         try {
             JSONObject item = new JSONObject();
@@ -146,6 +253,9 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
             item.put("preview", preview);
             item.put("timeLabel", timeLabel);
             item.put("unread", true);
+            if (!chatKey.isEmpty()) {
+                item.put("chatKey", chatKey);
+            }
 
             saveItem(getApplicationContext(), item);
             if (notifyLive && activeCallback != null) {

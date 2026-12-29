@@ -48,7 +48,11 @@ test('matchPresetSkillByVoice recognizes spoken commands for preset skills', () 
     matchPresetSkillByVoice('Open Chess and start screen coach')?.id,
     'skill-chess-coach',
   );
-  assert.equal(matchPresetSkillByVoice('Summarize screen and speak')?.id, 'skill-summarize-screen');
+  assert.equal(matchPresetSkillByVoice('Summarize screen and speak'), null);
+  assert.equal(
+    matchPresetSkillByVoice('Summarize screen and speak', { allowScreenSummary: true })?.id,
+    'skill-summarize-screen',
+  );
   assert.equal(matchPresetSkillByVoice('Play some music'), null);
 });
 

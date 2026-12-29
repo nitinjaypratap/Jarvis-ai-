@@ -2,12 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildAgentCollaborationTrace, JARVIS_INTERNAL_AGENTS } from './multiAgentEngine';
 import {
+  addExcludedChatId,
+  addExcludedChatSender,
   buildAiContextMemoryDigest,
   containsSensitiveMemoryContent,
   createActivityEntry,
+  DEFAULT_EXCLUDED_CHATS_CONFIG,
   filterActivityEntries,
   generateOfflineWorkflowPlan,
   inferMemoryCategory,
+  isChatExcluded,
+  removeExcludedChatId,
+  removeExcludedChatSender,
   rewriteMessageOffline,
   searchJarvisContacts,
   shouldRequireSecurityConfirmation,
@@ -153,3 +159,22 @@ test('Sensitive memory detector flags passwords, OTPs, keys, and card numbers', 
   assert.equal(inferMemoryCategory('Custom command', 'morning trigger'), 'custom_commands');
 });
 
+test('Per-chat privacy exclusion blocks excluded senders and chat IDs and removes cleanly', () => {
+  let cfg = { ...DEFAULT_EXCLUDED_CHATS_CONFIG };
+  cfg = addExcludedChatSender(cfg, 'HDFC Bank');
+  cfg = addExcludedChatSender(cfg, 'hdfc bank');
+  cfg = addExcludedChatId(cfg, 'wa_chat_otp_123');
+
+  assert.equal(cfg.excludedChatSenders.length, 1);
+  assert.equal(cfg.excludedChatIds.length, 1);
+
+  assert.equal(isChatExcluded({ sender: 'HDFC Bank Alerts' }, cfg), true);
+  assert.equal(isChatExcluded({ sender: 'Mom', chatId: 'wa_chat_otp_123' }, cfg), true);
+  assert.equal(isChatExcluded({ sender: 'Mom', chatKey: 'wa_chat_otp_123' }, cfg), true);
+  assert.equal(isChatExcluded({ sender: 'Mom', chatId: 'wa_chat_mom' }, cfg), false);
+
+  cfg = removeExcludedChatSender(cfg, 'HDFC BANK');
+  cfg = removeExcludedChatId(cfg, 'wa_chat_otp_123');
+  assert.equal(isChatExcluded({ sender: 'HDFC Bank Alerts' }, cfg), false);
+  assert.equal(isChatExcluded({ chatId: 'wa_chat_otp_123' }, cfg), false);
+});

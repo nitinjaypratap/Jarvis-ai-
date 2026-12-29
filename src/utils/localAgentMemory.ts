@@ -156,7 +156,10 @@ export function evaluateSkillApproval(input: {
   };
 }
 
-export function matchPresetSkillByVoice(transcript: string): LocalAgentSkillPreset | null {
+export function matchPresetSkillByVoice(
+  transcript: string,
+  options?: { allowScreenSummary?: boolean },
+): LocalAgentSkillPreset | null {
   const lower = transcript.trim().toLowerCase();
   if (!lower) return null;
   if (/morning\s*brief|daily\s*brief/.test(lower)) {
@@ -165,7 +168,10 @@ export function matchPresetSkillByVoice(transcript: string): LocalAgentSkillPres
   if (/chess.*coach|screen\s*coach.*chess|open\s*chess/.test(lower)) {
     return PRESET_LOCAL_AGENT_SKILLS[1];
   }
-  if (/summarize\s*screen|explain\s*screen|screen\s*summary/.test(lower)) {
+  if (
+    options?.allowScreenSummary &&
+    /summarize\s*screen|explain\s*screen|screen\s*summary/.test(lower)
+  ) {
     return PRESET_LOCAL_AGENT_SKILLS[2];
   }
   return null;

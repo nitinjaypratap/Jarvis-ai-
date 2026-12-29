@@ -38,7 +38,11 @@ interface JarvisNativeInterface {
   openNotificationAccessSettings?: () => boolean;
   getIncomingNotifications?: () => string;
   markIncomingNotificationRead?: (id: string) => void;
+  setExcludedChats?: (sendersJson: string, idsJson: string) => void;
+  getExcludedChatSenders?: () => string;
+  getExcludedChatIds?: () => string;
   speak?: (text: string) => void;
+  speakWithParams?: (text: string, pitch: number, rate: number) => void;
   stopSpeaking?: () => void;
   startAlarmSound?: () => boolean;
   stopAlarmSound?: () => void;
@@ -363,6 +367,26 @@ export function speakNativeOrWeb(
   });
 
   const speakFallback = () => {
+    if (
+      window.JarvisNative &&
+      typeof window.JarvisNative.speakWithParams === 'function'
+    ) {
+      try {
+        dispatchTtsState(true);
+        window.JarvisNative.speakWithParams(
+          text,
+          effectiveAudio.pitch,
+          effectiveAudio.rate,
+        );
+        const estMs = Math.min(9000, Math.max(1200, Math.round((text.length * 60) / Math.max(0.5, effectiveAudio.rate))));
+        setTimeout(finish, estMs);
+        return;
+      } catch {
+        dispatchTtsState(false);
+        // Fall through to legacy speak or Web SpeechSynthesis
+      }
+    }
+
     if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
       try {
         dispatchTtsState(true);
@@ -682,6 +706,17 @@ export function markIncomingNativeNotificationRead(id: string): void {
       window.JarvisNative.markIncomingNotificationRead(id);
     } catch {
       // Ignore
+    }
+  }
+}
+
+export function syncExcludedChatsToNative(senders: string[], chatIds: string[]): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.setExcludedChats === 'function') {
+    try {
+      window.JarvisNative.setExcludedChats(JSON.stringify(senders), JSON.stringify(chatIds));
+    } catch {
+      // Ignore native sync errors
     }
   }
 }

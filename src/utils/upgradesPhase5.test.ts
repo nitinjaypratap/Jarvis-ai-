@@ -21,7 +21,9 @@ import {
   selectBestVoiceForPersona,
 } from './voicePersona';
 import {
+  ANDROID_LAN_SERVER_HINT,
   checkLocalVoiceHealth,
+  isLoopbackVoiceServerUrl,
   normalizeLocalVoiceServerUrl,
 } from '../lib/localVoiceServer';
 import type { MemoryEntry } from '../types/jarvis';
@@ -175,4 +177,9 @@ test('localVoiceServer URL validator blocks unsafe protocols and offline health 
   const badUrlHealth = await checkLocalVoiceHealth('javascript:alert(1)');
   assert.equal(badUrlHealth.connected, false);
   assert.match(badUrlHealth.error || '', /valid http/i);
+
+  assert.equal(isLoopbackVoiceServerUrl('http://127.0.0.1:8000'), true);
+  assert.equal(isLoopbackVoiceServerUrl('http://localhost:8000'), true);
+  assert.equal(isLoopbackVoiceServerUrl('http://192.168.1.42:8000'), false);
+  assert.match(ANDROID_LAN_SERVER_HINT, /192\.168\.x\.x:8000/);
 });

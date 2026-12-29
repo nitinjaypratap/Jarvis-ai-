@@ -1214,6 +1214,21 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void setExcludedChats(String sendersJson, String idsJson) {
+            JarvisNotificationListenerService.setExcludedChats(getApplicationContext(), sendersJson, idsJson);
+        }
+
+        @JavascriptInterface
+        public String getExcludedChatSenders() {
+            return JarvisNotificationListenerService.getExcludedSendersJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String getExcludedChatIds() {
+            return JarvisNotificationListenerService.getExcludedIdsJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
         public String launchInstalledApp(String rawName) {
             JSONObject out = new JSONObject();
             try {
@@ -1377,6 +1392,23 @@ public class MainActivity extends BridgeActivity {
             if (!ttsReady || textToSpeech == null || text == null || text.trim().isEmpty()) return;
             micManager.onTtsStarted();
             runOnUiThread(() -> textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-tts"));
+        }
+
+        @JavascriptInterface
+        public void speakWithParams(String text, float pitch, float rate) {
+            if (!ttsReady || textToSpeech == null || text == null || text.trim().isEmpty()) return;
+            final float safePitch = (Float.isNaN(pitch) || Float.isInfinite(pitch) || pitch <= 0f)
+                ? 1.0f
+                : Math.max(0.5f, Math.min(2.0f, pitch));
+            final float safeRate = (Float.isNaN(rate) || Float.isInfinite(rate) || rate <= 0f)
+                ? 1.0f
+                : Math.max(0.5f, Math.min(2.0f, rate));
+            micManager.onTtsStarted();
+            runOnUiThread(() -> {
+                textToSpeech.setPitch(safePitch);
+                textToSpeech.setSpeechRate(safeRate);
+                textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-tts");
+            });
         }
 
         @JavascriptInterface

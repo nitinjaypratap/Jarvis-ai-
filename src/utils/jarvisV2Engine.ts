@@ -141,6 +141,154 @@ export function saveMemoryLayerSettings(settings: MemoryLayerSettings): void {
   }
 }
 
+export interface ExcludedChatsConfig {
+  excludedChatSenders: string[];
+  excludedChatIds: string[];
+}
+
+export const EXCLUDED_CHATS_STORAGE_KEY = 'jarvis_excluded_chats_v1';
+const MAX_EXCLUDED_CHATS = 100;
+
+export const DEFAULT_EXCLUDED_CHATS_CONFIG: ExcludedChatsConfig = {
+  excludedChatSenders: [],
+  excludedChatIds: [],
+};
+
+function normalizeExclusionList(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of values) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 160);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= MAX_EXCLUDED_CHATS) break;
+  }
+  return out;
+}
+
+export function loadExcludedChats(): ExcludedChatsConfig {
+  try {
+    const raw = localStorage.getItem(EXCLUDED_CHATS_STORAGE_KEY);
+    if (!raw) return { excludedChatSenders: [], excludedChatIds: [] };
+    const parsed = JSON.parse(raw) as Partial<ExcludedChatsConfig>;
+    return {
+      excludedChatSenders: normalizeExclusionList(parsed.excludedChatSenders),
+      excludedChatIds: normalizeExclusionList(parsed.excludedChatIds),
+    };
+  } catch {
+    return { excludedChatSenders: [], excludedChatIds: [] };
+  }
+}
+
+export function saveExcludedChats(config: ExcludedChatsConfig): ExcludedChatsConfig {
+  const normalized: ExcludedChatsConfig = {
+    excludedChatSenders: normalizeExclusionList(config.excludedChatSenders),
+    excludedChatIds: normalizeExclusionList(config.excludedChatIds),
+  };
+  try {
+    localStorage.setItem(EXCLUDED_CHATS_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    const bridge = (
+      window as unknown as {
+        JarvisNative?: { setExcludedChats?: (sendersJson: string, idsJson: string) => void };
+      }
+    ).JarvisNative;
+    if (bridge && typeof bridge.setExcludedChats === 'function') {
+      try {
+        bridge.setExcludedChats(
+          JSON.stringify(normalized.excludedChatSenders),
+          JSON.stringify(normalized.excludedChatIds),
+        );
+      } catch {
+        // Ignore native sync errors
+      }
+    }
+  }
+  return normalized;
+}
+
+export function addExcludedChatSender(
+  config: ExcludedChatsConfig,
+  sender: string,
+): ExcludedChatsConfig {
+  const clean = sender.trim();
+  if (!clean) return config;
+  return saveExcludedChats({
+    ...config,
+    excludedChatSenders: [...config.excludedChatSenders, clean],
+  });
+}
+
+export function removeExcludedChatSender(
+  config: ExcludedChatsConfig,
+  sender: string,
+): ExcludedChatsConfig {
+  const key = sender.trim().toLowerCase();
+  return saveExcludedChats({
+    ...config,
+    excludedChatSenders: config.excludedChatSenders.filter((s) => s.toLowerCase() !== key),
+  });
+}
+
+export function addExcludedChatId(
+  config: ExcludedChatsConfig,
+  chatId: string,
+): ExcludedChatsConfig {
+  const clean = chatId.trim();
+  if (!clean) return config;
+  return saveExcludedChats({
+    ...config,
+    excludedChatIds: [...config.excludedChatIds, clean],
+  });
+}
+
+export function removeExcludedChatId(
+  config: ExcludedChatsConfig,
+  chatId: string,
+): ExcludedChatsConfig {
+  const key = chatId.trim().toLowerCase();
+  return saveExcludedChats({
+    ...config,
+    excludedChatIds: config.excludedChatIds.filter((id) => id.toLowerCase() !== key),
+  });
+}
+
+export function isChatExcluded(
+  target: { sender?: string; chatId?: string; chatKey?: string },
+  config?: ExcludedChatsConfig,
+): boolean {
+  const active = config ?? loadExcludedChats();
+  const normSender = (target.sender || '').trim().toLowerCase();
+  const normId = (target.chatId || '').trim().toLowerCase();
+  const normKey = (target.chatKey || '').trim().toLowerCase();
+
+  if (normId || normKey) {
+    for (const entry of active.excludedChatIds) {
+      const e = entry.trim().toLowerCase();
+      if (!e) continue;
+      if (e === normId || e === normKey) return true;
+    }
+  }
+  if (normSender) {
+    for (const entry of active.excludedChatSenders) {
+      const e = entry.trim().toLowerCase();
+      if (!e) continue;
+      if (normSender === e || (e.length >= 3 && normSender.includes(e))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function isMemoryLayerEnabled(
   layer: MemoryLayer,
   settings: MemoryLayerSettings = DEFAULT_MEMORY_LAYER_SETTINGS,
