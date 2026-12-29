@@ -1,6 +1,11 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, FolderOpen, Video, X } from 'lucide-react';
+import {
+  filterAlbumItemsByFolder,
+  getSelectionBadgeNumber,
+  toggleAlbumSelection,
+} from '../../utils/whatsappMedia';
 import { formatDuration, type WaMediaFolder, type WaMediaItem } from '../../utils/whatsappMode';
 
 const FOLDERS: readonly WaMediaFolder[] = ['All', 'Camera', 'AR Captures', 'Screenshots'];
@@ -14,8 +19,10 @@ interface SmartAlbumSheetProps {
 }
 
 /**
- * In-app slide-up Smart Album / Gallery Bottom Sheet with folder filter chips
- * and numbered multi-select badges (1, 2, 3...).
+ * Phase 07 — In-app slide-up Smart Album / Gallery Bottom Sheet.
+ * Supports folder filter chips (All, Camera, AR Captures, Screenshots),
+ * real multi-file picking (<input type="file" accept="image/*,video/*" multiple />),
+ * and numbered multi-select badges (1, 2, 3...) without leaving WhatsApp Hub.
  */
 export function SmartAlbumSheet({
   open,
@@ -30,16 +37,13 @@ export function SmartAlbumSheet({
 
   if (!open) return null;
 
-  const filtered =
-    folder === 'All' ? items : items.filter((item) => item.folder === folder);
+  const filtered = filterAlbumItemsByFolder(items, folder);
 
   const toggleSelect = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setSelectedIds((prev) => toggleAlbumSelection(prev, id));
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
     const now = Date.now();
@@ -99,6 +103,7 @@ export function SmartAlbumSheet({
             />
             <button
               type="button"
+              data-testid="wa-album-device-picker-btn"
               onClick={() => fileInputRef.current?.click()}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-xs font-medium text-[#e9edef] cursor-pointer whitespace-nowrap"
             >
@@ -153,8 +158,8 @@ export function SmartAlbumSheet({
           ) : (
             <div className="grid grid-cols-3 gap-1.5">
               {filtered.map((item) => {
-                const orderIdx = selectedIds.indexOf(item.id);
-                const isSelected = orderIdx >= 0;
+                const badgeNum = getSelectionBadgeNumber(selectedIds, item.id);
+                const isSelected = badgeNum !== null;
                 return (
                   <button
                     key={item.id}
@@ -162,21 +167,32 @@ export function SmartAlbumSheet({
                     data-testid={`wa-album-item-${item.id}`}
                     onClick={() => toggleSelect(item.id)}
                     aria-pressed={isSelected}
-                    aria-label={`${isSelected ? `Deselect (${orderIdx + 1})` : 'Select'} ${item.title}`}
+                    aria-label={`${isSelected ? `Deselect (${badgeNum})` : 'Select'} ${item.title}`}
                     className={`relative aspect-square rounded-lg overflow-hidden bg-[#202c33] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00a884] ${
                       isSelected ? 'ring-2 ring-[#25d366]' : ''
                     }`}
                   >
-                    <img
-                      src={item.url}
-                      alt={item.title}
-                      referrerPolicy="no-referrer"
-                      className={`w-full h-full object-cover transition-transform duration-150 ${
-                        isSelected ? 'scale-95 opacity-85' : 'hover:scale-105'
-                      }`}
-                    />
+                    {item.kind === 'video' ? (
+                      <video
+                        src={item.url}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className={`w-full h-full object-cover transition-transform duration-150 ${
+                          isSelected ? 'scale-95 opacity-85' : 'hover:scale-105'
+                        }`}
+                      />
+                    ) : (
+                      <img
+                        src={item.url}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover transition-transform duration-150 ${
+                          isSelected ? 'scale-95 opacity-85' : 'hover:scale-105'
+                        }`}
+                      />
+                    )}
 
-                    {/* Subtle gradient scrim for legibility */}
                     <span className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/75 to-transparent pointer-events-none" />
 
                     {item.kind === 'video' && (
@@ -187,20 +203,21 @@ export function SmartAlbumSheet({
                     )}
 
                     {item.isArCapture && (
-                      <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0b141a]/80 text-[9px] font-mono text-[#22d3ee]">
+                      <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0b141a]/80 border border-[#22d3ee]/45 text-[9px] font-mono text-[#22d3ee]">
                         AR
                       </span>
                     )}
 
-                    {/* Numbered Multi-Select Badge */}
+                    {/* Ordered Numbered Multi-Select Badge */}
                     <span
+                      data-testid={isSelected ? `wa-album-badge-${item.id}` : undefined}
                       className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold tabular-nums transition-colors ${
                         isSelected
                           ? 'bg-[#25d366] text-[#0b141a] shadow'
                           : 'bg-black/45 border border-white/75 text-transparent'
                       }`}
                     >
-                      {isSelected ? orderIdx + 1 : ''}
+                      {badgeNum ?? ''}
                     </span>
                   </button>
                 );
@@ -228,7 +245,7 @@ export function SmartAlbumSheet({
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#00a884] hover:bg-[#25d366] disabled:bg-[#202c33] disabled:text-[#8696a0] text-[#0b141a] text-xs font-semibold cursor-pointer transition-colors"
           >
-            <span>Send Preview</span>
+            <span>Next</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>

@@ -20,7 +20,7 @@ export const WA_NOTIFS_STORAGE_KEY = 'jarvis_wa_mode_notifications_v1';
 export const WA_MEDIA_STORAGE_KEY = 'jarvis_wa_mode_media_v1';
 
 export type WaChatKind = 'direct' | 'group';
-export type WaTickStatus = 'sent' | 'delivered' | 'read';
+export type WaTickStatus = 'queued' | 'sent' | 'delivered' | 'read';
 export type WaChatFilter = 'all' | 'unread' | 'groups' | 'scheduled';
 export type WaMediaFolder = 'All' | 'Camera' | 'AR Captures' | 'Screenshots';
 
@@ -59,6 +59,7 @@ export interface WaMessage {
   viewed?: boolean;
   voiceDurationSec?: number;
   waveform?: number[];
+  audioUrl?: string;
   timestampMs: number;
   timeLabel: string;
   status?: WaTickStatus;

@@ -5,12 +5,15 @@ import { DualModeMicButton } from './DualModeMicButton';
 
 const EXAMPLE_COMMANDS = [
   'Rohit ko bhejo main 10 minute mein aa raha hoon',
+  'Mere unread messages ka summary do',
+  'Rohit ne last time kya kaha tha',
   'AR Camera kholo',
-  'Last photo Rohit ko bhejo',
 ] as const;
 
 interface FloatingJarvisOrbProps {
   onRunCommand: (commandText: string) => void;
+  /** Optional Phase 07 hook for quick Camera / AR HUD launch inside the orb panel. */
+  onOpenCameraMode?: (mode: 'standard' | 'ar') => void;
   /** Lift above the thread bottom composer bar when a conversation is open. */
   liftAboveComposer?: boolean;
 }
@@ -20,6 +23,7 @@ interface FloatingJarvisOrbProps {
  */
 export function FloatingJarvisOrb({
   onRunCommand,
+  onOpenCameraMode,
   liftAboveComposer = true,
 }: FloatingJarvisOrbProps) {
   const [open, setOpen] = useState(false);
@@ -101,8 +105,8 @@ export function FloatingJarvisOrb({
     <div
       className={`fixed right-4 z-[85] flex flex-col items-end gap-2.5 pointer-events-none ${
         liftAboveComposer
-          ? 'bottom-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.5rem))]'
-          : 'bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+1rem))] lg:bottom-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.5rem))]'
+          ? 'bottom-[max(5.25rem,calc(env(safe-area-inset-bottom)+5rem))]'
+          : 'bottom-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.5rem))]'
       }`}
       style={{
         transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
@@ -178,10 +182,35 @@ export function FloatingJarvisOrb({
               </button>
             ))}
           </div>
+
+          {onOpenCameraMode && (
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#2a3942]">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenCameraMode('standard');
+                }}
+                className="py-1.5 px-2 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
+              >
+                Camera
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenCameraMode('ar');
+                }}
+                className="py-1.5 px-2 rounded-lg bg-[#0b141a] hover:bg-[#22d3ee]/15 border border-[#22d3ee]/45 text-[11px] font-semibold text-[#22d3ee] cursor-pointer"
+              >
+                AR HUD Cam
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Draggable Floating Orb */}
+      {/* Draggable Floating Cyan JARVIS Orb */}
       <button
         type="button"
         data-testid="jarvis-floating-orb"
@@ -192,8 +221,12 @@ export function FloatingJarvisOrb({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onClick={handleClick}
-        className="pointer-events-auto w-12 h-12 rounded-full bg-[#111b21] border-2 border-[#22d3ee] text-[#22d3ee] shadow-[0_6px_22px_rgba(34,211,238,0.28)] flex items-center justify-center cursor-grab active:cursor-grabbing touch-none select-none hover:bg-[#202c33] transition-colors"
+        className="pointer-events-auto relative w-12 h-12 rounded-full bg-[#111b21] border-2 border-[#22d3ee] text-[#22d3ee] shadow-[0_0_24px_rgba(34,211,238,0.38)] flex items-center justify-center cursor-grab active:cursor-grabbing touch-none select-none hover:bg-[#202c33] hover:shadow-[0_0_30px_rgba(34,211,238,0.52)] transition-all"
       >
+        <span
+          aria-hidden="true"
+          className="absolute inset-0 rounded-full ring-2 ring-[#22d3ee]/25 pointer-events-none"
+        />
         <Mic className="w-5 h-5" aria-hidden="true" />
       </button>
     </div>

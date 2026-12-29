@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Mic, Square, Trash2 } from 'lucide-react';
+import {
+  DUAL_MODE_HOLD_THRESHOLD_MS,
+  classifyMicPressGesture,
+  formatMicDurationMs,
+} from '../../utils/dualModeMic';
 import { insertTranscriptAtCursor } from '../../utils/voicePersona';
 import { formatDuration } from '../../utils/whatsappMode';
 
@@ -27,7 +32,7 @@ interface DualModeMicButtonProps {
   testId?: string;
 }
 
-const HOLD_THRESHOLD_MS = 260;
+const HOLD_THRESHOLD_MS = DUAL_MODE_HOLD_THRESHOLD_MS;
 const CANCEL_SLIDE_PX = -56;
 
 /**
@@ -63,6 +68,7 @@ export function DualModeMicButton({
   const tickTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
   const recordStartMsRef = useRef<number>(0);
+  const pointerDownMsRef = useRef<number>(0);
   const isHoldActiveRef = useRef(false);
   const cancelArmedRef = useRef(false);
   const capturedBarsRef = useRef<number[]>([]);
@@ -256,6 +262,7 @@ export function DualModeMicButton({
     if (disabled) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     startPointRef.current = { x: e.clientX, y: e.clientY };
+    pointerDownMsRef.current = Date.now();
     cancelArmedRef.current = false;
     if (onVoiceNoteReady) {
       holdTimerRef.current = setTimeout(() => {
@@ -275,13 +282,17 @@ export function DualModeMicButton({
   };
 
   const handlePointerUp = () => {
+    const pressMs = pointerDownMsRef.current ? Date.now() - pointerDownMsRef.current : 0;
     startPointRef.current = null;
+    pointerDownMsRef.current = 0;
     if (isHoldActiveRef.current) {
       finishVoiceNoteRecording(cancelArmedRef.current);
       return;
     }
     clearTimers();
-    toggleDictation();
+    if (classifyMicPressGesture(pressMs, HOLD_THRESHOLD_MS) === 'dictation' || !onVoiceNoteReady) {
+      toggleDictation();
+    }
   };
 
   const handlePointerCancel = () => {
@@ -334,7 +345,7 @@ export function DualModeMicButton({
           ) : (
             <>
               <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" aria-hidden="true" />
-              <span className="text-xs font-mono tabular-nums">{formatDuration(recordSec)}</span>
+              <span className="text-xs font-mono tabular-nums">{formatMicDurationMs(recordSec * 1000)}</span>
               <span className="flex items-center gap-0.5 h-4" aria-hidden="true">
                 {waveBars.slice(-10).map((lvl, idx) => (
                   <span

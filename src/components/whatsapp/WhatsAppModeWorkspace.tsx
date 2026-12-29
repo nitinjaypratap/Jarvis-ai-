@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bell,
@@ -6,13 +6,20 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  CircleDashed,
   Edit3,
   Image as ImageIcon,
   Menu,
   MessageCircle,
   Phone,
+  PhoneCall,
+  PhoneIncoming,
+  Plus,
   Search,
   Send,
+  Settings,
+  Shield,
+  Sparkles,
   Trash2,
   Undo2,
   Users,
@@ -24,13 +31,34 @@ import {
   formatScheduledCountdown,
   type ScheduledWhatsAppMessage,
 } from '../../utils/appCentre';
-import { loadExcludedChats } from '../../utils/jarvisV2Engine';
 import {
+  addExcludedChatId,
+  addExcludedChatSender,
+  isChatExcluded,
+  loadExcludedChats,
+  removeExcludedChatId,
+  removeExcludedChatSender,
+  type ExcludedChatsConfig,
+} from '../../utils/jarvisV2Engine';
+import {
+  WA_UNDO_WINDOW_MS,
+  cancelScheduledWaItem,
+  clearWaNotifications,
+  createScheduledWaItem,
   createWhatsAppPendingQueue,
+  dismissWaNotification,
+  editScheduledWaItem,
+  listScheduledWaItems,
+  loadScheduledWaQueue,
   normalizeIncomingWaNotification,
   parseWhatsAppAutomationCommand,
+  saveScheduledWaQueue,
   summarizeWhatsAppIntelligence,
+  triggerDueScheduledWaItem,
   type RawIncomingWaNotification,
+  type ScheduledWaQueueItem,
+  type WaIntelligenceSummary,
+  type WaRecipientCandidate,
 } from '../../utils/whatsappAutomation';
 import {
   SMART_QUICK_REPLIES,
@@ -39,6 +67,7 @@ import {
   ensureThreadForContact,
   filterWaThreads,
   formatTimeLabel,
+  getInitials,
   loadWaMediaGallery,
   loadWaNotifications,
   loadWaThreads,
@@ -52,6 +81,7 @@ import {
   type WaNotificationItem,
   type WaThreadRecord,
 } from '../../utils/whatsappMode';
+import { buildMediaMessagePayload } from '../../utils/whatsappMedia';
 import { DualModeCameraModal, type CameraHudMode } from './DualModeCameraModal';
 import { DualModeMicButton } from './DualModeMicButton';
 import { FloatingJarvisOrb } from './FloatingJarvisOrb';
@@ -60,11 +90,33 @@ import { SmartAlbumSheet } from './SmartAlbumSheet';
 import { WhatsAppCallModal, type ActiveWaCall } from './WhatsAppCallModal';
 import { StatusTicks, WhatsAppThreadView } from './WhatsAppThreadView';
 
+type WaNavTab = 'chats' | 'updates' | 'communities' | 'calls' | 'settings';
+
+interface CallLogEntry {
+  id: string;
+  threadId: string;
+  contactName: string;
+  phone: string;
+  initials: string;
+  avatarBg: string;
+  mode: 'voice' | 'video';
+  timeLabel: string;
+  timestampMs: number;
+}
+
+interface DisambiguationPrompt {
+  contactQuery: string;
+  actionKind: 'SEND_MESSAGE' | 'OPEN_CHAT' | 'SEND_LAST_PHOTO';
+  messageBody?: string;
+  candidates: WaRecipientCandidate[];
+}
+
 interface UndoToastState {
   queueId?: string;
   messageId: string;
   threadId: string;
   label: string;
+  expiresAtMs: number;
   previousThreads: WaThreadRecord[];
 }
 
@@ -76,8 +128,20 @@ interface WhatsAppModeWorkspaceProps {
   onSendScheduledNow: (msg: ScheduledWhatsAppMessage) => void;
   onOpenMenu?: () => void;
   onOpenAppCentre?: () => void;
+  onOpenCameraMode?: (mode: CameraHudMode) => void;
   onSpeakFeedback?: (text: string) => void;
   standalone?: boolean;
+}
+
+const CALL_LOG_STORAGE_KEY = 'jarvis_wa_call_log_v1';
+const AVATAR_COLORS = ['#00a884', '#2563eb', '#7c3aed', '#db2777', '#d97706', '#0891b2'];
+
+function pickAvatarColor(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
 function getDefaultScheduleInputs(): { date: string; time: string } {
@@ -90,10 +154,30 @@ function getDefaultScheduleInputs(): { date: string; time: string } {
   return { date: `${y}-${m}-${d}`, time: `${hh}:${mm}` };
 }
 
+function loadCallLog(): CallLogEntry[] {
+  try {
+    const raw = localStorage.getItem(CALL_LOG_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CallLogEntry[]).slice(0, 30) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCallLog(entries: CallLogEntry[]) {
+  try {
+    localStorage.setItem(CALL_LOG_STORAGE_KEY, JSON.stringify(entries.slice(0, 30)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 /**
- * Complete direct WhatsApp-mode interface (WhatsApp only — zero Telegram or Email).
- * Strict top-to-bottom layout: Notifications -> Quick Composer & Action Bar -> Recent Chats.
- * Desktop renders a native split-pane with the active conversation on the right.
+ * Phase 05 — JARVIS WhatsApp Hub UI.
+ * Locked dark-theme WhatsApp aesthetic (#0b141a / #111b21 / #202c33 / #00a884 / #25d366 / #22d3ee).
+ * WhatsApp-only with strict top-to-bottom layout:
+ * Header -> Notifications Panel -> Quick Send & Action Bar -> Recent Chats -> 5-Item Bottom Nav.
  */
 export function WhatsAppModeWorkspace({
   contacts,
@@ -102,6 +186,7 @@ export function WhatsAppModeWorkspace({
   onCancelScheduledMessage,
   onSendScheduledNow,
   onOpenMenu,
+  onOpenCameraMode,
   onSpeakFeedback,
   standalone = false,
 }: WhatsAppModeWorkspaceProps) {
@@ -112,24 +197,35 @@ export function WhatsAppModeWorkspace({
     loadWaNotifications(),
   );
   const [mediaGallery, setMediaGallery] = useState<WaMediaItem[]>(() => loadWaMediaGallery());
+  const [excludedChats, setExcludedChats] = useState<ExcludedChatsConfig>(() =>
+    loadExcludedChats(),
+  );
+  const [localScheduledQueue, setLocalScheduledQueue] = useState<ScheduledWaQueueItem[]>(() =>
+    loadScheduledWaQueue(),
+  );
+  const [callLog, setCallLog] = useState<CallLogEntry[]>(() => loadCallLog());
 
-  // On desktop we show split-pane with first thread active; on mobile user opens thread with slide-in
+  // Navigation & layout state
+  const [activeNavTab, setActiveNavTab] = useState<WaNavTab>('chats');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
 
-  // Top Notifications Panel state (compact by default so no massive list pops up on launch)
+  // Top Notifications Panel state (calm & compact: max 2 cards by default)
   const [notifExpanded, setNotifExpanded] = useState(true);
   const [showAllNotifs, setShowAllNotifs] = useState(false);
   const [notifReplyDrafts, setNotifReplyDrafts] = useState<Record<string, string>>({});
 
-  // Middle Quick Composer state
+  // Middle Quick Send & Action Bar state
   const [composerRecipientId, setComposerRecipientId] = useState<string>(
     () => threads[0]?.id || '',
   );
   const [composerText, setComposerText] = useState('');
   const [voiceConfirmHint, setVoiceConfirmHint] = useState<string | null>(null);
+  const [disambiguation, setDisambiguation] = useState<DisambiguationPrompt | null>(null);
+  const [intelligenceCard, setIntelligenceCard] = useState<WaIntelligenceSummary | null>(null);
   const [showInlineSchedule, setShowInlineSchedule] = useState(false);
   const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [editingScheduleSource, setEditingScheduleSource] = useState<'prop' | 'queue'>('prop');
   const [schedDate, setSchedDate] = useState(() => getDefaultScheduleInputs().date);
   const [schedTime, setSchedTime] = useState(() => getDefaultScheduleInputs().time);
   const [schedNote, setSchedNote] = useState('');
@@ -139,7 +235,11 @@ export function WhatsAppModeWorkspace({
   const [chatSearch, setChatSearch] = useState('');
   const [chatFilter, setChatFilter] = useState<WaChatFilter>('all');
 
-  // Overlays: Camera, Smart Album, Send Preview, Calling Modal, Undo Toast
+  // Privacy Shield inputs inside Settings tab
+  const [newExcludedSender, setNewExcludedSender] = useState('');
+  const [newExcludedChatId, setNewExcludedChatId] = useState('');
+
+  // Overlays: Camera, Smart Album, Send Preview, Calling Modal, 3s Undo Toast
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraHudMode>('standard');
   const [albumOpen, setAlbumOpen] = useState(false);
@@ -148,20 +248,49 @@ export function WhatsAppModeWorkspace({
   const [previewTargetThreadId, setPreviewTargetThreadId] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveWaCall | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const [undoRemainingMs, setUndoRemainingMs] = useState(0);
 
+  const notificationsSectionRef = useRef<HTMLElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const schedNoteRef = useRef<HTMLInputElement | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingQueueRef = useRef<ReturnType<typeof createWhatsAppPendingQueue> | null>(null);
+  const queueMessageMapRef = useRef<Map<string, { threadId: string; messageId: string }>>(new Map());
   const threadsRef = useRef<WaThreadRecord[]>(threads);
   threadsRef.current = threads;
 
+  const markMessageAsSent = (threadId: string, messageId: string) => {
+    setThreads((prev) =>
+      prev.map((t) => {
+        if (t.id !== threadId) return t;
+        const updatedMsgs = t.messages.map((m) =>
+          m.id === messageId && m.status === 'queued' ? { ...m, status: 'sent' as const } : m,
+        );
+        const lastMsg = updatedMsgs[updatedMsgs.length - 1];
+        return {
+          ...t,
+          messages: updatedMsgs,
+          lastMessageStatus:
+            lastMsg && lastMsg.id === messageId && lastMsg.status === 'sent'
+              ? 'sent'
+              : t.lastMessageStatus,
+        };
+      }),
+    );
+  };
+
   if (!pendingQueueRef.current) {
     pendingQueueRef.current = createWhatsAppPendingQueue({
-      onFlushed: (_item, result) => {
-        setUndoToast((curr) => (curr?.queueId === _item.queueId ? null : curr));
-        setVoiceConfirmHint(`[${result.status}] ${result.message}`);
+      undoWindowMs: WA_UNDO_WINDOW_MS,
+      onFlushed: (item, result) => {
+        const mapped = queueMessageMapRef.current.get(item.queueId);
+        if (mapped) {
+          queueMessageMapRef.current.delete(item.queueId);
+          markMessageAsSent(mapped.threadId, mapped.messageId);
+        }
+        setUndoToast((curr) => (curr?.queueId === item.queueId ? null : curr));
+        setVoiceConfirmHint(result.message);
       },
     });
   }
@@ -179,19 +308,46 @@ export function WhatsAppModeWorkspace({
   }, [mediaGallery]);
 
   useEffect(() => {
+    saveScheduledWaQueue(localScheduledQueue);
+  }, [localScheduledQueue]);
+
+  useEffect(() => {
+    saveCallLog(callLog);
+  }, [callLog]);
+
+  useEffect(() => {
     if (!composerRecipientId && threads[0]?.id) {
       setComposerRecipientId(threads[0].id);
     }
   }, [composerRecipientId, threads]);
 
-  // Live native WhatsApp notification bridge (respects Privacy Shield exclusions)
+  // Live countdown ticker for the 3-second Undo Send toast
+  useEffect(() => {
+    if (!undoToast) {
+      setUndoRemainingMs(0);
+      return;
+    }
+    const tick = () => {
+      const rem = Math.max(0, undoToast.expiresAtMs - Date.now());
+      setUndoRemainingMs(rem);
+    };
+    tick();
+    const id = setInterval(tick, 100);
+    return () => clearInterval(id);
+  }, [undoToast]);
+
+  // Live native WhatsApp notification bridge (strictly enforces Phase 01 Privacy Shield)
   useEffect(() => {
     const onNativeWaNotif = (ev: Event) => {
       const detail = (ev as CustomEvent<RawIncomingWaNotification>).detail;
       if (!detail) return;
-      const normalized = normalizeIncomingWaNotification(detail, loadExcludedChats());
+      const latestShield = loadExcludedChats();
+      setExcludedChats(latestShield);
+      const normalized = normalizeIncomingWaNotification(detail, latestShield);
       if (!normalized) return;
-      setNotifications((prev) => [normalized, ...prev.filter((n) => n.id !== normalized.id)].slice(0, 40));
+      setNotifications((prev) =>
+        [normalized, ...prev.filter((n) => n.id !== normalized.id)].slice(0, 40),
+      );
     };
     window.addEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
     return () => {
@@ -206,12 +362,19 @@ export function WhatsAppModeWorkspace({
     };
   }, []);
 
+  const launchCamera = (mode: CameraHudMode) => {
+    setCameraMode(mode);
+    setCameraOpen(true);
+    onOpenCameraMode?.(mode);
+  };
+
   const showUndo = (toast: UndoToastState) => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     setUndoToast(toast);
+    setUndoRemainingMs(Math.max(0, toast.expiresAtMs - Date.now()));
     undoTimerRef.current = setTimeout(() => {
       setUndoToast((curr) => (curr?.messageId === toast.messageId ? null : curr));
-    }, 3000);
+    }, WA_UNDO_WINDOW_MS);
   };
 
   const handleUndoSend = () => {
@@ -221,13 +384,15 @@ export function WhatsAppModeWorkspace({
       pendingQueueRef.current?.cancelPending(undoToast.queueId);
     }
     setThreads(undoToast.previousThreads);
-    setVoiceConfirmHint('Send cancelled within 3-second undo window.');
     setUndoToast(null);
+    setUndoRemainingMs(0);
+    setVoiceConfirmHint('Send cancelled inside 3-second undo window.');
   };
 
   const openThread = (threadId: string) => {
     setSelectedThreadId(threadId);
     setComposerRecipientId(threadId);
+    setActiveNavTab('chats');
     setMobileThreadOpen(true);
     setThreads((prev) =>
       prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t)),
@@ -248,15 +413,20 @@ export function WhatsAppModeWorkspace({
       text,
     });
     const now = new Date();
+    const msgId = `msg-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`;
+    if (queued?.queueId) {
+      queueMessageMapRef.current.set(queued.queueId, { threadId, messageId: msgId });
+    }
+    const expiresAtMs = queued?.expiresAtMs ?? now.getTime() + WA_UNDO_WINDOW_MS;
     const msg: WaMessage = {
-      id: `msg-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`,
+      id: msgId,
       threadId,
       sender: 'me',
       type: 'text',
       text,
       timestampMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
-      status: 'sent',
+      status: queued?.queueId ? 'queued' : 'sent',
     };
     setThreads((prev) => {
       const next = appendMessageAndBumpThread(prev, threadId, msg);
@@ -264,7 +434,8 @@ export function WhatsAppModeWorkspace({
         queueId: queued?.queueId,
         messageId: msg.id,
         threadId,
-        label: 'Draft queued (3s undo)',
+        label: `Draft to ${(target?.contactName || 'contact').split(' ')[0]} queued`,
+        expiresAtMs,
         previousThreads: prev,
       });
       return next;
@@ -274,26 +445,45 @@ export function WhatsAppModeWorkspace({
     );
   };
 
-  const sendVoiceToThread = (threadId: string, durationSec: number, waveform: number[]) => {
+  const sendVoiceToThread = (
+    threadId: string,
+    durationSec: number,
+    waveform: number[],
+    audioUrl?: string,
+  ) => {
     if (!threadId) return;
+    const target = threadsRef.current.find((t) => t.id === threadId);
     const now = new Date();
+    const msgId = `voice-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`;
+    const queued = pendingQueueRef.current?.enqueue({
+      recipientName: target?.contactName || 'WhatsApp Contact',
+      recipientPhone: target?.phone || '',
+      threadId,
+      text: `Voice note (${Math.max(1, durationSec)}s)`,
+    });
+    if (queued?.queueId) {
+      queueMessageMapRef.current.set(queued.queueId, { threadId, messageId: msgId });
+    }
     const msg: WaMessage = {
-      id: `voice-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`,
+      id: msgId,
       threadId,
       sender: 'me',
       type: 'voice',
       voiceDurationSec: Math.max(1, durationSec),
       waveform,
+      audioUrl,
       timestampMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
-      status: 'sent',
+      status: queued?.queueId ? 'queued' : 'sent',
     };
     setThreads((prev) => {
       const next = appendMessageAndBumpThread(prev, threadId, msg);
       showUndo({
+        queueId: queued?.queueId,
         messageId: msg.id,
         threadId,
-        label: 'Voice note saved locally',
+        label: 'Voice note queued',
+        expiresAtMs: queued?.expiresAtMs ?? now.getTime() + WA_UNDO_WINDOW_MS,
         previousThreads: prev,
       });
       return next;
@@ -307,28 +497,49 @@ export function WhatsAppModeWorkspace({
     isHd: boolean;
     viewOnce: boolean;
   }) => {
+    const target = threadsRef.current.find((t) => t.id === payload.threadId);
     const now = new Date();
-    const msg: WaMessage = {
-      id: `media-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`,
+    const msgId = `media-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`;
+    const labelText =
+      payload.caption.trim() ||
+      (payload.items.length > 1
+        ? `${payload.items.length} media items`
+        : payload.items[0]?.title || 'Media attachment');
+    const queued = pendingQueueRef.current?.enqueue({
+      recipientName: target?.contactName || 'WhatsApp Contact',
+      recipientPhone: target?.phone || '',
       threadId: payload.threadId,
-      sender: 'me',
-      type: 'media',
-      mediaItems: payload.items.map((m) => ({
-        id: m.id,
-        url: m.url,
-        title: m.title,
-        kind: m.kind,
-        isArCapture: m.isArCapture,
-        durationSec: m.durationSec,
-      })),
-      caption: payload.caption || undefined,
+      text: labelText,
+    });
+    if (queued?.queueId) {
+      queueMessageMapRef.current.set(queued.queueId, {
+        threadId: payload.threadId,
+        messageId: msgId,
+      });
+    }
+    const msg = buildMediaMessagePayload({
+      messageId: msgId,
+      threadId: payload.threadId,
+      items: payload.items,
+      caption: payload.caption,
       isHd: payload.isHd,
       viewOnce: payload.viewOnce,
-      timestampMs: now.getTime(),
+      nowMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
-      status: 'sent',
-    };
-    setThreads((prev) => appendMessageAndBumpThread(prev, payload.threadId, msg));
+      status: queued?.queueId ? 'queued' : 'sent',
+    });
+    setThreads((prev) => {
+      const next = appendMessageAndBumpThread(prev, payload.threadId, msg);
+      showUndo({
+        queueId: queued?.queueId,
+        messageId: msg.id,
+        threadId: payload.threadId,
+        label: 'Media queued',
+        expiresAtMs: queued?.expiresAtMs ?? now.getTime() + WA_UNDO_WINDOW_MS,
+        previousThreads: prev,
+      });
+      return next;
+    });
     setPreviewOpen(false);
     setPreviewItems([]);
     openThread(payload.threadId);
@@ -352,6 +563,23 @@ export function WhatsAppModeWorkspace({
   const startCallForThread = (threadId: string, mode: 'voice' | 'video') => {
     const target = threads.find((t) => t.id === threadId) || threads[0];
     if (!target) return;
+    const now = new Date();
+    setCallLog((prev) =>
+      [
+        {
+          id: `call-${now.getTime()}`,
+          threadId: target.id,
+          contactName: target.contactName,
+          phone: target.phone,
+          initials: target.initials,
+          avatarBg: target.avatarBg,
+          mode,
+          timeLabel: formatTimeLabel(now),
+          timestampMs: now.getTime(),
+        },
+        ...prev,
+      ].slice(0, 30),
+    );
     setActiveCall({
       contactName: target.contactName,
       phone: target.phone,
@@ -361,11 +589,11 @@ export function WhatsAppModeWorkspace({
     });
   };
 
-  const handleInlineScheduleSubmit = (e: React.FormEvent) => {
+  const handleInlineScheduleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setSchedError(null);
     const target = threads.find((t) => t.id === composerRecipientId) || threads[0];
-    const body = (schedNote.trim() || composerText.trim());
+    const body = schedNote.trim() || composerText.trim();
     if (!target) {
       setSchedError('Pick a recipient first.');
       return;
@@ -379,35 +607,109 @@ export function WhatsAppModeWorkspace({
       setSchedError('Choose a future date and time.');
       return;
     }
-    const record: ScheduledWhatsAppMessage = {
-      id: editingScheduleId || `sched_wa_${Date.now()}`,
-      contactName: target.contactName,
-      phone: target.phone,
-      message: body,
-      scheduledAtIso: when.toISOString(),
-      status: 'scheduled',
-      createdAtIso: new Date().toISOString(),
-    };
-    onSaveScheduledMessage(record);
+
+    if (editingScheduleId && editingScheduleSource === 'queue') {
+      setLocalScheduledQueue((prev) =>
+        editScheduledWaItem(prev, editingScheduleId, {
+          recipientName: target.contactName,
+          recipientPhone: target.phone,
+          message: body,
+          scheduledAtMs: when.getTime(),
+        }),
+      );
+    } else if (editingScheduleId) {
+      const record: ScheduledWhatsAppMessage = {
+        id: editingScheduleId,
+        contactName: target.contactName,
+        phone: target.phone,
+        message: body,
+        scheduledAtIso: when.toISOString(),
+        status: 'scheduled',
+        createdAtIso: new Date().toISOString(),
+      };
+      onSaveScheduledMessage(record);
+    } else {
+      const created = createScheduledWaItem(localScheduledQueue, {
+        recipientName: target.contactName,
+        recipientPhone: target.phone,
+        threadId: target.id,
+        message: body,
+        scheduledAtMs: when.getTime(),
+      });
+      setLocalScheduledQueue(created.items);
+      onSaveScheduledMessage({
+        id: created.created.id,
+        contactName: target.contactName,
+        phone: target.phone,
+        message: body,
+        scheduledAtIso: when.toISOString(),
+        status: 'scheduled',
+        createdAtIso: new Date().toISOString(),
+      });
+    }
+
     setEditingScheduleId(null);
+    setEditingScheduleSource('prop');
     setSchedNote('');
     setComposerText('');
     setShowInlineSchedule(false);
+    setActiveNavTab('chats');
     setChatFilter('scheduled');
     onSpeakFeedback?.(`Scheduled WhatsApp message for ${target.contactName}.`);
   };
 
+  const handleSelectDisambiguatedCandidate = (candidate: WaRecipientCandidate) => {
+    const prompt = disambiguation;
+    setDisambiguation(null);
+    if (!prompt) return;
+
+    const ensured = ensureThreadForContact(threadsRef.current, candidate.name, candidate.phone);
+    setThreads(ensured.threads);
+
+    if (prompt.actionKind === 'OPEN_CHAT') {
+      openThread(ensured.threadId);
+      return;
+    }
+
+    if (prompt.actionKind === 'SEND_LAST_PHOTO') {
+      const latest = mediaGallery[0];
+      if (latest) {
+        setPreviewItems([latest]);
+        setPreviewTargetThreadId(ensured.threadId);
+        setPreviewOpen(true);
+        setVoiceConfirmHint(`Photo ready for ${candidate.name} — tap Send to confirm.`);
+      } else {
+        setVoiceConfirmHint('No saved photo yet — open Camera or Album first.');
+      }
+      return;
+    }
+
+    setComposerRecipientId(ensured.threadId);
+    setComposerText(prompt.messageBody || '');
+    setVoiceConfirmHint(`Selected ${candidate.name} — tap Send to confirm.`);
+    setActiveNavTab('chats');
+    setMobileThreadOpen(false);
+    composerInputRef.current?.focus();
+  };
+
   const handleJarvisVoiceCommand = (rawCommand: string) => {
+    const liveShield = loadExcludedChats();
+    setExcludedChats(liveShield);
+    setDisambiguation(null);
+    setIntelligenceCard(null);
+
     const autoIntent = parseWhatsAppAutomationCommand(rawCommand, contacts, threads);
 
     if (autoIntent.kind === 'UNREAD_SUMMARY') {
       const intel = summarizeWhatsAppIntelligence({
         mode: 'unread',
         threads,
-        notifications,
-        excludedChats: loadExcludedChats(),
+        notifications: shieldedNotifications,
+        excludedChats: liveShield,
       });
-      setVoiceConfirmHint(intel.summaryText);
+      setIntelligenceCard(intel);
+      setActiveNavTab('chats');
+      setMobileThreadOpen(false);
       onSpeakFeedback?.(intel.summaryText);
       return;
     }
@@ -417,40 +719,56 @@ export function WhatsAppModeWorkspace({
         mode: 'contact',
         contactQuery: autoIntent.contactQuery,
         threads,
-        notifications,
-        excludedChats: loadExcludedChats(),
+        notifications: shieldedNotifications,
+        excludedChats: liveShield,
       });
-      setVoiceConfirmHint(intel.summaryText);
+      setIntelligenceCard(intel);
+      setActiveNavTab('chats');
+      setMobileThreadOpen(false);
       onSpeakFeedback?.(intel.summaryText);
       return;
     }
 
     if (
-      (autoIntent.kind === 'SEND_MESSAGE' || autoIntent.kind === 'OPEN_CHAT' || autoIntent.kind === 'SEND_LAST_PHOTO') &&
+      (autoIntent.kind === 'SEND_MESSAGE' ||
+        autoIntent.kind === 'OPEN_CHAT' ||
+        autoIntent.kind === 'SEND_LAST_PHOTO') &&
       autoIntent.resolution.status === 'NEEDS_DISAMBIGUATION'
     ) {
-      const names = autoIntent.resolution.candidates.map((c) => c.name).join(', ');
-      const prompt = `Multiple contacts match "${autoIntent.contactQuery}": ${names}. Choose one before sending.`;
-      setVoiceConfirmHint(prompt);
-      onSpeakFeedback?.(prompt);
+      setDisambiguation({
+        contactQuery: autoIntent.contactQuery,
+        actionKind: autoIntent.kind,
+        messageBody: autoIntent.kind === 'SEND_MESSAGE' ? autoIntent.messageBody : undefined,
+        candidates: autoIntent.resolution.candidates,
+      });
+      setActiveNavTab('chats');
+      setMobileThreadOpen(false);
+      const names = autoIntent.resolution.candidates.map((c) => c.name).join(' or ');
+      onSpeakFeedback?.(`Multiple matches found for ${autoIntent.contactQuery}: ${names}. Choose one.`);
       return;
     }
 
     const parsed = parseJarvisWaCommand(rawCommand, threads, contacts);
 
     if (parsed.kind === 'OPEN_CAMERA') {
-      setCameraMode(parsed.mode);
-      setCameraOpen(true);
+      launchCamera(parsed.mode);
       onSpeakFeedback?.(parsed.mode === 'ar' ? 'Opening AR HUD camera.' : 'Opening camera.');
       return;
     }
 
     if (parsed.kind === 'SEND_LAST_PHOTO') {
       const latest = mediaGallery[0];
-      if (!latest) return;
+      if (!latest) {
+        setVoiceConfirmHint('No saved photo yet — open Camera or Album first.');
+        return;
+      }
       let targetId = parsed.matchedThreadId || selectedThreadId || composerRecipientId;
       if (!parsed.matchedThreadId && parsed.matchedName) {
-        const ensured = ensureThreadForContact(threads, parsed.matchedName, parsed.matchedPhone || '');
+        const ensured = ensureThreadForContact(
+          threads,
+          parsed.matchedName,
+          parsed.matchedPhone || '',
+        );
         setThreads(ensured.threads);
         targetId = ensured.threadId;
       }
@@ -475,10 +793,13 @@ export function WhatsAppModeWorkspace({
       setComposerRecipientId(targetId);
       setComposerText(parsed.messageBody);
       setVoiceConfirmHint(
-        `Ready for ${parsed.matchedName || parsed.contactQuery} — tap Send to confirm`,
+        `Draft ready for ${parsed.matchedName || parsed.contactQuery} — tap Send to confirm`,
       );
+      setActiveNavTab('chats');
       setMobileThreadOpen(false);
-      onSpeakFeedback?.(`Draft ready for ${parsed.matchedName || parsed.contactQuery}. Tap Send to confirm.`);
+      onSpeakFeedback?.(
+        `Draft ready for ${parsed.matchedName || parsed.contactQuery}. Tap Send to confirm.`,
+      );
       return;
     }
 
@@ -495,25 +816,70 @@ export function WhatsAppModeWorkspace({
       return;
     }
 
-    // Fallback: populate quick composer for easy edit & 1-tap send
     setComposerText(rawCommand);
+    setActiveNavTab('chats');
+    setMobileThreadOpen(false);
     setVoiceConfirmHint('Drafted into composer — pick a contact and tap Send');
   };
 
-  const unreadNotifsCount = notifications.filter((n) => n.unread).length;
-  const totalUnreadChats = threads.reduce((acc, t) => acc + t.unreadCount, 0);
-  const scheduledPending = useMemo(
+  // Phase 01 Privacy Shield filtering applied uniformly to notifications
+  const shieldedNotifications = useMemo(
     () =>
-      scheduledMessages
-        .filter((m) => m.status === 'scheduled')
-        .sort(
-          (a, b) =>
-            new Date(a.scheduledAtIso).getTime() - new Date(b.scheduledAtIso).getTime(),
-        ),
-    [scheduledMessages],
+      notifications.filter(
+        (n) => !isChatExcluded({ sender: n.sender, chatId: n.threadId }, excludedChats),
+      ),
+    [notifications, excludedChats],
   );
+  const hiddenByShieldCount = notifications.length - shieldedNotifications.length;
+  const unreadNotifsCount = shieldedNotifications.filter((n) => n.unread).length;
+  const visibleNotifs = showAllNotifs
+    ? shieldedNotifications
+    : shieldedNotifications.slice(0, 2);
 
-  const visibleNotifs = showAllNotifs ? notifications : notifications.slice(0, 2);
+  const totalUnreadChats = threads.reduce((acc, t) => acc + t.unreadCount, 0);
+  const groupThreads = useMemo(() => threads.filter((t) => t.kind === 'group'), [threads]);
+
+  // Unified scheduled list combining parent scheduledMessages + Phase 04 queue without duplicates
+  const scheduledUnified = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        contactName: string;
+        phone: string;
+        message: string;
+        scheduledAtIso: string;
+        source: 'prop' | 'queue';
+        rawProp?: ScheduledWhatsAppMessage;
+      }
+    >();
+    for (const item of listScheduledWaItems(localScheduledQueue)) {
+      map.set(item.id, {
+        id: item.id,
+        contactName: item.recipientName,
+        phone: item.recipientPhone,
+        message: item.message,
+        scheduledAtIso: new Date(item.scheduledAtMs).toISOString(),
+        source: 'queue',
+      });
+    }
+    for (const item of scheduledMessages) {
+      if (item.status !== 'scheduled') continue;
+      map.set(item.id, {
+        id: item.id,
+        contactName: item.contactName,
+        phone: item.phone,
+        message: item.message,
+        scheduledAtIso: item.scheduledAtIso,
+        source: 'prop',
+        rawProp: item,
+      });
+    }
+    return [...map.values()].sort(
+      (a, b) => new Date(a.scheduledAtIso).getTime() - new Date(b.scheduledAtIso).getTime(),
+    );
+  }, [localScheduledQueue, scheduledMessages]);
+
   const filteredChats = useMemo(
     () => filterWaThreads(threads, chatFilter, chatSearch),
     [threads, chatFilter, chatSearch],
@@ -523,6 +889,33 @@ export function WhatsAppModeWorkspace({
   const desktopActiveThread =
     threads.find((t) => t.id === selectedThreadId) || threads[0] || null;
 
+  const handleHeaderBellClick = () => {
+    setActiveNavTab('chats');
+    setMobileThreadOpen(false);
+    setNotifExpanded(true);
+    setTimeout(() => {
+      notificationsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+
+  const handleHeaderSearchClick = () => {
+    setActiveNavTab('chats');
+    setMobileThreadOpen(false);
+    setTimeout(() => searchInputRef.current?.focus(), 60);
+  };
+
+  const handleHeaderComposeClick = () => {
+    setActiveNavTab('chats');
+    setMobileThreadOpen(false);
+    setTimeout(() => composerInputRef.current?.focus(), 60);
+  };
+
+  const undoSecondsLeft = Math.max(1, Math.ceil(undoRemainingMs / 1000));
+  const undoProgressPct = Math.max(
+    0,
+    Math.min(100, (undoRemainingMs / WA_UNDO_WINDOW_MS) * 100),
+  );
+
   const undoToastNode =
     undoToast &&
     (() => {
@@ -531,37 +924,69 @@ export function WhatsAppModeWorkspace({
           role="status"
           aria-live="polite"
           data-testid="wa-undo-toast"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[105] flex items-center gap-3 px-4 py-2.5 rounded-full bg-[#202c33] border border-[#2a3942] shadow-2xl text-[#e9edef] text-xs font-medium wa-slide-up max-w-[calc(100vw-2rem)]"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[105] w-[min(22rem,calc(100vw-2rem))] rounded-2xl bg-[#202c33] border border-[#2a3942] shadow-2xl overflow-hidden wa-slide-up"
         >
-          <span className="truncate">{undoToast.label}</span>
-          <button
-            type="button"
-            data-testid="wa-undo-btn"
-            onClick={handleUndoSend}
-            className="inline-flex items-center gap-1 text-[#25d366] hover:text-[#53bdeb] font-semibold cursor-pointer shrink-0"
-          >
-            <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Undo</span>
-          </button>
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-[#e9edef] text-xs font-medium">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                data-testid="wa-undo-countdown"
+                className="w-5 h-5 rounded-full bg-[#0b141a] border border-[#22d3ee]/50 text-[#22d3ee] text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0"
+              >
+                {undoSecondsLeft}
+              </span>
+              <span className="truncate">{undoToast.label}</span>
+            </div>
+            <button
+              type="button"
+              data-testid="wa-undo-btn"
+              onClick={handleUndoSend}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0b141a] hover:bg-[#005c4b] text-[#25d366] font-semibold cursor-pointer shrink-0 transition-colors"
+            >
+              <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Undo</span>
+            </button>
+          </div>
+          <div className="h-0.5 w-full bg-[#0b141a]">
+            <div
+              className="h-full bg-[#25d366] transition-[width] duration-100 ease-linear"
+              style={{ width: `${undoProgressPct}%` }}
+            />
+          </div>
         </div>
       );
       return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
     })();
 
+  const handleAddExcludedSender = (e: FormEvent) => {
+    e.preventDefault();
+    const clean = newExcludedSender.trim();
+    if (!clean) return;
+    setExcludedChats((prev) => addExcludedChatSender(prev, clean));
+    setNewExcludedSender('');
+  };
+
+  const handleAddExcludedChatId = (e: FormEvent) => {
+    e.preventDefault();
+    const clean = newExcludedChatId.trim();
+    if (!clean) return;
+    setExcludedChats((prev) => addExcludedChatId(prev, clean));
+    setNewExcludedChatId('');
+  };
+
   return (
     <div
       data-testid="wa-mode-workspace"
       className={`w-full max-w-full min-w-0 bg-[#0b141a] text-[#e9edef] overflow-hidden flex flex-col ${
-        standalone ? 'h-[100dvh]' : 'rounded-2xl border border-[#2a3942] min-h-[76dvh]'
+        standalone ? 'h-[100dvh]' : 'rounded-2xl border border-[#2a3942] min-h-[78dvh]'
       }`}
     >
-      {/* Clean Authentic WhatsApp Top Bar */}
+      {/* ── 1. HEADER ─────────────────────────────────────────────────── */}
       <header
         className={`items-center justify-between gap-2 px-3 sm:px-4 h-14 bg-[#202c33] border-b border-[#2a3942] shrink-0 ${
           mobileThreadOpen ? 'hidden lg:flex' : 'flex'
         }`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           {onOpenMenu && (
             <button
               type="button"
@@ -572,720 +997,1312 @@ export function WhatsAppModeWorkspace({
               <Menu className="w-5 h-5" aria-hidden="true" />
             </button>
           )}
+          <span
+            className="w-8 h-8 rounded-full bg-[#25d366] text-[#0b141a] flex items-center justify-center shrink-0"
+            aria-hidden="true"
+          >
+            <MessageCircle className="w-4.5 h-4.5 fill-current" />
+          </span>
           <span className="text-base font-bold tracking-tight text-[#e9edef] whitespace-nowrap">
             WhatsApp
           </span>
-          <span className="text-xs font-medium text-[#22d3ee]/90 whitespace-nowrap">
+          <span
+            data-testid="wa-jarvis-pill"
+            className="px-2 py-0.5 rounded-full bg-[#22d3ee]/12 border border-[#22d3ee]/45 text-[10px] font-semibold tracking-wide text-[#22d3ee] whitespace-nowrap shrink-0"
+          >
             JARVIS
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            data-testid="wa-header-camera-btn"
-            onClick={() => {
-              setCameraMode('standard');
-              setCameraOpen(true);
-            }}
-            aria-label="Open camera"
-            className="w-9 h-9 rounded-full hover:bg-[#2a3942] text-[#e9edef] flex items-center justify-center cursor-pointer"
+            data-testid="wa-header-bell-btn"
+            onClick={handleHeaderBellClick}
+            aria-label={`Notifications (${unreadNotifsCount} unread)`}
+            className="relative w-9 h-9 rounded-full hover:bg-[#2a3942] text-[#e9edef] flex items-center justify-center cursor-pointer"
           >
-            <Camera className="w-4.5 h-4.5" aria-hidden="true" />
+            <Bell className="w-4.5 h-4.5" aria-hidden="true" />
+            {unreadNotifsCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#25d366] text-[#0b141a] text-[9px] font-bold flex items-center justify-center tabular-nums">
+                {unreadNotifsCount > 9 ? '9+' : unreadNotifsCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
-            data-testid="wa-header-ar-camera-btn"
-            onClick={() => {
-              setCameraMode('ar');
-              setCameraOpen(true);
-            }}
-            aria-label="Open AR HUD camera"
-            title="AR HUD Camera"
-            className="px-2.5 py-1.5 rounded-full bg-[#0b141a] border border-[#22d3ee]/45 text-[11px] font-semibold text-[#22d3ee] hover:bg-[#22d3ee]/10 cursor-pointer whitespace-nowrap"
+            data-testid="wa-header-search-btn"
+            onClick={handleHeaderSearchClick}
+            aria-label="Search chats"
+            className="w-9 h-9 rounded-full hover:bg-[#2a3942] text-[#e9edef] flex items-center justify-center cursor-pointer"
           >
-            AR Cam
+            <Search className="w-4.5 h-4.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            data-testid="wa-header-compose-btn"
+            onClick={handleHeaderComposeClick}
+            aria-label="Quick compose message"
+            className="w-9 h-9 rounded-full hover:bg-[#2a3942] text-[#00a884] flex items-center justify-center cursor-pointer"
+          >
+            <Edit3 className="w-4.5 h-4.5" aria-hidden="true" />
           </button>
         </div>
       </header>
 
-      {/* Main Split-Pane Layout (Desktop side-by-side, Mobile slide-in thread) */}
+      {/* Main Split-Pane Layout (Desktop side-by-side, Mobile single pane + slide-in thread) */}
       <div className="relative flex-1 min-h-0 flex w-full overflow-hidden">
-        {/* LEFT / PRIMARY PANE — Strict Top-to-Bottom: Notifications → Quick Composer → Recent Chats */}
+        {/* LEFT / PRIMARY HUB PANE */}
         <div
-          className={`flex flex-col w-full lg:w-[440px] xl:w-[470px] lg:shrink-0 lg:border-r lg:border-[#2a3942] bg-[#0b141a] overflow-y-auto overflow-x-hidden min-w-0 pb-20 ${
+          className={`flex flex-col w-full lg:w-[440px] xl:w-[470px] lg:shrink-0 lg:border-r lg:border-[#2a3942] bg-[#0b141a] min-w-0 min-h-0 ${
             mobileThreadOpen ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          {/* ── 1. TOP: NOTIFICATIONS PANEL ───────────────────────────── */}
-          <section
-            aria-label="WhatsApp Notifications"
-            data-testid="wa-notifications-panel"
-            className="bg-[#111b21] border-b border-[#2a3942] px-3 py-2.5 space-y-2 shrink-0"
-          >
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => setNotifExpanded((v) => !v)}
-                aria-expanded={notifExpanded}
-                className="flex items-center gap-2 min-w-0 cursor-pointer"
-              >
-                <Bell className="w-4 h-4 text-[#00a884] shrink-0" aria-hidden="true" />
-                <span className="text-xs font-semibold text-[#e9edef] whitespace-nowrap">
-                  Notifications
-                </span>
-                {unreadNotifsCount > 0 && (
-                  <span
-                    data-testid="wa-notif-unread-badge"
-                    className="px-1.5 py-0.5 rounded-full bg-[#25d366] text-[#0b141a] text-[10px] font-bold tabular-nums"
-                  >
-                    {unreadNotifsCount}
-                  </span>
-                )}
-                {notifExpanded ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-[#8696a0]" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-[#8696a0]" aria-hidden="true" />
-                )}
-              </button>
-
-              {notifications.length > 0 && (
-                <div className="flex items-center gap-2 shrink-0">
-                  {notifExpanded && notifications.length > 2 && (
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+            {activeNavTab === 'chats' && (
+              <>
+                {/* ── 2. TOP ZONE: COMPACT NOTIFICATIONS PANEL ───────────── */}
+                <section
+                  ref={notificationsSectionRef}
+                  aria-label="WhatsApp Notifications"
+                  data-testid="wa-notifications-panel"
+                  className="bg-[#111b21] border-b border-[#2a3942] px-3 py-2.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
                     <button
                       type="button"
-                      onClick={() => setShowAllNotifs((v) => !v)}
-                      className="text-[11px] font-medium text-[#00a884] hover:text-[#25d366] cursor-pointer whitespace-nowrap"
+                      onClick={() => setNotifExpanded((v) => !v)}
+                      aria-expanded={notifExpanded}
+                      className="flex items-center gap-2 min-w-0 cursor-pointer"
                     >
-                      {showAllNotifs ? 'Show less' : `Show all (${notifications.length})`}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="wa-notif-clear-all-btn"
-                    onClick={() => setNotifications([])}
-                    className="text-[11px] text-[#8696a0] hover:text-[#e9edef] cursor-pointer whitespace-nowrap"
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {notifExpanded && (
-              <>
-                {notifications.length === 0 ? (
-                  <p className="text-xs text-[#8696a0] py-1">No new WhatsApp notifications.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {visibleNotifs.map((notif) => {
-                      const replyVal = notifReplyDrafts[notif.id] || '';
-                      return (
-                        <div
-                          key={notif.id}
-                          data-testid={`wa-notif-card-${notif.id}`}
-                          className="rounded-xl bg-[#202c33] px-3 py-2 space-y-2 min-w-0"
+                      <Bell className="w-4 h-4 text-[#00a884] shrink-0" aria-hidden="true" />
+                      <span className="text-xs font-semibold text-[#e9edef] whitespace-nowrap">
+                        Notifications
+                      </span>
+                      {unreadNotifsCount > 0 && (
+                        <span
+                          data-testid="wa-notif-unread-badge"
+                          className="px-2 py-0.5 rounded-full bg-[#25d366] text-[#0b141a] text-[10px] font-bold tabular-nums whitespace-nowrap"
                         >
-                          <div className="flex items-start justify-between gap-2 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => openThread(notif.threadId)}
-                              className="text-left min-w-0 flex-1 cursor-pointer"
-                            >
-                              <div className="flex items-center gap-1.5 text-xs">
-                                <span className="font-semibold text-[#e9edef] truncate">
-                                  {notif.sender}
-                                </span>
-                                <span className="text-[#8696a0] shrink-0">· {notif.timeLabel}</span>
-                              </div>
-                              <p className="text-xs text-[#d1d7db]/85 truncate">
-                                {notif.preview}
-                              </p>
-                            </button>
+                          {unreadNotifsCount} new
+                        </span>
+                      )}
+                      {notifExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-[#8696a0]" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-[#8696a0]" aria-hidden="true" />
+                      )}
+                    </button>
 
-                            <button
-                              type="button"
-                              aria-label={`Dismiss notification from ${notif.sender}`}
-                              onClick={() =>
-                                setNotifications((prev) =>
-                                  prev.filter((item) => item.id !== notif.id),
-                                )
-                              }
-                              className="w-6 h-6 rounded-full hover:bg-[#2a3942] text-[#8696a0] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-
-                          {/* Inline Quick Reply (Type + Dual-Mode Mic) */}
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              const clean = replyVal.trim();
-                              if (!clean) return;
-                              sendTextToThread(notif.threadId, clean);
-                              setNotifReplyDrafts((prev) => ({ ...prev, [notif.id]: '' }));
-                              setNotifications((prev) =>
-                                prev.filter((item) => item.id !== notif.id),
-                              );
-                            }}
-                            className="flex items-center gap-1.5 min-w-0"
+                    {shieldedNotifications.length > 0 && (
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        {notifExpanded && shieldedNotifications.length > 2 && (
+                          <button
+                            type="button"
+                            data-testid="wa-notif-toggle-all-btn"
+                            onClick={() => setShowAllNotifs((v) => !v)}
+                            className="text-[11px] font-medium text-[#00a884] hover:text-[#25d366] cursor-pointer whitespace-nowrap"
                           >
-                            <input
-                              type="text"
-                              data-testid={`wa-notif-reply-input-${notif.id}`}
-                              value={replyVal}
-                              onChange={(e) =>
-                                setNotifReplyDrafts((prev) => ({
-                                  ...prev,
-                                  [notif.id]: e.target.value,
-                                }))
-                              }
-                              placeholder={`Quick reply to ${notif.sender.split(' ')[0]}…`}
-                              aria-label={`Quick reply to ${notif.sender}`}
-                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
-                            />
-                            <DualModeMicButton
-                              value={replyVal}
-                              onChangeValue={(next) =>
-                                setNotifReplyDrafts((prev) => ({
-                                  ...prev,
-                                  [notif.id]: next,
-                                }))
-                              }
-                              onVoiceNoteReady={(sec, wf) => {
-                                sendVoiceToThread(notif.threadId, sec, wf);
-                                setNotifications((prev) =>
-                                  prev.filter((item) => item.id !== notif.id),
-                                );
-                              }}
-                              size="xs"
-                              variant="subtle"
-                              label={`Voice reply to ${notif.sender}`}
-                            />
-                            <button
-                              type="submit"
-                              data-testid={`wa-notif-reply-send-${notif.id}`}
-                              disabled={!replyVal.trim()}
-                              aria-label={`Send reply to ${notif.sender}`}
-                              className="w-8 h-8 rounded-lg bg-[#00a884] hover:bg-[#25d366] disabled:bg-[#111b21] disabled:text-[#8696a0] text-[#0b141a] flex items-center justify-center shrink-0 cursor-pointer"
-                            >
-                              <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          </form>
+                            {showAllNotifs
+                              ? 'Show less'
+                              : `Show all (${shieldedNotifications.length})`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="wa-notif-clear-all-btn"
+                          onClick={() => setNotifications(clearWaNotifications())}
+                          className="text-[11px] text-[#8696a0] hover:text-[#e9edef] cursor-pointer whitespace-nowrap"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {notifExpanded && (
+                    <>
+                      {shieldedNotifications.length === 0 ? (
+                        <p className="text-xs text-[#8696a0] py-1">
+                          All caught up on WhatsApp.
+                          {hiddenByShieldCount > 0
+                            ? ` (${hiddenByShieldCount} shielded)`
+                            : ''}
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {visibleNotifs.map((notif) => {
+                            const replyVal = notifReplyDrafts[notif.id] || '';
+                            return (
+                              <div
+                                key={notif.id}
+                                data-testid={`wa-notif-card-${notif.id}`}
+                                className="rounded-xl bg-[#202c33] px-3 py-2 space-y-2 min-w-0"
+                              >
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => openThread(notif.threadId)}
+                                    className="w-8 h-8 rounded-full text-[11px] font-bold text-white flex items-center justify-center shrink-0 cursor-pointer"
+                                    style={{ backgroundColor: pickAvatarColor(notif.sender) }}
+                                    aria-label={`Open chat with ${notif.sender}`}
+                                  >
+                                    {getInitials(notif.sender)}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => openThread(notif.threadId)}
+                                    className="text-left min-w-0 flex-1 cursor-pointer"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                      <span className="font-semibold text-[#e9edef] truncate">
+                                        {notif.sender}
+                                      </span>
+                                      <span className="text-[10px] text-[#8696a0] shrink-0 tabular-nums">
+                                        {notif.timeLabel}
+                                      </span>
+                                    </div>
+                                    <p className="text-xs text-[#d1d7db]/85 truncate mt-0.5">
+                                      {notif.preview}
+                                    </p>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    aria-label={`Dismiss notification from ${notif.sender}`}
+                                    onClick={() =>
+                                      setNotifications((prev) =>
+                                        dismissWaNotification(prev, notif.id),
+                                      )
+                                    }
+                                    className="w-6 h-6 rounded-full hover:bg-[#2a3942] text-[#8696a0] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
+
+                                {/* Inline Quick Reply (Typing + Dual-Mode Mic) */}
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const clean = replyVal.trim();
+                                    if (!clean) return;
+                                    sendTextToThread(notif.threadId, clean);
+                                    setNotifReplyDrafts((prev) => ({
+                                      ...prev,
+                                      [notif.id]: '',
+                                    }));
+                                    setNotifications((prev) =>
+                                      dismissWaNotification(prev, notif.id),
+                                    );
+                                  }}
+                                  className="flex items-center gap-1.5 min-w-0"
+                                >
+                                  <input
+                                    type="text"
+                                    data-testid={`wa-notif-reply-input-${notif.id}`}
+                                    value={replyVal}
+                                    onChange={(e) =>
+                                      setNotifReplyDrafts((prev) => ({
+                                        ...prev,
+                                        [notif.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder={`Quick reply to ${notif.sender.split(' ')[0]}…`}
+                                    aria-label={`Quick reply to ${notif.sender}`}
+                                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
+                                  />
+                                  <DualModeMicButton
+                                    value={replyVal}
+                                    onChangeValue={(next) =>
+                                      setNotifReplyDrafts((prev) => ({
+                                        ...prev,
+                                        [notif.id]: next,
+                                      }))
+                                    }
+                                    onVoiceNoteReady={(sec, wf) => {
+                                      sendVoiceToThread(notif.threadId, sec, wf);
+                                      setNotifications((prev) =>
+                                        dismissWaNotification(prev, notif.id),
+                                      );
+                                    }}
+                                    size="xs"
+                                    variant="subtle"
+                                    label={`Voice reply to ${notif.sender}`}
+                                  />
+                                  <button
+                                    type="submit"
+                                    data-testid={`wa-notif-reply-send-${notif.id}`}
+                                    disabled={!replyVal.trim()}
+                                    aria-label={`Send reply to ${notif.sender}`}
+                                    className="w-8 h-8 rounded-lg bg-[#00a884] hover:bg-[#25d366] disabled:bg-[#111b21] disabled:text-[#8696a0] text-[#0b141a] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                                  >
+                                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                </form>
+                              </div>
+                            );
+                          })}
                         </div>
+                      )}
+                    </>
+                  )}
+                </section>
+
+                {/* ── 3. MIDDLE ZONE: QUICK SEND & ACTION BAR ────────────── */}
+                <section
+                  aria-label="Quick Message Composer"
+                  data-testid="wa-quick-composer"
+                  className="bg-[#111b21] border-b border-[#2a3942] px-3 py-3 space-y-2.5"
+                >
+                  {/* Favorite / Recent Quick-Contact Chips */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {threads.slice(0, 6).map((t) => {
+                      const selected = t.id === composerRecipientId;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setComposerRecipientId(t.id);
+                            setVoiceConfirmHint(null);
+                            setDisambiguation(null);
+                          }}
+                          className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                            selected
+                              ? 'bg-[#005c4b] text-[#e9edef] ring-1 ring-[#00a884]'
+                              : 'bg-[#202c33] text-[#d1d7db] hover:bg-[#2a3942]'
+                          }`}
+                        >
+                          <span
+                            className="w-5 h-5 rounded-full text-[9px] font-bold text-white flex items-center justify-center"
+                            style={{ backgroundColor: t.avatarBg }}
+                          >
+                            {t.initials}
+                          </span>
+                          <span>{t.contactName.split(' ')[0]}</span>
+                        </button>
                       );
                     })}
                   </div>
-                )}
-              </>
-            )}
-          </section>
 
-          {/* ── 2. MIDDLE: QUICK MESSAGE COMPOSER & ACTION BAR ────────── */}
-          <section
-            aria-label="Quick Message Composer"
-            data-testid="wa-quick-composer"
-            className="bg-[#111b21] border-b border-[#2a3942] px-3 py-3 space-y-2.5 shrink-0"
-          >
-            {/* Quick-Contact Chips */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              {threads.slice(0, 5).map((t) => {
-                const selected = t.id === composerRecipientId;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      setComposerRecipientId(t.id);
+                  {/* Recipient Selector */}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <label
+                      htmlFor="wa-composer-recipient"
+                      className="text-[11px] font-medium text-[#8696a0] shrink-0"
+                    >
+                      To:
+                    </label>
+                    <div className="relative flex-1 min-w-0">
+                      <select
+                        id="wa-composer-recipient"
+                        data-testid="wa-composer-recipient-select"
+                        value={composerRecipientId}
+                        onChange={(e) => setComposerRecipientId(e.target.value)}
+                        className="w-full appearance-none pl-2.5 pr-8 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs font-medium text-[#e9edef] focus:outline-none focus:border-[#00a884] cursor-pointer"
+                      >
+                        {threads.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.contactName}
+                            {t.kind === 'group' ? ' (Group)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-[#8696a0] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Disambiguation Chips (shown when voice command matches multiple contacts) */}
+                  {disambiguation && (
+                    <div
+                      data-testid="wa-disambiguation-card"
+                      className="rounded-xl bg-[#0b141a] border border-[#22d3ee]/50 p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#22d3ee]">
+                          Choose which “{disambiguation.contactQuery}”:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDisambiguation(null)}
+                          aria-label="Dismiss disambiguation"
+                          className="text-[#8696a0] hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {disambiguation.candidates.map((cand) => (
+                          <button
+                            key={`${cand.name}-${cand.phone}`}
+                            type="button"
+                            data-testid={`wa-disambiguate-${cand.name.toLowerCase().replace(/\s+/g, '-')}`}
+                            onClick={() => handleSelectDisambiguatedCandidate(cand)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#202c33] hover:bg-[#005c4b] border border-[#22d3ee]/40 text-xs font-medium text-[#e9edef] cursor-pointer"
+                          >
+                            <span>{cand.name}</span>
+                            {cand.phone && (
+                              <span className="text-[10px] text-[#8696a0]">{cand.phone.slice(-4)}</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Privacy-Shielded Conversation Intelligence Card */}
+                  {intelligenceCard && (
+                    <div
+                      data-testid="wa-intelligence-card"
+                      className="rounded-xl bg-[#0b141a] border border-[#22d3ee]/45 p-3 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#22d3ee]">
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {intelligenceCard.mode === 'unread'
+                              ? 'Unread Summary'
+                              : 'Recent Message Context'}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIntelligenceCard(null)}
+                          aria-label="Close summary"
+                          className="text-[#8696a0] hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <p className="text-xs text-[#e9edef] leading-relaxed">
+                        {intelligenceCard.summaryText}
+                      </p>
+                      {intelligenceCard.excludedCount > 0 && (
+                        <p className="inline-flex items-center gap-1 text-[10px] text-[#00a884]">
+                          <Shield className="w-3 h-3" aria-hidden="true" />
+                          <span>
+                            Privacy Shield skipped {intelligenceCard.excludedCount} excluded chat(s)
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {voiceConfirmHint && (
+                    <div
+                      data-testid="wa-voice-confirm-banner"
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0b141a] border border-[#22d3ee]/40 text-[11px] text-[#22d3ee]"
+                    >
+                      <span className="truncate">{voiceConfirmHint}</span>
+                      <button
+                        type="button"
+                        onClick={() => setVoiceConfirmHint(null)}
+                        aria-label="Dismiss voice hint"
+                        className="text-[#8696a0] hover:text-white cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* 3 Smart Quick-Reply Chips */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto">
+                    {SMART_QUICK_REPLIES.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          setComposerText(chip);
+                          composerInputRef.current?.focus();
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-[#202c33] hover:bg-[#005c4b] text-[11px] font-medium text-[#e9edef] border border-[#2a3942] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* WhatsApp Composer Box (Input with Camera + Album + Dual-Mode Mic + Send) */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!composerText.trim() || !activeRecipient) return;
+                      sendTextToThread(activeRecipient.id, composerText);
+                      setComposerText('');
                       setVoiceConfirmHint(null);
                     }}
-                    className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      selected
-                        ? 'bg-[#005c4b] text-[#e9edef] ring-1 ring-[#00a884]'
-                        : 'bg-[#202c33] text-[#d1d7db] hover:bg-[#2a3942]'
-                    }`}
+                    className="flex items-center gap-1.5 min-w-0"
                   >
-                    <span
-                      className="w-5 h-5 rounded-full text-[9px] font-bold text-white flex items-center justify-center"
-                      style={{ backgroundColor: t.avatarBg }}
+                    <div className="flex-1 min-w-0 flex items-center gap-1 pl-3 pr-1.5 py-1 rounded-full bg-[#202c33] border border-[#2a3942] focus-within:border-[#00a884]">
+                      <input
+                        ref={composerInputRef}
+                        type="text"
+                        data-testid="wa-composer-input"
+                        value={composerText}
+                        onChange={(e) => setComposerText(e.target.value)}
+                        placeholder={
+                          activeRecipient
+                            ? `Message ${activeRecipient.contactName.split(' ')[0]}…`
+                            : 'Type a WhatsApp message…'
+                        }
+                        aria-label="Quick WhatsApp message input"
+                        className="flex-1 min-w-0 bg-transparent py-1.5 text-sm text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        data-testid="wa-action-camera"
+                        onClick={() => launchCamera('standard')}
+                        aria-label="Open camera"
+                        title="Camera"
+                        className="w-7 h-7 rounded-full hover:bg-[#2a3942] text-[#8696a0] hover:text-[#22d3ee] flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <Camera className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="wa-action-album"
+                        onClick={() => setAlbumOpen(true)}
+                        aria-label="Open album"
+                        title="Album"
+                        className="w-7 h-7 rounded-full hover:bg-[#2a3942] text-[#8696a0] hover:text-[#25d366] flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <ImageIcon className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <DualModeMicButton
+                      value={composerText}
+                      onChangeValue={setComposerText}
+                      onVoiceNoteReady={(sec, wf) => {
+                        if (activeRecipient) sendVoiceToThread(activeRecipient.id, sec, wf);
+                      }}
+                      inputRef={composerInputRef}
+                      size="sm"
+                      variant="subtle"
+                      label="Tap to dictate or hold for voice note"
+                      testId="wa-composer-mic-btn"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="wa-composer-send-btn"
+                      disabled={!composerText.trim() || !activeRecipient}
+                      aria-label="Send WhatsApp message"
+                      className="w-9 h-9 rounded-full bg-[#00a884] hover:bg-[#25d366] disabled:bg-[#202c33] disabled:text-[#8696a0] text-[#0b141a] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                     >
-                      {t.initials}
-                    </span>
-                    <span>{t.contactName.split(' ')[0]}</span>
-                  </button>
-                );
-              })}
-            </div>
+                      <Send className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </form>
 
-            {/* Recipient Dropdown + Voice Confirm Banner */}
-            <div className="flex items-center gap-2 min-w-0">
-              <label htmlFor="wa-composer-recipient" className="text-[11px] text-[#8696a0] shrink-0">
-                To
-              </label>
-              <div className="relative flex-1 min-w-0">
-                <select
-                  id="wa-composer-recipient"
-                  data-testid="wa-composer-recipient-select"
-                  value={composerRecipientId}
-                  onChange={(e) => setComposerRecipientId(e.target.value)}
-                  className="w-full appearance-none pl-2.5 pr-8 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs font-medium text-[#e9edef] focus:outline-none focus:border-[#00a884] cursor-pointer"
-                >
-                  {threads.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.contactName}
-                      {t.kind === 'group' ? ' (Group)' : ''}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="w-3.5 h-3.5 text-[#8696a0] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-              </div>
-            </div>
+                  {/* Compact 3-Button Action Bar: Voice Call | Video Call | Schedule */}
+                  <div className="grid grid-cols-3 gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      data-testid="wa-action-voice-call"
+                      onClick={() =>
+                        activeRecipient && startCallForThread(activeRecipient.id, 'voice')
+                      }
+                      className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-xs font-medium text-[#e9edef] cursor-pointer transition-colors"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-[#25d366]" aria-hidden="true" />
+                      <span>Voice Call</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="wa-action-video-call"
+                      onClick={() =>
+                        activeRecipient && startCallForThread(activeRecipient.id, 'video')
+                      }
+                      className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-xs font-medium text-[#e9edef] cursor-pointer transition-colors"
+                    >
+                      <Video className="w-3.5 h-3.5 text-[#53bdeb]" aria-hidden="true" />
+                      <span>Video Call</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="wa-action-schedule"
+                      onClick={() => setShowInlineSchedule((v) => !v)}
+                      aria-expanded={showInlineSchedule}
+                      className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
+                        showInlineSchedule
+                          ? 'bg-[#005c4b] text-[#e9edef] ring-1 ring-[#00a884]'
+                          : 'bg-[#202c33] hover:bg-[#2a3942] text-[#e9edef]'
+                      }`}
+                    >
+                      <CalendarClock className="w-3.5 h-3.5 text-[#00a884]" aria-hidden="true" />
+                      <span>Schedule</span>
+                    </button>
+                  </div>
 
-            {voiceConfirmHint && (
-              <div
-                data-testid="wa-voice-confirm-banner"
-                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0b141a] border border-[#22d3ee]/45 text-[11px] text-[#22d3ee]"
-              >
-                <span className="truncate">{voiceConfirmHint}</span>
-                <button
-                  type="button"
-                  onClick={() => setVoiceConfirmHint(null)}
-                  aria-label="Dismiss voice hint"
-                  className="text-[#8696a0] hover:text-white cursor-pointer shrink-0"
+                  {/* Inline Date/Time Schedule Picker (Connected to Phase 04 Scheduled Queue) */}
+                  {showInlineSchedule && (
+                    <form
+                      onSubmit={handleInlineScheduleSubmit}
+                      data-testid="wa-inline-schedule-form"
+                      className="rounded-xl bg-[#0b141a] border border-[#2a3942] p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-[#e9edef]">
+                          {editingScheduleId ? 'Edit Scheduled Message' : 'Schedule WhatsApp Message'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowInlineSchedule(false);
+                            setEditingScheduleId(null);
+                            setSchedError(null);
+                          }}
+                          aria-label="Close schedule picker"
+                          className="text-[#8696a0] hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          ref={schedNoteRef}
+                          type="text"
+                          value={schedNote}
+                          onChange={(e) => setSchedNote(e.target.value)}
+                          placeholder="Scheduled message…"
+                          aria-label="Scheduled message note"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none focus:border-[#00a884]"
+                        />
+                        <DualModeMicButton
+                          value={schedNote}
+                          onChangeValue={setSchedNote}
+                          inputRef={schedNoteRef}
+                          size="xs"
+                          variant="subtle"
+                          label="Dictate schedule note"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="date"
+                          value={schedDate}
+                          onChange={(e) => setSchedDate(e.target.value)}
+                          aria-label="Schedule date"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884]"
+                        />
+                        <input
+                          type="time"
+                          value={schedTime}
+                          onChange={(e) => setSchedTime(e.target.value)}
+                          aria-label="Schedule time"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884]"
+                        />
+                      </div>
+
+                      {schedError && (
+                        <p role="alert" className="text-[11px] text-rose-400">
+                          {schedError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="w-full py-2 rounded-lg bg-[#00a884] hover:bg-[#25d366] text-[#0b141a] text-xs font-semibold cursor-pointer"
+                      >
+                        {editingScheduleId ? 'Update Schedule' : 'Save Schedule'}
+                      </button>
+                    </form>
+                  )}
+                </section>
+
+                {/* ── 4. BOTTOM ZONE: RECENT CHATS LIST ──────────────────── */}
+                <section
+                  aria-label="Recent WhatsApp Chats"
+                  data-testid="wa-recent-chats"
+                  className="bg-[#111b21] px-3 py-3 space-y-2.5 min-w-0"
                 >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
+                  {/* Search Bar (Typing + Dual-Mode Mic) */}
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#202c33]">
+                    <Search className="w-4 h-4 text-[#8696a0] shrink-0" aria-hidden="true" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      data-testid="wa-search-input"
+                      value={chatSearch}
+                      onChange={(e) => setChatSearch(e.target.value)}
+                      placeholder="Search contacts or messages…"
+                      aria-label="Search WhatsApp chats"
+                      className="flex-1 min-w-0 bg-transparent text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none py-1"
+                    />
+                    {chatSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setChatSearch('')}
+                        aria-label="Clear search"
+                        className="text-[#8696a0] hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                    <DualModeMicButton
+                      value={chatSearch}
+                      onChangeValue={setChatSearch}
+                      inputRef={searchInputRef}
+                      size="xs"
+                      variant="subtle"
+                      label="Voice search chats"
+                    />
+                  </div>
+
+                  {/* Filter Pills: All | Unread | Groups | Scheduled */}
+                  <div
+                    role="tablist"
+                    aria-label="Filter chats"
+                    className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                  >
+                    {(
+                      [
+                        { id: 'all', label: 'All' },
+                        {
+                          id: 'unread',
+                          label: totalUnreadChats > 0 ? `Unread (${totalUnreadChats})` : 'Unread',
+                        },
+                        { id: 'groups', label: 'Groups' },
+                        {
+                          id: 'scheduled',
+                          label:
+                            scheduledUnified.length > 0
+                              ? `Scheduled (${scheduledUnified.length})`
+                              : 'Scheduled',
+                        },
+                      ] as const
+                    ).map((pill) => {
+                      const active = chatFilter === pill.id;
+                      return (
+                        <button
+                          key={pill.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-testid={`wa-filter-${pill.id}`}
+                          onClick={() => setChatFilter(pill.id)}
+                          className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#00a884]/20 text-[#25d366]'
+                              : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
+                          }`}
+                        >
+                          {pill.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Scheduled Queue Tab View */}
+                  {chatFilter === 'scheduled' ? (
+                    <div data-testid="wa-scheduled-list" className="space-y-2 pb-16">
+                      {scheduledUnified.length === 0 ? (
+                        <p className="text-xs text-[#8696a0] text-center py-8">
+                          No scheduled messages. Tap <strong>Schedule</strong> above to queue one.
+                        </p>
+                      ) : (
+                        scheduledUnified.map((item) => (
+                          <div
+                            key={item.id}
+                            className="rounded-xl bg-[#202c33] p-3 space-y-1.5 min-w-0"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold text-[#e9edef] truncate">
+                                {item.contactName}
+                              </span>
+                              <span className="text-[11px] text-[#25d366] shrink-0">
+                                {formatScheduledCountdown(item.scheduledAtIso)}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#d1d7db] break-words">{item.message}</p>
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="text-[10px] text-[#8696a0] tabular-nums">
+                                {new Date(item.scheduledAtIso).toLocaleString('en-US', {
+                                  dateStyle: 'medium',
+                                  timeStyle: 'short',
+                                })}
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (item.rawProp) {
+                                      onSendScheduledNow(item.rawProp);
+                                    } else {
+                                      const triggered = triggerDueScheduledWaItem(
+                                        localScheduledQueue,
+                                        item.id,
+                                      );
+                                      setLocalScheduledQueue(triggered.items);
+                                      if (triggered.result) {
+                                        setVoiceConfirmHint(triggered.result.message);
+                                      }
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#00a884] text-[#0b141a] text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Send Draft
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Edit scheduled message to ${item.contactName}`}
+                                  onClick={() => {
+                                    const dt = new Date(item.scheduledAtIso);
+                                    setEditingScheduleId(item.id);
+                                    setEditingScheduleSource(item.source);
+                                    setSchedNote(item.message);
+                                    setSchedDate(
+                                      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`,
+                                    );
+                                    setSchedTime(
+                                      `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`,
+                                    );
+                                    const matched = threads.find(
+                                      (t) =>
+                                        t.contactName === item.contactName ||
+                                        t.phone === item.phone,
+                                    );
+                                    if (matched) setComposerRecipientId(matched.id);
+                                    setShowInlineSchedule(true);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-[#111b21] text-[#8696a0] hover:text-[#e9edef] cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Cancel scheduled message to ${item.contactName}`}
+                                  onClick={() => {
+                                    if (item.source === 'queue') {
+                                      setLocalScheduledQueue((prev) =>
+                                        cancelScheduledWaItem(prev, item.id),
+                                      );
+                                    }
+                                    onCancelScheduledMessage(item.id);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-[#111b21] text-[#8696a0] hover:text-rose-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ) : (
+                    /* Recent Chat Rows */
+                    <ul className="divide-y divide-[#202c33] pb-16">
+                      {filteredChats.length === 0 ? (
+                        <li className="text-xs text-[#8696a0] text-center py-8">
+                          No matching chats found.
+                        </li>
+                      ) : (
+                        filteredChats.map((thread) => {
+                          const isSelected = desktopActiveThread?.id === thread.id;
+                          return (
+                            <li key={thread.id}>
+                              <button
+                                type="button"
+                                data-testid={`wa-chat-row-${thread.id}`}
+                                onClick={() => openThread(thread.id)}
+                                className={`w-full flex items-center gap-3 px-2 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
+                                  isSelected ? 'lg:bg-[#2a3942]' : 'hover:bg-[#202c33]'
+                                }`}
+                              >
+                                <div
+                                  className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+                                  style={{ backgroundColor: thread.avatarBg }}
+                                >
+                                  {thread.kind === 'group' ? (
+                                    <Users className="w-5 h-5" aria-hidden="true" />
+                                  ) : (
+                                    thread.initials
+                                  )}
+                                </div>
+
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-sm font-semibold text-[#e9edef] truncate">
+                                      {thread.contactName}
+                                    </span>
+                                    <span
+                                      className={`text-[11px] tabular-nums shrink-0 ${
+                                        thread.unreadCount > 0
+                                          ? 'text-[#25d366] font-medium'
+                                          : 'text-[#8696a0]'
+                                      }`}
+                                    >
+                                      {thread.timeLabel}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center justify-between gap-2 mt-0.5">
+                                    <div className="flex items-center gap-1 min-w-0 flex-1">
+                                      {thread.lastMessageFromMe && (
+                                        <StatusTicks status={thread.lastMessageStatus ?? 'sent'} />
+                                      )}
+                                      <p className="text-xs text-[#8696a0] truncate">
+                                        {thread.lastMessage}
+                                      </p>
+                                    </div>
+                                    {thread.unreadCount > 0 && (
+                                      <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#25d366] text-[#0b141a] text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
+                                        {thread.unreadCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </button>
+                            </li>
+                          );
+                        })
+                      )}
+                    </ul>
+                  )}
+                </section>
+              </>
             )}
 
-            {/* 3 Smart Quick-Reply Chips */}
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              {SMART_QUICK_REPLIES.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => setComposerText(chip)}
-                  className="px-2.5 py-1 rounded-full bg-[#202c33] hover:bg-[#005c4b] text-[11px] font-medium text-[#e9edef] border border-[#2a3942] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
-
-            {/* Message Input + Dual-Mode Mic + Send */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!composerText.trim() || !activeRecipient) return;
-                sendTextToThread(activeRecipient.id, composerText);
-                setComposerText('');
-                setVoiceConfirmHint(null);
-              }}
-              className="flex items-center gap-1.5 min-w-0"
-            >
-              <input
-                ref={composerInputRef}
-                type="text"
-                data-testid="wa-composer-input"
-                value={composerText}
-                onChange={(e) => setComposerText(e.target.value)}
-                placeholder={
-                  activeRecipient
-                    ? `Message ${activeRecipient.contactName.split(' ')[0]}…`
-                    : 'Type a WhatsApp message…'
-                }
-                aria-label="Quick WhatsApp message input"
-                className="flex-1 min-w-0 px-3 py-2.5 rounded-full bg-[#202c33] border border-[#2a3942] focus:border-[#00a884] text-sm text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
-              />
-              <DualModeMicButton
-                value={composerText}
-                onChangeValue={setComposerText}
-                onVoiceNoteReady={(sec, wf) => {
-                  if (activeRecipient) sendVoiceToThread(activeRecipient.id, sec, wf);
-                }}
-                inputRef={composerInputRef}
-                size="sm"
-                variant="subtle"
-                label="Tap to dictate or hold for voice note"
-                testId="wa-composer-mic-btn"
-              />
-              <button
-                type="submit"
-                data-testid="wa-composer-send-btn"
-                disabled={!composerText.trim() || !activeRecipient}
-                aria-label="Send WhatsApp message"
-                className="w-9 h-9 rounded-full bg-[#00a884] hover:bg-[#25d366] disabled:bg-[#202c33] disabled:text-[#8696a0] text-[#0b141a] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            {/* ── UPDATES TAB (Media & AR HUD Captures) ───────────────── */}
+            {activeNavTab === 'updates' && (
+              <section
+                data-testid="wa-tab-updates"
+                className="p-3 space-y-3 pb-20"
+                aria-label="Updates and Status Media"
               >
-                <Send className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </form>
-
-            {/* Quick Action Bar: Voice Call | Video Call | Schedule | Camera | Album */}
-            <div className="grid grid-cols-5 gap-1.5 pt-0.5">
-              <button
-                type="button"
-                data-testid="wa-action-voice-call"
-                onClick={() => activeRecipient && startCallForThread(activeRecipient.id, 'voice')}
-                className="flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-[10px] font-medium text-[#e9edef] cursor-pointer"
-              >
-                <Phone className="w-4 h-4 text-[#25d366]" aria-hidden="true" />
-                <span>Call</span>
-              </button>
-              <button
-                type="button"
-                data-testid="wa-action-video-call"
-                onClick={() => activeRecipient && startCallForThread(activeRecipient.id, 'video')}
-                className="flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-[10px] font-medium text-[#e9edef] cursor-pointer"
-              >
-                <Video className="w-4 h-4 text-[#53bdeb]" aria-hidden="true" />
-                <span>Video</span>
-              </button>
-              <button
-                type="button"
-                data-testid="wa-action-schedule"
-                onClick={() => setShowInlineSchedule((v) => !v)}
-                aria-expanded={showInlineSchedule}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl text-[10px] font-medium cursor-pointer ${
-                  showInlineSchedule
-                    ? 'bg-[#005c4b] text-[#e9edef]'
-                    : 'bg-[#202c33] hover:bg-[#2a3942] text-[#e9edef]'
-                }`}
-              >
-                <CalendarClock className="w-4 h-4 text-[#00a884]" aria-hidden="true" />
-                <span>Schedule</span>
-              </button>
-              <button
-                type="button"
-                data-testid="wa-action-camera"
-                onClick={() => {
-                  setCameraMode('standard');
-                  setCameraOpen(true);
-                }}
-                className="flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-[10px] font-medium text-[#e9edef] cursor-pointer"
-              >
-                <Camera className="w-4 h-4 text-[#22d3ee]" aria-hidden="true" />
-                <span>Camera</span>
-              </button>
-              <button
-                type="button"
-                data-testid="wa-action-album"
-                onClick={() => setAlbumOpen(true)}
-                className="flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-[10px] font-medium text-[#e9edef] cursor-pointer"
-              >
-                <ImageIcon className="w-4 h-4 text-[#25d366]" aria-hidden="true" />
-                <span>Album</span>
-              </button>
-            </div>
-
-            {/* Inline Date/Time Schedule Picker (Type + Mic Note) */}
-            {showInlineSchedule && (
-              <form
-                onSubmit={handleInlineScheduleSubmit}
-                data-testid="wa-inline-schedule-form"
-                className="rounded-xl bg-[#0b141a] border border-[#2a3942] p-3 space-y-2.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#e9edef]">
-                    {editingScheduleId ? 'Edit Scheduled Message' : 'Schedule WhatsApp Message'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowInlineSchedule(false);
-                      setEditingScheduleId(null);
-                      setSchedError(null);
-                    }}
-                    aria-label="Close schedule picker"
-                    className="text-[#8696a0] hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <input
-                    ref={schedNoteRef}
-                    type="text"
-                    value={schedNote}
-                    onChange={(e) => setSchedNote(e.target.value)}
-                    placeholder="Scheduled message / note…"
-                    aria-label="Scheduled message note"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none focus:border-[#00a884]"
-                  />
-                  <DualModeMicButton
-                    value={schedNote}
-                    onChangeValue={setSchedNote}
-                    inputRef={schedNoteRef}
-                    size="xs"
-                    variant="subtle"
-                    label="Dictate schedule note"
-                  />
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[#e9edef]">Updates &amp; AR Captures</h2>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => launchCamera('standard')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#00a884]" aria-hidden="true" />
+                      <span>Capture</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => launchCamera('ar')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0b141a] border border-[#22d3ee]/45 text-[11px] font-semibold text-[#22d3ee] hover:bg-[#22d3ee]/10 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>AR HUD</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="date"
-                    value={schedDate}
-                    onChange={(e) => setSchedDate(e.target.value)}
-                    aria-label="Schedule date"
-                    className="px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884]"
-                  />
-                  <input
-                    type="time"
-                    value={schedTime}
-                    onChange={(e) => setSchedTime(e.target.value)}
-                    aria-label="Schedule time"
-                    className="px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884]"
-                  />
+                  {mediaGallery.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleOpenAlbumPreview([item])}
+                      className="group rounded-xl overflow-hidden bg-[#202c33] border border-[#2a3942] text-left cursor-pointer hover:border-[#00a884]"
+                    >
+                      <div className="aspect-square bg-[#111b21] overflow-hidden relative">
+                        <img
+                          src={item.url}
+                          alt={item.title}
+                          className="w-full h-full object-cover"
+                        />
+                        {item.isArCapture && (
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0b141a]/85 border border-[#22d3ee]/50 text-[9px] font-semibold text-[#22d3ee]">
+                            AR
+                          </span>
+                        )}
+                      </div>
+                      <div className="px-2.5 py-2">
+                        <p className="text-xs font-medium text-[#e9edef] truncate">{item.title}</p>
+                        <p className="text-[10px] text-[#8696a0]">Tap to send on WhatsApp</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* ── COMMUNITIES TAB (Group Threads) ─────────────────────── */}
+            {activeNavTab === 'communities' && (
+              <section
+                data-testid="wa-tab-communities"
+                className="p-3 space-y-3 pb-20"
+                aria-label="Communities and Groups"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[#e9edef]">Communities &amp; Groups</h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveNavTab('chats');
+                      setChatFilter('groups');
+                    }}
+                    className="text-[11px] font-medium text-[#00a884] hover:text-[#25d366] cursor-pointer"
+                  >
+                    Filter in Chats
+                  </button>
                 </div>
 
-                {schedError && (
-                  <p role="alert" className="text-[11px] text-rose-400">
-                    {schedError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-lg bg-[#00a884] hover:bg-[#25d366] text-[#0b141a] text-xs font-semibold cursor-pointer"
-                >
-                  {editingScheduleId ? 'Update Schedule' : 'Save Schedule'}
-                </button>
-              </form>
-            )}
-          </section>
-
-          {/* ── 3. BOTTOM: RECENT CHATS LIST + SEARCH + FILTERS ───────── */}
-          <section
-            aria-label="Recent WhatsApp Chats"
-            data-testid="wa-recent-chats"
-            className="flex-1 bg-[#111b21] px-3 py-3 space-y-2.5 min-w-0"
-          >
-            {/* Search Bar (Type + Dual-Mode Mic) */}
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#202c33]">
-              <Search className="w-4 h-4 text-[#8696a0] shrink-0" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                data-testid="wa-search-input"
-                value={chatSearch}
-                onChange={(e) => setChatSearch(e.target.value)}
-                placeholder="Search chats…"
-                aria-label="Search WhatsApp chats"
-                className="flex-1 min-w-0 bg-transparent text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none py-1"
-              />
-              {chatSearch && (
-                <button
-                  type="button"
-                  onClick={() => setChatSearch('')}
-                  aria-label="Clear search"
-                  className="text-[#8696a0] hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              )}
-              <DualModeMicButton
-                value={chatSearch}
-                onChangeValue={setChatSearch}
-                inputRef={searchInputRef}
-                size="xs"
-                variant="subtle"
-                label="Dictate chat search"
-              />
-            </div>
-
-            {/* Filter Pills: All | Unread | Groups | Scheduled */}
-            <div
-              role="tablist"
-              aria-label="Filter chats"
-              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
-            >
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'unread', label: totalUnreadChats > 0 ? `Unread (${totalUnreadChats})` : 'Unread' },
-                  { id: 'groups', label: 'Groups' },
-                  {
-                    id: 'scheduled',
-                    label:
-                      scheduledPending.length > 0
-                        ? `Scheduled (${scheduledPending.length})`
-                        : 'Scheduled',
-                  },
-                ] as const
-              ).map((pill) => {
-                const active = chatFilter === pill.id;
-                return (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={`wa-filter-${pill.id}`}
-                    onClick={() => setChatFilter(pill.id)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#00a884]/20 text-[#25d366]'
-                        : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-                    }`}
-                  >
-                    {pill.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Scheduled Tab View */}
-            {chatFilter === 'scheduled' ? (
-              <div data-testid="wa-scheduled-list" className="space-y-2 pb-16">
-                {scheduledPending.length === 0 ? (
-                  <p className="text-xs text-[#8696a0] text-center py-8">
-                    No scheduled messages. Tap <strong>Schedule</strong> above to queue one.
+                {groupThreads.length === 0 ? (
+                  <p className="text-xs text-[#8696a0] py-6 text-center">
+                    No WhatsApp groups yet.
                   </p>
                 ) : (
-                  scheduledPending.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-xl bg-[#202c33] p-3 space-y-1.5 min-w-0"
+                  <div className="space-y-2">
+                    {groupThreads.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => openThread(g.id)}
+                        className="w-full rounded-xl bg-[#202c33] hover:bg-[#2a3942] p-3 flex items-center gap-3 text-left cursor-pointer"
+                      >
+                        <span
+                          className="w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0"
+                          style={{ backgroundColor: g.avatarBg }}
+                        >
+                          <Users className="w-5 h-5" aria-hidden="true" />
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-[#e9edef] truncate">
+                              {g.contactName}
+                            </span>
+                            <span className="text-[10px] text-[#8696a0] shrink-0">
+                              {g.timeLabel}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#8696a0] truncate mt-0.5">{g.lastMessage}</p>
+                        </div>
+                        {g.unreadCount > 0 && (
+                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#25d366] text-[#0b141a] text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
+                            {g.unreadCount}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ── CALLS TAB (Session Call Log + Quick Dial) ───────────── */}
+            {activeNavTab === 'calls' && (
+              <section
+                data-testid="wa-tab-calls"
+                className="p-3 space-y-3 pb-20"
+                aria-label="WhatsApp Calls"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[#e9edef]">Calls</h2>
+                  {callLog.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCallLog([])}
+                      className="text-[11px] text-[#8696a0] hover:text-[#e9edef] cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-[#e9edef] truncate">
-                          {item.contactName}
+                      Clear log
+                    </button>
+                  )}
+                </div>
+
+                {callLog.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-[#8696a0]">Recent</p>
+                    {callLog.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded-xl bg-[#202c33] px-3 py-2 flex items-center gap-3"
+                      >
+                        <span
+                          className="w-9 h-9 rounded-full text-xs font-bold text-white flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: entry.avatarBg }}
+                        >
+                          {entry.initials}
                         </span>
-                        <span className="text-[11px] text-[#25d366] shrink-0">
-                          {formatScheduledCountdown(item.scheduledAtIso)}
-                        </span>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-semibold text-[#e9edef] truncate">
+                            {entry.contactName}
+                          </p>
+                          <p className="text-[10px] text-[#8696a0] inline-flex items-center gap-1">
+                            <PhoneIncoming className="w-3 h-3 text-[#25d366]" aria-hidden="true" />
+                            <span>
+                              {entry.mode === 'video' ? 'Video' : 'Voice'} · {entry.timeLabel}
+                            </span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Redial ${entry.contactName}`}
+                          onClick={() => startCallForThread(entry.threadId, entry.mode)}
+                          className="w-8 h-8 rounded-full bg-[#111b21] hover:bg-[#005c4b] text-[#25d366] flex items-center justify-center cursor-pointer"
+                        >
+                          {entry.mode === 'video' ? (
+                            <Video className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <Phone className="w-4 h-4" aria-hidden="true" />
+                          )}
+                        </button>
                       </div>
-                      <p className="text-xs text-[#d1d7db] break-words">{item.message}</p>
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-[10px] text-[#8696a0] tabular-nums">
-                          {new Date(item.scheduledAtIso).toLocaleString('en-US', {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })}
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-[#8696a0]">Quick Call Contacts</p>
+                  {threads
+                    .filter((t) => t.kind !== 'group')
+                    .map((t) => (
+                      <div
+                        key={t.id}
+                        className="rounded-xl bg-[#111b21] border border-[#202c33] px-3 py-2 flex items-center gap-3"
+                      >
+                        <span
+                          className="w-9 h-9 rounded-full text-xs font-bold text-white flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: t.avatarBg }}
+                        >
+                          {t.initials}
                         </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-semibold text-[#e9edef] truncate">
+                            {t.contactName}
+                          </p>
+                          <p className="text-[10px] text-[#8696a0] truncate">{t.phone}</p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            onClick={() => onSendScheduledNow(item)}
-                            className="px-2.5 py-1 rounded-lg bg-[#00a884] text-[#0b141a] text-[11px] font-semibold cursor-pointer"
+                            onClick={() => startCallForThread(t.id, 'voice')}
+                            aria-label={`Voice call ${t.contactName}`}
+                            className="w-8 h-8 rounded-full bg-[#202c33] hover:bg-[#005c4b] text-[#25d366] flex items-center justify-center cursor-pointer"
                           >
-                            Send Now
+                            <Phone className="w-4 h-4" aria-hidden="true" />
                           </button>
                           <button
                             type="button"
-                            aria-label={`Edit scheduled message to ${item.contactName}`}
-                            onClick={() => {
-                              const dt = new Date(item.scheduledAtIso);
-                              setEditingScheduleId(item.id);
-                              setSchedNote(item.message);
-                              setSchedDate(
-                                `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`,
-                              );
-                              setSchedTime(
-                                `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`,
-                              );
-                              const matched = threads.find(
-                                (t) => t.contactName === item.contactName || t.phone === item.phone,
-                              );
-                              if (matched) setComposerRecipientId(matched.id);
-                              setShowInlineSchedule(true);
-                            }}
-                            className="p-1.5 rounded-lg bg-[#111b21] text-[#8696a0] hover:text-[#e9edef] cursor-pointer"
+                            onClick={() => startCallForThread(t.id, 'video')}
+                            aria-label={`Video call ${t.contactName}`}
+                            className="w-8 h-8 rounded-full bg-[#202c33] hover:bg-[#005c4b] text-[#53bdeb] flex items-center justify-center cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Cancel scheduled message to ${item.contactName}`}
-                            onClick={() => onCancelScheduledMessage(item.id)}
-                            className="p-1.5 rounded-lg bg-[#111b21] text-[#8696a0] hover:text-rose-400 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <Video className="w-4 h-4" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            ) : (
-              /* Recent Chat Rows */
-              <ul className="divide-y divide-[#202c33] pb-16">
-                {filteredChats.length === 0 ? (
-                  <li className="text-xs text-[#8696a0] text-center py-8">
-                    No matching chats found.
-                  </li>
-                ) : (
-                  filteredChats.map((thread) => {
-                    const isSelected = desktopActiveThread?.id === thread.id;
-                    return (
-                      <li key={thread.id}>
-                        <button
-                          type="button"
-                          data-testid={`wa-chat-row-${thread.id}`}
-                          onClick={() => openThread(thread.id)}
-                          className={`w-full flex items-center gap-3 px-2 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'lg:bg-[#2a3942]'
-                              : 'hover:bg-[#202c33]'
-                          }`}
-                        >
-                          <div
-                            className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
-                            style={{ backgroundColor: thread.avatarBg }}
-                          >
-                            {thread.kind === 'group' ? (
-                              <Users className="w-5 h-5" aria-hidden="true" />
-                            ) : (
-                              thread.initials
-                            )}
-                          </div>
-
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-semibold text-[#e9edef] truncate">
-                                {thread.contactName}
-                              </span>
-                              <span
-                                className={`text-[11px] tabular-nums shrink-0 ${
-                                  thread.unreadCount > 0
-                                    ? 'text-[#25d366] font-medium'
-                                    : 'text-[#8696a0]'
-                                }`}
-                              >
-                                {thread.timeLabel}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 mt-0.5">
-                              <div className="flex items-center gap-1 min-w-0 flex-1">
-                                {thread.lastMessageFromMe && (
-                                  <StatusTicks status={thread.lastMessageStatus ?? 'read'} />
-                                )}
-                                <p className="text-xs text-[#8696a0] truncate">
-                                  {thread.lastMessage}
-                                </p>
-                              </div>
-                              {thread.unreadCount > 0 && (
-                                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#25d366] text-[#0b141a] text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
-                                  {thread.unreadCount}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  })
-                )}
-              </ul>
+                    ))}
+                </div>
+              </section>
             )}
-          </section>
+
+            {/* ── SETTINGS TAB (Phase 01 Privacy Shield & Hub Shortcuts) ─ */}
+            {activeNavTab === 'settings' && (
+              <section
+                data-testid="wa-tab-settings"
+                className="p-3 space-y-3 pb-20"
+                aria-label="WhatsApp Hub Settings"
+              >
+                <div className="rounded-xl bg-[#202c33] p-3.5 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-9 h-9 rounded-xl bg-[#0b141a] border border-[#00a884]/45 text-[#00a884] flex items-center justify-center shrink-0">
+                      <Shield className="w-4.5 h-4.5" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-[#e9edef]">
+                        Privacy Shield — Excluded Chats
+                      </h2>
+                      <p className="text-[11px] text-[#8696a0] leading-relaxed">
+                        Blocked senders and chat IDs are hidden from WhatsApp notifications,
+                        unread summaries, and native Android capture.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Add Excluded Sender */}
+                  <form onSubmit={handleAddExcludedSender} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      data-testid="wa-shield-sender-input"
+                      value={newExcludedSender}
+                      onChange={(e) => setNewExcludedSender(e.target.value)}
+                      placeholder="Block sender (e.g., Bank OTP, HDFC)…"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="wa-shield-add-sender-btn"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#25d366] text-[#0b141a] text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Block</span>
+                    </button>
+                  </form>
+
+                  {/* Add Excluded Chat ID */}
+                  <form onSubmit={handleAddExcludedChatId} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newExcludedChatId}
+                      onChange={(e) => setNewExcludedChatId(e.target.value)}
+                      placeholder="Block chat ID (e.g., wa-secret)…"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] text-xs font-medium text-[#e9edef] shrink-0 cursor-pointer"
+                    >
+                      Add ID
+                    </button>
+                  </form>
+
+                  {hiddenByShieldCount > 0 && (
+                    <p className="text-[11px] text-[#25d366]">
+                      Currently hiding {hiddenByShieldCount} notification(s) via Privacy Shield.
+                    </p>
+                  )}
+
+                  <div className="space-y-1.5 pt-1">
+                    {excludedChats.excludedChatSenders.length === 0 &&
+                    excludedChats.excludedChatIds.length === 0 ? (
+                      <p className="text-[11px] text-[#8696a0]">
+                        No excluded senders or chat IDs yet.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {excludedChats.excludedChatSenders.map((sender) => (
+                          <span
+                            key={`s-${sender}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#0b141a] border border-[#2a3942] text-[11px] text-[#e9edef]"
+                          >
+                            <span>{sender}</span>
+                            <button
+                              type="button"
+                              aria-label={`Remove blocked sender ${sender}`}
+                              onClick={() =>
+                                setExcludedChats((prev) => removeExcludedChatSender(prev, sender))
+                              }
+                              className="text-[#8696a0] hover:text-rose-400 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                        {excludedChats.excludedChatIds.map((cid) => (
+                          <span
+                            key={`id-${cid}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#0b141a] border border-[#00a884]/40 text-[11px] text-[#25d366]"
+                          >
+                            <span>id:{cid}</span>
+                            <button
+                              type="button"
+                              aria-label={`Remove blocked chat ID ${cid}`}
+                              onClick={() =>
+                                setExcludedChats((prev) => removeExcludedChatId(prev, cid))
+                              }
+                              className="text-[#8696a0] hover:text-rose-400 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Camera / AR HUD Quick Controls */}
+                <div className="rounded-xl bg-[#202c33] p-3.5 space-y-2.5">
+                  <h3 className="text-xs font-semibold text-[#e9edef]">Camera &amp; AR HUD</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => launchCamera('standard')}
+                      className="py-2 rounded-lg bg-[#111b21] hover:bg-[#2a3942] text-xs font-medium text-[#e9edef] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4 text-[#00a884]" aria-hidden="true" />
+                      <span>Standard Cam</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => launchCamera('ar')}
+                      className="py-2 rounded-lg bg-[#0b141a] border border-[#22d3ee]/45 hover:bg-[#22d3ee]/10 text-xs font-semibold text-[#22d3ee] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                      <span>AR HUD Cam</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* ── 5. BOTTOM NAVIGATION BAR (5 WhatsApp-style items) ──────── */}
+          <nav
+            aria-label="WhatsApp navigation"
+            data-testid="wa-bottom-nav"
+            className="grid grid-cols-5 bg-[#202c33] border-t border-[#2a3942] shrink-0 pb-[env(safe-area-inset-bottom)]"
+          >
+            {(
+              [
+                {
+                  id: 'chats',
+                  label: 'Chats',
+                  icon: MessageCircle,
+                  badge: totalUnreadChats > 0 ? totalUnreadChats : 0,
+                },
+                { id: 'updates', label: 'Updates', icon: CircleDashed, badge: 0 },
+                { id: 'communities', label: 'Communities', icon: Users, badge: 0 },
+                { id: 'calls', label: 'Calls', icon: PhoneCall, badge: 0 },
+                {
+                  id: 'settings',
+                  label: 'Settings',
+                  icon: Settings,
+                  badge:
+                    excludedChats.excludedChatSenders.length +
+                    excludedChats.excludedChatIds.length,
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = activeNavTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`wa-nav-${item.id}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => {
+                    setActiveNavTab(item.id);
+                    setMobileThreadOpen(false);
+                  }}
+                  className="relative flex flex-col items-center justify-center gap-0.5 py-2 cursor-pointer transition-colors min-w-0"
+                >
+                  <span
+                    className={`relative px-3.5 py-0.5 rounded-full transition-colors ${
+                      active ? 'bg-[#00a884]/25 text-[#25d366]' : 'text-[#8696a0]'
+                    }`}
+                  >
+                    <Icon className="w-4.5 h-4.5" aria-hidden="true" />
+                    {item.badge > 0 && item.id === 'chats' && (
+                      <span className="absolute -top-1 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#25d366] text-[#0b141a] text-[9px] font-bold flex items-center justify-center tabular-nums">
+                        {item.badge > 9 ? '9+' : item.badge}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={`text-[10px] font-medium truncate max-w-full px-0.5 ${
+                      active ? 'text-[#e9edef]' : 'text-[#8696a0]'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
         {/* RIGHT / SLIDE-IN PANE — Native WhatsApp Thread View */}
@@ -1297,15 +2314,43 @@ export function WhatsAppModeWorkspace({
           {desktopActiveThread ? (
             <WhatsAppThreadView
               thread={desktopActiveThread}
+              isExcludedFromMemory={isChatExcluded(
+                {
+                  sender: desktopActiveThread.contactName,
+                  chatId: desktopActiveThread.id,
+                },
+                excludedChats,
+              )}
+              onToggleExcludeFromMemory={() => {
+                const currentlyBlocked = isChatExcluded(
+                  {
+                    sender: desktopActiveThread.contactName,
+                    chatId: desktopActiveThread.id,
+                  },
+                  excludedChats,
+                );
+                if (currentlyBlocked) {
+                  setExcludedChats((prev) =>
+                    removeExcludedChatId(
+                      removeExcludedChatSender(prev, desktopActiveThread.contactName),
+                      desktopActiveThread.id,
+                    ),
+                  );
+                } else {
+                  setExcludedChats((prev) =>
+                    addExcludedChatId(
+                      addExcludedChatSender(prev, desktopActiveThread.contactName),
+                      desktopActiveThread.id,
+                    ),
+                  );
+                }
+              }}
               onBack={() => setMobileThreadOpen(false)}
               onSendText={(txt) => sendTextToThread(desktopActiveThread.id, txt)}
-              onSendVoiceNote={(sec, wf) =>
-                sendVoiceToThread(desktopActiveThread.id, sec, wf)
+              onSendVoiceNote={(sec, wf, audioUrl) =>
+                sendVoiceToThread(desktopActiveThread.id, sec, wf, audioUrl)
               }
-              onOpenCamera={(mode) => {
-                setCameraMode(mode ?? 'standard');
-                setCameraOpen(true);
-              }}
+              onOpenCamera={(mode) => launchCamera(mode ?? 'standard')}
               onOpenAlbum={() => setAlbumOpen(true)}
               onStartCall={(mode) => startCallForThread(desktopActiveThread.id, mode)}
               onMarkViewOnceOpened={(messageId) => {
@@ -1340,6 +2385,10 @@ export function WhatsAppModeWorkspace({
         initialMode={cameraMode}
         onClose={() => setCameraOpen(false)}
         onCaptured={handleCameraCaptured}
+        onSwitchToAlbum={() => {
+          setCameraOpen(false);
+          setAlbumOpen(true);
+        }}
       />
 
       <SmartAlbumSheet
@@ -1364,11 +2413,14 @@ export function WhatsAppModeWorkspace({
 
       <WhatsAppCallModal call={activeCall} onEndCall={() => setActiveCall(null)} />
 
+      {/* 6. Floating Cyan JARVIS Voice Orb */}
       <FloatingJarvisOrb
         onRunCommand={handleJarvisVoiceCommand}
+        onOpenCameraMode={launchCamera}
         liftAboveComposer={mobileThreadOpen}
       />
 
+      {/* 7. 3-Second Undo Send Toast with Live Countdown */}
       {undoToastNode}
     </div>
   );
