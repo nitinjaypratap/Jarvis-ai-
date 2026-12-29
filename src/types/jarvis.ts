@@ -537,7 +537,8 @@ export interface PendingConfirmation {
     | 'CONFIRM_CALL'
     | 'CONFIRM_WHATSAPP_CALL'
     | 'CONFIRM_WHATSAPP_VIDEO_CALL'
-    | 'LAUNCH_EXTERNAL_MESSAGE';
+    | 'LAUNCH_EXTERNAL_MESSAGE'
+    | 'CONFIRM_UNIVERSAL_ACTION';
   contacts?: ContactMatch[];
   selectedContactIndex?: number;
   selectedPhoneIndex?: number;
@@ -552,6 +553,7 @@ export interface PendingConfirmation {
     whatsappAvailable?: boolean;
     channel?: 'phone' | 'whatsapp_voice' | 'whatsapp_video' | 'whatsapp' | 'telegram' | 'email' | 'sms';
     messageBody?: string;
+    universalRequest?: import('../utils/universalAutomation').UniversalAppActionRequest;
   };
 }
 

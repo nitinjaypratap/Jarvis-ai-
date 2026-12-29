@@ -149,6 +149,10 @@ import {
   type MultiAppWorkflowPreset,
 } from './utils/multiAppWorkflow';
 import {
+  executeUniversalAppAction,
+  parseUniversalAppCommand,
+} from './utils/universalAutomation';
+import {
   createWhatsAppPendingQueue,
   WA_UNDO_WINDOW_MS,
   type PendingWhatsAppItem,
@@ -3217,9 +3221,26 @@ export function AppContent() {
                 openExternalUrl(p.url);
               }
             } else if (appName) {
-              spoken = isNativeAndroid()
-                ? `I could not find "${appName}" installed on this phone. Please check the app name.`
-                : `Browser sandboxes cannot launch installed phone apps like "${appName}" directly. Use the JARVIS Android APK on your phone or open Google, YouTube, Gmail, WhatsApp, Telegram, Teams, Outlook, or GitHub.`;
+              const universalOpen = parseUniversalAppCommand(rawCommand);
+              if (universalOpen) {
+                const uRes = executeUniversalAppAction({
+                  ...universalOpen,
+                  action: 'open',
+                });
+                if (uRes.url) {
+                  setLaunchAction({ label: `Launch ${uRes.appName}`, url: uRes.url });
+                }
+                logActivity(
+                  `Universal App: ${uRes.statusLabel}`,
+                  `${uRes.appName} [${uRes.tier}]`,
+                  'automation',
+                );
+                spoken = `[${uRes.statusLabel}] ${uRes.message}`;
+              } else {
+                spoken = isNativeAndroid()
+                  ? `I could not find "${appName}" installed on this phone. Please check the app name.`
+                  : `Browser sandboxes cannot launch installed phone apps like "${appName}" directly. Use the JARVIS Android APK on your phone or open Google, YouTube, Gmail, WhatsApp, Telegram, Teams, Outlook, or GitHub.`;
+              }
             }
             break;
           }
@@ -3340,6 +3361,29 @@ export function AppContent() {
         text: 'Confirmed request logged. Destructive file deletion, storage formatting, removing contacts, or financial transfers must be executed manually or via authorized Desktop Companion scripts.',
         source: 'system',
       });
+    } else if (currentConf.actionType === 'CONFIRM_UNIVERSAL_ACTION') {
+      const uReq = currentConf.metadata?.universalRequest;
+      if (uReq) {
+        const uRes = executeUniversalAppAction({
+          ...uReq,
+          confirmedByUser: true,
+        });
+        if (uRes.url) {
+          setLaunchAction({ label: uRes.appName, url: uRes.url });
+        }
+        logActivity(
+          `Universal App: ${uRes.statusLabel}`,
+          `${uRes.appName} · ${uRes.action} [${uRes.tier}]`,
+          'automation',
+        );
+        appendMessage({
+          role: 'jarvis',
+          text: `[${uRes.statusLabel}] ${uRes.message}`,
+          actionSummary: uRes.statusLabel.toLowerCase(),
+          source: 'local',
+        });
+        speakText(uRes.message);
+      }
     } else if (currentConf.actionType === 'CONFIRM_CALL') {
       const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
       const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
@@ -3680,6 +3724,48 @@ export function AppContent() {
           source: 'local',
         });
         speakText(report.message);
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
+        return;
+      }
+
+      const universalReq = parseUniversalAppCommand(rawCommand);
+      if (universalReq) {
+        setFeelPhase('Executing');
+        const uRes = executeUniversalAppAction(universalReq);
+        if (uRes.tier === 'needs_confirmation' && uRes.pendingRequest) {
+          setPendingConfirmation({
+            id: `universal_${Date.now()}`,
+            title: `Confirm ${uRes.appName} action`,
+            description: uRes.confirmationReason || uRes.message,
+            actionType: 'CONFIRM_UNIVERSAL_ACTION',
+            metadata: {
+              label: uRes.appName,
+              universalRequest: uRes.pendingRequest,
+            },
+          });
+        }
+        if (uRes.url) {
+          setLaunchAction({
+            label: `${uRes.appName}`,
+            url: uRes.url,
+          });
+        }
+        logActivity(
+          `Universal App: ${uRes.statusLabel}`,
+          `${uRes.appName} · ${uRes.action} [${uRes.tier}]`,
+          uRes.tier === 'security_blocked' ? 'system' : 'automation',
+          uRes.tier === 'security_blocked' ? 'warning' : 'info',
+        );
+        appendMessage({
+          role: 'jarvis',
+          text: `[${uRes.statusLabel}] ${uRes.message}`,
+          actionSummary: uRes.statusLabel.toLowerCase(),
+          source: 'local',
+        });
+        speakText(uRes.message);
         const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
         setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
         setOrbState('idle');

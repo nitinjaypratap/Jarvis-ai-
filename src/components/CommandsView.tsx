@@ -66,6 +66,22 @@ import {
   type MultiAppPresetStepSpec,
   type MultiAppWorkflowPreset,
 } from '../utils/multiAppWorkflow';
+import {
+  AutonomousAgentController,
+  clearExecutionHistory,
+  createAutonomousRoutine,
+  deleteAutonomousRoutine,
+  filterExecutionHistory,
+  loadAutonomousRoutines,
+  loadExecutionHistory,
+  toggleAutonomousRoutineEnabled,
+  updateAutonomousRoutine,
+  type AutonomousHistoryEntry,
+  type AutonomousRoutine,
+  type AutonomousRunStatus,
+  type AutonomousStepSpec,
+  type AutonomousTrigger,
+} from '../utils/autonomousAgent';
 import { VoiceDictationButton } from './VoiceDictationButton';
 
 export interface CommandStepExecutionResult {
@@ -151,11 +167,32 @@ export function CommandsView({
     risks: string[];
     onApprove: () => void;
   } | null>(null);
+  const [autonomousRoutines, setAutonomousRoutines] = useState<AutonomousRoutine[]>(() =>
+    loadAutonomousRoutines(),
+  );
+  const [executionHistory, setExecutionHistory] = useState<AutonomousHistoryEntry[]>(() =>
+    loadExecutionHistory(),
+  );
+  const [autonomousRunning, setAutonomousRunning] = useState(false);
+  const [autonomousActiveTitle, setAutonomousActiveTitle] = useState<string | null>(null);
+  const [routineFormOpen, setRoutineFormOpen] = useState(false);
+  const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
+  const [routineNameInput, setRoutineNameInput] = useState('');
+  const [routineTriggerType, setRoutineTriggerType] = useState<AutonomousTrigger['type']>('manual');
+  const [routineTriggerValue, setRoutineTriggerValue] = useState('');
+  const [routineStepsInput, setRoutineStepsInput] = useState('');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<AutonomousRunStatus | 'ALL'>('ALL');
+  const [historySearch, setHistorySearch] = useState('');
+  const [expandedRunIds, setExpandedRunIds] = useState<Record<string, boolean>>({});
 
   const stopRef = useRef(false);
   const pausedRef = useRef(false);
   const skipSignalRef = useRef(false);
   const lastOutputRef = useRef('');
+  const autonomousControllerRef = useRef<AutonomousAgentController | null>(null);
+  if (!autonomousControllerRef.current) {
+    autonomousControllerRef.current = new AutonomousAgentController();
+  }
   const goalInputRef = useRef<HTMLInputElement | null>(null);
   const routineTitleRef = useRef<HTMLInputElement | null>(null);
 
@@ -816,6 +853,133 @@ export function CommandsView({
         : `Workflow "${preset.title}" finished (${result.stepSummaries.length} steps).`,
     );
     onLogTerminal?.('agent', 'Multi-App Coordinator', result.summaryText);
+  };
+
+  const filteredExecutionHistory = useMemo(
+    () =>
+      filterExecutionHistory(executionHistory, {
+        status: historyStatusFilter,
+        searchText: historySearch,
+      }),
+    [executionHistory, historyStatusFilter, historySearch],
+  );
+
+  const parseRoutineTrigger = (): AutonomousTrigger => {
+    if (routineTriggerType === 'time_of_day') {
+      return { type: 'time_of_day', time24: routineTriggerValue.trim() || '08:00' };
+    }
+    if (routineTriggerType === 'context_tag') {
+      return { type: 'context_tag', tag: routineTriggerValue.trim() || 'focus' };
+    }
+    return { type: 'manual' };
+  };
+
+  const handleOpenNewAutonomousRoutine = () => {
+    setEditingRoutineId(null);
+    setRoutineNameInput('');
+    setRoutineTriggerType('manual');
+    setRoutineTriggerValue('');
+    setRoutineStepsInput('DND on karo\nYouTube pe lofi focus music chalao');
+    setRoutineFormOpen(true);
+  };
+
+  const handleEditAutonomousRoutine = (routine: AutonomousRoutine) => {
+    setEditingRoutineId(routine.id);
+    setRoutineNameInput(routine.title);
+    setRoutineTriggerType(routine.trigger.type);
+    setRoutineTriggerValue(
+      routine.trigger.type === 'time_of_day'
+        ? routine.trigger.time24
+        : routine.trigger.type === 'context_tag'
+          ? routine.trigger.tag
+          : '',
+    );
+    setRoutineStepsInput(routine.steps.map((s) => s.commandText).join('\n'));
+    setRoutineFormOpen(true);
+  };
+
+  const handleSaveAutonomousRoutine = (e: React.FormEvent) => {
+    e.preventDefault();
+    const lines = routineStepsInput
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!routineNameInput.trim() || lines.length === 0) return;
+    const trigger = parseRoutineTrigger();
+    const nextSteps: AutonomousStepSpec[] = lines.map((line, idx) => {
+      const spec = inferPresetStepSpec(line);
+      const isUniversal = /\b(chrome|maps|clock|alarm|notes|calculator|spotify|notion|swiggy)\b/i.test(
+        line,
+      );
+      return {
+        id: `ar_step_${Date.now()}_${idx}`,
+        appDomain: isUniversal ? 'universal' : spec.domain,
+        commandText: line,
+        label: line.slice(0, 48),
+      };
+    });
+
+    if (editingRoutineId) {
+      const next = updateAutonomousRoutine(autonomousRoutines, editingRoutineId, {
+        title: routineNameInput.trim(),
+        trigger,
+        steps: nextSteps,
+      });
+      setAutonomousRoutines(next);
+      setStatusNote(`Updated autonomous routine "${routineNameInput.trim()}".`);
+    } else {
+      const { routines: next, created } = createAutonomousRoutine(autonomousRoutines, {
+        title: routineNameInput.trim(),
+        trigger,
+        steps: nextSteps,
+      });
+      setAutonomousRoutines(next);
+      setStatusNote(`Saved autonomous routine "${created.title}".`);
+    }
+    setRoutineFormOpen(false);
+    setEditingRoutineId(null);
+  };
+
+  const handleRunAutonomousRoutine = async (routine: AutonomousRoutine) => {
+    if (!autonomousControllerRef.current || autonomousRunning) return;
+    setAutonomousRunning(true);
+    setAutonomousActiveTitle(routine.title);
+    setStatusNote(`Autonomous Agent running "${routine.title}" (maxSteps 8)…`);
+    try {
+      const { entry } = await autonomousControllerRef.current.startRun(routine.steps, {
+        routineId: routine.id,
+        routineTitle: routine.title,
+        trigger: routine.trigger,
+        source:
+          routine.trigger.type === 'time_of_day'
+            ? 'time_of_day'
+            : routine.trigger.type === 'context_tag'
+              ? 'context_tag'
+              : 'manual',
+      });
+      setExecutionHistory(loadExecutionHistory());
+      setStatusNote(
+        entry.finalStatus === 'CANCELLED'
+          ? `Emergency Stop halted "${routine.title}".`
+          : `Routine "${routine.title}" finished with status ${entry.finalStatus}.`,
+      );
+      onLogTerminal?.('agent', 'Autonomous Agent', `${routine.title}: ${entry.finalStatus}`);
+      onSpeakConfirmation(
+        entry.finalStatus === 'COMPLETED'
+          ? `${routine.title} completed.`
+          : `${routine.title} ${entry.finalStatus.toLowerCase().replace(/_/g, ' ')}.`,
+      );
+    } finally {
+      setAutonomousRunning(false);
+      setAutonomousActiveTitle(null);
+    }
+  };
+
+  const handleEmergencyStopAutonomous = () => {
+    const aborted = autonomousControllerRef.current?.stopRun() ?? false;
+    if (aborted) {
+      setStatusNote('Emergency Stop triggered — halting remaining autonomous steps…');
+    }
   };
 
   const handleClearMemoryGuarded = () => {
@@ -1809,6 +1973,303 @@ export function CommandsView({
               </ul>
             )}
           </div>
+        </div>
+      </section>
+
+      {/* Phase 11 — Autonomous Routines & Privacy-Shielded Execution History */}
+      <section
+        data-testid="autonomous-agent-section"
+        aria-label="Autonomous Routines and Execution History"
+        className="glass-panel rounded-2xl p-4 sm:p-5 border border-cyan-500/25 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">
+              Autonomous Routines &amp; Audit History
+            </h2>
+            <p className="text-xs text-slate-400">
+              Bounded multi-step automation (max 8 steps, 1 retry + safe fallback, Privacy-Shield redacted logs).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {autonomousRunning && (
+              <button
+                type="button"
+                data-testid="autonomous-emergency-stop-btn"
+                onClick={handleEmergencyStopAutonomous}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                Emergency Stop ({autonomousActiveTitle || 'Running'})
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="new-autonomous-routine-btn"
+              onClick={handleOpenNewAutonomousRoutine}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-cyan-200 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              New Routine
+            </button>
+          </div>
+        </div>
+
+        {routineFormOpen && (
+          <form
+            onSubmit={handleSaveAutonomousRoutine}
+            className="rounded-xl p-3.5 bg-slate-950/75 border border-cyan-400/35 space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input
+                type="text"
+                aria-label="Routine title"
+                value={routineNameInput}
+                onChange={(e) => setRoutineNameInput(e.target.value)}
+                placeholder="Routine name (e.g. Evening Focus)"
+                className="px-3 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+              />
+              <select
+                aria-label="Trigger type"
+                value={routineTriggerType}
+                onChange={(e) =>
+                  setRoutineTriggerType(e.target.value as AutonomousTrigger['type'])
+                }
+                className="px-3 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+              >
+                <option value="manual">Manual Trigger</option>
+                <option value="time_of_day">Time of Day (HH:MM)</option>
+                <option value="context_tag">Context Tag (study / driving / night)</option>
+              </select>
+              {routineTriggerType !== 'manual' && (
+                <input
+                  type="text"
+                  aria-label="Trigger value"
+                  value={routineTriggerValue}
+                  onChange={(e) => setRoutineTriggerValue(e.target.value)}
+                  placeholder={routineTriggerType === 'time_of_day' ? '08:00' : 'study'}
+                  className="px-3 py-1.5 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+                />
+              )}
+            </div>
+            <textarea
+              rows={3}
+              aria-label="Routine steps"
+              value={routineStepsInput}
+              onChange={(e) => setRoutineStepsInput(e.target.value)}
+              placeholder="One command per line"
+              className="w-full px-3 py-2 text-xs font-mono text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRoutineFormOpen(false);
+                  setEditingRoutineId(null);
+                }}
+                className="px-3 py-1 rounded-lg text-xs text-slate-300 bg-slate-900 border border-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1 rounded-lg text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 cursor-pointer"
+              >
+                {editingRoutineId ? 'Update Routine' : 'Save Routine'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {autonomousRoutines.map((routine) => (
+            <article
+              key={routine.id}
+              data-testid={`autonomous-routine-${routine.id}`}
+              className="rounded-xl p-3.5 bg-slate-950/75 border border-slate-800 flex flex-col justify-between gap-2.5"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-100">{routine.title}</h3>
+                  <span className="px-1.5 py-0.5 rounded font-mono text-[10px] bg-slate-900 border border-slate-700 text-cyan-300 shrink-0">
+                    {routine.trigger.type === 'time_of_day'
+                      ? routine.trigger.time24
+                      : routine.trigger.type === 'context_tag'
+                        ? `#${routine.trigger.tag}`
+                        : 'manual'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">{routine.description}</p>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={autonomousRunning || !routine.enabled}
+                  onClick={() => void handleRunAutonomousRoutine(routine)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-45 cursor-pointer"
+                >
+                  <Play className="w-3 h-3" aria-hidden="true" />
+                  Run Now
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAutonomousRoutines((prev) =>
+                        toggleAutonomousRoutineEnabled(prev, routine.id),
+                      )
+                    }
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer ${
+                      routine.enabled
+                        ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    {routine.enabled ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleEditAutonomousRoutine(routine)}
+                    className="px-2 py-0.5 rounded text-[10px] text-slate-300 bg-slate-900 border border-slate-700 cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete autonomous routine ${routine.title}`}
+                    onClick={() =>
+                      setAutonomousRoutines((prev) =>
+                        deleteAutonomousRoutine(prev, routine.id),
+                      )
+                    }
+                    className="p-1 text-slate-400 hover:text-rose-300 rounded cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {/* Execution History & Audit Trail */}
+        <div className="pt-2 border-t border-slate-800 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-slate-200">
+              Execution History ({filteredExecutionHistory.length})
+            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="Search execution history"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Search runs or apps..."
+                className="px-2.5 py-1 text-[11px] text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+              />
+              <select
+                aria-label="Filter execution history status"
+                value={historyStatusFilter}
+                onChange={(e) =>
+                  setHistoryStatusFilter(e.target.value as AutonomousRunStatus | 'ALL')
+                }
+                className="px-2 py-1 text-[11px] text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="NEEDS_USER_ACTION">Needs User Action</option>
+                <option value="CANCELLED">Cancelled</option>
+                <option value="FAILED">Failed</option>
+              </select>
+              {executionHistory.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="clear-execution-history-btn"
+                  onClick={() => {
+                    clearExecutionHistory();
+                    setExecutionHistory([]);
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 cursor-pointer"
+                >
+                  Clear History
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filteredExecutionHistory.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              No execution runs recorded yet. Run any autonomous routine above to view step outcomes.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {filteredExecutionHistory.slice(0, 15).map((run) => {
+                const expanded = Boolean(expandedRunIds[run.runId]);
+                return (
+                  <li
+                    key={run.runId}
+                    className="rounded-xl bg-slate-950/75 border border-slate-800 px-3 py-2.5 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-xs font-semibold text-slate-100 mr-2">
+                          {run.routineTitle}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {run.steps.length} steps
+                          {run.recoveryAttempts > 0
+                            ? ` · ${run.recoveryAttempts} recovery`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border ${
+                            run.finalStatus === 'COMPLETED'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                              : run.finalStatus === 'CANCELLED'
+                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                                : 'bg-amber-500/15 text-amber-200 border-amber-500/35'
+                          }`}
+                        >
+                          {run.finalStatus}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRunIds((prev) => ({
+                              ...prev,
+                              [run.runId]: !prev[run.runId],
+                            }))
+                          }
+                          className="text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                        >
+                          {expanded ? 'Hide Steps' : 'Inspect'}
+                        </button>
+                      </div>
+                    </div>
+                    {expanded && (
+                      <ol className="space-y-1 pt-1 border-t border-slate-800/80">
+                        {run.steps.map((st) => (
+                          <li
+                            key={`${run.runId}-${st.stepId}-${st.stepIndex}`}
+                            className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300"
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              #{st.stepIndex + 1} [{st.app}] {st.label} — {st.message}
+                            </span>
+                            <span className="font-mono text-[10px] text-cyan-300 shrink-0">
+                              {st.status}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </section>
     </div>
