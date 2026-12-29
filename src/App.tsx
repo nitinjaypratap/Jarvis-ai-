@@ -205,9 +205,12 @@ import { JarvisAiShell } from './components/ai/JarvisAiShell';
 import { JarvisTerminalDrawer } from './components/JarvisTerminalDrawer';
 import { AppAwareChatScreen } from './appAware/ui/AppAwareChatScreen';
 import { WhatsAppModeWorkspace } from './components/whatsapp/WhatsAppModeWorkspace';
+import { GlobalGestureShell } from './components/shell/GlobalGestureShell';
 import { HomeStudioView } from './components/HomeStudioView';
 import { ChronosQuantumSuite } from './chronos/ChronosQuantumSuite';
 import type { ChronosTabId, SuiteModuleId } from './chronos/types';
+import type { GlobalDeckPage } from './utils/globalGestures';
+import { SEED_DEMO_CONTACT_IDS, isWaDemoContactsCleared } from './utils/whatsappMode';
 import {
   SCHEDULE_UPDATED_EVENT,
   evaluateFocusGuardState,
@@ -287,6 +290,10 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
         : savedHistory.length > 0
           ? savedHistory
           : INITIAL_WORKSPACE_STATE.messages;
+    const demoCleared = isWaDemoContactsCleared();
+    const rawContacts = Array.isArray(parsed.contacts)
+      ? parsed.contacts
+      : INITIAL_WORKSPACE_STATE.contacts;
     return {
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : INITIAL_WORKSPACE_STATE.tasks,
       routines: Array.isArray(parsed.routines)
@@ -302,12 +309,14 @@ function loadLocalWorkspace(): JarvisWorkspaceState {
       memories: Array.isArray(parsed.memories)
         ? parsed.memories
         : INITIAL_WORKSPACE_STATE.memories,
-      contacts: Array.isArray(parsed.contacts)
-        ? parsed.contacts
-        : INITIAL_WORKSPACE_STATE.contacts,
-      whatsappThreads: Array.isArray(parsed.whatsappThreads)
-        ? parsed.whatsappThreads
-        : INITIAL_WORKSPACE_STATE.whatsappThreads,
+      contacts: demoCleared
+        ? rawContacts.filter((c) => !SEED_DEMO_CONTACT_IDS.has(c.id))
+        : rawContacts,
+      whatsappThreads: demoCleared
+        ? []
+        : Array.isArray(parsed.whatsappThreads)
+          ? parsed.whatsappThreads
+          : INITIAL_WORKSPACE_STATE.whatsappThreads,
       workflows: Array.isArray(parsed.workflows)
         ? parsed.workflows
         : INITIAL_WORKSPACE_STATE.workflows,
@@ -2078,6 +2087,15 @@ export function AppContent() {
     },
     [user],
   );
+
+  const handleClearDemoContacts = useCallback(() => {
+    setWorkspace((prev) => ({
+      ...prev,
+      contacts: prev.contacts.filter((c) => !SEED_DEMO_CONTACT_IDS.has(c.id)),
+      whatsappThreads: [],
+    }));
+    logActivity('Cleared Demo Contacts', 'Removed sample demo WhatsApp contacts', 'comms');
+  }, [logActivity]);
 
   const handleCreateWorkflow = useCallback(
     (
@@ -4287,6 +4305,9 @@ export function AppContent() {
                 );
                 speakText(`Sending scheduled message to ${msg.contactName}`);
               }}
+              onAddContact={handleAddContact}
+              onDeleteContact={handleDeleteContact}
+              onClearDemoContacts={handleClearDemoContacts}
               onOpenMenu={() => setMobileMenuOpen(true)}
               onOpenAppCentre={() => setShowAppCentreGrid(true)}
               externalCameraRequest={externalWaCameraReq}
@@ -5546,74 +5567,127 @@ export function AppContent() {
     </div>
   );
 
-  if (showChronosQuantum) {
-    return (
-      <ChronosQuantumSuite
-        onOpenJarvisOs={() => setShowChronosQuantum(false)}
-        initialModule={cqLaunchTarget.module}
-        initialChronosTab={cqLaunchTarget.tab}
-        launchNonce={cqLaunchTarget.nonce}
-        openLockOverlayNonce={cqLaunchTarget.openLockNonce}
-      />
-    );
-  }
+  const deckPage: GlobalDeckPage = showChronosQuantum
+    ? 'study'
+    : appMode === 'ai'
+      ? 'ai'
+      : 'whatsapp';
+
+  const handleChangeDeckPage = useCallback(
+    (nextPage: GlobalDeckPage) => {
+      if (nextPage === 'study') {
+        openChronosSuite('chronos', 'schedule');
+        return;
+      }
+      setShowChronosQuantum(false);
+      if (nextPage === 'ai') {
+        navigateAppMode('ai');
+        return;
+      }
+      setShowAppCentreGrid(false);
+      setActiveTab('whatsapp');
+      navigateAppMode('home');
+    },
+    [navigateAppMode],
+  );
+
+  const handleNavigateGlobalTab = useCallback(
+    (tab: WorkspaceTab) => {
+      setShowChronosQuantum(false);
+      setShowAppCentreGrid(false);
+      setActiveTab(tab);
+      navigateAppMode('home');
+    },
+    [navigateAppMode],
+  );
+
+  const hasGlobalModalBlock =
+    mobileMenuOpen || Boolean(pendingConfirmation && !isInlineConsoleConfirmation);
 
   return (
-    <>
-      <HorizontalModeDeck
-        mode={appMode}
-        onChangeMode={(next) => navigateAppMode(next)}
-        hasBlockingOverlay={
-          mobileMenuOpen || Boolean(pendingConfirmation && !isInlineConsoleConfirmation)
-        }
-        homeScreen={homeScreen}
-        aiScreen={
-          <JarvisAiShell
-            onReturnHome={() => navigateAppMode('home')}
-            brain={settings.brain}
-            onUpdateBrain={(patch) =>
-              updateSettings({ brain: { ...settings.brain, ...patch } })
-            }
-            offlineModeForced={settings.offlineModeForced}
-            onToggleOfflineMode={() =>
-              updateSettings({ offlineModeForced: !settings.offlineModeForced })
-            }
-            voiceLanguage={settings.voice.language}
-            themeAccent={settings.themeAccent}
-            workspaceBridge={{
-              executeCommandPlan: (plan, rawCommand) => {
-                const spoken = executePlan(plan, 'local', rawCommand);
-                return { ok: true, message: spoken };
-              },
-              contextSnapshot: {
-                tasks: workspace.tasks,
-                notes: workspace.notes,
-                alarms: workspace.alarms,
-                timers: workspace.timers,
-                preferences: workspace.preferences,
-                notifications: workspace.notifications,
-              },
-              memoryDigest,
-              saveConversationSummary: (summaryText, sessionTitle) => {
-                handleAddMemory({
-                  layer: 'ai_context',
-                  category: 'conversation_summaries',
-                  key: sessionTitle || 'Chat Summary',
-                  value: summaryText,
-                });
-              },
-              onOpenSettings: () => {
-                setActiveTab('settings');
-                navigateAppMode('home');
-              },
-              onQuotaError: (message) => {
-                updateSettings({ lastQuotaError: message });
-              },
-              clearHistoryToken: clearAiHistoryToken,
-            }}
-          />
-        }
-      />
+    <GlobalGestureShell
+      deckPage={deckPage}
+      onChangeDeckPage={handleChangeDeckPage}
+      activeTab={activeTab}
+      onNavigateTab={handleNavigateGlobalTab}
+      onOpenCameraHud={() => {
+        setShowChronosQuantum(false);
+        setShowAppCentreGrid(false);
+        setActiveTab('whatsapp');
+        navigateAppMode('home');
+        setExternalWaCameraReq({ mode: 'ar', nonce: Date.now() });
+      }}
+      onRunCommand={(cmd, opts) => {
+        void handleSendCommand(cmd, opts);
+      }}
+      onOpenPrivacyShield={() => handleNavigateGlobalTab('settings')}
+      tasks={workspace.tasks}
+      notifications={workspace.notifications}
+      hasBlockingModal={hasGlobalModalBlock}
+      voiceLanguage={settings.voice.language}
+    >
+      {showChronosQuantum ? (
+        <ChronosQuantumSuite
+          onOpenJarvisOs={() => setShowChronosQuantum(false)}
+          initialModule={cqLaunchTarget.module}
+          initialChronosTab={cqLaunchTarget.tab}
+          launchNonce={cqLaunchTarget.nonce}
+          openLockOverlayNonce={cqLaunchTarget.openLockNonce}
+        />
+      ) : (
+        <HorizontalModeDeck
+          mode={appMode}
+          onChangeMode={(next) => navigateAppMode(next)}
+          hasBlockingOverlay={hasGlobalModalBlock}
+          homeScreen={homeScreen}
+          aiScreen={
+            <JarvisAiShell
+              onReturnHome={() => navigateAppMode('home')}
+              brain={settings.brain}
+              onUpdateBrain={(patch) =>
+                updateSettings({ brain: { ...settings.brain, ...patch } })
+              }
+              offlineModeForced={settings.offlineModeForced}
+              onToggleOfflineMode={() =>
+                updateSettings({ offlineModeForced: !settings.offlineModeForced })
+              }
+              voiceLanguage={settings.voice.language}
+              themeAccent={settings.themeAccent}
+              workspaceBridge={{
+                executeCommandPlan: (plan, rawCommand) => {
+                  const spoken = executePlan(plan, 'local', rawCommand);
+                  return { ok: true, message: spoken };
+                },
+                contextSnapshot: {
+                  tasks: workspace.tasks,
+                  notes: workspace.notes,
+                  alarms: workspace.alarms,
+                  timers: workspace.timers,
+                  preferences: workspace.preferences,
+                  notifications: workspace.notifications,
+                },
+                memoryDigest,
+                saveConversationSummary: (summaryText, sessionTitle) => {
+                  handleAddMemory({
+                    layer: 'ai_context',
+                    category: 'conversation_summaries',
+                    key: sessionTitle || 'Chat Summary',
+                    value: summaryText,
+                  });
+                },
+                onOpenSettings: () => {
+                  setActiveTab('settings');
+                  navigateAppMode('home');
+                },
+                onQuotaError: (message) => {
+                  updateSettings({ lastQuotaError: message });
+                },
+                clearHistoryToken: clearAiHistoryToken,
+              }}
+            />
+          }
+        />
+      )}
       {hybridFallbackToast && (
         <div
           role="status"
@@ -5633,7 +5707,7 @@ export function AppContent() {
           </button>
         </div>
       )}
-    </>
+    </GlobalGestureShell>
   );
 }
 

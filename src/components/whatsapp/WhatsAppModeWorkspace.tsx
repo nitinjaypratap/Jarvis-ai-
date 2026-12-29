@@ -40,12 +40,14 @@ import {
   removeExcludedChatSender,
   type ExcludedChatsConfig,
 } from '../../utils/jarvisV2Engine';
+import { openExternalUrl } from '../../lib/nativeBridge';
 import {
   WA_UNDO_WINDOW_MS,
   cancelScheduledWaItem,
   clearWaNotifications,
   createScheduledWaItem,
   createWhatsAppPendingQueue,
+  dispatchWhatsAppDraft,
   dismissWaNotification,
   editScheduledWaItem,
   listScheduledWaItems,
@@ -61,17 +63,26 @@ import {
   type WaRecipientCandidate,
 } from '../../utils/whatsappAutomation';
 import {
+  SEED_DEMO_CONTACT_IDS,
   SMART_QUICK_REPLIES,
+  addPersistentWaContact,
   appendMessageAndBumpThread,
   buildSeedWhatsAppThreads,
+  buildWhatsAppDirectUrl,
+  clearDemoWaContactsAndThreads,
+  deletePersistentWaContact,
   ensureThreadForContact,
   filterWaThreads,
   formatTimeLabel,
   getInitials,
+  isWaDemoContactsCleared,
+  loadPersistentWaContacts,
   loadWaMediaGallery,
   loadWaNotifications,
   loadWaThreads,
+  normalizeIndianPhone,
   parseJarvisWaCommand,
+  resolveDirectRecipientInput,
   saveWaMediaGallery,
   saveWaNotifications,
   saveWaThreads,
@@ -126,6 +137,14 @@ interface WhatsAppModeWorkspaceProps {
   onSaveScheduledMessage: (msg: ScheduledWhatsAppMessage) => void;
   onCancelScheduledMessage: (id: string) => void;
   onSendScheduledNow: (msg: ScheduledWhatsAppMessage) => void;
+  onAddContact?: (input: {
+    name: string;
+    phone: string;
+    label?: string;
+    whatsappAvailable: boolean;
+  }) => void;
+  onDeleteContact?: (contactId: string) => void;
+  onClearDemoContacts?: () => void;
   onOpenMenu?: () => void;
   onOpenAppCentre?: () => void;
   onOpenCameraMode?: (mode: CameraHudMode) => void;
@@ -187,6 +206,9 @@ export function WhatsAppModeWorkspace({
   onSaveScheduledMessage,
   onCancelScheduledMessage,
   onSendScheduledNow,
+  onAddContact,
+  onDeleteContact,
+  onClearDemoContacts,
   onOpenMenu,
   onOpenCameraMode,
   externalCameraRequest,
@@ -194,6 +216,27 @@ export function WhatsAppModeWorkspace({
   onSpeakFeedback,
   standalone = false,
 }: WhatsAppModeWorkspaceProps) {
+  const [localContacts, setLocalContacts] = useState<JarvisContact[]>(() => {
+    const initialSeeds: JarvisContact[] = isWaDemoContactsCleared()
+      ? []
+      : [
+          ...contacts,
+          ...(contacts.some((c) => c.id === 'contact-rohit')
+            ? []
+            : [
+                {
+                  id: 'contact-rohit',
+                  name: 'Rohit Verma',
+                  phone: '+919876501234',
+                  label: 'Friend',
+                  whatsappAvailable: true,
+                  favorite: true,
+                  createdAt: new Date().toISOString(),
+                },
+              ]),
+        ];
+    return loadPersistentWaContacts(initialSeeds);
+  });
   const [threads, setThreads] = useState<WaThreadRecord[]>(() =>
     loadWaThreads(buildSeedWhatsAppThreads()),
   );
@@ -223,6 +266,7 @@ export function WhatsAppModeWorkspace({
   const [composerRecipientId, setComposerRecipientId] = useState<string>(
     () => threads[0]?.id || '',
   );
+  const [directRecipientInput, setDirectRecipientInput] = useState('');
   const [composerText, setComposerText] = useState('');
   const [voiceConfirmHint, setVoiceConfirmHint] = useState<string | null>(null);
   const [disambiguation, setDisambiguation] = useState<DisambiguationPrompt | null>(null);
@@ -239,9 +283,12 @@ export function WhatsAppModeWorkspace({
   const [chatSearch, setChatSearch] = useState('');
   const [chatFilter, setChatFilter] = useState<WaChatFilter>('all');
 
-  // Privacy Shield inputs inside Settings tab
+  // Privacy Shield & Contacts inputs inside Settings tab
   const [newExcludedSender, setNewExcludedSender] = useState('');
   const [newExcludedChatId, setNewExcludedChatId] = useState('');
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactPhone, setNewContactPhone] = useState('');
+  const [contactsNotice, setContactsNotice] = useState<string | null>(null);
 
   // Overlays: Camera, Smart Album, Send Preview, Calling Modal, 3s Undo Toast
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -255,6 +302,7 @@ export function WhatsAppModeWorkspace({
   const [undoRemainingMs, setUndoRemainingMs] = useState(0);
 
   const notificationsSectionRef = useRef<HTMLElement | null>(null);
+  const directRecipientRef = useRef<HTMLInputElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const schedNoteRef = useRef<HTMLInputElement | null>(null);
@@ -287,6 +335,13 @@ export function WhatsAppModeWorkspace({
   if (!pendingQueueRef.current) {
     pendingQueueRef.current = createWhatsAppPendingQueue({
       undoWindowMs: WA_UNDO_WINDOW_MS,
+      dispatch: (req) =>
+        dispatchWhatsAppDraft(req, {
+          openExternal: () => {
+            const body = [req.text?.trim(), req.caption?.trim()].filter(Boolean).join('\n').trim();
+            return openExternalUrl(buildWhatsAppDirectUrl(req.recipientPhone, body));
+          },
+        }),
       onFlushed: (item, result) => {
         const mapped = queueMessageMapRef.current.get(item.queueId);
         if (mapped) {
@@ -413,13 +468,19 @@ export function WhatsAppModeWorkspace({
     );
   };
 
-  const sendTextToThread = (threadId: string, rawText: string) => {
+  const sendTextToThread = (
+    threadId: string,
+    rawText: string,
+    explicitTarget?: { contactName: string; phone: string },
+  ) => {
     const text = rawText.trim();
     if (!text || !threadId) return;
     const target = threadsRef.current.find((t) => t.id === threadId);
+    const recipientName = explicitTarget?.contactName || target?.contactName || 'WhatsApp Contact';
+    const recipientPhone = explicitTarget?.phone ?? target?.phone ?? '';
     const queued = pendingQueueRef.current?.enqueue({
-      recipientName: target?.contactName || 'WhatsApp Contact',
-      recipientPhone: target?.phone || '',
+      recipientName,
+      recipientPhone,
       threadId,
       text,
     });
@@ -445,7 +506,7 @@ export function WhatsAppModeWorkspace({
         queueId: queued?.queueId,
         messageId: msg.id,
         threadId,
-        label: `Draft to ${(target?.contactName || 'contact').split(' ')[0]} queued`,
+        label: `Draft to ${recipientName.split(' ')[0]} queued`,
         expiresAtMs,
         previousThreads: prev,
       });
@@ -572,7 +633,7 @@ export function WhatsAppModeWorkspace({
   };
 
   const startCallForThread = (threadId: string, mode: 'voice' | 'video') => {
-    const target = threads.find((t) => t.id === threadId) || threads[0];
+    const target = threadsRef.current.find((t) => t.id === threadId) || threadsRef.current[0];
     if (!target) return;
     const now = new Date();
     setCallLog((prev) =>
@@ -603,10 +664,13 @@ export function WhatsAppModeWorkspace({
   const handleInlineScheduleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setSchedError(null);
-    const target = threads.find((t) => t.id === composerRecipientId) || threads[0];
+    const resolved = resolveOrEnsureQuickRecipientThread();
+    const target = resolved
+      ? { id: resolved.threadId, contactName: resolved.contactName, phone: resolved.phone }
+      : threadsRef.current.find((t) => t.id === composerRecipientId) || threadsRef.current[0];
     const body = schedNote.trim() || composerText.trim();
     if (!target) {
-      setSchedError('Pick a recipient first.');
+      setSchedError('Enter a name/phone or pick a recipient first.');
       return;
     }
     if (!body) {
@@ -709,7 +773,7 @@ export function WhatsAppModeWorkspace({
     setDisambiguation(null);
     setIntelligenceCard(null);
 
-    const autoIntent = parseWhatsAppAutomationCommand(rawCommand, contacts, threads);
+    const autoIntent = parseWhatsAppAutomationCommand(rawCommand, localContacts, threads);
 
     if (autoIntent.kind === 'UNREAD_SUMMARY') {
       const intel = summarizeWhatsAppIntelligence({
@@ -759,7 +823,7 @@ export function WhatsAppModeWorkspace({
       return;
     }
 
-    const parsed = parseJarvisWaCommand(rawCommand, threads, contacts);
+    const parsed = parseJarvisWaCommand(rawCommand, threads, localContacts);
 
     if (parsed.kind === 'OPEN_CAMERA') {
       launchCamera(parsed.mode);
@@ -915,10 +979,19 @@ export function WhatsAppModeWorkspace({
     setTimeout(() => searchInputRef.current?.focus(), 60);
   };
 
+  const directResolution = useMemo(
+    () => resolveDirectRecipientInput(directRecipientInput, threads, localContacts),
+    [directRecipientInput, threads, localContacts],
+  );
+
+  const canSendQuickComposer =
+    composerText.trim().length > 0 &&
+    (Boolean(directRecipientInput.trim()) || Boolean(activeRecipient));
+
   const handleHeaderComposeClick = () => {
     setActiveNavTab('chats');
     setMobileThreadOpen(false);
-    setTimeout(() => composerInputRef.current?.focus(), 60);
+    setTimeout(() => directRecipientRef.current?.focus(), 60);
   };
 
   const undoSecondsLeft = Math.max(1, Math.ceil(undoRemainingMs / 1000));
@@ -982,6 +1055,160 @@ export function WhatsAppModeWorkspace({
     if (!clean) return;
     setExcludedChats((prev) => addExcludedChatId(prev, clean));
     setNewExcludedChatId('');
+  };
+
+  const handleAddWaContactSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleanName = newContactName.trim();
+    const cleanPhone = newContactPhone.trim();
+    if (!cleanName && !cleanPhone) {
+      setContactsNotice('Enter a contact name and phone number.');
+      return;
+    }
+    const phoneInfo = normalizeIndianPhone(cleanPhone);
+    const { contacts: nextContacts, created } = addPersistentWaContact(localContacts, {
+      name: cleanName || (phoneInfo.isPhone ? phoneInfo.e164 : cleanPhone),
+      phone: phoneInfo.isPhone ? phoneInfo.e164 : cleanPhone,
+    });
+    setLocalContacts(nextContacts);
+    const ensured = ensureThreadForContact(
+      threadsRef.current,
+      created.name,
+      created.phone,
+      created.id,
+    );
+    setThreads(ensured.threads);
+    threadsRef.current = ensured.threads;
+    setComposerRecipientId(ensured.threadId);
+    onAddContact?.({
+      name: created.name,
+      phone: created.phone,
+      label: created.label,
+      whatsappAvailable: true,
+    });
+    setNewContactName('');
+    setNewContactPhone('');
+    setContactsNotice(`Added ${created.name} (${created.phone || 'no number'})`);
+  };
+
+  const handleDeleteWaContact = (contact: JarvisContact) => {
+    const nextContacts = deletePersistentWaContact(localContacts, contact.id);
+    setLocalContacts(nextContacts);
+    const cleanDigits = contact.phone.replace(/[^\d]/g, '');
+    const filteredThreads = threadsRef.current.filter((t) => {
+      if (t.contactId === contact.id) return false;
+      if (cleanDigits && t.phone.replace(/[^\d]/g, '') === cleanDigits) return false;
+      return true;
+    });
+    setThreads(filteredThreads);
+    threadsRef.current = filteredThreads;
+    setNotifications((prev) =>
+      prev.filter(
+        (n) =>
+          n.contactId !== contact.id &&
+          n.sender.toLowerCase() !== contact.name.toLowerCase() &&
+          (!cleanDigits || n.phone.replace(/[^\d]/g, '') !== cleanDigits),
+      ),
+    );
+    if (selectedThreadId && !filteredThreads.some((t) => t.id === selectedThreadId)) {
+      setSelectedThreadId(null);
+      setMobileThreadOpen(false);
+    }
+    if (composerRecipientId && !filteredThreads.some((t) => t.id === composerRecipientId)) {
+      setComposerRecipientId(filteredThreads[0]?.id || '');
+    }
+    onDeleteContact?.(contact.id);
+    setContactsNotice(`Deleted ${contact.name}.`);
+  };
+
+  const handleClearDemoWaContacts = () => {
+    const cleared = clearDemoWaContactsAndThreads(localContacts, threadsRef.current);
+    setLocalContacts(cleared.contacts);
+    setThreads(cleared.threads);
+    threadsRef.current = cleared.threads;
+    setNotifications((prev) =>
+      prev.filter(
+        (n) =>
+          !(n.id === 'wn-1' || n.id === 'wn-2' || n.id === 'wn-3') &&
+          (!n.contactId || !SEED_DEMO_CONTACT_IDS.has(n.contactId)),
+      ),
+    );
+    if (selectedThreadId && !cleared.threads.some((t) => t.id === selectedThreadId)) {
+      setSelectedThreadId(null);
+      setMobileThreadOpen(false);
+    }
+    if (composerRecipientId && !cleared.threads.some((t) => t.id === composerRecipientId)) {
+      setComposerRecipientId(cleared.threads[0]?.id || '');
+    }
+    onClearDemoContacts?.();
+    setContactsNotice('Cleared all demo contacts and sample threads.');
+  };
+
+  const resolveOrEnsureQuickRecipientThread = (): {
+    threadId: string;
+    contactName: string;
+    phone: string;
+    hint?: string;
+  } | null => {
+    if (directResolution) {
+      if (directResolution.kind === 'phone') {
+        const ensured = ensureThreadForContact(
+          threadsRef.current,
+          directResolution.phone,
+          directResolution.phone,
+        );
+        setThreads(ensured.threads);
+        threadsRef.current = ensured.threads;
+        setComposerRecipientId(ensured.threadId);
+        return {
+          threadId: ensured.threadId,
+          contactName: directResolution.phone,
+          phone: directResolution.phone,
+          hint: `Queued direct WhatsApp to ${directResolution.phone} (3s Undo)`,
+        };
+      }
+      if (directResolution.kind === 'saved') {
+        let targetId = directResolution.threadId;
+        if (!targetId) {
+          const ensured = ensureThreadForContact(
+            threadsRef.current,
+            directResolution.contactName,
+            directResolution.phone,
+            directResolution.contactId,
+          );
+          setThreads(ensured.threads);
+          threadsRef.current = ensured.threads;
+          targetId = ensured.threadId;
+        }
+        setComposerRecipientId(targetId);
+        return {
+          threadId: targetId,
+          contactName: directResolution.contactName,
+          phone: directResolution.phone,
+        };
+      }
+      const ensured = ensureThreadForContact(
+        threadsRef.current,
+        directResolution.contactName,
+        '',
+      );
+      setThreads(ensured.threads);
+      threadsRef.current = ensured.threads;
+      setComposerRecipientId(ensured.threadId);
+      return {
+        threadId: ensured.threadId,
+        contactName: directResolution.contactName,
+        phone: '',
+        hint: `Queued WhatsApp draft for "${directResolution.contactName}" (opens WhatsApp contact picker after 3s Undo)`,
+      };
+    }
+
+    if (!activeRecipient) return null;
+    return {
+      threadId: activeRecipient.id,
+      contactName: activeRecipient.contactName,
+      phone: activeRecipient.phone,
+    };
   };
 
   return (
@@ -1268,64 +1495,110 @@ export function WhatsAppModeWorkspace({
                   className="bg-[#111b21] border-b border-[#2a3942] px-3 py-3 space-y-2.5"
                 >
                   {/* Favorite / Recent Quick-Contact Chips */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    {threads.slice(0, 6).map((t) => {
-                      const selected = t.id === composerRecipientId;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => {
-                            setComposerRecipientId(t.id);
-                            setVoiceConfirmHint(null);
-                            setDisambiguation(null);
-                          }}
-                          className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                            selected
-                              ? 'bg-[#005c4b] text-[#e9edef] ring-1 ring-[#00a884]'
-                              : 'bg-[#202c33] text-[#d1d7db] hover:bg-[#2a3942]'
-                          }`}
-                        >
-                          <span
-                            className="w-5 h-5 rounded-full text-[9px] font-bold text-white flex items-center justify-center"
-                            style={{ backgroundColor: t.avatarBg }}
+                  {threads.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      {threads.slice(0, 6).map((t) => {
+                        const selected = !directRecipientInput.trim() && t.id === composerRecipientId;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setDirectRecipientInput('');
+                              setComposerRecipientId(t.id);
+                              setVoiceConfirmHint(null);
+                              setDisambiguation(null);
+                            }}
+                            className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-[#005c4b] text-[#e9edef] ring-1 ring-[#00a884]'
+                                : 'bg-[#202c33] text-[#d1d7db] hover:bg-[#2a3942]'
+                            }`}
                           >
-                            {t.initials}
-                          </span>
-                          <span>{t.contactName.split(' ')[0]}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Recipient Selector */}
-                  <div className="flex items-center gap-2 min-w-0">
-                    <label
-                      htmlFor="wa-composer-recipient"
-                      className="text-[11px] font-medium text-[#8696a0] shrink-0"
-                    >
-                      To:
-                    </label>
-                    <div className="relative flex-1 min-w-0">
-                      <select
-                        id="wa-composer-recipient"
-                        data-testid="wa-composer-recipient-select"
-                        value={composerRecipientId}
-                        onChange={(e) => setComposerRecipientId(e.target.value)}
-                        className="w-full appearance-none pl-2.5 pr-8 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs font-medium text-[#e9edef] focus:outline-none focus:border-[#00a884] cursor-pointer"
-                      >
-                        {threads.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.contactName}
-                            {t.kind === 'group' ? ' (Group)' : ''}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        className="w-3.5 h-3.5 text-[#8696a0] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                        aria-hidden="true"
-                      />
+                            <span
+                              className="w-5 h-5 rounded-full text-[9px] font-bold text-white flex items-center justify-center"
+                              style={{ backgroundColor: t.avatarBg }}
+                            >
+                              {t.initials}
+                            </span>
+                            <span>{t.contactName.split(' ')[0]}</span>
+                          </button>
+                        );
+                      })}
                     </div>
+                  )}
+
+                  {/* Free-Form Direct Recipient (Name OR Phone) + Saved Chat Selector */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <label
+                        htmlFor="wa-direct-recipient-input"
+                        className="text-[11px] font-medium text-[#8696a0] shrink-0"
+                      >
+                        To:
+                      </label>
+                      <div className="flex-1 min-w-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] focus-within:border-[#00a884]">
+                        <input
+                          ref={directRecipientRef}
+                          id="wa-direct-recipient-input"
+                          data-testid="wa-direct-recipient-input"
+                          type="text"
+                          value={directRecipientInput}
+                          onChange={(e) => setDirectRecipientInput(e.target.value)}
+                          placeholder="Name or phone (+91…)"
+                          aria-label="Direct recipient phone number or name"
+                          className="flex-1 min-w-0 bg-transparent text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
+                        />
+                        {directRecipientInput && (
+                          <button
+                            type="button"
+                            onClick={() => setDirectRecipientInput('')}
+                            aria-label="Clear direct recipient"
+                            className="text-[#8696a0] hover:text-white cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      {threads.length > 0 && (
+                        <div className="relative w-32 sm:w-40 shrink-0">
+                          <select
+                            id="wa-composer-recipient"
+                            data-testid="wa-composer-recipient-select"
+                            aria-label="Saved chats quick selector"
+                            value={composerRecipientId}
+                            onChange={(e) => {
+                              setDirectRecipientInput('');
+                              setComposerRecipientId(e.target.value);
+                            }}
+                            className="w-full appearance-none pl-2 pr-6 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs font-medium text-[#e9edef] focus:outline-none focus:border-[#00a884] cursor-pointer truncate"
+                          >
+                            {threads.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.contactName}
+                                {t.kind === 'group' ? ' (Group)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            className="w-3.5 h-3.5 text-[#8696a0] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    {directResolution && (
+                      <p
+                        data-testid="wa-direct-resolution-hint"
+                        className="text-[10px] text-[#22d3ee] pl-6 truncate"
+                      >
+                        {directResolution.kind === 'phone'
+                          ? `Direct WhatsApp -> ${directResolution.phone}`
+                          : directResolution.kind === 'saved'
+                            ? `Matched contact: ${directResolution.contactName}`
+                            : `Unsaved recipient "${directResolution.contactName}" -> opens WhatsApp share/search`}
+                      </p>
+                    )}
                   </div>
 
                   {/* Disambiguation Chips (shown when voice command matches multiple contacts) */}
@@ -1442,10 +1715,16 @@ export function WhatsAppModeWorkspace({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (!composerText.trim() || !activeRecipient) return;
-                      sendTextToThread(activeRecipient.id, composerText);
+                      if (!composerText.trim()) return;
+                      const resolved = resolveOrEnsureQuickRecipientThread();
+                      if (!resolved) return;
+                      sendTextToThread(resolved.threadId, composerText, {
+                        contactName: resolved.contactName,
+                        phone: resolved.phone,
+                      });
                       setComposerText('');
-                      setVoiceConfirmHint(null);
+                      setDirectRecipientInput('');
+                      setVoiceConfirmHint(resolved.hint || null);
                     }}
                     className="flex items-center gap-1.5 min-w-0"
                   >
@@ -1457,9 +1736,11 @@ export function WhatsAppModeWorkspace({
                         value={composerText}
                         onChange={(e) => setComposerText(e.target.value)}
                         placeholder={
-                          activeRecipient
-                            ? `Message ${activeRecipient.contactName.split(' ')[0]}…`
-                            : 'Type a WhatsApp message…'
+                          directRecipientInput.trim()
+                            ? `Message ${directRecipientInput.trim()}…`
+                            : activeRecipient
+                              ? `Message ${activeRecipient.contactName.split(' ')[0]}…`
+                              : 'Type a WhatsApp message…'
                         }
                         aria-label="Quick WhatsApp message input"
                         className="flex-1 min-w-0 bg-transparent py-1.5 text-sm text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
@@ -1489,7 +1770,8 @@ export function WhatsAppModeWorkspace({
                       value={composerText}
                       onChangeValue={setComposerText}
                       onVoiceNoteReady={(sec, wf) => {
-                        if (activeRecipient) sendVoiceToThread(activeRecipient.id, sec, wf);
+                        const resolved = resolveOrEnsureQuickRecipientThread();
+                        if (resolved) sendVoiceToThread(resolved.threadId, sec, wf);
                       }}
                       inputRef={composerInputRef}
                       size="sm"
@@ -1500,7 +1782,7 @@ export function WhatsAppModeWorkspace({
                     <button
                       type="submit"
                       data-testid="wa-composer-send-btn"
-                      disabled={!composerText.trim() || !activeRecipient}
+                      disabled={!canSendQuickComposer}
                       aria-label="Send WhatsApp message"
                       className="w-9 h-9 rounded-full bg-[#00a884] hover:bg-[#25d366] disabled:bg-[#202c33] disabled:text-[#8696a0] text-[#0b141a] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                     >
@@ -1513,9 +1795,10 @@ export function WhatsAppModeWorkspace({
                     <button
                       type="button"
                       data-testid="wa-action-voice-call"
-                      onClick={() =>
-                        activeRecipient && startCallForThread(activeRecipient.id, 'voice')
-                      }
+                      onClick={() => {
+                        const resolved = resolveOrEnsureQuickRecipientThread();
+                        if (resolved) startCallForThread(resolved.threadId, 'voice');
+                      }}
                       className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-xs font-medium text-[#e9edef] cursor-pointer transition-colors"
                     >
                       <Phone className="w-3.5 h-3.5 text-[#25d366]" aria-hidden="true" />
@@ -1524,9 +1807,10 @@ export function WhatsAppModeWorkspace({
                     <button
                       type="button"
                       data-testid="wa-action-video-call"
-                      onClick={() =>
-                        activeRecipient && startCallForThread(activeRecipient.id, 'video')
-                      }
+                      onClick={() => {
+                        const resolved = resolveOrEnsureQuickRecipientThread();
+                        if (resolved) startCallForThread(resolved.threadId, 'video');
+                      }}
                       className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] text-xs font-medium text-[#e9edef] cursor-pointer transition-colors"
                     >
                       <Video className="w-3.5 h-3.5 text-[#53bdeb]" aria-hidden="true" />
@@ -2224,6 +2508,107 @@ export function WhatsAppModeWorkspace({
                   </div>
                 </div>
 
+                {/* WhatsApp Contacts Management (Add / Delete Any / Clear Demo) */}
+                <div
+                  data-testid="wa-contacts-settings-card"
+                  className="rounded-xl bg-[#202c33] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#e9edef]">WhatsApp Contacts</h3>
+                      <p className="text-[11px] text-[#8696a0]">
+                        Add custom contacts (+91 auto-prefixed) or remove any demo contact permanently.
+                      </p>
+                    </div>
+                    {localContacts.some((c) => SEED_DEMO_CONTACT_IDS.has(c.id)) && (
+                      <button
+                        type="button"
+                        data-testid="wa-clear-demo-contacts-btn"
+                        onClick={handleClearDemoWaContacts}
+                        className="px-2.5 py-1 rounded-lg bg-[#111b21] hover:bg-rose-500/15 border border-[#2a3942] hover:border-rose-400/40 text-[11px] font-medium text-rose-300 shrink-0 cursor-pointer"
+                      >
+                        Clear Demo Contacts
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Add Contact Form */}
+                  <form onSubmit={handleAddWaContactSubmit} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-1.5">
+                    <input
+                      type="text"
+                      data-testid="wa-add-contact-name"
+                      value={newContactName}
+                      onChange={(e) => setNewContactName(e.target.value)}
+                      placeholder="Name (e.g., Kabir)"
+                      aria-label="New contact name"
+                      className="min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
+                    />
+                    <input
+                      type="tel"
+                      data-testid="wa-add-contact-phone"
+                      value={newContactPhone}
+                      onChange={(e) => setNewContactPhone(e.target.value)}
+                      placeholder="Phone (+91 or 10 digits)"
+                      aria-label="New contact phone"
+                      className="min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="wa-add-contact-submit"
+                      className="px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#25d366] text-[#0b141a] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Add Contact</span>
+                    </button>
+                  </form>
+
+                  {contactsNotice && (
+                    <p className="text-[11px] text-[#22d3ee]">{contactsNotice}</p>
+                  )}
+
+                  {localContacts.length === 0 ? (
+                    <p className="text-[11px] text-[#8696a0] py-1">
+                      No saved contacts. Add a contact above or enter any phone number / name directly in Quick Send.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {localContacts.map((contact) => {
+                        const isDemo = SEED_DEMO_CONTACT_IDS.has(contact.id);
+                        return (
+                          <li
+                            key={contact.id}
+                            data-testid={`wa-saved-contact-${contact.id}`}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-[#111b21] border border-[#2a3942] px-2.5 py-1.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#e9edef] truncate flex items-center gap-1.5">
+                                <span>{contact.name}</span>
+                                {isDemo && (
+                                  <span className="px-1.5 py-0.2 rounded bg-[#202c33] text-[9px] font-medium text-[#8696a0]">
+                                    Demo
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[10px] text-[#8696a0] truncate">
+                                {contact.phone || 'No phone number'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`wa-delete-contact-${contact.id}`}
+                              aria-label={`Delete contact ${contact.name}`}
+                              onClick={() => handleDeleteWaContact(contact)}
+                              className="w-7 h-7 rounded-lg hover:bg-rose-500/15 text-[#8696a0] hover:text-rose-400 flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
                 {/* Camera / AR HUD Quick Controls */}
                 <div className="rounded-xl bg-[#202c33] p-3.5 space-y-2.5">
                   <h3 className="text-xs font-semibold text-[#e9edef]">Camera &amp; AR HUD</h3>
@@ -2254,7 +2639,7 @@ export function WhatsAppModeWorkspace({
           <nav
             aria-label="WhatsApp navigation"
             data-testid="wa-bottom-nav"
-            className="grid grid-cols-5 bg-[#202c33] border-t border-[#2a3942] shrink-0 pb-[env(safe-area-inset-bottom)]"
+            className="grid grid-cols-5 bg-[#202c33] border-t border-[#2a3942] shrink-0 pb-7"
           >
             {(
               [

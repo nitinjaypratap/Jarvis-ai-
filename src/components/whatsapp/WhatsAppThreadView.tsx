@@ -858,7 +858,7 @@ export function WhatsAppThreadView({
       {/* ── Bottom Thread Composer (Auto-Grow + Dual-Mode Mic Locked) ── */}
       <form
         onSubmit={handleSubmit}
-        className="flex items-end gap-2 px-2.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] bg-[#111b21] border-t border-[#2a3942] shrink-0"
+        className="flex items-end gap-2 px-2.5 pt-2 pb-7 bg-[#111b21] border-t border-[#2a3942] shrink-0"
       >
         <div className="flex-1 min-w-0 flex items-end gap-1 bg-[#2a3942] rounded-2xl px-2 py-1">
           <button

@@ -1,4 +1,5 @@
 import type { JarvisContact } from '../types/jarvis';
+import type { WaStorageLike } from './whatsappAutomation';
 
 export const WA_THEME = {
   bg: '#0b141a',
@@ -18,6 +19,23 @@ export const WA_THEME = {
 export const WA_THREADS_STORAGE_KEY = 'jarvis_wa_mode_threads_v1';
 export const WA_NOTIFS_STORAGE_KEY = 'jarvis_wa_mode_notifications_v1';
 export const WA_MEDIA_STORAGE_KEY = 'jarvis_wa_mode_media_v1';
+export const WA_USER_CONTACTS_STORAGE_KEY = 'jarvis_wa_contacts_v1';
+export const WA_DEMO_CLEARED_KEY = 'jarvis_wa_demo_cleared_v1';
+
+export const SEED_DEMO_THREAD_IDS: ReadonlySet<string> = new Set([
+  'wa-rohit',
+  'wa-rahul',
+  'wa-mom',
+  'wa-group-squad',
+  'wa-priya',
+]);
+
+export const SEED_DEMO_CONTACT_IDS: ReadonlySet<string> = new Set([
+  'contact-rohit',
+  'contact-rahul',
+  'contact-mom',
+  'contact-priya',
+]);
 
 export type WaChatKind = 'direct' | 'group';
 export type WaTickStatus = 'queued' | 'sent' | 'delivered' | 'read';
@@ -813,41 +831,294 @@ export function parseJarvisWaCommand(
   return { kind: 'UNKNOWN', raw };
 }
 
-export function loadWaThreads(fallback?: WaThreadRecord[]): WaThreadRecord[] {
-  if (typeof window === 'undefined') return fallback ?? buildSeedWhatsAppThreads();
+function resolveStore(storage?: WaStorageLike): WaStorageLike | null {
+  if (storage) return storage;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return window.localStorage;
+  }
+  return null;
+}
+
+export function isWaDemoContactsCleared(storage?: WaStorageLike): boolean {
+  const store = resolveStore(storage);
+  if (!store) return false;
   try {
-    const raw = window.localStorage.getItem(WA_THREADS_STORAGE_KEY);
-    if (!raw) return fallback ?? buildSeedWhatsAppThreads();
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return fallback ?? buildSeedWhatsAppThreads();
-    }
-    return parsed as WaThreadRecord[];
+    return store.getItem(WA_DEMO_CLEARED_KEY) === 'true';
   } catch {
-    return fallback ?? buildSeedWhatsAppThreads();
+    return false;
   }
 }
 
-export function saveWaThreads(threads: WaThreadRecord[]): void {
-  if (typeof window === 'undefined') return;
+export function loadWaThreads(
+  fallback?: WaThreadRecord[],
+  storage?: WaStorageLike,
+): WaThreadRecord[] {
+  const store = resolveStore(storage);
+  if (!store) return fallback ?? buildSeedWhatsAppThreads();
   try {
-    window.localStorage.setItem(WA_THREADS_STORAGE_KEY, JSON.stringify(threads));
+    const raw = store.getItem(WA_THREADS_STORAGE_KEY);
+    if (raw === null) {
+      if (isWaDemoContactsCleared(store)) return [];
+      return fallback ?? buildSeedWhatsAppThreads();
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      return isWaDemoContactsCleared(store) ? [] : (fallback ?? buildSeedWhatsAppThreads());
+    }
+    // Preserve empty array [] so deleted threads/demo contacts never reappear on reload
+    return parsed as WaThreadRecord[];
+  } catch {
+    return isWaDemoContactsCleared(store) ? [] : (fallback ?? buildSeedWhatsAppThreads());
+  }
+}
+
+export function saveWaThreads(threads: WaThreadRecord[], storage?: WaStorageLike): void {
+  const store = resolveStore(storage);
+  if (!store) return;
+  try {
+    store.setItem(WA_THREADS_STORAGE_KEY, JSON.stringify(threads));
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function normalizeIndianPhone(rawInput: string): {
+  isPhone: boolean;
+  e164: string;
+  digits: string;
+} {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { isPhone: false, e164: '', digits: '' };
+  // Must consist solely of phone characters (+, digits, spaces, dashes, parens) and contain >= 8 digits
+  if (!/^[+\d\s\-()]+$/.test(trimmed)) {
+    return { isPhone: false, e164: '', digits: '' };
+  }
+  const digitsOnly = trimmed.replace(/[^\d]/g, '');
+  if (digitsOnly.length < 8 || digitsOnly.length > 15) {
+    return { isPhone: false, e164: '', digits: '' };
+  }
+
+  let finalDigits = digitsOnly;
+  if (!trimmed.startsWith('+')) {
+    if (digitsOnly.length === 10) {
+      finalDigits = `91${digitsOnly}`;
+    } else if (digitsOnly.length === 11 && digitsOnly.startsWith('0')) {
+      finalDigits = `91${digitsOnly.slice(1)}`;
+    }
+  }
+  return {
+    isPhone: true,
+    e164: `+${finalDigits}`,
+    digits: finalDigits,
+  };
+}
+
+export function buildWhatsAppDirectUrl(phoneOrDigits?: string, text = ''): string {
+  const cleanDigits = (phoneOrDigits || '').replace(/[^\d]/g, '');
+  const cleanText = text.trim();
+  if (cleanDigits.length >= 8) {
+    return cleanText
+      ? `https://api.whatsapp.com/send?phone=${cleanDigits}&text=${encodeURIComponent(cleanText)}`
+      : `https://api.whatsapp.com/send?phone=${cleanDigits}`;
+  }
+  return cleanText
+    ? `https://api.whatsapp.com/send?text=${encodeURIComponent(cleanText)}`
+    : 'https://api.whatsapp.com/send';
+}
+
+export type DirectRecipientResolution =
+  | {
+      kind: 'phone';
+      displayLabel: string;
+      phone: string;
+      digits: string;
+    }
+  | {
+      kind: 'saved';
+      threadId?: string;
+      contactId?: string;
+      contactName: string;
+      phone: string;
+    }
+  | {
+      kind: 'unsaved_name';
+      contactName: string;
+      phone: '';
+    };
+
+export function resolveDirectRecipientInput(
+  rawInput: string,
+  threads: readonly WaThreadRecord[],
+  contacts: readonly JarvisContact[] = [],
+): DirectRecipientResolution | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  const phoneInfo = normalizeIndianPhone(trimmed);
+  if (phoneInfo.isPhone) {
+    return {
+      kind: 'phone',
+      displayLabel: phoneInfo.e164,
+      phone: phoneInfo.e164,
+      digits: phoneInfo.digits,
+    };
+  }
+
+  const q = trimmed.toLowerCase();
+  const threadMatch =
+    threads.find((t) => t.contactName.toLowerCase() === q) ||
+    threads.find((t) => t.contactName.toLowerCase().includes(q));
+  if (threadMatch) {
+    return {
+      kind: 'saved',
+      threadId: threadMatch.id,
+      contactId: threadMatch.contactId,
+      contactName: threadMatch.contactName,
+      phone: threadMatch.phone,
+    };
+  }
+
+  const contactMatch =
+    contacts.find((c) => c.name.toLowerCase() === q) ||
+    contacts.find((c) => c.name.toLowerCase().includes(q));
+  if (contactMatch) {
+    return {
+      kind: 'saved',
+      contactId: contactMatch.id,
+      contactName: contactMatch.name,
+      phone: contactMatch.phone,
+    };
+  }
+
+  return {
+    kind: 'unsaved_name',
+    contactName: trimmed,
+    phone: '',
+  };
+}
+
+export function loadPersistentWaContacts(
+  seedContacts: readonly JarvisContact[],
+  storage?: WaStorageLike,
+): JarvisContact[] {
+  const store = resolveStore(storage);
+  if (!store) return [...seedContacts];
+  try {
+    const raw = store.getItem(WA_USER_CONTACTS_STORAGE_KEY);
+    if (raw === null) {
+      if (isWaDemoContactsCleared(store)) return [];
+      return [...seedContacts];
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as JarvisContact[]) : [...seedContacts];
+  } catch {
+    return isWaDemoContactsCleared(store) ? [] : [...seedContacts];
+  }
+}
+
+export function savePersistentWaContacts(
+  contacts: readonly JarvisContact[],
+  storage?: WaStorageLike,
+): void {
+  const store = resolveStore(storage);
+  if (!store) return;
+  try {
+    store.setItem(WA_USER_CONTACTS_STORAGE_KEY, JSON.stringify(contacts));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function addPersistentWaContact(
+  existing: readonly JarvisContact[],
+  input: { name: string; phone: string; label?: string },
+  storage?: WaStorageLike,
+): { contacts: JarvisContact[]; created: JarvisContact } {
+  const phoneInfo = normalizeIndianPhone(input.phone);
+  const formattedPhone = phoneInfo.isPhone ? phoneInfo.e164 : input.phone.trim();
+  const created: JarvisContact = {
+    id: `wa-contact-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: input.name.trim() || formattedPhone || 'WhatsApp Contact',
+    phone: formattedPhone,
+    label: input.label?.trim() || 'WhatsApp',
+    whatsappAvailable: true,
+    favorite: false,
+    createdAt: new Date().toISOString(),
+  };
+  const next = [created, ...existing];
+  savePersistentWaContacts(next, storage);
+  return { contacts: next, created };
+}
+
+export function deletePersistentWaContact(
+  existing: readonly JarvisContact[],
+  contactId: string,
+  storage?: WaStorageLike,
+): JarvisContact[] {
+  const next = existing.filter((c) => c.id !== contactId);
+  savePersistentWaContacts(next, storage);
+  if (SEED_DEMO_CONTACT_IDS.has(contactId) && next.every((c) => !SEED_DEMO_CONTACT_IDS.has(c.id))) {
+    resolveStore(storage)?.setItem(WA_DEMO_CLEARED_KEY, 'true');
+  }
+  return next;
+}
+
+export const SEED_DEMO_NOTIF_IDS: ReadonlySet<string> = new Set(['wn-1', 'wn-2', 'wn-3']);
+
+export function clearDemoWaContactsAndThreads(
+  existingContacts: readonly JarvisContact[],
+  existingThreads: readonly WaThreadRecord[],
+  storage?: WaStorageLike,
+): { contacts: JarvisContact[]; threads: WaThreadRecord[] } {
+  const store = resolveStore(storage);
+  try {
+    store?.setItem(WA_DEMO_CLEARED_KEY, 'true');
+  } catch {
+    // Ignore storage errors
+  }
+  const contacts = existingContacts.filter((c) => !SEED_DEMO_CONTACT_IDS.has(c.id));
+  const threads = existingThreads.filter((t) => !SEED_DEMO_THREAD_IDS.has(t.id));
+  savePersistentWaContacts(contacts, store ?? undefined);
+  saveWaThreads(threads, store ?? undefined);
+  if (store) {
+    try {
+      const rawNotifs = store.getItem(WA_NOTIFS_STORAGE_KEY);
+      if (rawNotifs) {
+        const parsed = JSON.parse(rawNotifs) as WaNotificationItem[];
+        if (Array.isArray(parsed)) {
+          store.setItem(
+            WA_NOTIFS_STORAGE_KEY,
+            JSON.stringify(parsed.filter((n) => !SEED_DEMO_NOTIF_IDS.has(n.id))),
+          );
+        }
+      } else {
+        store.setItem(WA_NOTIFS_STORAGE_KEY, '[]');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  } else if (typeof window !== 'undefined') {
+    const filteredNotifs = loadWaNotifications().filter((n) => !SEED_DEMO_NOTIF_IDS.has(n.id));
+    saveWaNotifications(filteredNotifs);
+  }
+  return { contacts, threads };
 }
 
 export function loadWaNotifications(): WaNotificationItem[] {
   if (typeof window === 'undefined') return buildSeedWaNotifications();
   try {
     const raw = window.localStorage.getItem(WA_NOTIFS_STORAGE_KEY);
-    if (!raw) return buildSeedWaNotifications();
+    if (raw === null) {
+      return isWaDemoContactsCleared() ? [] : buildSeedWaNotifications();
+    }
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed)
       ? (parsed as WaNotificationItem[])
-      : buildSeedWaNotifications();
+      : isWaDemoContactsCleared()
+        ? []
+        : buildSeedWaNotifications();
   } catch {
-    return buildSeedWaNotifications();
+    return isWaDemoContactsCleared() ? [] : buildSeedWaNotifications();
   }
 }
 

@@ -142,11 +142,12 @@ export function HorizontalModeDeck({
       gestureRef.current = null;
       return;
     }
-    if (isInteractiveSwipeBlocked(e.target)) {
+    const touch = e.touches[0];
+    // Reserve left-edge swipes (x <= 28px) exclusively for GlobalGestureShell Side Menu
+    if (touch.clientX <= 28 || isInteractiveSwipeBlocked(e.target)) {
       gestureRef.current = null;
       return;
     }
-    const touch = e.touches[0];
     gestureRef.current = {
       startX: touch.clientX,
       startY: touch.clientY,
