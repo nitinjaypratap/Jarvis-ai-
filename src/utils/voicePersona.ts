@@ -154,6 +154,36 @@ export interface VoiceTtsConfig {
   pitch: number;
   rate: number;
   volume: number;
+  warmth?: number;
+  expressiveness?: number;
+}
+
+export function computeEffectiveVoiceAudioParams(params: {
+  pitch: number;
+  rate: number;
+  volume: number;
+  warmth?: number;
+  expressiveness?: number;
+}): { pitch: number; rate: number; volume: number } {
+  const warmth = typeof params.warmth === 'number' ? Math.max(0, Math.min(1, params.warmth)) : 0.7;
+  const expressiveness =
+    typeof params.expressiveness === 'number'
+      ? Math.max(0.2, Math.min(1, params.expressiveness))
+      : 0.72;
+  // Higher warmth softens tempo slightly and rounds vocal edge; higher expressiveness adds lift.
+  const warmthRateDelta = (warmth - 0.5) * -0.06;
+  const expPitchDelta = (expressiveness - 0.65) * 0.14;
+  const expRateDelta = (expressiveness - 0.65) * 0.05;
+  const effectivePitch = Number(
+    Math.max(0.65, Math.min(1.65, params.pitch + expPitchDelta)).toFixed(2),
+  );
+  const effectiveRate = Number(
+    Math.max(0.65, Math.min(1.45, params.rate + warmthRateDelta + expRateDelta)).toFixed(2),
+  );
+  const effectiveVolume = Number(
+    Math.max(0.4, Math.min(1.0, params.volume * (0.94 + warmth * 0.06))).toFixed(2),
+  );
+  return { pitch: effectivePitch, rate: effectiveRate, volume: effectiveVolume };
 }
 
 export interface NeuralVoiceDnaProfile {
@@ -361,10 +391,20 @@ export function loadVoiceTtsConfig(): VoiceTtsConfig {
         typeof parsed.rate === 'number' && Number.isFinite(parsed.rate)
           ? Math.max(0.5, Math.min(2, parsed.rate))
           : presetForValid.rate,
-      volume:
+    volume:
         typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
           ? Math.max(0, Math.min(1, parsed.volume))
           : presetForValid.volume,
+      warmth:
+        typeof parsed.warmth === 'number' && Number.isFinite(parsed.warmth)
+          ? Math.max(0, Math.min(1, parsed.warmth))
+          : validPersona === 'girlfriend'
+            ? 0.9
+            : 0.62,
+      expressiveness:
+        typeof parsed.expressiveness === 'number' && Number.isFinite(parsed.expressiveness)
+          ? Math.max(0.2, Math.min(1, parsed.expressiveness))
+          : 0.74,
     };
   } catch {
     return defaults;
@@ -400,10 +440,12 @@ export function applyActivePersonaSelection(personaId: VoiceMoodId): VoiceTtsCon
 }
 
 const FEMALE_VOICE_HINTS =
-  /\b(female|woman|zira|samantha|victoria|karen|moira|tessa|veena|heera|kalpana|priya|aditi|raveena|susan|hazel|linda|catherine|serena|amelie|alice|anna|maria|sara|sarah|natasha|aria|jenny|sonia|neerja|swara|ava|emma|allison|kate)\b/i;
+  /\b(female|woman|zira|samantha|victoria|karen|moira|tessa|veena|heera|kalpana|priya|aditi|raveena|susan|hazel|linda|catherine|serena|amelie|alice|anna|maria|sara|sarah|natasha|aria|jenny|sonia|neerja|swara|ava|emma|allison|kate|lekha|kavya|ananya|isha|maya|meera|nisha|pooja|divya|google\s+हिन्दी|google\s+us\s+english|google\s+uk\s+english\s+female)\b/i;
 
 const MALE_VOICE_HINTS =
-  /\b(male|man|david|mark|daniel|george|james|alex|fred|rishi|prabhat|madhur|guy|christopher|eric|ryan|thomas|oliver|aaron|nathan|arthur|lee|bruce|gordon|richard|william|john|michael|paul)\b/i;
+  /\b(male|man|david|mark|daniel|george|james|alex|fred|rishi|prabhat|madhur|guy|christopher|eric|ryan|thomas|oliver|aaron|nathan|arthur|lee|bruce|gordon|richard|william|john|michael|paul|google\s+uk\s+english\s+male)\b/i;
+
+const NATURAL_QUALITY_HINTS = /\b(natural|neural|online|enhanced|premium|studio|wavenet|google)\b/i;
 
 export function selectBestVoiceForPersona<
   T extends { name: string; lang: string },
@@ -420,27 +462,35 @@ export function selectBestVoiceForPersona<
     if (exact) return exact;
   }
 
-  const hintPrefix = (langHint || 'en').slice(0, 2).toLowerCase();
-  const langMatches = voices.filter((v) => (v.lang || '').toLowerCase().startsWith(hintPrefix));
-  const pool = langMatches.length > 0 ? langMatches : voices;
+  const hintLower = (langHint || 'en').toLowerCase();
+  const hintPrefix = hintLower.slice(0, 2);
 
-  if (gender === 'female') {
-    const exactLangFemale = pool.find((v) => FEMALE_VOICE_HINTS.test(v.name));
-    if (exactLangFemale) return exactLangFemale;
-    const anyFemale = voices.find((v) => FEMALE_VOICE_HINTS.test(v.name));
-    if (anyFemale) return anyFemale;
-  } else if (gender === 'male') {
-    const exactLangMale = pool.find(
-      (v) => MALE_VOICE_HINTS.test(v.name) && !FEMALE_VOICE_HINTS.test(v.name),
-    );
-    if (exactLangMale) return exactLangMale;
-    const anyMale = voices.find(
-      (v) => MALE_VOICE_HINTS.test(v.name) && !FEMALE_VOICE_HINTS.test(v.name),
-    );
-    if (anyMale) return anyMale;
-  }
+  const scored = voices.map((v) => {
+    const name = v.name || '';
+    const lang = (v.lang || '').toLowerCase();
+    let score = 0;
 
-  return pool[0] || voices[0];
+    if (lang === hintLower) score += 25;
+    else if (lang.startsWith(hintPrefix)) score += 16;
+    else if (hintPrefix === 'en' && lang.startsWith('hi')) score += 8;
+
+    const isFemale = FEMALE_VOICE_HINTS.test(name);
+    const isMale = MALE_VOICE_HINTS.test(name) && !isFemale;
+
+    if (gender === 'female') {
+      if (isFemale) score += 50;
+      if (isMale) score -= 30;
+    } else if (gender === 'male') {
+      if (isMale) score += 50;
+      if (isFemale) score -= 25;
+    }
+
+    if (NATURAL_QUALITY_HINTS.test(name)) score += 12;
+    return { voice: v, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.voice || voices[0];
 }
 
 export function getTimeGreetingWindow(date: Date = new Date()): GreetingWindow {

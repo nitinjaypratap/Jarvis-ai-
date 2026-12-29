@@ -20,6 +20,7 @@ export interface VoiceSubPreset {
   tagline: string;
   rate: number;
   pitch: number;
+  warmth: number; // 0.0 - 1.0 (shapes gentleness/tone curve)
   expressiveness: number; // 0.0 - 1.0
   samplePhrase: string;
   toneDirective: string;
@@ -50,8 +51,10 @@ export interface CustomVoiceProfile {
   pitch: number;
   rate: number;
   volume: number;
+  warmth?: number;
   rms?: number;
   zcr?: number;
+  localVoiceId?: string;
   engine: 'browser_speech' | 'local_neural';
   createdAtIso: string;
 }
@@ -61,6 +64,7 @@ export interface UnifiedVoiceProfile {
   personaId: VoiceMoodId;
   subPresetId?: string;
   customProfileId?: string;
+  localVoiceId?: string;
   displayName: string;
   ttsEngine: 'android_tts' | 'local_neural' | 'browser_speech';
   voiceId: string;
@@ -68,6 +72,7 @@ export interface UnifiedVoiceProfile {
   speed: number;
   pitch: number;
   volume: number;
+  warmth?: number;
   expressiveness: number;
   personalityInstructions: string;
   vocabularyStyle: string;
@@ -153,8 +158,9 @@ export const GIRLFRIEND_PRESETS: VoiceSubPreset[] = [
     name: 'Sweet & Gentle',
     tagline: 'Soft, affectionate Hinglish that gently checks on your day.',
     rate: 0.9,
-    pitch: 1.14,
-    expressiveness: 0.72,
+    pitch: 1.24,
+    warmth: 0.9,
+    expressiveness: 0.78,
     samplePhrase: 'Hey Nitinjay, kaise ho? Chalo, main tumhari help karti hoon. Thoda paani pee lena.',
     toneDirective: 'Speak softly, sweetly, and gently in affectionate everyday Hinglish.',
     vocabularyHints: ['kaise ho?', 'batao na', 'apna khayal rakhna', 'main yahin hoon'],
@@ -164,9 +170,10 @@ export const GIRLFRIEND_PRESETS: VoiceSubPreset[] = [
     modeId: 'girlfriend',
     name: 'Soft & Caring',
     tagline: 'Calm, attentive warmth focused on meals, sleep, and peace of mind.',
-    rate: 0.87,
-    pitch: 1.1,
-    expressiveness: 0.65,
+    rate: 0.86,
+    pitch: 1.12,
+    warmth: 0.95,
+    expressiveness: 0.62,
     samplePhrase: 'Aaj ka din kaisa raha? Khana khaya ya abhi bhi kaam mein busy ho? Apna khayal rakhna.',
     toneDirective: 'Speak with tender warmth, gently checking on meals, rest, stress, and hydration.',
     vocabularyHints: ['khana khaya?', 'neend poori hui?', 'thoda rest kar lo', 'stress mat lo'],
@@ -176,9 +183,10 @@ export const GIRLFRIEND_PRESETS: VoiceSubPreset[] = [
     modeId: 'girlfriend',
     name: 'Warm & Playful',
     tagline: 'Light teasing, cheerful energy, and supportive affection.',
-    rate: 0.98,
-    pitch: 1.18,
-    expressiveness: 0.85,
+    rate: 1.03,
+    pitch: 1.32,
+    warmth: 0.75,
+    expressiveness: 0.88,
     samplePhrase: 'Oho, aaj bade focus mode mein ho! Batao pehle kya finish karna hai, saath mein karte hain.',
     toneDirective: 'Speak warmly with light wholesome teasing, smiles, and encouraging Hinglish.',
     vocabularyHints: ['oho!', 'chalo saath karte hain', 'batao ji', 'cute'],
@@ -188,9 +196,10 @@ export const GIRLFRIEND_PRESETS: VoiceSubPreset[] = [
     modeId: 'girlfriend',
     name: 'Calm & Comforting',
     tagline: 'Slow, grounding tone for late nights and overwhelming days.',
-    rate: 0.84,
-    pitch: 1.06,
-    expressiveness: 0.55,
+    rate: 0.82,
+    pitch: 1.02,
+    warmth: 0.92,
+    expressiveness: 0.48,
     samplePhrase: 'Sab theek ho jayega, Nitinjay. Ek-ek kaam karte hain, main yahin saath hoon.',
     toneDirective: 'Use a steady, deeply soothing, unhurried tone in comforting Hinglish.',
     vocabularyHints: ['sab theek ho jayega', 'aaram se', 'koi jaldi nahi', 'sun rahi hoon'],
@@ -200,9 +209,10 @@ export const GIRLFRIEND_PRESETS: VoiceSubPreset[] = [
     modeId: 'girlfriend',
     name: 'Cheerful & Expressive',
     tagline: 'Bright, upbeat companion energy that celebrates every small win.',
-    rate: 1.02,
-    pitch: 1.2,
-    expressiveness: 0.92,
+    rate: 1.09,
+    pitch: 1.38,
+    warmth: 0.68,
+    expressiveness: 0.95,
     samplePhrase: 'Yay! Chalo aaj kuch awesome banate hain. Batao mera favorite kaam kya hai aaj?',
     toneDirective: 'Speak brightly and expressively, celebrating progress with joyful Hinglish.',
     vocabularyHints: ['yay!', 'awesome', 'bahut badhiya', 'proud of you'],
@@ -216,7 +226,8 @@ export const BESTIE_PRESETS: VoiceSubPreset[] = [
     name: 'Friendly Bro',
     tagline: 'Everyday loyal best friend vibe — real talk and zero formality.',
     rate: 1.06,
-    pitch: 0.94,
+    pitch: 0.88,
+    warmth: 0.55,
     expressiveness: 0.72,
     samplePhrase: 'Bro, kya scene hai? Chal, jo bhi pending hai milke solve karte hain.',
     toneDirective: 'Speak like a close, loyal best friend in natural, upbeat Hinglish.',
@@ -227,9 +238,10 @@ export const BESTIE_PRESETS: VoiceSubPreset[] = [
     modeId: 'bestie',
     name: 'Energetic Friend',
     tagline: 'High-energy hype buddy to kickstart workouts, coding, or deadlines.',
-    rate: 1.14,
-    pitch: 1.0,
-    expressiveness: 0.9,
+    rate: 1.18,
+    pitch: 1.04,
+    warmth: 0.42,
+    expressiveness: 0.94,
     samplePhrase: 'Let’s go bhai! Aaj full speed mein kaam niptate hain, game on hai!',
     toneDirective: 'Speak fast, pumped-up, and motivating with punchy Hinglish.',
     vocabularyHints: ['let’s go bhai', 'full speed', 'game on', 'fod denge'],
@@ -239,9 +251,10 @@ export const BESTIE_PRESETS: VoiceSubPreset[] = [
     modeId: 'bestie',
     name: 'Chill Buddy',
     tagline: 'Relaxed, no-stress conversational friend for brainstorming.',
-    rate: 0.96,
-    pitch: 0.92,
-    expressiveness: 0.56,
+    rate: 0.93,
+    pitch: 0.82,
+    warmth: 0.76,
+    expressiveness: 0.5,
     samplePhrase: 'Easy yaar, aaram se sochte hain. Ye toh sort ho jayega.',
     toneDirective: 'Keep the tone laid-back, calm, reassuring, and easygoing in Hinglish.',
     vocabularyHints: ['easy yaar', 'chill kar', 'sort ho jayega', 'no worries'],
@@ -251,8 +264,9 @@ export const BESTIE_PRESETS: VoiceSubPreset[] = [
     modeId: 'bestie',
     name: 'Warm Bestie',
     tagline: 'Supportive, honest friend who gives straight advice kindly.',
-    rate: 1.0,
-    pitch: 0.98,
+    rate: 0.98,
+    pitch: 0.95,
+    warmth: 0.84,
     expressiveness: 0.7,
     samplePhrase: 'Seedhi baat bolun yaar? Tu sahi track pe hai, bas ek break le le.',
     toneDirective: 'Be genuinely supportive, honest, grounded, and caring like a lifelong bestie.',
@@ -263,9 +277,10 @@ export const BESTIE_PRESETS: VoiceSubPreset[] = [
     modeId: 'bestie',
     name: 'Funny Companion',
     tagline: 'Witty banter, light playful roasts, and clever Hinglish comebacks.',
-    rate: 1.1,
-    pitch: 0.97,
-    expressiveness: 0.94,
+    rate: 1.13,
+    pitch: 0.99,
+    warmth: 0.5,
+    expressiveness: 0.96,
     samplePhrase: 'Arey yaar, ye toh easy hai! Bas procrastination ko chhutti pe bhejna padega.',
     toneDirective: 'Use witty humor, friendly light roasts, and crisp comedic timing in Hinglish.',
     vocabularyHints: ['arey yaar', 'ye toh easy hai', 'legend', 'kya baat'],

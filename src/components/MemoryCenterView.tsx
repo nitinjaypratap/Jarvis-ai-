@@ -14,11 +14,17 @@ import type { MemoryCategory, MemoryEntry, MemoryLayer } from '../types/jarvis';
 import {
   buildAiContextMemoryDigest,
   containsSensitiveMemoryContent,
+  DEFAULT_MEMORY_LAYER_SETTINGS,
+  isMemoryLayerEnabled,
+  type MemoryLayerSettings,
 } from '../utils/jarvisV2Engine';
 import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface MemoryCenterViewProps {
   memories: MemoryEntry[];
+  layerSettings?: MemoryLayerSettings;
+  onToggleLayer?: (layer: MemoryLayer, enabled: boolean) => void;
+  onClearLayer?: (layer: MemoryLayer) => void;
   onAddMemory: (input: { layer: MemoryLayer; category: MemoryCategory; key: string; value: string }) => void;
   onEditMemory?: (id: string, patch: { key: string; value: string; category: MemoryCategory }) => void;
   onPromoteToLongTerm: (id: string) => void;
@@ -29,18 +35,18 @@ interface MemoryCenterViewProps {
 const LAYERS: Array<{ id: MemoryLayer; title: string; subtitle: string }> = [
   {
     id: 'short_term',
-    title: 'Short Term Memory',
-    subtitle: 'Active session signals, recent entities, and transient shortcuts (latest 12)',
+    title: 'Short-Term Memory',
+    subtitle: 'Tracks recent session signals and immediate actions.',
   },
   {
     id: 'long_term',
-    title: 'Long Term Memory',
-    subtitle: 'User preferences, favorite apps, important information, and custom commands',
+    title: 'Long-Term Memory',
+    subtitle: 'Stores saved user preferences, habits, and recurring commands.',
   },
   {
     id: 'ai_context',
-    title: 'AI Context Memory',
-    subtitle: 'Conversation summaries and pinned context passed to JARVIS AI',
+    title: 'AI Context',
+    subtitle: 'Injects relevant recent conversation history into active responses.',
   },
 ];
 
@@ -59,6 +65,9 @@ const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
 
 export function MemoryCenterView({
   memories,
+  layerSettings = DEFAULT_MEMORY_LAYER_SETTINGS,
+  onToggleLayer,
+  onClearLayer,
   onAddMemory,
   onEditMemory,
   onPromoteToLongTerm,
@@ -77,6 +86,7 @@ export function MemoryCenterView({
   const [editValue, setEditValue] = useState('');
   const [editCategory, setEditCategory] = useState<MemoryCategory>('preference');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [confirmClearLayer, setConfirmClearLayer] = useState<MemoryLayer | null>(null);
 
   const layerEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -92,7 +102,11 @@ export function MemoryCenterView({
     });
   }, [memories, activeLayer, categoryFilter, searchQuery]);
 
-  const digest = useMemo(() => buildAiContextMemoryDigest(memories, 8), [memories]);
+  const digest = useMemo(
+    () => buildAiContextMemoryDigest(memories, 8, layerSettings),
+    [memories, layerSettings],
+  );
+  const activeLayerEnabled = isMemoryLayerEnabled(activeLayer, layerSettings);
 
   const handleSubmit = (e: React.FormEvent, allowSensitiveOverride = false) => {
     e.preventDefault();
@@ -178,41 +192,119 @@ export function MemoryCenterView({
         )}
       </div>
 
-      {/* Layer Selector Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4" role="tablist" aria-label="Memory layers">
+      {/* Three-Layer Memory Settings Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4" aria-label="Three-Layer Memory settings">
         {LAYERS.map((layer) => {
           const count = memories.filter((m) => m.layer === layer.id).length;
           const active = activeLayer === layer.id;
+          const enabled = isMemoryLayerEnabled(layer.id, layerSettings);
+          const confirmingClear = confirmClearLayer === layer.id;
           return (
-            <button
+            <div
               key={layer.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveLayer(layer.id)}
-              className={`p-4 text-left rounded-xl border transition-colors cursor-pointer ${
+              data-testid={`memory-layer-card-${layer.id}`}
+              className={`p-4 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${
                 active
-                  ? 'glass-panel border-sky-400/50 bg-sky-500/10'
+                  ? 'glass-panel border-sky-400/55 bg-sky-500/10'
                   : 'glass-panel-muted hover:border-slate-700'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-100">{layer.title}</span>
-                <span className="font-mono text-xs text-sky-300 tabular-nums">{count}</span>
+              <div className="space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold text-slate-100">{layer.title}</h2>
+                    <span className="font-mono text-[11px] text-sky-300 tabular-nums">
+                      {count} {count === 1 ? 'item' : 'items'} · {enabled ? 'Active' : 'Paused'}
+                    </span>
+                  </div>
+                  {onToggleLayer && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={`Toggle ${layer.title}`}
+                      data-testid={`memory-layer-toggle-${layer.id}`}
+                      onClick={() => onToggleLayer(layer.id, !enabled)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer shrink-0 transition-colors ${
+                        enabled
+                          ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                          : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {enabled ? 'ON' : 'OFF'}
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">{layer.subtitle}</p>
               </div>
-              <p className="text-xs text-slate-400 mt-1">{layer.subtitle}</p>
-            </button>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => setActiveLayer(layer.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border ${
+                    active
+                      ? 'bg-sky-400 text-slate-950 border-sky-300'
+                      : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-sky-400/40'
+                  }`}
+                >
+                  {active ? 'Viewing' : 'View'}
+                </button>
+
+                {onClearLayer && count > 0 && (
+                  confirmingClear ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid={`memory-layer-confirm-clear-${layer.id}`}
+                        onClick={() => {
+                          onClearLayer(layer.id);
+                          setConfirmClearLayer(null);
+                        }}
+                        className="px-2 py-1 rounded-md text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-500 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearLayer(null)}
+                        className="px-2 py-1 rounded-md text-[11px] text-slate-300 bg-slate-800 hover:bg-slate-700 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`memory-layer-clear-${layer.id}`}
+                      onClick={() => setConfirmClearLayer(layer.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      Clear
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
           );
         })}
       </div>
 
       {/* Add Memory Form */}
       <section className="glass-panel rounded-xl p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Database className="w-4 h-4 text-sky-400" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-slate-100">
-            Save Memory Entry in {LAYERS.find((l) => l.id === activeLayer)?.title}
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Database className="w-4 h-4 text-sky-400" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-slate-100">
+              Save Memory Entry in {LAYERS.find((l) => l.id === activeLayer)?.title}
+            </h2>
+          </div>
+          {!activeLayerEnabled && (
+            <span className="text-[11px] font-medium text-amber-300 bg-amber-500/10 border border-amber-400/35 px-2.5 py-1 rounded-lg">
+              This layer is currently paused — turn it ON to resume recording &amp; injection.
+            </span>
+          )}
         </div>
 
         <form onSubmit={(e) => handleSubmit(e, false)} className="grid grid-cols-1 md:grid-cols-12 gap-3">

@@ -23,13 +23,19 @@ import { resolveApiUrl } from '../lib/api';
 import {
   PIPELINE_STAGES,
   STEP_ACTION_OPTIONS,
+  applyStepActionUpdate,
+  createStepForAction,
   decomposeGoalLocally,
+  getDefaultLabelForAction,
   inferAgentForAction,
   inferStageForAction,
+  loadActivePipeline,
   loadCommandRoutines,
   moveStep,
   requiresStepConfirmation,
+  saveActivePipeline,
   saveCommandRoutines,
+  upsertSavedRoutine,
   type ExecutableCommandStep,
   type ExecutableStepActionType,
   type OrchestratorAgentName,
@@ -90,9 +96,13 @@ export function CommandsView({
   onSpeakConfirmation,
   onLogTerminal,
 }: CommandsViewProps) {
-  const [goalInput, setGoalInput] = useState('');
-  const [routineTitle, setRoutineTitle] = useState('');
-  const [steps, setSteps] = useState<ExecutableCommandStep[]>([]);
+  const initialDraft = useMemo(() => loadActivePipeline(), []);
+  const [activeRoutineId, setActiveRoutineId] = useState<string | null>(
+    () => initialDraft?.routineId ?? null,
+  );
+  const [goalInput, setGoalInput] = useState(() => initialDraft?.goal ?? '');
+  const [routineTitle, setRoutineTitle] = useState(() => initialDraft?.title ?? '');
+  const [steps, setSteps] = useState<ExecutableCommandStep[]>(() => initialDraft?.steps ?? []);
   const [routines, setRoutines] = useState<SavedCommandRoutine[]>(() => loadCommandRoutines());
   const [isDecomposing, setIsDecomposing] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
@@ -121,9 +131,52 @@ export function CommandsView({
   const goalInputRef = useRef<HTMLInputElement | null>(null);
   const routineTitleRef = useRef<HTMLInputElement | null>(null);
 
+  const persistActiveDraft = (
+    nextSteps: ExecutableCommandStep[],
+    nextTitle = routineTitle,
+    nextGoal = goalInput,
+    nextRoutineId = activeRoutineId,
+  ) => {
+    saveActivePipeline({
+      routineId: nextRoutineId,
+      title: nextTitle,
+      goal: nextGoal,
+      steps: nextSteps,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   useEffect(() => {
     saveCommandRoutines(routines);
   }, [routines]);
+
+  useEffect(() => {
+    saveActivePipeline({
+      routineId: activeRoutineId,
+      title: routineTitle,
+      goal: goalInput,
+      steps,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [activeRoutineId, routineTitle, goalInput, steps]);
+
+  const activeNextStepInfo = useMemo(() => {
+    if (steps.length === 0) return null;
+    if (currentStepIndex >= 0 && steps[currentStepIndex]) {
+      return {
+        index: currentStepIndex,
+        step: steps[currentStepIndex],
+        state: 'running' as const,
+      };
+    }
+    const nextPendingIdx = steps.findIndex((s) => s.status === 'pending');
+    const idx = nextPendingIdx >= 0 ? nextPendingIdx : 0;
+    return {
+      index: idx,
+      step: steps[idx],
+      state: 'ready' as const,
+    };
+  }, [steps, currentStepIndex]);
 
   const progress = useMemo(() => {
     if (steps.length === 0) return { done: 0, total: 0, pct: 0 };
@@ -259,62 +312,152 @@ export function CommandsView({
   };
 
   const handleUpdateStep = (id: string, patch: Partial<ExecutableCommandStep>) => {
-    setSteps((prev) =>
-      prev.map((s) => {
-        if (s.id !== id) return s;
-        const nextAction = patch.action || s.action;
+    let nextTitle = routineTitle;
+    const nextSteps = steps.map((s, idx) => {
+      if (s.id !== id) return s;
+      if (patch.action && patch.action !== s.action) {
+        const replaced = applyStepActionUpdate(s, patch.action);
+        if (idx === 0 && /summarize\s+screen/i.test(routineTitle)) {
+          nextTitle = getDefaultLabelForAction(patch.action);
+        }
         return {
-          ...s,
-          ...patch,
-          stage: patch.stage ?? (patch.action ? inferStageForAction(nextAction) : s.stage),
-          agent: patch.agent ?? (patch.action ? inferAgentForAction(nextAction) : s.agent),
+          ...replaced,
+          ...(patch.label !== undefined ? { label: patch.label } : {}),
+          ...(patch.param !== undefined ? { param: patch.param } : {}),
+          ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
+          ...(patch.agent !== undefined ? { agent: patch.agent } : {}),
         };
-      }),
+      }
+      const nextAction = patch.action || s.action;
+      return {
+        ...s,
+        ...patch,
+        stage: patch.stage ?? (patch.action ? inferStageForAction(nextAction) : s.stage),
+        agent: patch.agent ?? (patch.action ? inferAgentForAction(nextAction) : s.agent),
+      };
+    });
+    setSteps(nextSteps);
+    if (nextTitle !== routineTitle) setRoutineTitle(nextTitle);
+    persistActiveDraft(nextSteps, nextTitle, goalInput, activeRoutineId);
+    if (patch.action) {
+      setEmbedPreviewUrl(null);
+      setLastOutputPreview('');
+      lastOutputRef.current = '';
+      setStatusNote(`Updated step action to "${getDefaultLabelForAction(patch.action)}" and saved.`);
+    }
+  };
+
+  const handleSetPrimaryAction = (action: ExecutableStepActionType, paramOverride?: string) => {
+    const replacement = createStepForAction(action, paramOverride);
+    const nextSteps =
+      steps.length === 0
+        ? [replacement]
+        : [
+            replacement,
+            ...steps
+              .slice(1)
+              .filter((s) => s.action !== 'summarize_screen_speak' || action === 'summarize_screen_speak'),
+          ];
+    const nextTitle =
+      action === 'youtube_search'
+        ? `YouTube Auto-Play${replacement.param ? `: ${replacement.param}` : ''}`
+        : getDefaultLabelForAction(action);
+    const nextGoal =
+      action === 'youtube_search'
+        ? `YouTube Auto-Play ${replacement.param || 'lofi focus music'}`
+        : nextTitle;
+    setSteps(nextSteps);
+    setRoutineTitle(nextTitle);
+    setGoalInput(nextGoal);
+    setEmbedPreviewUrl(null);
+    setLastOutputPreview('');
+    lastOutputRef.current = '';
+    setCurrentStepIndex(-1);
+    persistActiveDraft(nextSteps, nextTitle, nextGoal, activeRoutineId);
+    if (activeRoutineId) {
+      const updatedRoutine: SavedCommandRoutine = {
+        id: activeRoutineId,
+        title: nextTitle,
+        goal: nextGoal,
+        steps: nextSteps.map((s) => ({ ...s, status: 'pending', resultNote: undefined })),
+        createdAt: new Date().toISOString(),
+      };
+      setRoutines((prev) => {
+        const nextList = upsertSavedRoutine(prev, updatedRoutine);
+        saveCommandRoutines(nextList);
+        return nextList;
+      });
+    }
+    setStatusNote(
+      `Primary action set to "${replacement.label}" — old "Summarize Screen" step replaced & saved.`,
     );
   };
 
   const handleDeleteStep = (id: string) => {
-    setSteps((prev) => prev.filter((s) => s.id !== id));
+    const nextSteps = steps.filter((s) => s.id !== id);
+    setSteps(nextSteps);
+    persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
   };
 
   const handleMove = (index: number, delta: -1 | 1) => {
-    setSteps((prev) => moveStep(prev, index, index + delta));
+    const nextSteps = moveStep(steps, index, index + delta);
+    setSteps(nextSteps);
+    persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
   };
 
   const handleAddStep = () => {
-    setSteps((prev) => [...prev, createEmptyStep()]);
+    const nextStep = createEmptyStep();
+    const nextSteps = [...steps, nextStep];
+    setSteps(nextSteps);
+    persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
+    setStatusNote(`Added Step ${nextSteps.length} (${nextStep.label}) and saved.`);
   };
 
   const handleResetStatuses = () => {
-    setSteps((prev) => prev.map((s) => ({ ...s, status: 'pending', resultNote: undefined })));
+    const nextSteps = steps.map((s) => ({ ...s, status: 'pending' as const, resultNote: undefined }));
+    setSteps(nextSteps);
     setCurrentStepIndex(-1);
     setEmbedPreviewUrl(null);
     setLastOutputPreview('');
     lastOutputRef.current = '';
+    persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
     setStatusNote('Pipeline reset to Pending.');
   };
 
   const handleSaveRoutine = () => {
     if (steps.length === 0) return;
-    const title = (routineTitle.trim() || goalInput.trim() || 'Saved Pipeline').slice(0, 60);
+    const title = (routineTitle.trim() || steps[0]?.label || goalInput.trim() || 'Saved Pipeline').slice(0, 60);
+    const id = activeRoutineId || `routine_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const cleanSteps = steps.map((s) => ({ ...s, status: 'pending' as const, resultNote: undefined }));
     const saved: SavedCommandRoutine = {
-      id: `routine_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id,
       title,
       goal: goalInput.trim() || title,
-      steps: steps.map((s) => ({ ...s, status: 'pending', resultNote: undefined })),
+      steps: cleanSteps,
       createdAt: new Date().toISOString(),
     };
-    setRoutines((prev) => [saved, ...prev]);
-    setStatusNote(`Saved pipeline "${title}".`);
+    setActiveRoutineId(id);
+    setSteps(cleanSteps);
+    const nextList = upsertSavedRoutine(routines, saved);
+    setRoutines(nextList);
+    saveCommandRoutines(nextList);
+    persistActiveDraft(cleanSteps, title, saved.goal, id);
+    setStatusNote(`Saved pipeline "${title}". Next run starts with Step #1: ${cleanSteps[0].label}.`);
   };
 
   const handleLoadRoutine = (routine: SavedCommandRoutine) => {
+    const cleanSteps = routine.steps.map((s) => ({ ...s, status: 'pending' as const, resultNote: undefined }));
+    setActiveRoutineId(routine.id);
     setGoalInput(routine.goal);
     setRoutineTitle(routine.title);
-    setSteps(routine.steps.map((s) => ({ ...s, status: 'pending', resultNote: undefined })));
+    setSteps(cleanSteps);
+    setCurrentStepIndex(-1);
+    setLastOutputPreview('');
+    lastOutputRef.current = '';
     setEmbedPreviewUrl(null);
     setUsingFallback(false);
-    setStatusNote(`Loaded pipeline "${routine.title}".`);
+    persistActiveDraft(cleanSteps, routine.title, routine.goal, routine.id);
+    setStatusNote(`Loaded pipeline "${routine.title}". Next step: ${cleanSteps[0]?.label || 'None'}.`);
   };
 
   const handleDeleteRoutine = (routine: SavedCommandRoutine) => {
@@ -661,7 +804,40 @@ export function CommandsView({
           )}
         </div>
       </div>
-
+      {/* Active Saved Next-Step Indicator */}
+      <section
+        data-testid="active-next-step-indicator"
+        className="glass-panel rounded-xl px-4 py-3 border border-cyan-500/35 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+      >
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-[11px] font-mono uppercase tracking-wide text-cyan-300">
+            {activeNextStepInfo?.state === 'running'
+              ? 'Running Now'
+              : 'Saved Next Step to Run'}
+          </p>
+          {activeNextStepInfo ? (
+            <p className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+              #{activeNextStepInfo.index + 1} · {activeNextStepInfo.step.label}
+              {activeNextStepInfo.step.param ? ` (${activeNextStepInfo.step.param})` : ''}
+            </p>
+          ) : (
+            <p className="text-xs text-slate-400">
+              No active step queued yet. Pick a primary action or build a pipeline below.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={isRunning}
+            data-testid="quick-set-youtube-autoplay-btn"
+            onClick={() => handleSetPrimaryAction('youtube_search', 'lofi focus music')}
+            className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 cursor-pointer disabled:opacity-50"
+          >
+            Set Primary: YouTube Auto-Play
+          </button>
+        </div>
+      </section>
       {/* Inline Action Approval Card */}
       {pendingApproval && (
         <section

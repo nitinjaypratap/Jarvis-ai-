@@ -136,11 +136,16 @@ import {
 } from './utils/terminalCli';
 import {
   buildAiContextMemoryDigest,
+  clearMemoriesForLayer,
   contactToMatch,
   createActivityEntry,
+  isMemoryLayerEnabled,
+  loadMemoryLayerSettings,
+  saveMemoryLayerSettings,
   searchJarvisContacts,
   shouldRequireSecurityConfirmation,
   upsertThreeLayerMemory,
+  type MemoryLayerSettings,
 } from './utils/jarvisV2Engine';
 import { buildAgentCollaborationTrace } from './utils/multiAgentEngine';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -434,6 +439,9 @@ export function AppContent() {
   const [showAppCentreGrid, setShowAppCentreGrid] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState<JarvisWorkspaceState>(loadLocalWorkspace);
+  const [memoryLayerSettings, setMemoryLayerSettings] = useState<MemoryLayerSettings>(() =>
+    loadMemoryLayerSettings(),
+  );
   const [settings, setSettings] = useState<JarvisSettingsState>(loadLocalSettings);
   const [homeConfig, setHomeConfig] = useState<HomeStudioConfig>(() => loadHomeStudioConfig());
   const [bannerWallpaper, setBannerWallpaper] = useState<CustomBannerWallpaperConfig>(() =>
@@ -1844,15 +1852,55 @@ export function AppContent() {
     [deleteItemIfSignedIn],
   );
 
+  const handleToggleMemoryLayer = useCallback(
+    (layer: MemoryLayer, enabled: boolean) => {
+      setMemoryLayerSettings((prev) => {
+        const next: MemoryLayerSettings =
+          layer === 'short_term'
+            ? { ...prev, shortTermEnabled: enabled }
+            : layer === 'long_term'
+              ? { ...prev, longTermEnabled: enabled }
+              : { ...prev, aiContextEnabled: enabled };
+        saveMemoryLayerSettings(next);
+        return next;
+      });
+      logActivity(
+        'Memory Layer Updated',
+        `${layer.replace(/_/g, ' ')} turned ${enabled ? 'ON' : 'OFF'}`,
+        'system',
+      );
+    },
+    [logActivity],
+  );
+
+  const handleClearMemoryLayer = useCallback(
+    (layer: MemoryLayer) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        memories: clearMemoriesForLayer(prev.memories, layer),
+      }));
+      logActivity('Cleared Memory Layer', `Removed ${layer.replace(/_/g, ' ')} entries`, 'system');
+    },
+    [logActivity],
+  );
+
   const handleAddMemory = useCallback(
     (input: { layer: MemoryLayer; category: MemoryCategory; key: string; value: string }) => {
+      if (!isMemoryLayerEnabled(input.layer, memoryLayerSettings)) {
+        logActivity(
+          'Memory Layer Paused',
+          `Skipped saving to ${input.layer.replace(/_/g, ' ')} (paused)`,
+          'system',
+        );
+        return;
+      }
       setWorkspace((prev) => ({
         ...prev,
         memories: upsertThreeLayerMemory(prev.memories, input),
       }));
       logActivity('Updated 3-Layer Memory', `${input.layer}: ${input.key}`, 'system');
     },
-    [logActivity],
+    [logActivity, memoryLayerSettings],
   );
 
   const handlePromoteMemory = useCallback((id: string) => {
@@ -2358,12 +2406,14 @@ export function AppContent() {
     const id = `wf_coding_${Date.now()}`;
     setWorkspace((prev) => ({
       ...prev,
-      memories: upsertThreeLayerMemory(prev.memories, {
-        layer: 'short_term',
-        category: 'workflow',
-        key: 'Active Workspace Mode',
-        value: 'Coding Mode (VS Code, Chrome, GitHub, Focus Mode, Brightness 75%, Volume 35%)',
-      }),
+      memories: memoryLayerSettings.shortTermEnabled
+        ? upsertThreeLayerMemory(prev.memories, {
+            layer: 'short_term',
+            category: 'workflow',
+            key: 'Active Workspace Mode',
+            value: 'Coding Mode (VS Code, Chrome, GitHub, Focus Mode, Brightness 75%, Volume 35%)',
+          })
+        : prev.memories,
       workflows: [
         {
           id,
@@ -3154,16 +3204,18 @@ export function AppContent() {
         logActivity('Voice Command', rawCommand, 'voice');
       }
 
-      // Record in Short-Term Memory
-      setWorkspace((prev) => ({
-        ...prev,
-        memories: upsertThreeLayerMemory(prev.memories, {
-          layer: 'short_term',
-          category: 'frequent_command',
-          key: 'Last Command',
-          value: rawCommand.slice(0, 120),
-        }),
-      }));
+      // Record in Short-Term Memory only when Short-Term Memory is enabled
+      if (memoryLayerSettings.shortTermEnabled) {
+        setWorkspace((prev) => ({
+          ...prev,
+          memories: upsertThreeLayerMemory(prev.memories, {
+            layer: 'short_term',
+            category: 'frequent_command',
+            key: 'Last Command',
+            value: rawCommand.slice(0, 120),
+          }),
+        }));
+      }
 
       appendMessage({
         role: 'user',
@@ -3215,7 +3267,7 @@ export function AppContent() {
         try {
           const promptText = buildOnDevicePromptWithPersona(
             rawCommand,
-            buildAiContextMemoryDigest(workspace.memories, 6),
+            buildAiContextMemoryDigest(workspace.memories, 6, memoryLayerSettings),
             workspace.messages.slice(-4).map((m) => ({ role: m.role, text: m.text })),
           );
           const localRes = await generateLocalOnDeviceResponse(promptText);
@@ -3289,7 +3341,9 @@ export function AppContent() {
       setOrbState('reasoning');
       setFeelPhase('Thinking');
       try {
-        const memoryDigest = buildAiContextMemoryDigest(workspace.memories, 8);
+        const memoryDigest = memoryLayerSettings.aiContextEnabled
+          ? buildAiContextMemoryDigest(workspace.memories, 8, memoryLayerSettings)
+          : '';
         const keyStatus = getSavedGeminiKeyStatus();
         const useDirectGemini = keyStatus.hasKey || isDirectClientMode();
 
@@ -3464,6 +3518,7 @@ export function AppContent() {
       handleCancelPending,
       handleConfirmPending,
       logActivity,
+      memoryLayerSettings,
       settings.brain,
       settings.offlineModeForced,
       workspace.alarms,
@@ -3489,8 +3544,8 @@ export function AppContent() {
   const unreadWhatsappCount = workspace.whatsappThreads.reduce((sum, t) => sum + t.unreadCount, 0);
   const unreadNotifCount = workspace.notifications.filter((n) => n.unread).length;
   const memoryDigest = useMemo(
-    () => buildAiContextMemoryDigest(workspace.memories, 8),
-    [workspace.memories],
+    () => buildAiContextMemoryDigest(workspace.memories, 8, memoryLayerSettings),
+    [workspace.memories, memoryLayerSettings],
   );
   const activeProviderLabel = `${settings.brain.primaryBrain.toUpperCase()} (${settings.brain.reasoningMode})`;
 
@@ -4693,6 +4748,9 @@ export function AppContent() {
           {activeTab === 'memory' && (
             <MemoryCenterView
               memories={workspace.memories}
+              layerSettings={memoryLayerSettings}
+              onToggleLayer={handleToggleMemoryLayer}
+              onClearLayer={handleClearMemoryLayer}
               onAddMemory={handleAddMemory}
               onEditMemory={handleEditMemory}
               onPromoteToLongTerm={handlePromoteMemory}

@@ -101,8 +101,74 @@ export function inferMemoryCategory(key: string, value: string): MemoryCategory 
   return 'preference';
 }
 
-export function buildAiContextMemoryDigest(memories: MemoryEntry[], maxEntries = 8): string {
-  const ranked = [...memories]
+export interface MemoryLayerSettings {
+  shortTermEnabled: boolean;
+  longTermEnabled: boolean;
+  aiContextEnabled: boolean;
+}
+
+export const MEMORY_LAYER_SETTINGS_KEY = 'jarvis_memory_layer_settings_v1';
+
+export const DEFAULT_MEMORY_LAYER_SETTINGS: MemoryLayerSettings = {
+  shortTermEnabled: true,
+  longTermEnabled: true,
+  aiContextEnabled: true,
+};
+
+export function loadMemoryLayerSettings(): MemoryLayerSettings {
+  try {
+    const raw = localStorage.getItem(MEMORY_LAYER_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_MEMORY_LAYER_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<MemoryLayerSettings>;
+    return {
+      shortTermEnabled:
+        typeof parsed.shortTermEnabled === 'boolean' ? parsed.shortTermEnabled : true,
+      longTermEnabled:
+        typeof parsed.longTermEnabled === 'boolean' ? parsed.longTermEnabled : true,
+      aiContextEnabled:
+        typeof parsed.aiContextEnabled === 'boolean' ? parsed.aiContextEnabled : true,
+    };
+  } catch {
+    return { ...DEFAULT_MEMORY_LAYER_SETTINGS };
+  }
+}
+
+export function saveMemoryLayerSettings(settings: MemoryLayerSettings): void {
+  try {
+    localStorage.setItem(MEMORY_LAYER_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isMemoryLayerEnabled(
+  layer: MemoryLayer,
+  settings: MemoryLayerSettings = DEFAULT_MEMORY_LAYER_SETTINGS,
+): boolean {
+  if (layer === 'short_term') return settings.shortTermEnabled;
+  if (layer === 'long_term') return settings.longTermEnabled;
+  return settings.aiContextEnabled;
+}
+
+export function clearMemoriesForLayer(
+  memories: MemoryEntry[],
+  layer: MemoryLayer,
+): MemoryEntry[] {
+  return memories.filter((m) => m.layer !== layer);
+}
+
+export function buildAiContextMemoryDigest(
+  memories: MemoryEntry[],
+  maxEntries = 8,
+  settings?: MemoryLayerSettings,
+): string {
+  if (settings && !settings.aiContextEnabled) {
+    return 'AI Context injection is paused.';
+  }
+  const eligible = settings
+    ? memories.filter((m) => isMemoryLayerEnabled(m.layer, settings))
+    : memories;
+  const ranked = [...eligible]
     .sort((a, b) => {
       if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
       return b.updatedAt.localeCompare(a.updatedAt);

@@ -6,11 +6,14 @@ import type {
 } from '../types/jarvis';
 import { resolveApiUrl } from './api';
 import {
+  computeEffectiveVoiceAudioParams,
   getVoiceMoodPreset,
   loadVoiceTtsConfig,
   selectBestVoiceForPersona,
   type VoiceMoodId,
 } from '../utils/voicePersona';
+import { loadUnifiedVoiceProfile } from '../utils/v4Experience';
+import { speakViaLocalXtts, stopLocalXttsAudio } from './localVoiceServer';
 
 interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
@@ -316,7 +319,19 @@ export function speakNativeOrWeb(
   text: string,
   enabled: boolean,
   moodOverride?: VoiceMoodId,
-  options?: { onDone?: () => void },
+  options?: {
+    onDone?: () => void;
+    overrideParams?: {
+      pitch?: number;
+      rate?: number;
+      volume?: number;
+      warmth?: number;
+      expressiveness?: number;
+      voiceName?: string;
+      localVoiceId?: string;
+      skipLocalXtts?: boolean;
+    };
+  },
 ): void {
   if (!enabled || typeof window === 'undefined' || !text.trim()) {
     options?.onDone?.();
@@ -325,6 +340,7 @@ export function speakNativeOrWeb(
   const cfg = loadVoiceTtsConfig();
   const activePreset = getVoiceMoodPreset(moodOverride || cfg.personaId);
   const usingActivePersonaCfg = !moodOverride || moodOverride === cfg.personaId;
+  const ov = options?.overrideParams;
 
   let doneCalled = false;
   const finish = () => {
@@ -334,62 +350,102 @@ export function speakNativeOrWeb(
     options?.onDone?.();
   };
 
-  if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
-    try {
-      dispatchTtsState(true);
-      window.JarvisNative.speak(text);
-      const estMs = Math.min(9000, Math.max(1200, text.length * 60));
-      setTimeout(finish, estMs);
-      return;
-    } catch {
-      dispatchTtsState(false);
-      // Fall back to Web SpeechSynthesis
+  const basePitch = ov?.pitch ?? (usingActivePersonaCfg ? cfg.pitch : activePreset.pitch);
+  const baseRate = ov?.rate ?? (usingActivePersonaCfg ? cfg.rate : activePreset.rate);
+  const baseVolume = ov?.volume ?? (usingActivePersonaCfg ? cfg.volume : activePreset.volume);
+  const effectiveAudio = computeEffectiveVoiceAudioParams({
+    pitch: basePitch,
+    rate: baseRate,
+    volume: baseVolume,
+    warmth: ov?.warmth ?? (usingActivePersonaCfg ? cfg.warmth : undefined),
+    expressiveness:
+      ov?.expressiveness ?? (usingActivePersonaCfg ? cfg.expressiveness : undefined),
+  });
+
+  const speakFallback = () => {
+    if (window.JarvisNative && typeof window.JarvisNative.speak === 'function') {
+      try {
+        dispatchTtsState(true);
+        window.JarvisNative.speak(text);
+        const estMs = Math.min(9000, Math.max(1200, text.length * 60));
+        setTimeout(finish, estMs);
+        return;
+      } catch {
+        dispatchTtsState(false);
+        // Fall back to Web SpeechSynthesis
+      }
     }
+
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        stopLocalXttsAudio();
+        const utterance = new SpeechSynthesisUtterance(text);
+        const voices = window.speechSynthesis.getVoices();
+        const preferredName = ov?.voiceName ?? (usingActivePersonaCfg ? cfg.voiceName : '');
+        const matchedVoice = selectBestVoiceForPersona(
+          voices,
+          activePreset.gender,
+          preferredName,
+          activePreset.langHint,
+        );
+        if (matchedVoice) {
+          utterance.voice = matchedVoice;
+          if (matchedVoice.lang) utterance.lang = matchedVoice.lang;
+        } else {
+          utterance.lang = activePreset.langHint;
+        }
+        utterance.rate = effectiveAudio.rate;
+        utterance.pitch = effectiveAudio.pitch;
+        utterance.volume = effectiveAudio.volume;
+        const safetyTimer = setTimeout(
+          finish,
+          Math.min(12000, Math.max(2000, text.length * 85)),
+        );
+        utterance.onstart = () => dispatchTtsState(true);
+        utterance.onend = () => {
+          clearTimeout(safetyTimer);
+          finish();
+        };
+        utterance.onerror = () => {
+          clearTimeout(safetyTimer);
+          finish();
+        };
+        dispatchTtsState(true);
+        window.speechSynthesis.speak(utterance);
+        return;
+      } catch {
+        finish();
+        return;
+      }
+    }
+    finish();
+  };
+
+  // Route through local XTTSv2 server first when a cloned voice is active
+  const unified = !ov?.skipLocalXtts ? loadUnifiedVoiceProfile() : null;
+  const xttsVoiceId =
+    ov?.localVoiceId ||
+    (!ov?.skipLocalXtts && unified?.ttsEngine === 'local_neural' ? unified.localVoiceId : undefined);
+
+  if (xttsVoiceId) {
+    void speakViaLocalXtts({
+      text,
+      voiceId: xttsVoiceId,
+      language: activePreset.langHint,
+      speed: effectiveAudio.rate,
+      temperature: ov?.expressiveness ?? 0.72,
+      onStart: () => dispatchTtsState(true),
+      onEnd: finish,
+    }).then((res) => {
+      if (!res.ok) {
+        speakFallback();
+      }
+    });
+    return;
   }
 
-  if ('speechSynthesis' in window) {
-    try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      const voices = window.speechSynthesis.getVoices();
-      const preferredName = usingActivePersonaCfg ? cfg.voiceName : '';
-      const matchedVoice = selectBestVoiceForPersona(
-        voices,
-        activePreset.gender,
-        preferredName,
-        activePreset.langHint,
-      );
-      if (matchedVoice) {
-        utterance.voice = matchedVoice;
-        if (matchedVoice.lang) utterance.lang = matchedVoice.lang;
-      } else {
-        utterance.lang = activePreset.langHint;
-      }
-      utterance.rate = usingActivePersonaCfg ? cfg.rate : activePreset.rate;
-      utterance.pitch = usingActivePersonaCfg ? cfg.pitch : activePreset.pitch;
-      utterance.volume = usingActivePersonaCfg ? cfg.volume : activePreset.volume;
-      const safetyTimer = setTimeout(
-        finish,
-        Math.min(12000, Math.max(2000, text.length * 85)),
-      );
-      utterance.onstart = () => dispatchTtsState(true);
-      utterance.onend = () => {
-        clearTimeout(safetyTimer);
-        finish();
-      };
-      utterance.onerror = () => {
-        clearTimeout(safetyTimer);
-        finish();
-      };
-      dispatchTtsState(true);
-      window.speechSynthesis.speak(utterance);
-      return;
-    } catch {
-      finish();
-      return;
-    }
-  }
-  finish();
+  speakFallback();
 }
 
 export function startNativeAlarmSound(): boolean {

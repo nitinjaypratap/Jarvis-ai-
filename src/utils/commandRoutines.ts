@@ -46,7 +46,16 @@ export interface SavedCommandRoutine {
   createdAt: string;
 }
 
+export interface ActivePipelineDraft {
+  routineId: string | null;
+  title: string;
+  goal: string;
+  steps: ExecutableCommandStep[];
+  updatedAt: string;
+}
+
 export const COMMAND_ROUTINES_STORAGE_KEY = 'jarvis_command_routines_v1';
+export const ACTIVE_PIPELINE_STORAGE_KEY = 'jarvis_active_pipeline_v1';
 
 export const PIPELINE_STAGES: Array<{ id: PipelineStage; label: string; stepNum: number }> = [
   { id: 'reason_fetch', label: '1. Reason & Fetch', stepNum: 1 },
@@ -454,6 +463,117 @@ export function decomposeGoalLocally(rawGoal: string): {
     goal,
     steps,
   };
+}
+
+export function getDefaultLabelForAction(action: ExecutableStepActionType): string {
+  const opt = STEP_ACTION_OPTIONS.find((o) => o.value === action);
+  return opt ? opt.label : action;
+}
+
+export function getDefaultParamForAction(action: ExecutableStepActionType): string {
+  if (action === 'youtube_search') return 'lofi focus music';
+  if (action === 'open_app') return 'YouTube';
+  if (action === 'clipboard_copy') return '{{last_output}}';
+  if (action === 'wifi') return 'on';
+  if (action === 'brightness') return '70%';
+  if (action === 'volume') return '40%';
+  if (action === 'timer') return '10 minutes';
+  if (action === 'alarm') return '6:30 AM';
+  return '';
+}
+
+export function createStepForAction(
+  action: ExecutableStepActionType,
+  paramOverride?: string,
+  labelOverride?: string,
+): ExecutableCommandStep {
+  const param = paramOverride !== undefined ? paramOverride : getDefaultParamForAction(action);
+  const label = labelOverride !== undefined ? labelOverride : getDefaultLabelForAction(action);
+  return {
+    id: makeStepId(0),
+    action,
+    label,
+    param,
+    stage: inferStageForAction(action),
+    agent: inferAgentForAction(action),
+    status: 'pending',
+  };
+}
+
+/**
+ * Replaces a step's action and automatically updates stale labels (such as
+ * "Summarize Screen & Speak" or previous default labels) so old actions do
+ * not stay stuck visually or in execution state.
+ */
+export function applyStepActionUpdate(
+  step: ExecutableCommandStep,
+  nextAction: ExecutableStepActionType,
+): ExecutableCommandStep {
+  const prevDefaultLabel = getDefaultLabelForAction(step.action);
+  const trimmedLabel = step.label.trim();
+  const isStaleLabel =
+    !trimmedLabel ||
+    trimmedLabel.toLowerCase() === prevDefaultLabel.toLowerCase() ||
+    /summarize\s+(?:active\s+)?screen|capture\s*\/\s*summarize/i.test(trimmedLabel) ||
+    trimmedLabel.toLowerCase().startsWith(`${prevDefaultLabel.toLowerCase()}:`);
+  const nextLabel = isStaleLabel ? getDefaultLabelForAction(nextAction) : step.label;
+  const isOldScreenParam =
+    step.action === 'summarize_screen_speak' && nextAction !== 'summarize_screen_speak';
+  const nextParam =
+    isOldScreenParam || !step.param.trim()
+      ? getDefaultParamForAction(nextAction)
+      : step.param;
+
+  return {
+    ...step,
+    action: nextAction,
+    label: nextLabel,
+    param: nextParam,
+    stage: inferStageForAction(nextAction),
+    agent: inferAgentForAction(nextAction),
+    status: 'pending',
+    resultNote: undefined,
+  };
+}
+
+export function loadActivePipeline(): ActivePipelineDraft | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_PIPELINE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActivePipelineDraft>;
+    if (!Array.isArray(parsed.steps)) return null;
+    return {
+      routineId: typeof parsed.routineId === 'string' ? parsed.routineId : null,
+      title: typeof parsed.title === 'string' ? parsed.title : '',
+      goal: typeof parsed.goal === 'string' ? parsed.goal : '',
+      steps: parsed.steps as ExecutableCommandStep[],
+      updatedAt:
+        typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActivePipeline(draft: ActivePipelineDraft): void {
+  try {
+    localStorage.setItem(ACTIVE_PIPELINE_STORAGE_KEY, JSON.stringify(draft));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function upsertSavedRoutine(
+  routines: SavedCommandRoutine[],
+  routine: SavedCommandRoutine,
+): SavedCommandRoutine[] {
+  const existingIdx = routines.findIndex((r) => r.id === routine.id);
+  if (existingIdx >= 0) {
+    const updated = [...routines];
+    updated[existingIdx] = routine;
+    return updated;
+  }
+  return [routine, ...routines];
 }
 
 export function loadCommandRoutines(): SavedCommandRoutine[] {

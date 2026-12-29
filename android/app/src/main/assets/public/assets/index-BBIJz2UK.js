@@ -52543,6 +52543,18 @@ var VOICE_SAMPLES_STORAGE_KEY = "jarvis_voice_samples_v1";
 var VOICE_DNA_PROFILE_KEY = "jarvis_neural_voice_dna_v1";
 var OWNER_VOICE_AUTH_KEY = "jarvis_owner_voice_auth_v1";
 var JARVIS_TASKS_STORAGE_KEY = "jarvis_tasks";
+function computeEffectiveVoiceAudioParams(params) {
+	const warmth = typeof params.warmth === "number" ? Math.max(0, Math.min(1, params.warmth)) : .7;
+	const expressiveness = typeof params.expressiveness === "number" ? Math.max(.2, Math.min(1, params.expressiveness)) : .72;
+	const warmthRateDelta = (warmth - .5) * -.06;
+	const expPitchDelta = (expressiveness - .65) * .14;
+	const expRateDelta = (expressiveness - .65) * .05;
+	return {
+		pitch: Number(Math.max(.65, Math.min(1.65, params.pitch + expPitchDelta)).toFixed(2)),
+		rate: Number(Math.max(.65, Math.min(1.45, params.rate + warmthRateDelta + expRateDelta)).toFixed(2)),
+		volume: Number(Math.max(.4, Math.min(1, params.volume * (.94 + warmth * .06))).toFixed(2))
+	};
+}
 function normalizePersonaId(raw) {
 	if (!raw) return "gemini_prime";
 	const clean = raw.trim().toLowerCase();
@@ -52646,7 +52658,9 @@ function loadVoiceTtsConfig() {
 			voiceName: typeof parsed.voiceName === "string" ? parsed.voiceName : "",
 			pitch: typeof parsed.pitch === "number" && Number.isFinite(parsed.pitch) ? Math.max(.5, Math.min(2, parsed.pitch)) : presetForValid.pitch,
 			rate: typeof parsed.rate === "number" && Number.isFinite(parsed.rate) ? Math.max(.5, Math.min(2, parsed.rate)) : presetForValid.rate,
-			volume: typeof parsed.volume === "number" && Number.isFinite(parsed.volume) ? Math.max(0, Math.min(1, parsed.volume)) : presetForValid.volume
+			volume: typeof parsed.volume === "number" && Number.isFinite(parsed.volume) ? Math.max(0, Math.min(1, parsed.volume)) : presetForValid.volume,
+			warmth: typeof parsed.warmth === "number" && Number.isFinite(parsed.warmth) ? Math.max(0, Math.min(1, parsed.warmth)) : validPersona === "girlfriend" ? .9 : .62,
+			expressiveness: typeof parsed.expressiveness === "number" && Number.isFinite(parsed.expressiveness) ? Math.max(.2, Math.min(1, parsed.expressiveness)) : .74
 		};
 	} catch {
 		return defaults;
@@ -52675,29 +52689,41 @@ function applyActivePersonaSelection(personaId) {
 	saveVoiceTtsConfig(next);
 	return next;
 }
-var FEMALE_VOICE_HINTS = /\b(female|woman|zira|samantha|victoria|karen|moira|tessa|veena|heera|kalpana|priya|aditi|raveena|susan|hazel|linda|catherine|serena|amelie|alice|anna|maria|sara|sarah|natasha|aria|jenny|sonia|neerja|swara|ava|emma|allison|kate)\b/i;
-var MALE_VOICE_HINTS = /\b(male|man|david|mark|daniel|george|james|alex|fred|rishi|prabhat|madhur|guy|christopher|eric|ryan|thomas|oliver|aaron|nathan|arthur|lee|bruce|gordon|richard|william|john|michael|paul)\b/i;
+var FEMALE_VOICE_HINTS = /\b(female|woman|zira|samantha|victoria|karen|moira|tessa|veena|heera|kalpana|priya|aditi|raveena|susan|hazel|linda|catherine|serena|amelie|alice|anna|maria|sara|sarah|natasha|aria|jenny|sonia|neerja|swara|ava|emma|allison|kate|lekha|kavya|ananya|isha|maya|meera|nisha|pooja|divya|google\s+हिन्दी|google\s+us\s+english|google\s+uk\s+english\s+female)\b/i;
+var MALE_VOICE_HINTS = /\b(male|man|david|mark|daniel|george|james|alex|fred|rishi|prabhat|madhur|guy|christopher|eric|ryan|thomas|oliver|aaron|nathan|arthur|lee|bruce|gordon|richard|william|john|michael|paul|google\s+uk\s+english\s+male)\b/i;
+var NATURAL_QUALITY_HINTS = /\b(natural|neural|online|enhanced|premium|studio|wavenet|google)\b/i;
 function selectBestVoiceForPersona(voices, gender, preferredVoiceName, langHint) {
 	if (!Array.isArray(voices) || voices.length === 0) return void 0;
 	if (preferredVoiceName) {
 		const exact = voices.find((v) => v.name === preferredVoiceName);
 		if (exact) return exact;
 	}
-	const hintPrefix = (langHint || "en").slice(0, 2).toLowerCase();
-	const langMatches = voices.filter((v) => (v.lang || "").toLowerCase().startsWith(hintPrefix));
-	const pool = langMatches.length > 0 ? langMatches : voices;
-	if (gender === "female") {
-		const exactLangFemale = pool.find((v) => FEMALE_VOICE_HINTS.test(v.name));
-		if (exactLangFemale) return exactLangFemale;
-		const anyFemale = voices.find((v) => FEMALE_VOICE_HINTS.test(v.name));
-		if (anyFemale) return anyFemale;
-	} else if (gender === "male") {
-		const exactLangMale = pool.find((v) => MALE_VOICE_HINTS.test(v.name) && !FEMALE_VOICE_HINTS.test(v.name));
-		if (exactLangMale) return exactLangMale;
-		const anyMale = voices.find((v) => MALE_VOICE_HINTS.test(v.name) && !FEMALE_VOICE_HINTS.test(v.name));
-		if (anyMale) return anyMale;
-	}
-	return pool[0] || voices[0];
+	const hintLower = (langHint || "en").toLowerCase();
+	const hintPrefix = hintLower.slice(0, 2);
+	const scored = voices.map((v) => {
+		const name = v.name || "";
+		const lang = (v.lang || "").toLowerCase();
+		let score = 0;
+		if (lang === hintLower) score += 25;
+		else if (lang.startsWith(hintPrefix)) score += 16;
+		else if (hintPrefix === "en" && lang.startsWith("hi")) score += 8;
+		const isFemale = FEMALE_VOICE_HINTS.test(name);
+		const isMale = MALE_VOICE_HINTS.test(name) && !isFemale;
+		if (gender === "female") {
+			if (isFemale) score += 50;
+			if (isMale) score -= 30;
+		} else if (gender === "male") {
+			if (isMale) score += 50;
+			if (isFemale) score -= 25;
+		}
+		if (NATURAL_QUALITY_HINTS.test(name)) score += 12;
+		return {
+			voice: v,
+			score
+		};
+	});
+	scored.sort((a, b) => b.score - a.score);
+	return scored[0]?.voice || voices[0];
 }
 function getActivePersonaPayload() {
 	const preset = getVoiceMoodPreset(loadActiveVoiceMood());
@@ -52891,6 +52917,767 @@ function verifyOwnerAuthorization(attempt, config) {
 	};
 	return { ok: false };
 }
+// src/utils/v4Experience.ts
+var V4_LIKED_QUOTES_KEY = "jarvis_quote_likes_v4";
+var V4_LAST_QUOTE_KEY = "jarvis_last_quote_v4";
+var V4_LAST_QUOTE_FONT_KEY = "jarvis_last_quote_font_v4";
+var V4_UNIFIED_VOICE_KEY = "jarvis_unified_voice_profile_v4";
+var V4_CUSTOM_VOICES_KEY = "jarvis_custom_voice_profiles_v4";
+var V4_SUB_PRESET_KEY = "jarvis_voice_sub_preset_v4";
+var V4_OFFLINE_QUOTES = [
+	{
+		id: "v4_q01",
+		en: "Your future is built quietly by what you choose to finish today.",
+		hi: "आपका भविष्य आज पूरे किए गए कार्यों से चुपचाप बनता है।"
+	},
+	{
+		id: "v4_q02",
+		en: "Small focused actions beat waiting for the perfect moment.",
+		hi: "सही पल के इंतज़ार से बेहतर है आज छोटा कदम उठाना।"
+	},
+	{
+		id: "v4_q03",
+		en: "Protect your morning energy; it sets the rhythm for the whole day.",
+		hi: "सुबह की ऊर्जा बचाएँ; यही पूरे दिन की लय तय करती है।"
+	},
+	{
+		id: "v4_q04",
+		en: "Clarity grows when you simplify what sits in front of you.",
+		hi: "जब आप सामने की चीज़ों को सरल करते हैं, तब स्पष्टता बढ़ती है।"
+	},
+	{
+		id: "v4_q05",
+		en: "Consistency turns ordinary days into extraordinary progress.",
+		hi: "निरंतरता साधारण दिनों को असाधारण प्रगति में बदल देती है।"
+	},
+	{
+		id: "v4_q06",
+		en: "A calm mind sees the shortcut that panic hides.",
+		hi: "शांत दिमाग वह रास्ता देख लेता है जो घबराहट छुपा देती है।"
+	},
+	{
+		id: "v4_q07",
+		en: "Make today slightly lighter, sharper, and kinder than yesterday.",
+		hi: "आज के दिन को कल से थोड़ा बेहतर, शांत और स्पष्ट बनाएँ।"
+	},
+	{
+		id: "v4_q08",
+		en: "Start with the one step that makes every other step easier.",
+		hi: "उस एक कदम से शुरुआत करें जो बाकी राह आसान बना दे।"
+	},
+	{
+		id: "v4_q09",
+		en: "Discipline is simply remembering what you truly want tomorrow.",
+		hi: "अनुशासन सिर्फ़ यह याद रखना है कि आप कल क्या पाना चाहते हैं।"
+	},
+	{
+		id: "v4_q10",
+		en: "Progress feels invisible right before it becomes undeniable.",
+		hi: "तरक्की दिखने से ठीक पहले तक अनदेखी लगती है।"
+	},
+	{
+		id: "v4_q11",
+		en: "Rest is part of building well, not a detour from it.",
+		hi: "आराम अच्छे निर्माण का हिस्सा है, उससे भटकना नहीं।"
+	},
+	{
+		id: "v4_q12",
+		en: "Depth matters more than speed when the work is worth keeping.",
+		hi: "जब काम यादगार बनाना हो, तो रफ़्तार से ज़्यादा गहराई ज़रूरी है।"
+	},
+	{
+		id: "v4_q13",
+		en: "One honest hour of deep focus outshines ten distracted ones.",
+		hi: "एक घंटे की सच्ची एकाग्रता दस भटके हुए घंटों से भारी है।"
+	},
+	{
+		id: "v4_q14",
+		en: "Let curiosity guide the question and patience shape the craft.",
+		hi: "जिज्ञासा को सवाल पूछने दें और धैर्य को काम सँवारने दें।"
+	},
+	{
+		id: "v4_q15",
+		en: "Keep promises to yourself; trust starts quietly inside.",
+		hi: "खुद से किए वादे निभाएँ; भरोसा भीतर से ही शुरू होता है।"
+	},
+	{
+		id: "v4_q16",
+		en: "Every hard problem shrinks once you write it down clearly.",
+		hi: "हर कठिन समस्या साफ़ शब्दों में लिखते ही छोटी हो जाती है।"
+	},
+	{
+		id: "v4_q17",
+		en: "Choose meaningful effort over noisy busyness.",
+		hi: "शोर भरी व्यस्तता से ऊपर सार्थक प्रयास को चुनें।"
+	},
+	{
+		id: "v4_q18",
+		en: "Growth begins the second you stop postponing the difficult call.",
+		hi: "तरक्की उसी पल शुरू होती है जब आप टालना बंद करते हैं।"
+	}
+];
+var QUOTE_TYPO_STYLES = [
+	{
+		id: "editorial_serif",
+		label: "Editorial Serif",
+		className: "italic font-medium tracking-[0.01em] leading-relaxed",
+		fontFamily: "Georgia, \"Times New Roman\", Cambria, serif"
+	},
+	{
+		id: "modern_sans",
+		label: "Modern Sans",
+		className: "font-medium tracking-[-0.01em] leading-relaxed",
+		fontFamily: "var(--font-sans)"
+	},
+	{
+		id: "premium_display",
+		label: "Premium Display",
+		className: "font-semibold tracking-[-0.02em] leading-snug",
+		fontFamily: "var(--font-display)"
+	},
+	{
+		id: "soft_rounded",
+		label: "Soft Rounded",
+		className: "font-medium tracking-[0.02em] [word-spacing:0.06em] leading-relaxed",
+		fontFamily: "ui-rounded, \"Segoe UI\", system-ui, sans-serif"
+	},
+	{
+		id: "minimal_light",
+		label: "Minimal Light",
+		className: "font-light tracking-[0.025em] leading-relaxed",
+		fontFamily: "\"Helvetica Neue\", Arial, system-ui, sans-serif"
+	},
+	{
+		id: "studio_mono",
+		label: "Studio Mono",
+		className: "font-normal tracking-[0.01em] leading-relaxed",
+		fontFamily: "var(--font-mono)"
+	}
+];
+var GIRLFRIEND_PRESETS = [
+	{
+		id: "gf_sweet_gentle",
+		modeId: "girlfriend",
+		name: "Sweet & Gentle",
+		tagline: "Soft, affectionate Hinglish that gently checks on your day.",
+		rate: .9,
+		pitch: 1.24,
+		warmth: .9,
+		expressiveness: .78,
+		samplePhrase: "Hey Nitinjay, kaise ho? Chalo, main tumhari help karti hoon. Thoda paani pee lena.",
+		toneDirective: "Speak softly, sweetly, and gently in affectionate everyday Hinglish.",
+		vocabularyHints: [
+			"kaise ho?",
+			"batao na",
+			"apna khayal rakhna",
+			"main yahin hoon"
+		]
+	},
+	{
+		id: "gf_soft_caring",
+		modeId: "girlfriend",
+		name: "Soft & Caring",
+		tagline: "Calm, attentive warmth focused on meals, sleep, and peace of mind.",
+		rate: .86,
+		pitch: 1.12,
+		warmth: .95,
+		expressiveness: .62,
+		samplePhrase: "Aaj ka din kaisa raha? Khana khaya ya abhi bhi kaam mein busy ho? Apna khayal rakhna.",
+		toneDirective: "Speak with tender warmth, gently checking on meals, rest, stress, and hydration.",
+		vocabularyHints: [
+			"khana khaya?",
+			"neend poori hui?",
+			"thoda rest kar lo",
+			"stress mat lo"
+		]
+	},
+	{
+		id: "gf_warm_playful",
+		modeId: "girlfriend",
+		name: "Warm & Playful",
+		tagline: "Light teasing, cheerful energy, and supportive affection.",
+		rate: 1.03,
+		pitch: 1.32,
+		warmth: .75,
+		expressiveness: .88,
+		samplePhrase: "Oho, aaj bade focus mode mein ho! Batao pehle kya finish karna hai, saath mein karte hain.",
+		toneDirective: "Speak warmly with light wholesome teasing, smiles, and encouraging Hinglish.",
+		vocabularyHints: [
+			"oho!",
+			"chalo saath karte hain",
+			"batao ji",
+			"cute"
+		]
+	},
+	{
+		id: "gf_calm_comforting",
+		modeId: "girlfriend",
+		name: "Calm & Comforting",
+		tagline: "Slow, grounding tone for late nights and overwhelming days.",
+		rate: .82,
+		pitch: 1.02,
+		warmth: .92,
+		expressiveness: .48,
+		samplePhrase: "Sab theek ho jayega, Nitinjay. Ek-ek kaam karte hain, main yahin saath hoon.",
+		toneDirective: "Use a steady, deeply soothing, unhurried tone in comforting Hinglish.",
+		vocabularyHints: [
+			"sab theek ho jayega",
+			"aaram se",
+			"koi jaldi nahi",
+			"sun rahi hoon"
+		]
+	},
+	{
+		id: "gf_cheerful_expressive",
+		modeId: "girlfriend",
+		name: "Cheerful & Expressive",
+		tagline: "Bright, upbeat companion energy that celebrates every small win.",
+		rate: 1.09,
+		pitch: 1.38,
+		warmth: .68,
+		expressiveness: .95,
+		samplePhrase: "Yay! Chalo aaj kuch awesome banate hain. Batao mera favorite kaam kya hai aaj?",
+		toneDirective: "Speak brightly and expressively, celebrating progress with joyful Hinglish.",
+		vocabularyHints: [
+			"yay!",
+			"awesome",
+			"bahut badhiya",
+			"proud of you"
+		]
+	}
+];
+var BESTIE_PRESETS = [
+	{
+		id: "bs_friendly_bro",
+		modeId: "bestie",
+		name: "Friendly Bro",
+		tagline: "Everyday loyal best friend vibe — real talk and zero formality.",
+		rate: 1.06,
+		pitch: .88,
+		warmth: .55,
+		expressiveness: .72,
+		samplePhrase: "Bro, kya scene hai? Chal, jo bhi pending hai milke solve karte hain.",
+		toneDirective: "Speak like a close, loyal best friend in natural, upbeat Hinglish.",
+		vocabularyHints: [
+			"bro",
+			"kya scene hai",
+			"chal solve karte hain",
+			"tension mat le"
+		]
+	},
+	{
+		id: "bs_energetic_friend",
+		modeId: "bestie",
+		name: "Energetic Friend",
+		tagline: "High-energy hype buddy to kickstart workouts, coding, or deadlines.",
+		rate: 1.18,
+		pitch: 1.04,
+		warmth: .42,
+		expressiveness: .94,
+		samplePhrase: "Let’s go bhai! Aaj full speed mein kaam niptate hain, game on hai!",
+		toneDirective: "Speak fast, pumped-up, and motivating with punchy Hinglish.",
+		vocabularyHints: [
+			"let’s go bhai",
+			"full speed",
+			"game on",
+			"fod denge"
+		]
+	},
+	{
+		id: "bs_chill_buddy",
+		modeId: "bestie",
+		name: "Chill Buddy",
+		tagline: "Relaxed, no-stress conversational friend for brainstorming.",
+		rate: .93,
+		pitch: .82,
+		warmth: .76,
+		expressiveness: .5,
+		samplePhrase: "Easy yaar, aaram se sochte hain. Ye toh sort ho jayega.",
+		toneDirective: "Keep the tone laid-back, calm, reassuring, and easygoing in Hinglish.",
+		vocabularyHints: [
+			"easy yaar",
+			"chill kar",
+			"sort ho jayega",
+			"no worries"
+		]
+	},
+	{
+		id: "bs_warm_bestie",
+		modeId: "bestie",
+		name: "Warm Bestie",
+		tagline: "Supportive, honest friend who gives straight advice kindly.",
+		rate: .98,
+		pitch: .95,
+		warmth: .84,
+		expressiveness: .7,
+		samplePhrase: "Seedhi baat bolun yaar? Tu sahi track pe hai, bas ek break le le.",
+		toneDirective: "Be genuinely supportive, honest, grounded, and caring like a lifelong bestie.",
+		vocabularyHints: [
+			"seedhi baat",
+			"sahi track pe hai",
+			"yaar",
+			"hamesha saath"
+		]
+	},
+	{
+		id: "bs_funny_companion",
+		modeId: "bestie",
+		name: "Funny Companion",
+		tagline: "Witty banter, light playful roasts, and clever Hinglish comebacks.",
+		rate: 1.13,
+		pitch: .99,
+		warmth: .5,
+		expressiveness: .96,
+		samplePhrase: "Arey yaar, ye toh easy hai! Bas procrastination ko chhutti pe bhejna padega.",
+		toneDirective: "Use witty humor, friendly light roasts, and crisp comedic timing in Hinglish.",
+		vocabularyHints: [
+			"arey yaar",
+			"ye toh easy hai",
+			"legend",
+			"kya baat"
+		]
+	}
+];
+var VOICE_ENGINES_COMPAT = [
+	{
+		id: "android_tts",
+		name: "Android TextToSpeech (Neural/Local)",
+		cost: "₹0 (Built-in)",
+		runsInBrowser: false,
+		requiresLocalServer: false,
+		license: "Android OS / Google Speech Services",
+		hardwareNote: "Runs natively on Android APK; uses installed offline neural voice packs.",
+		hiEnSupport: "Excellent Hindi, English & Hinglish (hi-IN / en-IN)",
+		recommendedRole: "Primary choice on Android APK"
+	},
+	{
+		id: "browser_speech",
+		name: "Browser SpeechSynthesis",
+		cost: "₹0 (Built-in)",
+		runsInBrowser: true,
+		requiresLocalServer: false,
+		license: "Browser / OS built-in",
+		hardwareNote: "Zero install; voice naturalness depends on OS voices available.",
+		hiEnSupport: "Good where hi-IN / en-IN voices exist",
+		recommendedRole: "Active web fallback right now"
+	},
+	{
+		id: "piper",
+		name: "Piper TTS",
+		cost: "₹0 (Open source)",
+		runsInBrowser: false,
+		requiresLocalServer: true,
+		license: "MIT License",
+		hardwareNote: "Fast CPU-only local server (~100–250 MB RAM per voice model).",
+		hiEnSupport: "Strong English & growing Hindi voices",
+		recommendedRole: "Best lightweight offline local TTS"
+	},
+	{
+		id: "xtts_v2",
+		name: "Coqui XTTS-v2 (Voice Cloning)",
+		cost: "₹0 (Non-commercial self-host)",
+		runsInBrowser: false,
+		requiresLocalServer: true,
+		license: "Coqui Public Model License (CPML — non-commercial)",
+		hardwareNote: "Requires Python + ~4–6 GB VRAM GPU (or slow CPU) via separate local server.",
+		hiEnSupport: "Multilingual incl. Hindi & English",
+		recommendedRole: "Authorized voice cloning backend (optional)"
+	},
+	{
+		id: "f5_tts",
+		name: "F5-TTS (Voice Cloning)",
+		cost: "₹0 (Open source self-host)",
+		runsInBrowser: false,
+		requiresLocalServer: true,
+		license: "MIT (code) / CC-BY-NC (pretrained checkpoints vary)",
+		hardwareNote: "Requires Python + GPU recommended (~6 GB VRAM) via separate local server.",
+		hiEnSupport: "English & multilingual checkpoints",
+		recommendedRole: "Research-grade local cloning backend (optional)"
+	}
+];
+function pickFreshQuote(quotes = V4_OFFLINE_QUOTES, lastQuoteId, randomFn = Math.random) {
+	if (!quotes.length) return {
+		id: "fallback",
+		en: "Focus on one meaningful step today.",
+		hi: "आज एक सार्थक कदम पर ध्यान दें।"
+	};
+	if (quotes.length === 1) return quotes[0];
+	const candidates = lastQuoteId ? quotes.filter((q) => q.id !== lastQuoteId) : quotes;
+	const pool = candidates.length > 0 ? candidates : quotes;
+	return pool[Math.floor(randomFn() * pool.length) % pool.length];
+}
+function pickNextQuoteTypoStyle(lastStyleId, randomFn = Math.random) {
+	const candidates = lastStyleId ? QUOTE_TYPO_STYLES.filter((s) => s.id !== lastStyleId) : QUOTE_TYPO_STYLES;
+	const pool = candidates.length > 0 ? candidates : QUOTE_TYPO_STYLES;
+	return pool[Math.floor(randomFn() * pool.length) % pool.length];
+}
+function toggleLikedQuoteId(likedIds, quoteId) {
+	if (likedIds.includes(quoteId)) return {
+		next: likedIds.filter((id) => id !== quoteId),
+		liked: false
+	};
+	return {
+		next: [quoteId, ...likedIds],
+		liked: true
+	};
+}
+function loadLikedQuoteIdsV4() {
+	try {
+		const raw = localStorage.getItem(V4_LIKED_QUOTES_KEY);
+		if (!raw) return [];
+		const parsed = JSON.parse(raw);
+		return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+	} catch {
+		return [];
+	}
+}
+function saveLikedQuoteIdsV4(ids) {
+	try {
+		localStorage.setItem(V4_LIKED_QUOTES_KEY, JSON.stringify(ids));
+	} catch {}
+}
+function loadLastQuoteState() {
+	try {
+		return {
+			quoteId: localStorage.getItem(V4_LAST_QUOTE_KEY),
+			styleId: localStorage.getItem(V4_LAST_QUOTE_FONT_KEY)
+		};
+	} catch {
+		return {
+			quoteId: null,
+			styleId: null
+		};
+	}
+}
+function saveLastQuoteState(quoteId, styleId) {
+	try {
+		localStorage.setItem(V4_LAST_QUOTE_KEY, quoteId);
+		localStorage.setItem(V4_LAST_QUOTE_FONT_KEY, styleId);
+	} catch {}
+}
+function getSubPresetsForMode(modeId) {
+	return modeId === "girlfriend" ? GIRLFRIEND_PRESETS : BESTIE_PRESETS;
+}
+function loadSelectedSubPresetId(modeId) {
+	const defaults = getSubPresetsForMode(modeId);
+	try {
+		const raw = localStorage.getItem(V4_SUB_PRESET_KEY);
+		if (!raw) return defaults[0].id;
+		const saved = JSON.parse(raw)[modeId];
+		return defaults.some((p) => p.id === saved) ? saved : defaults[0].id;
+	} catch {
+		return defaults[0].id;
+	}
+}
+function saveSelectedSubPresetId(modeId, presetId) {
+	try {
+		const raw = localStorage.getItem(V4_SUB_PRESET_KEY);
+		const map = raw ? JSON.parse(raw) : {};
+		map[modeId] = presetId;
+		localStorage.setItem(V4_SUB_PRESET_KEY, JSON.stringify(map));
+	} catch {}
+}
+function loadCustomVoiceProfiles() {
+	try {
+		const raw = localStorage.getItem(V4_CUSTOM_VOICES_KEY);
+		if (!raw) return [];
+		const parsed = JSON.parse(raw);
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
+}
+function saveCustomVoiceProfiles(profiles) {
+	try {
+		localStorage.setItem(V4_CUSTOM_VOICES_KEY, JSON.stringify(profiles.slice(0, 10)));
+		return true;
+	} catch {
+		try {
+			const compact = profiles.slice(0, 10).map((p) => ({
+				...p,
+				dataUrl: p.dataUrl && p.dataUrl.length > 15e4 ? void 0 : p.dataUrl
+			}));
+			localStorage.setItem(V4_CUSTOM_VOICES_KEY, JSON.stringify(compact));
+			return false;
+		} catch {
+			return false;
+		}
+	}
+}
+function loadUnifiedVoiceProfile() {
+	try {
+		const raw = localStorage.getItem(V4_UNIFIED_VOICE_KEY);
+		if (!raw) return null;
+		return JSON.parse(raw);
+	} catch {
+		return null;
+	}
+}
+function saveUnifiedVoiceProfile(profile) {
+	try {
+		localStorage.setItem(V4_UNIFIED_VOICE_KEY, JSON.stringify(profile));
+	} catch {}
+	if (typeof window !== "undefined") try {
+		window.dispatchEvent(new CustomEvent("jarvis-persona-changed", { detail: {
+			personaId: profile.personaId,
+			profile
+		} }));
+	} catch {}
+}
+function buildSubPresetDirective(preset) {
+	return `${preset.modeId === "girlfriend" ? `STRICT PERSONA — GIRLFRIEND MODE (${preset.name}): Always identify as an AI companion when asked. ${preset.toneDirective}` : `STRICT PERSONA — BESTIE MODE (${preset.name}): ${preset.toneDirective}`} Natural vocabulary phrases: ${preset.vocabularyHints.join(", ")}.`;
+}
+// src/lib/localVoiceServer.ts
+var LOCAL_VOICE_SERVER_URL_KEY = "jarvis_local_voice_url_v1";
+var DEFAULT_LOCAL_VOICE_SERVER_URL = "http://127.0.0.1:8000";
+var activeAudioEl = null;
+var activeObjectUrl = null;
+function normalizeLocalVoiceServerUrl(raw) {
+	const trimmed = raw.trim().replace(/\/+$/, "");
+	if (!trimmed) return null;
+	try {
+		const parsed = new URL(trimmed);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+		return `${parsed.protocol}//${parsed.host}`;
+	} catch {
+		return null;
+	}
+}
+function loadLocalVoiceServerUrl() {
+	try {
+		const raw = localStorage.getItem(LOCAL_VOICE_SERVER_URL_KEY);
+		if (raw) {
+			const safe = normalizeLocalVoiceServerUrl(raw);
+			if (safe) return safe;
+		}
+	} catch {}
+	return DEFAULT_LOCAL_VOICE_SERVER_URL;
+}
+function saveLocalVoiceServerUrl(url) {
+	const safe = normalizeLocalVoiceServerUrl(url) || "http://127.0.0.1:8000";
+	try {
+		localStorage.setItem(LOCAL_VOICE_SERVER_URL_KEY, safe);
+	} catch {}
+	return safe;
+}
+async function checkLocalVoiceHealth(baseUrl, timeoutMs = 2500) {
+	const url = normalizeLocalVoiceServerUrl(baseUrl || loadLocalVoiceServerUrl());
+	if (!url) return {
+		connected: false,
+		url: baseUrl || "",
+		xtts: false,
+		whisper: false,
+		voicesCount: 0,
+		error: "Enter a valid http:// or https:// local server URL."
+	};
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		const res = await fetch(`${url}/health`, {
+			method: "GET",
+			signal: controller.signal
+		});
+		if (!res.ok) return {
+			connected: false,
+			url,
+			xtts: false,
+			whisper: false,
+			voicesCount: 0,
+			error: `Local server responded with HTTP ${res.status}.`
+		};
+		const data = await res.json();
+		return {
+			connected: data.status === "ok",
+			url,
+			xtts: Boolean(data.xtts),
+			whisper: Boolean(data.whisper),
+			xttsLoaded: Boolean(data.xtts_loaded),
+			whisperLoaded: Boolean(data.whisper_loaded),
+			voicesCount: Number(data.voices_count || 0)
+		};
+	} catch {
+		return {
+			connected: false,
+			url,
+			xtts: false,
+			whisper: false,
+			voicesCount: 0,
+			error: `Disconnected — start local_voice_server/server.py on ${url} for XTTSv2 cloning & Whisper STT.`
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+async function cloneVoiceOnLocalServer(params) {
+	const url = normalizeLocalVoiceServerUrl(params.baseUrl || loadLocalVoiceServerUrl());
+	if (!url) return {
+		ok: false,
+		error: "Invalid local voice server URL."
+	};
+	if (params.blob.size > 26214400) return {
+		ok: false,
+		error: "Audio file exceeds the 25 MB limit."
+	};
+	try {
+		const form = new FormData();
+		form.append("audio", params.blob, params.filename || "reference.wav");
+		form.append("display_name", params.displayName.trim() || "Cloned Voice");
+		const res = await fetch(`${url}/voice/clone`, {
+			method: "POST",
+			body: form
+		});
+		if (!res.ok) {
+			let detail = `Clone failed (HTTP ${res.status}).`;
+			try {
+				const errData = await res.json();
+				if (errData.detail) detail = errData.detail;
+			} catch {}
+			return {
+				ok: false,
+				error: detail
+			};
+		}
+		const data = await res.json();
+		if (!data.voice_id) return {
+			ok: false,
+			error: "Local server did not return a voice_id."
+		};
+		return {
+			ok: true,
+			voiceId: data.voice_id,
+			displayName: data.display_name || params.displayName,
+			engine: data.engine || "xtts_v2",
+			filename: data.filename
+		};
+	} catch {
+		return {
+			ok: false,
+			error: `Cannot reach local XTTSv2 server at ${url}. Start server.py before cloning.`
+		};
+	}
+}
+function stopLocalXttsAudio() {
+	if (activeAudioEl) {
+		try {
+			activeAudioEl.pause();
+			activeAudioEl.src = "";
+		} catch {}
+		activeAudioEl = null;
+	}
+	if (activeObjectUrl) {
+		try {
+			URL.revokeObjectURL(activeObjectUrl);
+		} catch {}
+		activeObjectUrl = null;
+	}
+}
+async function speakViaLocalXtts(params) {
+	const url = normalizeLocalVoiceServerUrl(params.baseUrl || loadLocalVoiceServerUrl());
+	if (!url) return {
+		ok: false,
+		error: "Invalid local voice server URL."
+	};
+	const cleanText = params.text.trim().slice(0, 1e3);
+	if (!cleanText || !params.voiceId.trim()) return {
+		ok: false,
+		error: "Missing text or local voice_id."
+	};
+	stopLocalXttsAudio();
+	try {
+		const langCode = (params.language || "en").split("-")[0].toLowerCase();
+		const res = await fetch(`${url}/voice/speak`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				text: cleanText,
+				voice_id: params.voiceId.trim(),
+				language: langCode === "hi" ? "hi" : "en",
+				speed: Math.max(.5, Math.min(1.6, params.speed ?? 1)),
+				temperature: Math.max(.1, Math.min(1.2, params.temperature ?? .7))
+			})
+		});
+		if (!res.ok) {
+			let detail = `XTTSv2 speech failed (HTTP ${res.status}).`;
+			try {
+				const errData = await res.json();
+				if (errData.detail) detail = errData.detail;
+			} catch {}
+			return {
+				ok: false,
+				error: detail
+			};
+		}
+		const audioBlob = await res.blob();
+		const objectUrl = URL.createObjectURL(audioBlob);
+		activeObjectUrl = objectUrl;
+		const audio = new Audio(objectUrl);
+		activeAudioEl = audio;
+		audio.onended = () => {
+			stopLocalXttsAudio();
+			params.onEnd?.();
+		};
+		audio.onerror = () => {
+			stopLocalXttsAudio();
+			params.onEnd?.();
+		};
+		params.onStart?.();
+		await audio.play();
+		return { ok: true };
+	} catch {
+		stopLocalXttsAudio();
+		return {
+			ok: false,
+			error: `Local XTTSv2 server at ${url} is offline.`
+		};
+	}
+}
+async function transcribeViaLocalWhisper(params) {
+	const url = normalizeLocalVoiceServerUrl(params.baseUrl || loadLocalVoiceServerUrl());
+	if (!url) return {
+		ok: false,
+		text: "",
+		error: "Invalid local voice server URL."
+	};
+	if (params.blob.size > 26214400) return {
+		ok: false,
+		text: "",
+		error: "Recording exceeds the 25 MB limit."
+	};
+	try {
+		const form = new FormData();
+		form.append("audio", params.blob, params.filename || "dictation.webm");
+		if (params.language) form.append("language", params.language);
+		const res = await fetch(`${url}/voice/transcribe`, {
+			method: "POST",
+			body: form
+		});
+		if (!res.ok) {
+			let detail = `Whisper transcription failed (HTTP ${res.status}).`;
+			try {
+				const errData = await res.json();
+				if (errData.detail) detail = errData.detail;
+			} catch {}
+			return {
+				ok: false,
+				text: "",
+				error: detail
+			};
+		}
+		const data = await res.json();
+		return {
+			ok: true,
+			text: (data.text || "").trim(),
+			language: data.language,
+			durationSec: data.duration_sec
+		};
+	} catch {
+		return {
+			ok: false,
+			text: "",
+			error: `Local Whisper server at ${url} is disconnected. Start server.py for offline transcription.`
+		};
+	}
+}
 // src/lib/nativeBridge.ts
 function isNativeAndroid() {
 	if (typeof window === "undefined") return false;
@@ -52958,6 +53745,7 @@ function speakNativeOrWeb(text, enabled, moodOverride, options) {
 	const cfg = loadVoiceTtsConfig();
 	const activePreset = getVoiceMoodPreset(moodOverride || cfg.personaId);
 	const usingActivePersonaCfg = !moodOverride || moodOverride === cfg.personaId;
+	const ov = options?.overrideParams;
 	let doneCalled = false;
 	const finish = () => {
 		if (doneCalled) return;
@@ -52965,46 +53753,73 @@ function speakNativeOrWeb(text, enabled, moodOverride, options) {
 		dispatchTtsState(false);
 		options?.onDone?.();
 	};
-	if (window.JarvisNative && typeof window.JarvisNative.speak === "function") try {
-		dispatchTtsState(true);
-		window.JarvisNative.speak(text);
-		const estMs = Math.min(9e3, Math.max(1200, text.length * 60));
-		setTimeout(finish, estMs);
-		return;
-	} catch {
-		dispatchTtsState(false);
-	}
-	if ("speechSynthesis" in window) try {
-		window.speechSynthesis.cancel();
-		const utterance = new SpeechSynthesisUtterance(text);
-		const voices = window.speechSynthesis.getVoices();
-		const preferredName = usingActivePersonaCfg ? cfg.voiceName : "";
-		const matchedVoice = selectBestVoiceForPersona(voices, activePreset.gender, preferredName, activePreset.langHint);
-		if (matchedVoice) {
-			utterance.voice = matchedVoice;
-			if (matchedVoice.lang) utterance.lang = matchedVoice.lang;
-		} else utterance.lang = activePreset.langHint;
-		utterance.rate = usingActivePersonaCfg ? cfg.rate : activePreset.rate;
-		utterance.pitch = usingActivePersonaCfg ? cfg.pitch : activePreset.pitch;
-		utterance.volume = usingActivePersonaCfg ? cfg.volume : activePreset.volume;
-		const safetyTimer = setTimeout(finish, Math.min(12e3, Math.max(2e3, text.length * 85)));
-		utterance.onstart = () => dispatchTtsState(true);
-		utterance.onend = () => {
-			clearTimeout(safetyTimer);
+	const effectiveAudio = computeEffectiveVoiceAudioParams({
+		pitch: ov?.pitch ?? (usingActivePersonaCfg ? cfg.pitch : activePreset.pitch),
+		rate: ov?.rate ?? (usingActivePersonaCfg ? cfg.rate : activePreset.rate),
+		volume: ov?.volume ?? (usingActivePersonaCfg ? cfg.volume : activePreset.volume),
+		warmth: ov?.warmth ?? (usingActivePersonaCfg ? cfg.warmth : void 0),
+		expressiveness: ov?.expressiveness ?? (usingActivePersonaCfg ? cfg.expressiveness : void 0)
+	});
+	const speakFallback = () => {
+		if (window.JarvisNative && typeof window.JarvisNative.speak === "function") try {
+			dispatchTtsState(true);
+			window.JarvisNative.speak(text);
+			const estMs = Math.min(9e3, Math.max(1200, text.length * 60));
+			setTimeout(finish, estMs);
+			return;
+		} catch {
+			dispatchTtsState(false);
+		}
+		if ("speechSynthesis" in window) try {
+			window.speechSynthesis.cancel();
+			stopLocalXttsAudio();
+			const utterance = new SpeechSynthesisUtterance(text);
+			const voices = window.speechSynthesis.getVoices();
+			const preferredName = ov?.voiceName ?? (usingActivePersonaCfg ? cfg.voiceName : "");
+			const matchedVoice = selectBestVoiceForPersona(voices, activePreset.gender, preferredName, activePreset.langHint);
+			if (matchedVoice) {
+				utterance.voice = matchedVoice;
+				if (matchedVoice.lang) utterance.lang = matchedVoice.lang;
+			} else utterance.lang = activePreset.langHint;
+			utterance.rate = effectiveAudio.rate;
+			utterance.pitch = effectiveAudio.pitch;
+			utterance.volume = effectiveAudio.volume;
+			const safetyTimer = setTimeout(finish, Math.min(12e3, Math.max(2e3, text.length * 85)));
+			utterance.onstart = () => dispatchTtsState(true);
+			utterance.onend = () => {
+				clearTimeout(safetyTimer);
+				finish();
+			};
+			utterance.onerror = () => {
+				clearTimeout(safetyTimer);
+				finish();
+			};
+			dispatchTtsState(true);
+			window.speechSynthesis.speak(utterance);
+			return;
+		} catch {
 			finish();
-		};
-		utterance.onerror = () => {
-			clearTimeout(safetyTimer);
-			finish();
-		};
-		dispatchTtsState(true);
-		window.speechSynthesis.speak(utterance);
-		return;
-	} catch {
+			return;
+		}
 		finish();
+	};
+	const unified = !ov?.skipLocalXtts ? loadUnifiedVoiceProfile() : null;
+	const xttsVoiceId = ov?.localVoiceId || (!ov?.skipLocalXtts && unified?.ttsEngine === "local_neural" ? unified.localVoiceId : void 0);
+	if (xttsVoiceId) {
+		speakViaLocalXtts({
+			text,
+			voiceId: xttsVoiceId,
+			language: activePreset.langHint,
+			speed: effectiveAudio.rate,
+			temperature: ov?.expressiveness ?? .72,
+			onStart: () => dispatchTtsState(true),
+			onEnd: finish
+		}).then((res) => {
+			if (!res.ok) speakFallback();
+		});
 		return;
 	}
-	finish();
+	speakFallback();
 }
 function startNativeAlarmSound() {
 	if (typeof window === "undefined") return false;
@@ -54087,8 +54902,42 @@ function inferMemoryCategory(key, value) {
 	if (/(important|remember|allergy|address|birthday|id\b|project)/i.test(combined)) return "important_info";
 	return "preference";
 }
-function buildAiContextMemoryDigest(memories, maxEntries = 8) {
-	const ranked = [...memories].sort((a, b) => {
+var MEMORY_LAYER_SETTINGS_KEY = "jarvis_memory_layer_settings_v1";
+var DEFAULT_MEMORY_LAYER_SETTINGS = {
+	shortTermEnabled: true,
+	longTermEnabled: true,
+	aiContextEnabled: true
+};
+function loadMemoryLayerSettings() {
+	try {
+		const raw = localStorage.getItem(MEMORY_LAYER_SETTINGS_KEY);
+		if (!raw) return { ...DEFAULT_MEMORY_LAYER_SETTINGS };
+		const parsed = JSON.parse(raw);
+		return {
+			shortTermEnabled: typeof parsed.shortTermEnabled === "boolean" ? parsed.shortTermEnabled : true,
+			longTermEnabled: typeof parsed.longTermEnabled === "boolean" ? parsed.longTermEnabled : true,
+			aiContextEnabled: typeof parsed.aiContextEnabled === "boolean" ? parsed.aiContextEnabled : true
+		};
+	} catch {
+		return { ...DEFAULT_MEMORY_LAYER_SETTINGS };
+	}
+}
+function saveMemoryLayerSettings(settings) {
+	try {
+		localStorage.setItem(MEMORY_LAYER_SETTINGS_KEY, JSON.stringify(settings));
+	} catch {}
+}
+function isMemoryLayerEnabled(layer, settings = DEFAULT_MEMORY_LAYER_SETTINGS) {
+	if (layer === "short_term") return settings.shortTermEnabled;
+	if (layer === "long_term") return settings.longTermEnabled;
+	return settings.aiContextEnabled;
+}
+function clearMemoriesForLayer(memories, layer) {
+	return memories.filter((m) => m.layer !== layer);
+}
+function buildAiContextMemoryDigest(memories, maxEntries = 8, settings) {
+	if (settings && !settings.aiContextEnabled) return "AI Context injection is paused.";
+	const ranked = [...settings ? memories.filter((m) => isMemoryLayerEnabled(m.layer, settings)) : memories].sort((a, b) => {
 		if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
 		return b.updatedAt.localeCompare(a.updatedAt);
 	}).slice(0, maxEntries);
@@ -57771,6 +58620,7 @@ function saveScheduledMessages(messages) {
 }
 // src/utils/commandRoutines.ts
 var COMMAND_ROUTINES_STORAGE_KEY = "jarvis_command_routines_v1";
+var ACTIVE_PIPELINE_STORAGE_KEY = "jarvis_active_pipeline_v1";
 var PIPELINE_STAGES = [
 	{
 		id: "reason_fetch",
@@ -58155,6 +59005,86 @@ function decomposeGoalLocally(rawGoal) {
 		goal,
 		steps
 	};
+}
+function getDefaultLabelForAction(action) {
+	const opt = STEP_ACTION_OPTIONS.find((o) => o.value === action);
+	return opt ? opt.label : action;
+}
+function getDefaultParamForAction(action) {
+	if (action === "youtube_search") return "lofi focus music";
+	if (action === "open_app") return "YouTube";
+	if (action === "clipboard_copy") return "{{last_output}}";
+	if (action === "wifi") return "on";
+	if (action === "brightness") return "70%";
+	if (action === "volume") return "40%";
+	if (action === "timer") return "10 minutes";
+	if (action === "alarm") return "6:30 AM";
+	return "";
+}
+function createStepForAction(action, paramOverride, labelOverride) {
+	const param = paramOverride !== void 0 ? paramOverride : getDefaultParamForAction(action);
+	const label = labelOverride !== void 0 ? labelOverride : getDefaultLabelForAction(action);
+	return {
+		id: makeStepId(0),
+		action,
+		label,
+		param,
+		stage: inferStageForAction(action),
+		agent: inferAgentForAction(action),
+		status: "pending"
+	};
+}
+/**
+* Replaces a step's action and automatically updates stale labels (such as
+* "Summarize Screen & Speak" or previous default labels) so old actions do
+* not stay stuck visually or in execution state.
+*/
+function applyStepActionUpdate(step, nextAction) {
+	const prevDefaultLabel = getDefaultLabelForAction(step.action);
+	const trimmedLabel = step.label.trim();
+	const nextLabel = !trimmedLabel || trimmedLabel.toLowerCase() === prevDefaultLabel.toLowerCase() || /summarize\s+(?:active\s+)?screen|capture\s*\/\s*summarize/i.test(trimmedLabel) || trimmedLabel.toLowerCase().startsWith(`${prevDefaultLabel.toLowerCase()}:`) ? getDefaultLabelForAction(nextAction) : step.label;
+	const nextParam = step.action === "summarize_screen_speak" && nextAction !== "summarize_screen_speak" || !step.param.trim() ? getDefaultParamForAction(nextAction) : step.param;
+	return {
+		...step,
+		action: nextAction,
+		label: nextLabel,
+		param: nextParam,
+		stage: inferStageForAction(nextAction),
+		agent: inferAgentForAction(nextAction),
+		status: "pending",
+		resultNote: void 0
+	};
+}
+function loadActivePipeline() {
+	try {
+		const raw = localStorage.getItem(ACTIVE_PIPELINE_STORAGE_KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed.steps)) return null;
+		return {
+			routineId: typeof parsed.routineId === "string" ? parsed.routineId : null,
+			title: typeof parsed.title === "string" ? parsed.title : "",
+			goal: typeof parsed.goal === "string" ? parsed.goal : "",
+			steps: parsed.steps,
+			updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : (/* @__PURE__ */ new Date()).toISOString()
+		};
+	} catch {
+		return null;
+	}
+}
+function saveActivePipeline(draft) {
+	try {
+		localStorage.setItem(ACTIVE_PIPELINE_STORAGE_KEY, JSON.stringify(draft));
+	} catch {}
+}
+function upsertSavedRoutine(routines, routine) {
+	const existingIdx = routines.findIndex((r) => r.id === routine.id);
+	if (existingIdx >= 0) {
+		const updated = [...routines];
+		updated[existingIdx] = routine;
+		return updated;
+	}
+	return [routine, ...routines];
 }
 function loadCommandRoutines() {
 	try {
@@ -61174,497 +62104,6 @@ function reorderList(items, fromIndex, toIndex) {
 	const [moved] = next.splice(fromIndex, 1);
 	next.splice(toIndex, 0, moved);
 	return next;
-}
-// src/utils/v4Experience.ts
-var V4_LIKED_QUOTES_KEY = "jarvis_quote_likes_v4";
-var V4_LAST_QUOTE_KEY = "jarvis_last_quote_v4";
-var V4_LAST_QUOTE_FONT_KEY = "jarvis_last_quote_font_v4";
-var V4_UNIFIED_VOICE_KEY = "jarvis_unified_voice_profile_v4";
-var V4_CUSTOM_VOICES_KEY = "jarvis_custom_voice_profiles_v4";
-var V4_SUB_PRESET_KEY = "jarvis_voice_sub_preset_v4";
-var V4_OFFLINE_QUOTES = [
-	{
-		id: "v4_q01",
-		en: "Your future is built quietly by what you choose to finish today.",
-		hi: "आपका भविष्य आज पूरे किए गए कार्यों से चुपचाप बनता है।"
-	},
-	{
-		id: "v4_q02",
-		en: "Small focused actions beat waiting for the perfect moment.",
-		hi: "सही पल के इंतज़ार से बेहतर है आज छोटा कदम उठाना।"
-	},
-	{
-		id: "v4_q03",
-		en: "Protect your morning energy; it sets the rhythm for the whole day.",
-		hi: "सुबह की ऊर्जा बचाएँ; यही पूरे दिन की लय तय करती है।"
-	},
-	{
-		id: "v4_q04",
-		en: "Clarity grows when you simplify what sits in front of you.",
-		hi: "जब आप सामने की चीज़ों को सरल करते हैं, तब स्पष्टता बढ़ती है।"
-	},
-	{
-		id: "v4_q05",
-		en: "Consistency turns ordinary days into extraordinary progress.",
-		hi: "निरंतरता साधारण दिनों को असाधारण प्रगति में बदल देती है।"
-	},
-	{
-		id: "v4_q06",
-		en: "A calm mind sees the shortcut that panic hides.",
-		hi: "शांत दिमाग वह रास्ता देख लेता है जो घबराहट छुपा देती है।"
-	},
-	{
-		id: "v4_q07",
-		en: "Make today slightly lighter, sharper, and kinder than yesterday.",
-		hi: "आज के दिन को कल से थोड़ा बेहतर, शांत और स्पष्ट बनाएँ।"
-	},
-	{
-		id: "v4_q08",
-		en: "Start with the one step that makes every other step easier.",
-		hi: "उस एक कदम से शुरुआत करें जो बाकी राह आसान बना दे।"
-	},
-	{
-		id: "v4_q09",
-		en: "Discipline is simply remembering what you truly want tomorrow.",
-		hi: "अनुशासन सिर्फ़ यह याद रखना है कि आप कल क्या पाना चाहते हैं।"
-	},
-	{
-		id: "v4_q10",
-		en: "Progress feels invisible right before it becomes undeniable.",
-		hi: "तरक्की दिखने से ठीक पहले तक अनदेखी लगती है।"
-	},
-	{
-		id: "v4_q11",
-		en: "Rest is part of building well, not a detour from it.",
-		hi: "आराम अच्छे निर्माण का हिस्सा है, उससे भटकना नहीं।"
-	},
-	{
-		id: "v4_q12",
-		en: "Depth matters more than speed when the work is worth keeping.",
-		hi: "जब काम यादगार बनाना हो, तो रफ़्तार से ज़्यादा गहराई ज़रूरी है।"
-	},
-	{
-		id: "v4_q13",
-		en: "One honest hour of deep focus outshines ten distracted ones.",
-		hi: "एक घंटे की सच्ची एकाग्रता दस भटके हुए घंटों से भारी है।"
-	},
-	{
-		id: "v4_q14",
-		en: "Let curiosity guide the question and patience shape the craft.",
-		hi: "जिज्ञासा को सवाल पूछने दें और धैर्य को काम सँवारने दें।"
-	},
-	{
-		id: "v4_q15",
-		en: "Keep promises to yourself; trust starts quietly inside.",
-		hi: "खुद से किए वादे निभाएँ; भरोसा भीतर से ही शुरू होता है।"
-	},
-	{
-		id: "v4_q16",
-		en: "Every hard problem shrinks once you write it down clearly.",
-		hi: "हर कठिन समस्या साफ़ शब्दों में लिखते ही छोटी हो जाती है।"
-	},
-	{
-		id: "v4_q17",
-		en: "Choose meaningful effort over noisy busyness.",
-		hi: "शोर भरी व्यस्तता से ऊपर सार्थक प्रयास को चुनें।"
-	},
-	{
-		id: "v4_q18",
-		en: "Growth begins the second you stop postponing the difficult call.",
-		hi: "तरक्की उसी पल शुरू होती है जब आप टालना बंद करते हैं।"
-	}
-];
-var QUOTE_TYPO_STYLES = [
-	{
-		id: "editorial_serif",
-		label: "Editorial Serif",
-		className: "italic font-medium tracking-[0.01em] leading-relaxed",
-		fontFamily: "Georgia, \"Times New Roman\", Cambria, serif"
-	},
-	{
-		id: "modern_sans",
-		label: "Modern Sans",
-		className: "font-medium tracking-[-0.01em] leading-relaxed",
-		fontFamily: "var(--font-sans)"
-	},
-	{
-		id: "premium_display",
-		label: "Premium Display",
-		className: "font-semibold tracking-[-0.02em] leading-snug",
-		fontFamily: "var(--font-display)"
-	},
-	{
-		id: "soft_rounded",
-		label: "Soft Rounded",
-		className: "font-medium tracking-[0.02em] [word-spacing:0.06em] leading-relaxed",
-		fontFamily: "ui-rounded, \"Segoe UI\", system-ui, sans-serif"
-	},
-	{
-		id: "minimal_light",
-		label: "Minimal Light",
-		className: "font-light tracking-[0.025em] leading-relaxed",
-		fontFamily: "\"Helvetica Neue\", Arial, system-ui, sans-serif"
-	},
-	{
-		id: "studio_mono",
-		label: "Studio Mono",
-		className: "font-normal tracking-[0.01em] leading-relaxed",
-		fontFamily: "var(--font-mono)"
-	}
-];
-var GIRLFRIEND_PRESETS = [
-	{
-		id: "gf_sweet_gentle",
-		modeId: "girlfriend",
-		name: "Sweet & Gentle",
-		tagline: "Soft, affectionate Hinglish that gently checks on your day.",
-		rate: .9,
-		pitch: 1.14,
-		expressiveness: .72,
-		samplePhrase: "Hey Nitinjay, kaise ho? Chalo, main tumhari help karti hoon. Thoda paani pee lena.",
-		toneDirective: "Speak softly, sweetly, and gently in affectionate everyday Hinglish.",
-		vocabularyHints: [
-			"kaise ho?",
-			"batao na",
-			"apna khayal rakhna",
-			"main yahin hoon"
-		]
-	},
-	{
-		id: "gf_soft_caring",
-		modeId: "girlfriend",
-		name: "Soft & Caring",
-		tagline: "Calm, attentive warmth focused on meals, sleep, and peace of mind.",
-		rate: .87,
-		pitch: 1.1,
-		expressiveness: .65,
-		samplePhrase: "Aaj ka din kaisa raha? Khana khaya ya abhi bhi kaam mein busy ho? Apna khayal rakhna.",
-		toneDirective: "Speak with tender warmth, gently checking on meals, rest, stress, and hydration.",
-		vocabularyHints: [
-			"khana khaya?",
-			"neend poori hui?",
-			"thoda rest kar lo",
-			"stress mat lo"
-		]
-	},
-	{
-		id: "gf_warm_playful",
-		modeId: "girlfriend",
-		name: "Warm & Playful",
-		tagline: "Light teasing, cheerful energy, and supportive affection.",
-		rate: .98,
-		pitch: 1.18,
-		expressiveness: .85,
-		samplePhrase: "Oho, aaj bade focus mode mein ho! Batao pehle kya finish karna hai, saath mein karte hain.",
-		toneDirective: "Speak warmly with light wholesome teasing, smiles, and encouraging Hinglish.",
-		vocabularyHints: [
-			"oho!",
-			"chalo saath karte hain",
-			"batao ji",
-			"cute"
-		]
-	},
-	{
-		id: "gf_calm_comforting",
-		modeId: "girlfriend",
-		name: "Calm & Comforting",
-		tagline: "Slow, grounding tone for late nights and overwhelming days.",
-		rate: .84,
-		pitch: 1.06,
-		expressiveness: .55,
-		samplePhrase: "Sab theek ho jayega, Nitinjay. Ek-ek kaam karte hain, main yahin saath hoon.",
-		toneDirective: "Use a steady, deeply soothing, unhurried tone in comforting Hinglish.",
-		vocabularyHints: [
-			"sab theek ho jayega",
-			"aaram se",
-			"koi jaldi nahi",
-			"sun rahi hoon"
-		]
-	},
-	{
-		id: "gf_cheerful_expressive",
-		modeId: "girlfriend",
-		name: "Cheerful & Expressive",
-		tagline: "Bright, upbeat companion energy that celebrates every small win.",
-		rate: 1.02,
-		pitch: 1.2,
-		expressiveness: .92,
-		samplePhrase: "Yay! Chalo aaj kuch awesome banate hain. Batao mera favorite kaam kya hai aaj?",
-		toneDirective: "Speak brightly and expressively, celebrating progress with joyful Hinglish.",
-		vocabularyHints: [
-			"yay!",
-			"awesome",
-			"bahut badhiya",
-			"proud of you"
-		]
-	}
-];
-var BESTIE_PRESETS = [
-	{
-		id: "bs_friendly_bro",
-		modeId: "bestie",
-		name: "Friendly Bro",
-		tagline: "Everyday loyal best friend vibe — real talk and zero formality.",
-		rate: 1.06,
-		pitch: .94,
-		expressiveness: .72,
-		samplePhrase: "Bro, kya scene hai? Chal, jo bhi pending hai milke solve karte hain.",
-		toneDirective: "Speak like a close, loyal best friend in natural, upbeat Hinglish.",
-		vocabularyHints: [
-			"bro",
-			"kya scene hai",
-			"chal solve karte hain",
-			"tension mat le"
-		]
-	},
-	{
-		id: "bs_energetic_friend",
-		modeId: "bestie",
-		name: "Energetic Friend",
-		tagline: "High-energy hype buddy to kickstart workouts, coding, or deadlines.",
-		rate: 1.14,
-		pitch: 1,
-		expressiveness: .9,
-		samplePhrase: "Let’s go bhai! Aaj full speed mein kaam niptate hain, game on hai!",
-		toneDirective: "Speak fast, pumped-up, and motivating with punchy Hinglish.",
-		vocabularyHints: [
-			"let’s go bhai",
-			"full speed",
-			"game on",
-			"fod denge"
-		]
-	},
-	{
-		id: "bs_chill_buddy",
-		modeId: "bestie",
-		name: "Chill Buddy",
-		tagline: "Relaxed, no-stress conversational friend for brainstorming.",
-		rate: .96,
-		pitch: .92,
-		expressiveness: .56,
-		samplePhrase: "Easy yaar, aaram se sochte hain. Ye toh sort ho jayega.",
-		toneDirective: "Keep the tone laid-back, calm, reassuring, and easygoing in Hinglish.",
-		vocabularyHints: [
-			"easy yaar",
-			"chill kar",
-			"sort ho jayega",
-			"no worries"
-		]
-	},
-	{
-		id: "bs_warm_bestie",
-		modeId: "bestie",
-		name: "Warm Bestie",
-		tagline: "Supportive, honest friend who gives straight advice kindly.",
-		rate: 1,
-		pitch: .98,
-		expressiveness: .7,
-		samplePhrase: "Seedhi baat bolun yaar? Tu sahi track pe hai, bas ek break le le.",
-		toneDirective: "Be genuinely supportive, honest, grounded, and caring like a lifelong bestie.",
-		vocabularyHints: [
-			"seedhi baat",
-			"sahi track pe hai",
-			"yaar",
-			"hamesha saath"
-		]
-	},
-	{
-		id: "bs_funny_companion",
-		modeId: "bestie",
-		name: "Funny Companion",
-		tagline: "Witty banter, light playful roasts, and clever Hinglish comebacks.",
-		rate: 1.1,
-		pitch: .97,
-		expressiveness: .94,
-		samplePhrase: "Arey yaar, ye toh easy hai! Bas procrastination ko chhutti pe bhejna padega.",
-		toneDirective: "Use witty humor, friendly light roasts, and crisp comedic timing in Hinglish.",
-		vocabularyHints: [
-			"arey yaar",
-			"ye toh easy hai",
-			"legend",
-			"kya baat"
-		]
-	}
-];
-var VOICE_ENGINES_COMPAT = [
-	{
-		id: "android_tts",
-		name: "Android TextToSpeech (Neural/Local)",
-		cost: "₹0 (Built-in)",
-		runsInBrowser: false,
-		requiresLocalServer: false,
-		license: "Android OS / Google Speech Services",
-		hardwareNote: "Runs natively on Android APK; uses installed offline neural voice packs.",
-		hiEnSupport: "Excellent Hindi, English & Hinglish (hi-IN / en-IN)",
-		recommendedRole: "Primary choice on Android APK"
-	},
-	{
-		id: "browser_speech",
-		name: "Browser SpeechSynthesis",
-		cost: "₹0 (Built-in)",
-		runsInBrowser: true,
-		requiresLocalServer: false,
-		license: "Browser / OS built-in",
-		hardwareNote: "Zero install; voice naturalness depends on OS voices available.",
-		hiEnSupport: "Good where hi-IN / en-IN voices exist",
-		recommendedRole: "Active web fallback right now"
-	},
-	{
-		id: "piper",
-		name: "Piper TTS",
-		cost: "₹0 (Open source)",
-		runsInBrowser: false,
-		requiresLocalServer: true,
-		license: "MIT License",
-		hardwareNote: "Fast CPU-only local server (~100–250 MB RAM per voice model).",
-		hiEnSupport: "Strong English & growing Hindi voices",
-		recommendedRole: "Best lightweight offline local TTS"
-	},
-	{
-		id: "xtts_v2",
-		name: "Coqui XTTS-v2 (Voice Cloning)",
-		cost: "₹0 (Non-commercial self-host)",
-		runsInBrowser: false,
-		requiresLocalServer: true,
-		license: "Coqui Public Model License (CPML — non-commercial)",
-		hardwareNote: "Requires Python + ~4–6 GB VRAM GPU (or slow CPU) via separate local server.",
-		hiEnSupport: "Multilingual incl. Hindi & English",
-		recommendedRole: "Authorized voice cloning backend (optional)"
-	},
-	{
-		id: "f5_tts",
-		name: "F5-TTS (Voice Cloning)",
-		cost: "₹0 (Open source self-host)",
-		runsInBrowser: false,
-		requiresLocalServer: true,
-		license: "MIT (code) / CC-BY-NC (pretrained checkpoints vary)",
-		hardwareNote: "Requires Python + GPU recommended (~6 GB VRAM) via separate local server.",
-		hiEnSupport: "English & multilingual checkpoints",
-		recommendedRole: "Research-grade local cloning backend (optional)"
-	}
-];
-function pickFreshQuote(quotes = V4_OFFLINE_QUOTES, lastQuoteId, randomFn = Math.random) {
-	if (!quotes.length) return {
-		id: "fallback",
-		en: "Focus on one meaningful step today.",
-		hi: "आज एक सार्थक कदम पर ध्यान दें।"
-	};
-	if (quotes.length === 1) return quotes[0];
-	const candidates = lastQuoteId ? quotes.filter((q) => q.id !== lastQuoteId) : quotes;
-	const pool = candidates.length > 0 ? candidates : quotes;
-	return pool[Math.floor(randomFn() * pool.length) % pool.length];
-}
-function pickNextQuoteTypoStyle(lastStyleId, randomFn = Math.random) {
-	const candidates = lastStyleId ? QUOTE_TYPO_STYLES.filter((s) => s.id !== lastStyleId) : QUOTE_TYPO_STYLES;
-	const pool = candidates.length > 0 ? candidates : QUOTE_TYPO_STYLES;
-	return pool[Math.floor(randomFn() * pool.length) % pool.length];
-}
-function toggleLikedQuoteId(likedIds, quoteId) {
-	if (likedIds.includes(quoteId)) return {
-		next: likedIds.filter((id) => id !== quoteId),
-		liked: false
-	};
-	return {
-		next: [quoteId, ...likedIds],
-		liked: true
-	};
-}
-function loadLikedQuoteIdsV4() {
-	try {
-		const raw = localStorage.getItem(V4_LIKED_QUOTES_KEY);
-		if (!raw) return [];
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
-	} catch {
-		return [];
-	}
-}
-function saveLikedQuoteIdsV4(ids) {
-	try {
-		localStorage.setItem(V4_LIKED_QUOTES_KEY, JSON.stringify(ids));
-	} catch {}
-}
-function loadLastQuoteState() {
-	try {
-		return {
-			quoteId: localStorage.getItem(V4_LAST_QUOTE_KEY),
-			styleId: localStorage.getItem(V4_LAST_QUOTE_FONT_KEY)
-		};
-	} catch {
-		return {
-			quoteId: null,
-			styleId: null
-		};
-	}
-}
-function saveLastQuoteState(quoteId, styleId) {
-	try {
-		localStorage.setItem(V4_LAST_QUOTE_KEY, quoteId);
-		localStorage.setItem(V4_LAST_QUOTE_FONT_KEY, styleId);
-	} catch {}
-}
-function getSubPresetsForMode(modeId) {
-	return modeId === "girlfriend" ? GIRLFRIEND_PRESETS : BESTIE_PRESETS;
-}
-function loadSelectedSubPresetId(modeId) {
-	const defaults = getSubPresetsForMode(modeId);
-	try {
-		const raw = localStorage.getItem(V4_SUB_PRESET_KEY);
-		if (!raw) return defaults[0].id;
-		const saved = JSON.parse(raw)[modeId];
-		return defaults.some((p) => p.id === saved) ? saved : defaults[0].id;
-	} catch {
-		return defaults[0].id;
-	}
-}
-function saveSelectedSubPresetId(modeId, presetId) {
-	try {
-		const raw = localStorage.getItem(V4_SUB_PRESET_KEY);
-		const map = raw ? JSON.parse(raw) : {};
-		map[modeId] = presetId;
-		localStorage.setItem(V4_SUB_PRESET_KEY, JSON.stringify(map));
-	} catch {}
-}
-function loadCustomVoiceProfiles() {
-	try {
-		const raw = localStorage.getItem(V4_CUSTOM_VOICES_KEY);
-		if (!raw) return [];
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? parsed : [];
-	} catch {
-		return [];
-	}
-}
-function saveCustomVoiceProfiles(profiles) {
-	try {
-		localStorage.setItem(V4_CUSTOM_VOICES_KEY, JSON.stringify(profiles.slice(0, 10)));
-		return true;
-	} catch {
-		try {
-			const compact = profiles.slice(0, 10).map((p) => ({
-				...p,
-				dataUrl: p.dataUrl && p.dataUrl.length > 15e4 ? void 0 : p.dataUrl
-			}));
-			localStorage.setItem(V4_CUSTOM_VOICES_KEY, JSON.stringify(compact));
-			return false;
-		} catch {
-			return false;
-		}
-	}
-}
-function saveUnifiedVoiceProfile(profile) {
-	try {
-		localStorage.setItem(V4_UNIFIED_VOICE_KEY, JSON.stringify(profile));
-	} catch {}
-	if (typeof window !== "undefined") try {
-		window.dispatchEvent(new CustomEvent("jarvis-persona-changed", { detail: {
-			personaId: profile.personaId,
-			profile
-		} }));
-	} catch {}
-}
-function buildSubPresetDirective(preset) {
-	return `${preset.modeId === "girlfriend" ? `STRICT PERSONA — GIRLFRIEND MODE (${preset.name}): Always identify as an AI companion when asked. ${preset.toneDirective}` : `STRICT PERSONA — BESTIE MODE (${preset.name}): ${preset.toneDirective}`} Natural vocabulary phrases: ${preset.vocabularyHints.join(", ")}.`;
 }
 // src/utils/holographicTimeline.ts
 var ARC_REACTOR_IMAGE_URL = "/assets/jarvis/arc-reactor.png";
@@ -67031,8 +67470,11 @@ function BrainCenterView({ brain, telemetry, offlineModeForced, memoryDigest, on
 function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate }) {
 	const presets = mode ? getSubPresetsForMode(mode) : [];
 	const [selectedId, setSelectedId] = (0, import_react.useState)("");
-	const [rate, setRate] = (0, import_react.useState)(.95);
-	const [expressiveness, setExpressiveness] = (0, import_react.useState)(.75);
+	const [rate, setRate] = (0, import_react.useState)(.9);
+	const [pitch, setPitch] = (0, import_react.useState)(1.24);
+	const [warmth, setWarmth] = (0, import_react.useState)(.9);
+	const [expressiveness, setExpressiveness] = (0, import_react.useState)(.78);
+	const [livePreview, setLivePreview] = (0, import_react.useState)(true);
 	(0, import_react.useEffect)(() => {
 		if (!mode) return;
 		const savedId = loadSelectedSubPresetId(mode);
@@ -67040,6 +67482,8 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 		const active = list.find((p) => p.id === savedId) ?? list[0];
 		setSelectedId(active.id);
 		setRate(active.rate);
+		setPitch(active.pitch);
+		setWarmth(active.warmth);
 		setExpressiveness(active.expressiveness);
 	}, [mode]);
 	(0, import_react.useEffect)(() => {
@@ -67053,10 +67497,31 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 	if (!mode || typeof document === "undefined") return null;
 	const activePreset = presets.find((p) => p.id === selectedId) ?? presets[0];
 	const isGirlfriend = mode === "girlfriend";
+	const currentParams = {
+		rate,
+		pitch,
+		warmth,
+		expressiveness
+	};
 	const handleSelectCard = (preset) => {
 		setSelectedId(preset.id);
 		setRate(preset.rate);
+		setPitch(preset.pitch);
+		setWarmth(preset.warmth);
 		setExpressiveness(preset.expressiveness);
+		if (livePreview) onPreview(preset, {
+			rate: preset.rate,
+			pitch: preset.pitch,
+			warmth: preset.warmth,
+			expressiveness: preset.expressiveness
+		});
+	};
+	const triggerSliderPreview = (next) => {
+		if (!livePreview) return;
+		onPreview(activePreset, {
+			...currentParams,
+			...next
+		});
 	};
 	return (0, import_react_dom.createPortal)(/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		role: "dialog",
@@ -67065,7 +67530,7 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 		className: "fixed inset-0 z-[100] w-full max-w-[100vw] flex items-end sm:items-center justify-center bg-slate-950/75 backdrop-blur-sm p-0 sm:p-4 overflow-hidden",
 		onClick: onClose,
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "w-full max-w-full sm:max-w-xl max-h-[85dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-sky-400/30 bg-[#071024] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_-12px_48px_rgba(2,6,23,0.75)] gap-4",
+			className: "w-full max-w-full sm:max-w-xl max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-sky-400/30 bg-[#071024] p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_-12px_48px_rgba(2,6,23,0.75)] gap-4",
 			onClick: (e) => e.stopPropagation(),
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -67087,7 +67552,7 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 							}), isGirlfriend ? "Sweet Companion Voice Studio" : "Bestie Voice Studio"]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							className: "text-xs text-slate-300",
-							children: isGirlfriend ? "Warm, caring Hinglish companion presets — AI-generated voice only." : "Casual, witty Hinglish friend presets — AI-generated voice only."
+							children: isGirlfriend ? "Warm, caring Hinglish companion presets with real pitch, speed & warmth shaping." : "Casual, witty Hinglish friend presets with real pitch, speed & warmth shaping."
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 						type: "button",
@@ -67100,12 +67565,23 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 						})
 					})]
 				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-					className: "text-[11px] text-sky-200/90 bg-sky-500/10 border border-sky-400/25 rounded-xl px-3 py-2 flex items-center gap-2 shrink-0",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
-						className: "w-3.5 h-3.5 text-cyan-300 shrink-0",
-						"aria-hidden": "true"
-					}), "AI-generated voice and personality. Switches active TTS voice, pitch, speed, and response style together."]
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-200/90 bg-sky-500/10 border border-sky-400/25 rounded-xl px-3 py-2 shrink-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "flex items-center gap-2 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, {
+							className: "w-3.5 h-3.5 text-cyan-300 shrink-0",
+							"aria-hidden": "true"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Switching presets updates real voice pitch, speed, warmth & tone instantly." })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+						className: "inline-flex items-center gap-1.5 font-semibold text-cyan-200 cursor-pointer shrink-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+							type: "checkbox",
+							checked: livePreview,
+							onChange: (e) => setLivePreview(e.target.checked),
+							className: "accent-cyan-400"
+						}), "Live preview"]
+					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 					className: "space-y-2 overflow-y-auto pr-1 min-h-0 flex-1",
@@ -67121,12 +67597,26 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-sm font-semibold text-white",
 										children: preset.name
-									}), selected && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: `inline-flex items-center gap-1 text-[11px] font-semibold ${isGirlfriend ? "text-rose-300" : "text-cyan-300"}`,
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
-											className: "w-3.5 h-3.5",
-											"aria-hidden": "true"
-										}), "Selected"]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-[10px] font-mono text-slate-400 tabular-nums",
+											children: [
+												"P ",
+												preset.pitch.toFixed(2),
+												" · ",
+												preset.rate.toFixed(2),
+												"× · W ",
+												Math.round(preset.warmth * 100),
+												"%"
+											]
+										}), selected && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: `inline-flex items-center gap-1 text-[11px] font-semibold ${isGirlfriend ? "text-rose-300" : "text-cyan-300"}`,
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+												className: "w-3.5 h-3.5",
+												"aria-hidden": "true"
+											}), "Selected"]
+										})]
 									})]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
@@ -67148,60 +67638,127 @@ function VoicePresetBottomSheet({ mode, onClose, onPreview, onSaveAndActivate })
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "shrink-0 space-y-3 pt-3 border-t border-slate-800",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "grid grid-cols-1 sm:grid-cols-2 gap-4",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-							className: "space-y-1.5 text-xs text-slate-300",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "flex items-center justify-between",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Speed" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "font-mono text-cyan-300 tabular-nums",
-									children: [rate.toFixed(2), "×"]
+						className: "grid grid-cols-1 sm:grid-cols-2 gap-3.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "space-y-1 text-xs text-slate-300",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "flex items-center justify-between",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Pitch" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono text-rose-300 tabular-nums",
+										children: pitch.toFixed(2)
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "range",
+									"aria-label": "Voice pitch",
+									min: .75,
+									max: 1.55,
+									step: .02,
+									value: pitch,
+									onChange: (e) => setPitch(Number(e.target.value)),
+									onMouseUp: () => triggerSliderPreview({ pitch }),
+									onTouchEnd: () => triggerSliderPreview({ pitch }),
+									className: "w-full accent-rose-400 cursor-pointer"
 								})]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "range",
-								min: .75,
-								max: 1.3,
-								step: .02,
-								value: rate,
-								onChange: (e) => setRate(Number(e.target.value)),
-								className: "w-full accent-cyan-400 cursor-pointer"
-							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-							className: "space-y-1.5 text-xs text-slate-300",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "flex items-center justify-between",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Expressiveness" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "font-mono text-violet-300 tabular-nums",
-									children: [Math.round(expressiveness * 100), "%"]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "space-y-1 text-xs text-slate-300",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "flex items-center justify-between",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Speed" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "font-mono text-cyan-300 tabular-nums",
+										children: [rate.toFixed(2), "×"]
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "range",
+									"aria-label": "Voice speed",
+									min: .72,
+									max: 1.35,
+									step: .02,
+									value: rate,
+									onChange: (e) => setRate(Number(e.target.value)),
+									onMouseUp: () => triggerSliderPreview({ rate }),
+									onTouchEnd: () => triggerSliderPreview({ rate }),
+									className: "w-full accent-cyan-400 cursor-pointer"
 								})]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "range",
-								min: .3,
-								max: 1,
-								step: .05,
-								value: expressiveness,
-								onChange: (e) => setExpressiveness(Number(e.target.value)),
-								className: "w-full accent-violet-400 cursor-pointer"
-							})]
-						})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "space-y-1 text-xs text-slate-300",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "flex items-center justify-between",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Tone / Warmth" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "font-mono text-amber-300 tabular-nums",
+										children: [Math.round(warmth * 100), "%"]
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "range",
+									"aria-label": "Voice warmth",
+									min: .1,
+									max: 1,
+									step: .05,
+									value: warmth,
+									onChange: (e) => setWarmth(Number(e.target.value)),
+									onMouseUp: () => triggerSliderPreview({ warmth }),
+									onTouchEnd: () => triggerSliderPreview({ warmth }),
+									className: "w-full accent-amber-400 cursor-pointer"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "space-y-1 text-xs text-slate-300",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "flex items-center justify-between",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Expressiveness" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "font-mono text-violet-300 tabular-nums",
+										children: [Math.round(expressiveness * 100), "%"]
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "range",
+									"aria-label": "Voice expressiveness",
+									min: .3,
+									max: 1,
+									step: .05,
+									value: expressiveness,
+									onChange: (e) => setExpressiveness(Number(e.target.value)),
+									onMouseUp: () => triggerSliderPreview({ expressiveness }),
+									onTouchEnd: () => triggerSliderPreview({ expressiveness }),
+									className: "w-full accent-violet-400 cursor-pointer"
+								})]
+							})
+						]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-end gap-2.5",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: () => onPreview(activePreset, rate, expressiveness),
-							className: "inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-cyan-100 bg-slate-900 hover:bg-slate-800 border border-sky-400/40 rounded-xl cursor-pointer min-h-[42px]",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Volume2, {
-								className: "w-4 h-4 text-cyan-300",
-								"aria-hidden": "true"
-							}), "Preview Voice"]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: () => onSaveAndActivate(activePreset, rate, expressiveness),
-							className: `inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-xl cursor-pointer min-h-[42px] ${isGirlfriend ? "bg-rose-400 hover:bg-rose-300 text-slate-950" : "bg-cyan-400 hover:bg-cyan-300 text-slate-950"}`,
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
-								className: "w-4 h-4",
-								"aria-hidden": "true"
-							}), "Save & Activate"]
+						className: "flex flex-wrap items-center justify-between gap-2.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+							className: "text-[11px] font-mono text-slate-400 tabular-nums",
+							children: [
+								"Active: P ",
+								pitch.toFixed(2),
+								" · ",
+								rate.toFixed(2),
+								"× · Warmth ",
+								Math.round(warmth * 100),
+								"% · Exp ",
+								Math.round(expressiveness * 100),
+								"%"
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => onPreview(activePreset, currentParams),
+								className: "inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-cyan-100 bg-slate-900 hover:bg-slate-800 border border-sky-400/40 rounded-xl cursor-pointer min-h-[42px]",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Volume2, {
+									className: "w-4 h-4 text-cyan-300",
+									"aria-hidden": "true"
+								}), "Preview Voice"]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => onSaveAndActivate(activePreset, currentParams),
+								className: `inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-xl cursor-pointer min-h-[42px] ${isGirlfriend ? "bg-rose-400 hover:bg-rose-300 text-slate-950" : "bg-cyan-400 hover:bg-cyan-300 text-slate-950"}`,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, {
+									className: "w-4 h-4",
+									"aria-hidden": "true"
+								}), "Save & Activate"]
+							})]
 						})]
 					})]
 				})
@@ -67294,6 +67851,37 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 	const [presetSheetMode, setPresetSheetMode] = (0, import_react.useState)(null);
 	const [consentChecked, setConsentChecked] = (0, import_react.useState)(false);
 	const [customProfiles, setCustomProfiles] = (0, import_react.useState)(() => loadCustomVoiceProfiles());
+	const [localServerUrl, setLocalServerUrl] = (0, import_react.useState)(() => loadLocalVoiceServerUrl());
+	const [localHealth, setLocalHealth] = (0, import_react.useState)({
+		connected: false,
+		url: loadLocalVoiceServerUrl(),
+		xtts: false,
+		whisper: false,
+		voicesCount: 0
+	});
+	const [isCheckingLocal, setIsCheckingLocal] = (0, import_react.useState)(false);
+	const [isCloningRemote, setIsCloningRemote] = (0, import_react.useState)(false);
+	const [copiedStartCmd, setCopiedStartCmd] = (0, import_react.useState)(false);
+	const [isWhisperRecording, setIsWhisperRecording] = (0, import_react.useState)(false);
+	const [isWhisperTranscribing, setIsWhisperTranscribing] = (0, import_react.useState)(false);
+	const [whisperTranscript, setWhisperTranscript] = (0, import_react.useState)("");
+	const [whisperError, setWhisperError] = (0, import_react.useState)(null);
+	const whisperRecorderRef = (0, import_react.useRef)(null);
+	const whisperChunksRef = (0, import_react.useRef)([]);
+	const refreshLocalHealth = (0, import_react.useCallback)(async (urlOverride) => {
+		setIsCheckingLocal(true);
+		const target = saveLocalVoiceServerUrl(urlOverride ?? localServerUrl);
+		setLocalServerUrl(target);
+		const status = await checkLocalVoiceHealth(target);
+		setLocalHealth(status);
+		setIsCheckingLocal(false);
+		return status;
+	}, [localServerUrl]);
+	(0, import_react.useEffect)(() => {
+		checkLocalVoiceHealth(loadLocalVoiceServerUrl(), 1500).then((status) => {
+			setLocalHealth(status);
+		});
+	}, []);
 	const [habits, setHabits] = (0, import_react.useState)(() => loadVoiceHabitStore());
 	const [newShortcut, setNewShortcut] = (0, import_react.useState)("");
 	const [newExpanded, setNewExpanded] = (0, import_react.useState)("");
@@ -67454,27 +68042,28 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 		});
 		if (personaId === "girlfriend" || personaId === "bestie") setPresetSheetMode(personaId);
 	};
-	const handlePreviewSubPreset = (preset, customRate, customExpressiveness) => {
+	const handlePreviewSubPreset = (preset, params) => {
 		if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
-		saveVoiceTtsConfig({
-			...ttsConfig,
-			personaId: preset.modeId,
+		speakNativeOrWeb(preset.samplePhrase, true, preset.modeId, { overrideParams: {
+			pitch: params.pitch,
+			rate: params.rate,
+			warmth: params.warmth,
+			expressiveness: params.expressiveness,
+			volume: ttsConfig.volume,
 			voiceName: "",
-			pitch: Number(Math.max(.75, Math.min(1.4, preset.pitch + (customExpressiveness - .7) * .12)).toFixed(2)),
-			rate: customRate,
-			volume: ttsConfig.volume
-		});
-		speakNativeOrWeb(preset.samplePhrase, true, preset.modeId);
+			skipLocalXtts: true
+		} });
 	};
-	const handleSaveSubPreset = (preset, customRate, customExpressiveness) => {
+	const handleSaveSubPreset = (preset, params) => {
 		saveSelectedSubPresetId(preset.modeId, preset.id);
-		const calibratedPitch = Number(Math.max(.75, Math.min(1.4, preset.pitch + (customExpressiveness - .7) * .12)).toFixed(2));
 		const nextCfg = {
 			personaId: preset.modeId,
 			voiceName: "",
-			pitch: calibratedPitch,
-			rate: customRate,
-			volume: ttsConfig.volume
+			pitch: params.pitch,
+			rate: params.rate,
+			volume: ttsConfig.volume,
+			warmth: params.warmth,
+			expressiveness: params.expressiveness
 		};
 		saveVoiceTtsConfig(nextCfg);
 		setTtsConfig(nextCfg);
@@ -67487,10 +68076,11 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 			ttsEngine: "browser_speech",
 			voiceId: "",
 			language: "en-IN",
-			speed: customRate,
-			pitch: calibratedPitch,
+			speed: params.rate,
+			pitch: params.pitch,
+			warmth: params.warmth,
 			volume: ttsConfig.volume,
-			expressiveness: customExpressiveness,
+			expressiveness: params.expressiveness,
 			personalityInstructions: buildSubPresetDirective(preset),
 			vocabularyStyle: preset.vocabularyHints.join(", "),
 			responseStyle: preset.name,
@@ -67498,16 +68088,18 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 			aiGeneratedDisclosure: true,
 			updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
 		});
-		setStudioNotice(`Activated "${preset.name}" (${preset.modeId === "girlfriend" ? "Sweet Companion" : "Bestie"} AI-generated profile).`);
+		setStudioNotice(`Activated "${preset.name}" — Pitch ${params.pitch.toFixed(2)} · Speed ${params.rate.toFixed(2)}× · Warmth ${Math.round(params.warmth * 100)}%.`);
 		setPresetSheetMode(null);
 	};
 	const handleActivateCustomProfile = (cp) => {
+		const isLocalNeural = cp.engine === "local_neural" && Boolean(cp.localVoiceId);
 		const nextCfg = {
 			personaId: "neural_dna",
 			voiceName: ttsConfig.voiceName,
 			pitch: cp.pitch,
 			rate: cp.rate,
-			volume: cp.volume
+			volume: cp.volume,
+			warmth: cp.warmth ?? .72
 		};
 		saveVoiceTtsConfig(nextCfg);
 		setTtsConfig(nextCfg);
@@ -67515,22 +68107,24 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 			profileId: cp.id,
 			personaId: "neural_dna",
 			customProfileId: cp.id,
+			localVoiceId: cp.localVoiceId,
 			displayName: cp.displayName,
-			ttsEngine: cp.engine,
+			ttsEngine: isLocalNeural ? "local_neural" : "browser_speech",
 			voiceId: ttsConfig.voiceName,
 			language: voice.language === "hi-IN" ? "hi-IN" : "en-IN",
 			speed: cp.rate,
 			pitch: cp.pitch,
+			warmth: cp.warmth ?? .72,
 			volume: cp.volume,
 			expressiveness: .72,
 			personalityInstructions: getVoiceMoodPreset("neural_dna").systemDirective,
-			vocabularyStyle: "Personal calibrated acoustic cadence",
+			vocabularyStyle: isLocalNeural ? "Local XTTSv2 cloned voice" : "Personal calibrated acoustic cadence",
 			responseStyle: cp.displayName,
 			memoryPreferences: "Local private profile.",
 			aiGeneratedDisclosure: true,
 			updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
 		});
-		setStudioNotice(`Activated authorized profile "${cp.displayName}".`);
+		setStudioNotice(isLocalNeural ? localHealth.connected ? `Activated local XTTSv2 cloned voice "${cp.displayName}".` : `Selected "${cp.displayName}", but local server is disconnected — start server.py to synthesize cloned audio.` : `Activated calibrated voice profile "${cp.displayName}".`);
 	};
 	const handleDeleteCustomProfile = (id) => {
 		const next = customProfiles.filter((p) => p.id !== id);
@@ -67661,7 +68255,9 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 					};
 					persistSamples([entry, ...samples]);
 					setSampleName("");
-					setStudioNotice(`Saved "${name}" (${entry.durationSec}s) locally for playback.`);
+					if (localHealth.connected && consentChecked) await cloneClipWithLocalBackend(blob, `${name.replace(/[^a-z0-9_-]+/gi, "_")}.webm`, name, entry.durationSec, "recorded");
+					else if (!localHealth.connected) setStudioNotice(`Saved "${name}" locally (${entry.durationSec}s). Neural cloning requires starting the local XTTSv2 server (currently Disconnected).`);
+					else setStudioNotice(`Saved "${name}" (${entry.durationSec}s). Check the consent box to clone via local XTTSv2.`);
 				} catch {
 					setStudioNotice("Could not save recorded audio locally.");
 				}
@@ -67680,31 +68276,125 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 			setIsRecordingSample(false);
 		}
 	};
+	const cloneClipWithLocalBackend = async (blob, filename, displayName, durationSec, source) => {
+		if (!consentChecked) {
+			setStudioNotice("Confirm the speaker permission checkbox before cloning.");
+			return;
+		}
+		setIsCloningRemote(true);
+		if (!(await refreshLocalHealth(localServerUrl)).connected) {
+			setIsCloningRemote(false);
+			setStudioNotice(`Disconnected — could not clone "${displayName}". Start local_voice_server/server.py on ${localServerUrl} (no cloud API keys required).`);
+			return;
+		}
+		const cloneRes = await cloneVoiceOnLocalServer({
+			blob,
+			filename,
+			displayName,
+			baseUrl: localServerUrl
+		});
+		setIsCloningRemote(false);
+		if (!cloneRes.ok || !cloneRes.voiceId) {
+			setStudioNotice(`Local XTTSv2 cloning failed: ${cloneRes.error || "Unknown error"}`);
+			return;
+		}
+		const newProfile = {
+			id: `cvp_xtts_${Date.now()}`,
+			displayName: cloneRes.displayName || displayName,
+			consentConfirmed: true,
+			consentNote: "Confirmed own voice or explicit permission (local XTTSv2).",
+			source,
+			mimeType: blob.type || "audio/wav",
+			durationSec,
+			pitch: 1,
+			rate: 1,
+			volume: 1,
+			warmth: .72,
+			localVoiceId: cloneRes.voiceId,
+			engine: "local_neural",
+			createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		const updated = [newProfile, ...customProfiles];
+		setCustomProfiles(updated);
+		saveCustomVoiceProfiles(updated);
+		setStudioNotice(`Cloned "${newProfile.displayName}" locally on XTTSv2 (voice_id: ${cloneRes.voiceId}). Click Activate to speak with it.`);
+	};
 	const handleUploadAudioFile = async (e) => {
 		setStudioNotice(null);
 		const file = e.target.files?.[0];
 		e.target.value = "";
 		if (!file) return;
-		if (file.size > 25e5) {
-			setStudioNotice("File too large for local browser storage (max ~2.5 MB).");
+		if (file.size > 25e6) {
+			setStudioNotice("File too large (max 25 MB).");
+			return;
+		}
+		const name = sampleName.trim() || file.name.replace(/\.[^.]+$/, "");
+		try {
+			if (file.size <= 25e5) {
+				const dataUrl = await blobToDataUrl(file);
+				const entry = {
+					id: `vs_${Date.now()}`,
+					name,
+					source: "uploaded",
+					dataUrl,
+					mimeType: file.type || "audio/mpeg",
+					createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
+				};
+				persistSamples([entry, ...samples]);
+			}
+			setSampleName("");
+			if (consentChecked && localHealth.connected) await cloneClipWithLocalBackend(file, file.name, name, void 0, "uploaded");
+			else if (!localHealth.connected) setStudioNotice(`Saved "${name}" locally for playback. Neural voice cloning is Disconnected — start local_voice_server/server.py on ${localServerUrl} to clone it.`);
+			else setStudioNotice(`Uploaded "${name}". Check the consent box and connect local XTTSv2 to clone it.`);
+		} catch {
+			setStudioNotice("Could not read audio file.");
+		}
+	};
+	const stopWhisperRecording = () => {
+		if (whisperRecorderRef.current && whisperRecorderRef.current.state !== "inactive") whisperRecorderRef.current.stop();
+		setIsWhisperRecording(false);
+	};
+	const startWhisperRecording = async () => {
+		setWhisperError(null);
+		if (!(await refreshLocalHealth(localServerUrl)).connected) {
+			setWhisperError(`Disconnected — start local_voice_server/server.py on ${localServerUrl} to use local Whisper STT.`);
+			return;
+		}
+		if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+			setWhisperError("Microphone recording is unavailable in this browser.");
 			return;
 		}
 		try {
-			const dataUrl = await blobToDataUrl(file);
-			const name = sampleName.trim() || file.name.replace(/\.[^.]+$/, "");
-			const entry = {
-				id: `vs_${Date.now()}`,
-				name,
-				source: "uploaded",
-				dataUrl,
-				mimeType: file.type || "audio/mpeg",
-				createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			const recorder = new MediaRecorder(stream);
+			whisperChunksRef.current = [];
+			recorder.ondataavailable = (ev) => {
+				if (ev.data.size > 0) whisperChunksRef.current.push(ev.data);
 			};
-			persistSamples([entry, ...samples]);
-			setSampleName("");
-			setStudioNotice(`Uploaded "${name}" locally for playback.`);
+			recorder.onstop = async () => {
+				stream.getTracks().forEach((t) => t.stop());
+				const blob = new Blob(whisperChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+				setIsWhisperTranscribing(true);
+				const res = await transcribeViaLocalWhisper({
+					blob,
+					filename: "dictation.webm",
+					language: voice.language,
+					baseUrl: localServerUrl
+				});
+				setIsWhisperTranscribing(false);
+				if (!res.ok) {
+					setWhisperError(res.error || "Whisper transcription failed.");
+					return;
+				}
+				setWhisperTranscript(res.text || "(No speech detected)");
+				if (res.text) setCommandInput(res.text);
+			};
+			whisperRecorderRef.current = recorder;
+			recorder.start();
+			setIsWhisperRecording(true);
 		} catch {
-			setStudioNotice("Could not read audio file.");
+			setWhisperError("Microphone permission denied for local Whisper dictation.");
+			setIsWhisperRecording(false);
 		}
 	};
 	const handleSaveYouTubeReference = (e) => {
@@ -68173,17 +68863,124 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 							children: "Custom Voice Lab"
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleAlert, {
-								className: "w-4 h-4 shrink-0 text-amber-400 mt-0.5",
-								"aria-hidden": "true"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", { children: [
-								"Local neural voice cloning (Coqui XTTS-v2 / F5-TTS) is ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "not connected" }),
-								" inside a browser-only session; a separate local Python/GPU server is required. Samples stay private locally and drive real acoustic tuning (RMS energy, zero-crossing rate, duration) for your ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Neural Voice DNA" }),
-								" profile."
-							] })]
+							"data-testid": "local-voice-backend-status",
+							className: `p-3.5 rounded-xl border text-xs space-y-2.5 ${localHealth.connected ? "bg-emerald-500/10 border-emerald-400/40 text-emerald-100" : "bg-amber-500/10 border-amber-400/35 text-amber-100"}`,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: `w-2.5 h-2.5 rounded-full shrink-0 ${localHealth.connected ? "bg-emerald-400" : "bg-amber-400"}`,
+											"aria-hidden": "true"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-semibold",
+											children: [
+												"Local XTTSv2 + Whisper Backend:",
+												" ",
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													"data-testid": "local-backend-connection-badge",
+													children: localHealth.connected ? "Connected" : "Disconnected"
+												})
+											]
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5 font-mono text-[10px]",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: `px-1.5 py-0.5 rounded border ${localHealth.xtts ? "border-emerald-400/40 text-emerald-200 bg-emerald-500/15" : "border-slate-700 text-slate-400 bg-slate-900/60"}`,
+											children: ["XTTSv2 ", localHealth.xtts ? "Ready" : "Offline"]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: `px-1.5 py-0.5 rounded border ${localHealth.whisper ? "border-emerald-400/40 text-emerald-200 bg-emerald-500/15" : "border-slate-700 text-slate-400 bg-slate-900/60"}`,
+											children: ["Whisper ", localHealth.whisper ? "Ready" : "Offline"]
+										})]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-[11px] leading-relaxed opacity-90",
+									children: localHealth.connected ? `Zero cloud API keys active at ${localHealth.url} (${localHealth.voicesCount} cloned ${localHealth.voicesCount === 1 ? "voice" : "voices"} saved). Uploads and recordings clone locally via Coqui XTTSv2.` : "Local neural voice cloning (Coqui XTTSv2) & Whisper STT require no paid API keys, but the local Python FastAPI server is currently offline. Cloning will not pretend to succeed until connected."
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "url",
+										"aria-label": "Local voice server URL",
+										value: localServerUrl,
+										onChange: (e) => setLocalServerUrl(e.target.value),
+										placeholder: "http://127.0.0.1:8000",
+										className: "flex-1 min-w-[160px] px-2.5 py-1.5 text-[11px] font-mono text-slate-100 bg-slate-950/80 border border-slate-700 rounded-lg"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										disabled: isCheckingLocal,
+										"data-testid": "check-local-voice-server-btn",
+										onClick: () => void refreshLocalHealth(localServerUrl),
+										className: "inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg text-slate-100 cursor-pointer disabled:opacity-50",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, {
+											className: `w-3 h-3 ${isCheckingLocal ? "animate-spin" : ""}`,
+											"aria-hidden": "true"
+										}), isCheckingLocal ? "Checking…" : "Check Connection"]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("code", {
+										className: "text-[10px] font-mono text-slate-200 break-all",
+										children: "pip install -r local_voice_server/requirements.txt && uvicorn server:app --host 127.0.0.1 --port 8000"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											navigator.clipboard?.writeText("pip install -r local_voice_server/requirements.txt && uvicorn server:app --host 127.0.0.1 --port 8000");
+											setCopiedStartCmd(true);
+											setTimeout(() => setCopiedStartCmd(false), 1800);
+										},
+										className: "px-2 py-1 text-[10px] font-semibold rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-200 cursor-pointer shrink-0",
+										children: copiedStartCmd ? "Copied!" : "Copy Command"
+									})]
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs font-semibold text-slate-100",
+										children: "Local Whisper Hands-Free Dictation"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[11px] text-slate-400",
+										children: "Private offline speech-to-text via faster-whisper on your local server."
+									})] }), isWhisperRecording ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: stopWhisperRecording,
+										className: "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Square, {
+											className: "w-3.5 h-3.5",
+											"aria-hidden": "true"
+										}), "Stop & Transcribe"]
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										disabled: isWhisperTranscribing,
+										"data-testid": "whisper-dictate-btn",
+										onClick: () => void startWhisperRecording(),
+										className: "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 rounded-lg cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, {
+											className: "w-3.5 h-3.5",
+											"aria-hidden": "true"
+										}), isWhisperTranscribing ? "Transcribing…" : "Dictate with Whisper"]
+									})]
+								}),
+								whisperError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-[11px] text-amber-300 flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleAlert, {
+										className: "w-3.5 h-3.5 shrink-0",
+										"aria-hidden": "true"
+									}), whisperError]
+								}),
+								whisperTranscript && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-[11px] font-mono text-emerald-200 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5",
+									children: ["Whisper: ", whisperTranscript]
+								})
+							]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
 							className: "flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/75 border border-slate-700/80 text-xs text-slate-200 cursor-pointer",
@@ -68197,6 +68994,10 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "explicit permission" }),
 								" from the speaker. Do not clone celebrities or unauthorized voices."
 							] })]
+						}),
+						isCloningRemote && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-cyan-300 font-medium",
+							children: "Uploading reference clip to local XTTSv2 server…"
 						}),
 						customProfiles.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "space-y-2",
@@ -68216,22 +69017,22 @@ function VoiceCenterView({ voice, telemetry, onUpdateVoice, onUpdateTelemetry, o
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											className: "font-semibold text-white truncate",
 											children: cp.displayName
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											className: "text-[11px] font-mono text-slate-400 tabular-nums",
-											children: [
-												"P ",
-												cp.pitch.toFixed(2),
-												" · R ",
-												cp.rate.toFixed(2),
-												"× · Consent Verified"
-											]
+											children: cp.engine === "local_neural" && cp.localVoiceId ? `XTTSv2 (${cp.localVoiceId}) · Consent Verified` : `P ${cp.pitch.toFixed(2)} · R ${cp.rate.toFixed(2)}× · Consent Verified`
 										})]
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "flex items-center gap-1.5 shrink-0",
 										children: [
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 												type: "button",
-												onClick: () => speakNativeOrWeb(`Testing authorized voice profile ${cp.displayName}.`, true, "neural_dna"),
+												onClick: () => speakNativeOrWeb(`Testing authorized voice profile ${cp.displayName}.`, true, "neural_dna", { overrideParams: {
+													pitch: cp.pitch,
+													rate: cp.rate,
+													volume: cp.volume,
+													warmth: cp.warmth,
+													localVoiceId: cp.localVoiceId
+												} }),
 												className: "px-2.5 py-1 text-[11px] text-cyan-200 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer",
 												children: "Preview"
 											}),
@@ -80923,9 +81724,11 @@ function createEmptyStep() {
 	};
 }
 function CommandsView({ onExecuteCommandStep, onSpeakConfirmation, onLogTerminal }) {
-	const [goalInput, setGoalInput] = (0, import_react.useState)("");
-	const [routineTitle, setRoutineTitle] = (0, import_react.useState)("");
-	const [steps, setSteps] = (0, import_react.useState)([]);
+	const initialDraft = (0, import_react.useMemo)(() => loadActivePipeline(), []);
+	const [activeRoutineId, setActiveRoutineId] = (0, import_react.useState)(() => initialDraft?.routineId ?? null);
+	const [goalInput, setGoalInput] = (0, import_react.useState)(() => initialDraft?.goal ?? "");
+	const [routineTitle, setRoutineTitle] = (0, import_react.useState)(() => initialDraft?.title ?? "");
+	const [steps, setSteps] = (0, import_react.useState)(() => initialDraft?.steps ?? []);
 	const [routines, setRoutines] = (0, import_react.useState)(() => loadCommandRoutines());
 	const [isDecomposing, setIsDecomposing] = (0, import_react.useState)(false);
 	const [isRunning, setIsRunning] = (0, import_react.useState)(false);
@@ -80944,9 +81747,47 @@ function CommandsView({ onExecuteCommandStep, onSpeakConfirmation, onLogTerminal
 	const lastOutputRef = (0, import_react.useRef)("");
 	const goalInputRef = (0, import_react.useRef)(null);
 	const routineTitleRef = (0, import_react.useRef)(null);
+	const persistActiveDraft = (nextSteps, nextTitle = routineTitle, nextGoal = goalInput, nextRoutineId = activeRoutineId) => {
+		saveActivePipeline({
+			routineId: nextRoutineId,
+			title: nextTitle,
+			goal: nextGoal,
+			steps: nextSteps,
+			updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+		});
+	};
 	(0, import_react.useEffect)(() => {
 		saveCommandRoutines(routines);
 	}, [routines]);
+	(0, import_react.useEffect)(() => {
+		saveActivePipeline({
+			routineId: activeRoutineId,
+			title: routineTitle,
+			goal: goalInput,
+			steps,
+			updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+		});
+	}, [
+		activeRoutineId,
+		routineTitle,
+		goalInput,
+		steps
+	]);
+	const activeNextStepInfo = (0, import_react.useMemo)(() => {
+		if (steps.length === 0) return null;
+		if (currentStepIndex >= 0 && steps[currentStepIndex]) return {
+			index: currentStepIndex,
+			step: steps[currentStepIndex],
+			state: "running"
+		};
+		const nextPendingIdx = steps.findIndex((s) => s.status === "pending");
+		const idx = nextPendingIdx >= 0 ? nextPendingIdx : 0;
+		return {
+			index: idx,
+			step: steps[idx],
+			state: "ready"
+		};
+	}, [steps, currentStepIndex]);
 	const progress = (0, import_react.useMemo)(() => {
 		if (steps.length === 0) return {
 			done: 0,
@@ -81052,8 +81893,20 @@ function CommandsView({ onExecuteCommandStep, onSpeakConfirmation, onLogTerminal
 		}
 	};
 	const handleUpdateStep = (id, patch) => {
-		setSteps((prev) => prev.map((s) => {
+		let nextTitle = routineTitle;
+		const nextSteps = steps.map((s, idx) => {
 			if (s.id !== id) return s;
+			if (patch.action && patch.action !== s.action) {
+				const replaced = applyStepActionUpdate(s, patch.action);
+				if (idx === 0 && /summarize\s+screen/i.test(routineTitle)) nextTitle = getDefaultLabelForAction(patch.action);
+				return {
+					...replaced,
+					...patch.label !== void 0 ? { label: patch.label } : {},
+					...patch.param !== void 0 ? { param: patch.param } : {},
+					...patch.stage !== void 0 ? { stage: patch.stage } : {},
+					...patch.agent !== void 0 ? { agent: patch.agent } : {}
+				};
+			}
 			const nextAction = patch.action || s.action;
 			return {
 				...s,
@@ -81061,57 +81914,122 @@ function CommandsView({ onExecuteCommandStep, onSpeakConfirmation, onLogTerminal
 				stage: patch.stage ?? (patch.action ? inferStageForAction(nextAction) : s.stage),
 				agent: patch.agent ?? (patch.action ? inferAgentForAction(nextAction) : s.agent)
 			};
-		}));
+		});
+		setSteps(nextSteps);
+		if (nextTitle !== routineTitle) setRoutineTitle(nextTitle);
+		persistActiveDraft(nextSteps, nextTitle, goalInput, activeRoutineId);
+		if (patch.action) {
+			setEmbedPreviewUrl(null);
+			setLastOutputPreview("");
+			lastOutputRef.current = "";
+			setStatusNote(`Updated step action to "${getDefaultLabelForAction(patch.action)}" and saved.`);
+		}
+	};
+	const handleSetPrimaryAction = (action, paramOverride) => {
+		const replacement = createStepForAction(action, paramOverride);
+		const nextSteps = steps.length === 0 ? [replacement] : [replacement, ...steps.slice(1).filter((s) => s.action !== "summarize_screen_speak" || action === "summarize_screen_speak")];
+		const nextTitle = action === "youtube_search" ? `YouTube Auto-Play${replacement.param ? `: ${replacement.param}` : ""}` : getDefaultLabelForAction(action);
+		const nextGoal = action === "youtube_search" ? `YouTube Auto-Play ${replacement.param || "lofi focus music"}` : nextTitle;
+		setSteps(nextSteps);
+		setRoutineTitle(nextTitle);
+		setGoalInput(nextGoal);
+		setEmbedPreviewUrl(null);
+		setLastOutputPreview("");
+		lastOutputRef.current = "";
+		setCurrentStepIndex(-1);
+		persistActiveDraft(nextSteps, nextTitle, nextGoal, activeRoutineId);
+		if (activeRoutineId) {
+			const updatedRoutine = {
+				id: activeRoutineId,
+				title: nextTitle,
+				goal: nextGoal,
+				steps: nextSteps.map((s) => ({
+					...s,
+					status: "pending",
+					resultNote: void 0
+				})),
+				createdAt: (/* @__PURE__ */ new Date()).toISOString()
+			};
+			setRoutines((prev) => {
+				const nextList = upsertSavedRoutine(prev, updatedRoutine);
+				saveCommandRoutines(nextList);
+				return nextList;
+			});
+		}
+		setStatusNote(`Primary action set to "${replacement.label}" — old "Summarize Screen" step replaced & saved.`);
 	};
 	const handleDeleteStep = (id) => {
-		setSteps((prev) => prev.filter((s) => s.id !== id));
+		const nextSteps = steps.filter((s) => s.id !== id);
+		setSteps(nextSteps);
+		persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
 	};
 	const handleMove = (index, delta) => {
-		setSteps((prev) => moveStep(prev, index, index + delta));
+		const nextSteps = moveStep(steps, index, index + delta);
+		setSteps(nextSteps);
+		persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
 	};
 	const handleAddStep = () => {
-		setSteps((prev) => [...prev, createEmptyStep()]);
+		const nextStep = createEmptyStep();
+		const nextSteps = [...steps, nextStep];
+		setSteps(nextSteps);
+		persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
+		setStatusNote(`Added Step ${nextSteps.length} (${nextStep.label}) and saved.`);
 	};
 	const handleResetStatuses = () => {
-		setSteps((prev) => prev.map((s) => ({
+		const nextSteps = steps.map((s) => ({
 			...s,
 			status: "pending",
 			resultNote: void 0
-		})));
+		}));
+		setSteps(nextSteps);
 		setCurrentStepIndex(-1);
 		setEmbedPreviewUrl(null);
 		setLastOutputPreview("");
 		lastOutputRef.current = "";
+		persistActiveDraft(nextSteps, routineTitle, goalInput, activeRoutineId);
 		setStatusNote("Pipeline reset to Pending.");
 	};
 	const handleSaveRoutine = () => {
 		if (steps.length === 0) return;
-		const title = (routineTitle.trim() || goalInput.trim() || "Saved Pipeline").slice(0, 60);
-		const saved = {
-			id: `routine_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-			title,
-			goal: goalInput.trim() || title,
-			steps: steps.map((s) => ({
-				...s,
-				status: "pending",
-				resultNote: void 0
-			})),
-			createdAt: (/* @__PURE__ */ new Date()).toISOString()
-		};
-		setRoutines((prev) => [saved, ...prev]);
-		setStatusNote(`Saved pipeline "${title}".`);
-	};
-	const handleLoadRoutine = (routine) => {
-		setGoalInput(routine.goal);
-		setRoutineTitle(routine.title);
-		setSteps(routine.steps.map((s) => ({
+		const title = (routineTitle.trim() || steps[0]?.label || goalInput.trim() || "Saved Pipeline").slice(0, 60);
+		const id = activeRoutineId || `routine_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+		const cleanSteps = steps.map((s) => ({
 			...s,
 			status: "pending",
 			resultNote: void 0
-		})));
+		}));
+		const saved = {
+			id,
+			title,
+			goal: goalInput.trim() || title,
+			steps: cleanSteps,
+			createdAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		setActiveRoutineId(id);
+		setSteps(cleanSteps);
+		const nextList = upsertSavedRoutine(routines, saved);
+		setRoutines(nextList);
+		saveCommandRoutines(nextList);
+		persistActiveDraft(cleanSteps, title, saved.goal, id);
+		setStatusNote(`Saved pipeline "${title}". Next run starts with Step #1: ${cleanSteps[0].label}.`);
+	};
+	const handleLoadRoutine = (routine) => {
+		const cleanSteps = routine.steps.map((s) => ({
+			...s,
+			status: "pending",
+			resultNote: void 0
+		}));
+		setActiveRoutineId(routine.id);
+		setGoalInput(routine.goal);
+		setRoutineTitle(routine.title);
+		setSteps(cleanSteps);
+		setCurrentStepIndex(-1);
+		setLastOutputPreview("");
+		lastOutputRef.current = "";
 		setEmbedPreviewUrl(null);
 		setUsingFallback(false);
-		setStatusNote(`Loaded pipeline "${routine.title}".`);
+		persistActiveDraft(cleanSteps, routine.title, routine.goal, routine.id);
+		setStatusNote(`Loaded pipeline "${routine.title}". Next step: ${cleanSteps[0]?.label || "None"}.`);
 	};
 	const handleDeleteRoutine = (routine) => {
 		const evalRes = evaluateSkillApproval({
@@ -81407,6 +82325,39 @@ function CommandsView({ onExecuteCommandStep, onSpeakConfirmation, onLogTerminal
 							"aria-hidden": "true"
 						}), "Run Pipeline"]
 					})]
+				})]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				"data-testid": "active-next-step-indicator",
+				className: "glass-panel rounded-xl px-4 py-3 border border-cyan-500/35 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 space-y-0.5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-[11px] font-mono uppercase tracking-wide text-cyan-300",
+						children: activeNextStepInfo?.state === "running" ? "Running Now" : "Saved Next Step to Run"
+					}), activeNextStepInfo ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+						className: "text-xs sm:text-sm font-semibold text-slate-100 truncate",
+						children: [
+							"#",
+							activeNextStepInfo.index + 1,
+							" · ",
+							activeNextStepInfo.step.label,
+							activeNextStepInfo.step.param ? ` (${activeNextStepInfo.step.param})` : ""
+						]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-xs text-slate-400",
+						children: "No active step queued yet. Pick a primary action or build a pipeline below."
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "flex flex-wrap items-center gap-2 shrink-0",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						disabled: isRunning,
+						"data-testid": "quick-set-youtube-autoplay-btn",
+						onClick: () => handleSetPrimaryAction("youtube_search", "lofi focus music"),
+						className: "px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 cursor-pointer disabled:opacity-50",
+						children: "Set Primary: YouTube Auto-Play"
+					})
 				})]
 			}),
 			pendingApproval && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
@@ -82764,18 +83715,18 @@ function HardwareCenterView({ hardware, autoRefreshSec, onRefresh, onToggleFlash
 var LAYERS = [
 	{
 		id: "short_term",
-		title: "Short Term Memory",
-		subtitle: "Active session signals, recent entities, and transient shortcuts (latest 12)"
+		title: "Short-Term Memory",
+		subtitle: "Tracks recent session signals and immediate actions."
 	},
 	{
 		id: "long_term",
-		title: "Long Term Memory",
-		subtitle: "User preferences, favorite apps, important information, and custom commands"
+		title: "Long-Term Memory",
+		subtitle: "Stores saved user preferences, habits, and recurring commands."
 	},
 	{
 		id: "ai_context",
-		title: "AI Context Memory",
-		subtitle: "Conversation summaries and pinned context passed to JARVIS AI"
+		title: "AI Context",
+		subtitle: "Injects relevant recent conversation history into active responses."
 	}
 ];
 var CATEGORIES = [
@@ -82820,7 +83771,7 @@ var CATEGORIES = [
 		label: "Workflow"
 	}
 ];
-function MemoryCenterView({ memories, onAddMemory, onEditMemory, onPromoteToLongTerm, onDeleteMemory, onClearAllMemories }) {
+function MemoryCenterView({ memories, layerSettings = DEFAULT_MEMORY_LAYER_SETTINGS, onToggleLayer, onClearLayer, onAddMemory, onEditMemory, onPromoteToLongTerm, onDeleteMemory, onClearAllMemories }) {
 	const [activeLayer, setActiveLayer] = (0, import_react.useState)("long_term");
 	const [category, setCategory] = (0, import_react.useState)("preference");
 	const [categoryFilter, setCategoryFilter] = (0, import_react.useState)("all");
@@ -82833,6 +83784,7 @@ function MemoryCenterView({ memories, onAddMemory, onEditMemory, onPromoteToLong
 	const [editValue, setEditValue] = (0, import_react.useState)("");
 	const [editCategory, setEditCategory] = (0, import_react.useState)("preference");
 	const [confirmClearAll, setConfirmClearAll] = (0, import_react.useState)(false);
+	const [confirmClearLayer, setConfirmClearLayer] = (0, import_react.useState)(null);
 	const layerEntries = (0, import_react.useMemo)(() => {
 		const q = searchQuery.trim().toLowerCase();
 		return memories.filter((m) => {
@@ -82847,7 +83799,8 @@ function MemoryCenterView({ memories, onAddMemory, onEditMemory, onPromoteToLong
 		categoryFilter,
 		searchQuery
 	]);
-	const digest = (0, import_react.useMemo)(() => buildAiContextMemoryDigest(memories, 8), [memories]);
+	const digest = (0, import_react.useMemo)(() => buildAiContextMemoryDigest(memories, 8, layerSettings), [memories, layerSettings]);
+	const activeLayerEnabled = isMemoryLayerEnabled(activeLayer, layerSettings);
 	const handleSubmit = (e, allowSensitiveOverride = false) => {
 		e.preventDefault();
 		const k = keyInput.trim();
@@ -82933,29 +83886,82 @@ function MemoryCenterView({ memories, onAddMemory, onEditMemory, onPromoteToLong
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "grid grid-cols-1 md:grid-cols-3 gap-4",
-				role: "tablist",
-				"aria-label": "Memory layers",
+				"aria-label": "Three-Layer Memory settings",
 				children: LAYERS.map((layer) => {
 					const count = memories.filter((m) => m.layer === layer.id).length;
 					const active = activeLayer === layer.id;
-					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						role: "tab",
-						"aria-selected": active,
-						onClick: () => setActiveLayer(layer.id),
-						className: `p-4 text-left rounded-xl border transition-colors cursor-pointer ${active ? "glass-panel border-sky-400/50 bg-sky-500/10" : "glass-panel-muted hover:border-slate-700"}`,
+					const enabled = isMemoryLayerEnabled(layer.id, layerSettings);
+					const confirmingClear = confirmClearLayer === layer.id;
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-testid": `memory-layer-card-${layer.id}`,
+						className: `p-4 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${active ? "glass-panel border-sky-400/55 bg-sky-500/10" : "glass-panel-muted hover:border-slate-700"}`,
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-sm font-semibold text-slate-100",
-								children: layer.title
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "font-mono text-xs text-sky-300 tabular-nums",
-								children: count
+							className: "space-y-1.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-start justify-between gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+										className: "text-sm font-semibold text-slate-100",
+										children: layer.title
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "font-mono text-[11px] text-sky-300 tabular-nums",
+										children: [
+											count,
+											" ",
+											count === 1 ? "item" : "items",
+											" · ",
+											enabled ? "Active" : "Paused"
+										]
+									})]
+								}), onToggleLayer && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									role: "switch",
+									"aria-checked": enabled,
+									"aria-label": `Toggle ${layer.title}`,
+									"data-testid": `memory-layer-toggle-${layer.id}`,
+									onClick: () => onToggleLayer(layer.id, !enabled),
+									className: `px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer shrink-0 transition-colors ${enabled ? "bg-emerald-500/15 border-emerald-400/45 text-emerald-200" : "bg-slate-900 border-slate-700 text-slate-400"}`,
+									children: enabled ? "ON" : "OFF"
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-400 leading-relaxed",
+								children: layer.subtitle
 							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-xs text-slate-400 mt-1",
-							children: layer.subtitle
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setActiveLayer(layer.id),
+								className: `px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border ${active ? "bg-sky-400 text-slate-950 border-sky-300" : "bg-slate-900/90 text-slate-200 border-slate-700 hover:border-sky-400/40"}`,
+								children: active ? "Viewing" : "View"
+							}), onClearLayer && count > 0 && (confirmingClear ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-1.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									"data-testid": `memory-layer-confirm-clear-${layer.id}`,
+									onClick: () => {
+										onClearLayer(layer.id);
+										setConfirmClearLayer(null);
+									},
+									className: "px-2 py-1 rounded-md text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-500 cursor-pointer",
+									children: "Confirm"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setConfirmClearLayer(null),
+									className: "px-2 py-1 rounded-md text-[11px] text-slate-300 bg-slate-800 hover:bg-slate-700 cursor-pointer",
+									children: "Cancel"
+								})]
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								"data-testid": `memory-layer-clear-${layer.id}`,
+								onClick: () => setConfirmClearLayer(layer.id),
+								className: "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, {
+									className: "w-3 h-3",
+									"aria-hidden": "true"
+								}), "Clear"]
+							}))]
 						})]
 					}, layer.id);
 				})
@@ -82964,13 +83970,19 @@ function MemoryCenterView({ memories, onAddMemory, onEditMemory, onPromoteToLong
 				className: "glass-panel rounded-xl p-6 space-y-4",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Database, {
-							className: "w-4 h-4 text-sky-400",
-							"aria-hidden": "true"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h2", {
-							className: "text-sm font-semibold text-slate-100",
-							children: ["Save Memory Entry in ", LAYERS.find((l) => l.id === activeLayer)?.title]
+						className: "flex flex-wrap items-center justify-between gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Database, {
+								className: "w-4 h-4 text-sky-400",
+								"aria-hidden": "true"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h2", {
+								className: "text-sm font-semibold text-slate-100",
+								children: ["Save Memory Entry in ", LAYERS.find((l) => l.id === activeLayer)?.title]
+							})]
+						}), !activeLayerEnabled && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[11px] font-medium text-amber-300 bg-amber-500/10 border border-amber-400/35 px-2.5 py-1 rounded-lg",
+							children: "This layer is currently paused — turn it ON to resume recording & injection."
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
@@ -103407,6 +104419,7 @@ function AppContent() {
 	const [showAppCentreGrid, setShowAppCentreGrid] = (0, import_react.useState)(false);
 	const [mobileMenuOpen, setMobileMenuOpen] = (0, import_react.useState)(false);
 	const [workspace, setWorkspace] = (0, import_react.useState)(loadLocalWorkspace);
+	const [memoryLayerSettings, setMemoryLayerSettings] = (0, import_react.useState)(() => loadMemoryLayerSettings());
 	const [settings, setSettings] = (0, import_react.useState)(loadLocalSettings);
 	const [homeConfig, setHomeConfig] = (0, import_react.useState)(() => loadHomeStudioConfig());
 	const [bannerWallpaper, setBannerWallpaper] = (0, import_react.useState)(() => loadCustomBannerWallpaperSync());
@@ -104561,13 +105574,41 @@ function AppContent() {
 		}));
 		deleteItemIfSignedIn(id);
 	}, [deleteItemIfSignedIn]);
+	const handleToggleMemoryLayer = (0, import_react.useCallback)((layer, enabled) => {
+		setMemoryLayerSettings((prev) => {
+			const next = layer === "short_term" ? {
+				...prev,
+				shortTermEnabled: enabled
+			} : layer === "long_term" ? {
+				...prev,
+				longTermEnabled: enabled
+			} : {
+				...prev,
+				aiContextEnabled: enabled
+			};
+			saveMemoryLayerSettings(next);
+			return next;
+		});
+		logActivity("Memory Layer Updated", `${layer.replace(/_/g, " ")} turned ${enabled ? "ON" : "OFF"}`, "system");
+	}, [logActivity]);
+	const handleClearMemoryLayer = (0, import_react.useCallback)((layer) => {
+		setWorkspace((prev) => ({
+			...prev,
+			memories: clearMemoriesForLayer(prev.memories, layer)
+		}));
+		logActivity("Cleared Memory Layer", `Removed ${layer.replace(/_/g, " ")} entries`, "system");
+	}, [logActivity]);
 	const handleAddMemory = (0, import_react.useCallback)((input) => {
+		if (!isMemoryLayerEnabled(input.layer, memoryLayerSettings)) {
+			logActivity("Memory Layer Paused", `Skipped saving to ${input.layer.replace(/_/g, " ")} (paused)`, "system");
+			return;
+		}
 		setWorkspace((prev) => ({
 			...prev,
 			memories: upsertThreeLayerMemory(prev.memories, input)
 		}));
 		logActivity("Updated 3-Layer Memory", `${input.layer}: ${input.key}`, "system");
-	}, [logActivity]);
+	}, [logActivity, memoryLayerSettings]);
 	const handlePromoteMemory = (0, import_react.useCallback)((id) => {
 		setWorkspace((prev) => {
 			const target = prev.memories.find((m) => m.id === id);
@@ -105023,12 +106064,12 @@ function AppContent() {
 		const id = `wf_coding_${Date.now()}`;
 		setWorkspace((prev) => ({
 			...prev,
-			memories: upsertThreeLayerMemory(prev.memories, {
+			memories: memoryLayerSettings.shortTermEnabled ? upsertThreeLayerMemory(prev.memories, {
 				layer: "short_term",
 				category: "workflow",
 				key: "Active Workspace Mode",
 				value: "Coding Mode (VS Code, Chrome, GitHub, Focus Mode, Brightness 75%, Volume 35%)"
-			}),
+			}) : prev.memories,
 			workflows: [{
 				id,
 				title: "Coding Mode Sequence",
@@ -105675,7 +106716,7 @@ function AppContent() {
 			confidenceScore: options?.fromVoice ? .94 : 1
 		}));
 		if (options?.fromVoice) logActivity("Voice Command", rawCommand, "voice");
-		setWorkspace((prev) => ({
+		if (memoryLayerSettings.shortTermEnabled) setWorkspace((prev) => ({
 			...prev,
 			memories: upsertThreeLayerMemory(prev.memories, {
 				layer: "short_term",
@@ -105728,7 +106769,7 @@ function AppContent() {
 			setOrbState("reasoning");
 			setFeelPhase("Thinking");
 			try {
-				const localRes = await generateLocalOnDeviceResponse(buildOnDevicePromptWithPersona(rawCommand, buildAiContextMemoryDigest(workspace.memories, 6), workspace.messages.slice(-4).map((m) => ({
+				const localRes = await generateLocalOnDeviceResponse(buildOnDevicePromptWithPersona(rawCommand, buildAiContextMemoryDigest(workspace.memories, 6, memoryLayerSettings), workspace.messages.slice(-4).map((m) => ({
 					role: m.role,
 					text: m.text
 				}))));
@@ -105800,7 +106841,7 @@ function AppContent() {
 		setOrbState("reasoning");
 		setFeelPhase("Thinking");
 		try {
-			const memoryDigest = buildAiContextMemoryDigest(workspace.memories, 8);
+			const memoryDigest = memoryLayerSettings.aiContextEnabled ? buildAiContextMemoryDigest(workspace.memories, 8, memoryLayerSettings) : "";
 			const keyStatus = getSavedGeminiKeyStatus();
 			if (keyStatus.hasKey || isDirectClientMode()) {
 				const personaPayload = getActivePersonaPayload();
@@ -105937,6 +106978,7 @@ function AppContent() {
 		handleCancelPending,
 		handleConfirmPending,
 		logActivity,
+		memoryLayerSettings,
 		settings.brain,
 		settings.offlineModeForced,
 		workspace.alarms,
@@ -105951,7 +106993,7 @@ function AppContent() {
 	const isInlineConsoleConfirmation = Boolean(activeTab === "command" && pendingConfirmation && (pendingConfirmation.actionType === "CONFIRM_CALL" || pendingConfirmation.actionType === "CONFIRM_WHATSAPP_CALL" || pendingConfirmation.actionType === "CONFIRM_WHATSAPP_VIDEO_CALL" || pendingConfirmation.actionType === "LAUNCH_EXTERNAL_MESSAGE"));
 	const unreadWhatsappCount = workspace.whatsappThreads.reduce((sum, t) => sum + t.unreadCount, 0);
 	const unreadNotifCount = workspace.notifications.filter((n) => n.unread).length;
-	const memoryDigest = (0, import_react.useMemo)(() => buildAiContextMemoryDigest(workspace.memories, 8), [workspace.memories]);
+	const memoryDigest = (0, import_react.useMemo)(() => buildAiContextMemoryDigest(workspace.memories, 8, memoryLayerSettings), [workspace.memories, memoryLayerSettings]);
 	const activeProviderLabel = `${settings.brain.primaryBrain.toUpperCase()} (${settings.brain.reasoningMode})`;
 	const handleListeningChange = (0, import_react.useCallback)((listening) => {
 		setOrbState(listening ? "listening" : "idle");
@@ -107013,6 +108055,9 @@ function AppContent() {
 						}),
 						activeTab === "memory" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoryCenterView, {
 							memories: workspace.memories,
+							layerSettings: memoryLayerSettings,
+							onToggleLayer: handleToggleMemoryLayer,
+							onClearLayer: handleClearMemoryLayer,
 							onAddMemory: handleAddMemory,
 							onEditMemory: handleEditMemory,
 							onPromoteToLongTerm: handlePromoteMemory,

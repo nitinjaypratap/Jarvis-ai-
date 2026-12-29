@@ -1465,10 +1465,6 @@
     max-height: 82dvh;
   }
 
-  .max-h-\[85dvh\] {
-    max-height: 85dvh;
-  }
-
   .max-h-\[88dvh\] {
     max-height: 88dvh;
   }
@@ -1931,6 +1927,10 @@
 
   .min-w-\[120px\] {
     min-width: 120px;
+  }
+
+  .min-w-\[160px\] {
+    min-width: 160px;
   }
 
   .min-w-\[205px\] {
@@ -3497,6 +3497,10 @@
 
   .border-sky-200 {
     border-color: var(--color-sky-200);
+  }
+
+  .border-sky-300 {
+    border-color: var(--color-sky-300);
   }
 
   .border-sky-400 {
@@ -7290,12 +7294,20 @@
     accent-color: #00f0ff;
   }
 
+  .accent-amber-400 {
+    accent-color: var(--color-amber-400);
+  }
+
   .accent-cyan-400 {
     accent-color: var(--color-cyan-400);
   }
 
   .accent-emerald-400 {
     accent-color: var(--color-emerald-400);
+  }
+
+  .accent-rose-400 {
+    accent-color: var(--color-rose-400);
   }
 
   .accent-sky-400 {

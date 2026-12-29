@@ -67,8 +67,21 @@ import {
   type CustomVoiceProfile,
   type VoiceSubPreset,
 } from '../utils/v4Experience';
+import {
+  DEFAULT_LOCAL_VOICE_SERVER_URL,
+  LOCAL_VOICE_START_COMMAND,
+  checkLocalVoiceHealth,
+  cloneVoiceOnLocalServer,
+  loadLocalVoiceServerUrl,
+  saveLocalVoiceServerUrl,
+  transcribeViaLocalWhisper,
+  type LocalVoiceHealth,
+} from '../lib/localVoiceServer';
 import { VoiceDictationButton } from './VoiceDictationButton';
-import { VoicePresetBottomSheet } from './VoicePresetBottomSheet';
+import {
+  VoicePresetBottomSheet,
+  type VoicePresetCustomParams,
+} from './VoicePresetBottomSheet';
 
 interface VoiceCenterViewProps {
   voice: VoiceSettings;
@@ -202,6 +215,41 @@ export function VoiceCenterView({
   const [customProfiles, setCustomProfiles] = useState<CustomVoiceProfile[]>(() =>
     loadCustomVoiceProfiles(),
   );
+
+  // Local XTTSv2 + Whisper Backend (100% local, zero cloud API keys)
+  const [localServerUrl, setLocalServerUrl] = useState<string>(() => loadLocalVoiceServerUrl());
+  const [localHealth, setLocalHealth] = useState<LocalVoiceHealth>({
+    connected: false,
+    url: loadLocalVoiceServerUrl(),
+    xtts: false,
+    whisper: false,
+    voicesCount: 0,
+  });
+  const [isCheckingLocal, setIsCheckingLocal] = useState(false);
+  const [isCloningRemote, setIsCloningRemote] = useState(false);
+  const [copiedStartCmd, setCopiedStartCmd] = useState(false);
+  const [isWhisperRecording, setIsWhisperRecording] = useState(false);
+  const [isWhisperTranscribing, setIsWhisperTranscribing] = useState(false);
+  const [whisperTranscript, setWhisperTranscript] = useState<string>('');
+  const [whisperError, setWhisperError] = useState<string | null>(null);
+  const whisperRecorderRef = useRef<MediaRecorder | null>(null);
+  const whisperChunksRef = useRef<Blob[]>([]);
+
+  const refreshLocalHealth = useCallback(async (urlOverride?: string) => {
+    setIsCheckingLocal(true);
+    const target = saveLocalVoiceServerUrl(urlOverride ?? localServerUrl);
+    setLocalServerUrl(target);
+    const status = await checkLocalVoiceHealth(target);
+    setLocalHealth(status);
+    setIsCheckingLocal(false);
+    return status;
+  }, [localServerUrl]);
+
+  useEffect(() => {
+    void checkLocalVoiceHealth(loadLocalVoiceServerUrl(), 1500).then((status) => {
+      setLocalHealth(status);
+    });
+  }, []);
 
   // User Input & Habits
   const [habits, setHabits] = useState<VoiceHabitStore>(() => loadVoiceHabitStore());
@@ -401,39 +449,37 @@ export function VoiceCenterView({
 
   const handlePreviewSubPreset = (
     preset: VoiceSubPreset,
-    customRate: number,
-    customExpressiveness: number,
+    params: VoicePresetCustomParams,
   ) => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
-    const nextCfg: VoiceTtsConfig = {
-      ...ttsConfig,
-      personaId: preset.modeId,
-      voiceName: '',
-      pitch: Number(Math.max(0.75, Math.min(1.4, preset.pitch + (customExpressiveness - 0.7) * 0.12)).toFixed(2)),
-      rate: customRate,
-      volume: ttsConfig.volume,
-    };
-    saveVoiceTtsConfig(nextCfg);
-    speakNativeOrWeb(preset.samplePhrase, true, preset.modeId);
+    speakNativeOrWeb(preset.samplePhrase, true, preset.modeId, {
+      overrideParams: {
+        pitch: params.pitch,
+        rate: params.rate,
+        warmth: params.warmth,
+        expressiveness: params.expressiveness,
+        volume: ttsConfig.volume,
+        voiceName: '',
+        skipLocalXtts: true,
+      },
+    });
   };
 
   const handleSaveSubPreset = (
     preset: VoiceSubPreset,
-    customRate: number,
-    customExpressiveness: number,
+    params: VoicePresetCustomParams,
   ) => {
     saveSelectedSubPresetId(preset.modeId, preset.id);
-    const calibratedPitch = Number(
-      Math.max(0.75, Math.min(1.4, preset.pitch + (customExpressiveness - 0.7) * 0.12)).toFixed(2),
-    );
     const nextCfg: VoiceTtsConfig = {
       personaId: preset.modeId,
       voiceName: '',
-      pitch: calibratedPitch,
-      rate: customRate,
+      pitch: params.pitch,
+      rate: params.rate,
       volume: ttsConfig.volume,
+      warmth: params.warmth,
+      expressiveness: params.expressiveness,
     };
     saveVoiceTtsConfig(nextCfg);
     setTtsConfig(nextCfg);
@@ -446,10 +492,11 @@ export function VoiceCenterView({
       ttsEngine: 'browser_speech',
       voiceId: '',
       language: 'en-IN',
-      speed: customRate,
-      pitch: calibratedPitch,
+      speed: params.rate,
+      pitch: params.pitch,
+      warmth: params.warmth,
       volume: ttsConfig.volume,
-      expressiveness: customExpressiveness,
+      expressiveness: params.expressiveness,
       personalityInstructions: buildSubPresetDirective(preset),
       vocabularyStyle: preset.vocabularyHints.join(', '),
       responseStyle: preset.name,
@@ -457,17 +504,21 @@ export function VoiceCenterView({
       aiGeneratedDisclosure: true,
       updatedAtIso: new Date().toISOString(),
     });
-    setStudioNotice(`Activated "${preset.name}" (${preset.modeId === 'girlfriend' ? 'Sweet Companion' : 'Bestie'} AI-generated profile).`);
+    setStudioNotice(
+      `Activated "${preset.name}" — Pitch ${params.pitch.toFixed(2)} · Speed ${params.rate.toFixed(2)}× · Warmth ${Math.round(params.warmth * 100)}%.`,
+    );
     setPresetSheetMode(null);
   };
 
   const handleActivateCustomProfile = (cp: CustomVoiceProfile) => {
+    const isLocalNeural = cp.engine === 'local_neural' && Boolean(cp.localVoiceId);
     const nextCfg: VoiceTtsConfig = {
       personaId: 'neural_dna',
       voiceName: ttsConfig.voiceName,
       pitch: cp.pitch,
       rate: cp.rate,
       volume: cp.volume,
+      warmth: cp.warmth ?? 0.72,
     };
     saveVoiceTtsConfig(nextCfg);
     setTtsConfig(nextCfg);
@@ -475,22 +526,30 @@ export function VoiceCenterView({
       profileId: cp.id,
       personaId: 'neural_dna',
       customProfileId: cp.id,
+      localVoiceId: cp.localVoiceId,
       displayName: cp.displayName,
-      ttsEngine: cp.engine,
+      ttsEngine: isLocalNeural ? 'local_neural' : 'browser_speech',
       voiceId: ttsConfig.voiceName,
       language: voice.language === 'hi-IN' ? 'hi-IN' : 'en-IN',
       speed: cp.rate,
       pitch: cp.pitch,
+      warmth: cp.warmth ?? 0.72,
       volume: cp.volume,
       expressiveness: 0.72,
       personalityInstructions: getVoiceMoodPreset('neural_dna').systemDirective,
-      vocabularyStyle: 'Personal calibrated acoustic cadence',
+      vocabularyStyle: isLocalNeural ? 'Local XTTSv2 cloned voice' : 'Personal calibrated acoustic cadence',
       responseStyle: cp.displayName,
       memoryPreferences: 'Local private profile.',
       aiGeneratedDisclosure: true,
       updatedAtIso: new Date().toISOString(),
     });
-    setStudioNotice(`Activated authorized profile "${cp.displayName}".`);
+    setStudioNotice(
+      isLocalNeural
+        ? localHealth.connected
+          ? `Activated local XTTSv2 cloned voice "${cp.displayName}".`
+          : `Selected "${cp.displayName}", but local server is disconnected — start server.py to synthesize cloned audio.`
+        : `Activated calibrated voice profile "${cp.displayName}".`,
+    );
   };
 
   const handleDeleteCustomProfile = (id: string) => {
@@ -644,7 +703,17 @@ export function VoiceCenterView({
           };
           persistSamples([entry, ...samples]);
           setSampleName('');
-          setStudioNotice(`Saved "${name}" (${entry.durationSec}s) locally for playback.`);
+          if (localHealth.connected && consentChecked) {
+            await cloneClipWithLocalBackend(blob, `${name.replace(/[^a-z0-9_-]+/gi, '_')}.webm`, name, entry.durationSec, 'recorded');
+          } else if (!localHealth.connected) {
+            setStudioNotice(
+              `Saved "${name}" locally (${entry.durationSec}s). Neural cloning requires starting the local XTTSv2 server (currently Disconnected).`,
+            );
+          } else {
+            setStudioNotice(
+              `Saved "${name}" (${entry.durationSec}s). Check the consent box to clone via local XTTSv2.`,
+            );
+          }
         } catch {
           setStudioNotice('Could not save recorded audio locally.');
         }
@@ -668,31 +737,154 @@ export function VoiceCenterView({
     }
   };
 
+  const cloneClipWithLocalBackend = async (
+    blob: Blob,
+    filename: string,
+    displayName: string,
+    durationSec: number | undefined,
+    source: 'recorded' | 'uploaded',
+  ) => {
+    if (!consentChecked) {
+      setStudioNotice('Confirm the speaker permission checkbox before cloning.');
+      return;
+    }
+    setIsCloningRemote(true);
+    const health = await refreshLocalHealth(localServerUrl);
+    if (!health.connected) {
+      setIsCloningRemote(false);
+      setStudioNotice(
+        `Disconnected — could not clone "${displayName}". Start local_voice_server/server.py on ${localServerUrl} (no cloud API keys required).`,
+      );
+      return;
+    }
+    const cloneRes = await cloneVoiceOnLocalServer({
+      blob,
+      filename,
+      displayName,
+      baseUrl: localServerUrl,
+    });
+    setIsCloningRemote(false);
+    if (!cloneRes.ok || !cloneRes.voiceId) {
+      setStudioNotice(`Local XTTSv2 cloning failed: ${cloneRes.error || 'Unknown error'}`);
+      return;
+    }
+    const newProfile: CustomVoiceProfile = {
+      id: `cvp_xtts_${Date.now()}`,
+      displayName: cloneRes.displayName || displayName,
+      consentConfirmed: true,
+      consentNote: 'Confirmed own voice or explicit permission (local XTTSv2).',
+      source,
+      mimeType: blob.type || 'audio/wav',
+      durationSec,
+      pitch: 1.0,
+      rate: 1.0,
+      volume: 1.0,
+      warmth: 0.72,
+      localVoiceId: cloneRes.voiceId,
+      engine: 'local_neural',
+      createdAtIso: new Date().toISOString(),
+    };
+    const updated = [newProfile, ...customProfiles];
+    setCustomProfiles(updated);
+    saveCustomVoiceProfiles(updated);
+    setStudioNotice(
+      `Cloned "${newProfile.displayName}" locally on XTTSv2 (voice_id: ${cloneRes.voiceId}). Click Activate to speak with it.`,
+    );
+  };
+
   const handleUploadAudioFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setStudioNotice(null);
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 2_500_000) {
-      setStudioNotice('File too large for local browser storage (max ~2.5 MB).');
+    if (file.size > 25_000_000) {
+      setStudioNotice('File too large (max 25 MB).');
+      return;
+    }
+    const name = sampleName.trim() || file.name.replace(/\.[^.]+$/, '');
+    try {
+      if (file.size <= 2_500_000) {
+        const dataUrl = await blobToDataUrl(file);
+        const entry: SavedVoiceSample = {
+          id: `vs_${Date.now()}`,
+          name,
+          source: 'uploaded',
+          dataUrl,
+          mimeType: file.type || 'audio/mpeg',
+          createdAtIso: new Date().toISOString(),
+        };
+        persistSamples([entry, ...samples]);
+      }
+      setSampleName('');
+      if (consentChecked && localHealth.connected) {
+        await cloneClipWithLocalBackend(file, file.name, name, undefined, 'uploaded');
+      } else if (!localHealth.connected) {
+        setStudioNotice(
+          `Saved "${name}" locally for playback. Neural voice cloning is Disconnected — start local_voice_server/server.py on ${localServerUrl} to clone it.`,
+        );
+      } else {
+        setStudioNotice(
+          `Uploaded "${name}". Check the consent box and connect local XTTSv2 to clone it.`,
+        );
+      }
+    } catch {
+      setStudioNotice('Could not read audio file.');
+    }
+  };
+
+  const stopWhisperRecording = () => {
+    if (whisperRecorderRef.current && whisperRecorderRef.current.state !== 'inactive') {
+      whisperRecorderRef.current.stop();
+    }
+    setIsWhisperRecording(false);
+  };
+
+  const startWhisperRecording = async () => {
+    setWhisperError(null);
+    const health = await refreshLocalHealth(localServerUrl);
+    if (!health.connected) {
+      setWhisperError(
+        `Disconnected — start local_voice_server/server.py on ${localServerUrl} to use local Whisper STT.`,
+      );
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setWhisperError('Microphone recording is unavailable in this browser.');
       return;
     }
     try {
-      const dataUrl = await blobToDataUrl(file);
-      const name = sampleName.trim() || file.name.replace(/\.[^.]+$/, '');
-      const entry: SavedVoiceSample = {
-        id: `vs_${Date.now()}`,
-        name,
-        source: 'uploaded',
-        dataUrl,
-        mimeType: file.type || 'audio/mpeg',
-        createdAtIso: new Date().toISOString(),
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      whisperChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) whisperChunksRef.current.push(ev.data);
       };
-      persistSamples([entry, ...samples]);
-      setSampleName('');
-      setStudioNotice(`Uploaded "${name}" locally for playback.`);
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(whisperChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        setIsWhisperTranscribing(true);
+        const res = await transcribeViaLocalWhisper({
+          blob,
+          filename: 'dictation.webm',
+          language: voice.language,
+          baseUrl: localServerUrl,
+        });
+        setIsWhisperTranscribing(false);
+        if (!res.ok) {
+          setWhisperError(res.error || 'Whisper transcription failed.');
+          return;
+        }
+        setWhisperTranscript(res.text || '(No speech detected)');
+        if (res.text) {
+          setCommandInput(res.text);
+        }
+      };
+      whisperRecorderRef.current = recorder;
+      recorder.start();
+      setIsWhisperRecording(true);
     } catch {
-      setStudioNotice('Could not read audio file.');
+      setWhisperError('Microphone permission denied for local Whisper dictation.');
+      setIsWhisperRecording(false);
     }
   };
 
@@ -1151,11 +1343,139 @@ export function VoiceCenterView({
           <section className="lg:col-span-6 glass-panel rounded-xl p-5 sm:p-6 space-y-5">
             <h2 className="text-sm font-semibold text-slate-100">Custom Voice Lab</h2>
 
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
-              <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
-              <p>
-                Local neural voice cloning (Coqui XTTS-v2 / F5-TTS) is <strong>not connected</strong> inside a browser-only session; a separate local Python/GPU server is required. Samples stay private locally and drive real acoustic tuning (RMS energy, zero-crossing rate, duration) for your <strong>Neural Voice DNA</strong> profile.
+            <div
+              data-testid="local-voice-backend-status"
+              className={`p-3.5 rounded-xl border text-xs space-y-2.5 ${
+                localHealth.connected
+                  ? 'bg-emerald-500/10 border-emerald-400/40 text-emerald-100'
+                  : 'bg-amber-500/10 border-amber-400/35 text-amber-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      localHealth.connected ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="font-semibold">
+                    Local XTTSv2 + Whisper Backend:{' '}
+                    <span data-testid="local-backend-connection-badge">
+                      {localHealth.connected ? 'Connected' : 'Disconnected'}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                  <span
+                    className={`px-1.5 py-0.5 rounded border ${
+                      localHealth.xtts
+                        ? 'border-emerald-400/40 text-emerald-200 bg-emerald-500/15'
+                        : 'border-slate-700 text-slate-400 bg-slate-900/60'
+                    }`}
+                  >
+                    XTTSv2 {localHealth.xtts ? 'Ready' : 'Offline'}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded border ${
+                      localHealth.whisper
+                        ? 'border-emerald-400/40 text-emerald-200 bg-emerald-500/15'
+                        : 'border-slate-700 text-slate-400 bg-slate-900/60'
+                    }`}
+                  >
+                    Whisper {localHealth.whisper ? 'Ready' : 'Offline'}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11px] leading-relaxed opacity-90">
+                {localHealth.connected
+                  ? `Zero cloud API keys active at ${localHealth.url} (${localHealth.voicesCount} cloned ${localHealth.voicesCount === 1 ? 'voice' : 'voices'} saved). Uploads and recordings clone locally via Coqui XTTSv2.`
+                  : 'Local neural voice cloning (Coqui XTTSv2) & Whisper STT require no paid API keys, but the local Python FastAPI server is currently offline. Cloning will not pretend to succeed until connected.'}
               </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="url"
+                  aria-label="Local voice server URL"
+                  value={localServerUrl}
+                  onChange={(e) => setLocalServerUrl(e.target.value)}
+                  placeholder={DEFAULT_LOCAL_VOICE_SERVER_URL}
+                  className="flex-1 min-w-[160px] px-2.5 py-1.5 text-[11px] font-mono text-slate-100 bg-slate-950/80 border border-slate-700 rounded-lg"
+                />
+                <button
+                  type="button"
+                  disabled={isCheckingLocal}
+                  data-testid="check-local-voice-server-btn"
+                  onClick={() => void refreshLocalHealth(localServerUrl)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg text-slate-100 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isCheckingLocal ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  {isCheckingLocal ? 'Checking…' : 'Check Connection'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                <code className="text-[10px] font-mono text-slate-200 break-all">
+                  {LOCAL_VOICE_START_COMMAND}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(LOCAL_VOICE_START_COMMAND);
+                    setCopiedStartCmd(true);
+                    setTimeout(() => setCopiedStartCmd(false), 1800);
+                  }}
+                  className="px-2 py-1 text-[10px] font-semibold rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-200 cursor-pointer shrink-0"
+                >
+                  {copiedStartCmd ? 'Copied!' : 'Copy Command'}
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-100">
+                    Local Whisper Hands-Free Dictation
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Private offline speech-to-text via faster-whisper on your local server.
+                  </p>
+                </div>
+                {isWhisperRecording ? (
+                  <button
+                    type="button"
+                    onClick={stopWhisperRecording}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                    Stop &amp; Transcribe
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isWhisperTranscribing}
+                    data-testid="whisper-dictate-btn"
+                    onClick={() => void startWhisperRecording()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 rounded-lg cursor-pointer"
+                  >
+                    <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                    {isWhisperTranscribing ? 'Transcribing…' : 'Dictate with Whisper'}
+                  </button>
+                )}
+              </div>
+              {whisperError && (
+                <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  {whisperError}
+                </p>
+              )}
+              {whisperTranscript && (
+                <p className="text-[11px] font-mono text-emerald-200 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                  Whisper: {whisperTranscript}
+                </p>
+              )}
             </div>
 
             <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/75 border border-slate-700/80 text-xs text-slate-200 cursor-pointer">
@@ -1169,6 +1489,12 @@ export function VoiceCenterView({
                 I confirm this recording is my own voice or I have <strong>explicit permission</strong> from the speaker. Do not clone celebrities or unauthorized voices.
               </span>
             </label>
+
+            {isCloningRemote && (
+              <p className="text-xs text-cyan-300 font-medium">
+                Uploading reference clip to local XTTSv2 server…
+              </p>
+            )}
 
             {customProfiles.length > 0 && (
               <div className="space-y-2">
@@ -1184,13 +1510,30 @@ export function VoiceCenterView({
                       <div className="min-w-0">
                         <p className="font-semibold text-white truncate">{cp.displayName}</p>
                         <p className="text-[11px] font-mono text-slate-400 tabular-nums">
-                          P {cp.pitch.toFixed(2)} · R {cp.rate.toFixed(2)}× · Consent Verified
+                          {cp.engine === 'local_neural' && cp.localVoiceId
+                            ? `XTTSv2 (${cp.localVoiceId}) · Consent Verified`
+                            : `P ${cp.pitch.toFixed(2)} · R ${cp.rate.toFixed(2)}× · Consent Verified`}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => speakNativeOrWeb(`Testing authorized voice profile ${cp.displayName}.`, true, 'neural_dna')}
+                          onClick={() =>
+                            speakNativeOrWeb(
+                              `Testing authorized voice profile ${cp.displayName}.`,
+                              true,
+                              'neural_dna',
+                              {
+                                overrideParams: {
+                                  pitch: cp.pitch,
+                                  rate: cp.rate,
+                                  volume: cp.volume,
+                                  warmth: cp.warmth,
+                                  localVoiceId: cp.localVoiceId,
+                                },
+                              },
+                            )
+                          }
                           className="px-2.5 py-1 text-[11px] text-cyan-200 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
                         >
                           Preview
