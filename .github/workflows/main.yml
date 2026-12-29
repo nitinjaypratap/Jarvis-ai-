@@ -55,6 +55,7 @@ jobs:
           fi
 
       - name: Build Pure APK
+        id: build-apk
         working-directory: android
         run: |
           chmod +x ./gradlew
@@ -63,12 +64,15 @@ jobs:
 
       - name: Upload JARVIS Pure APK Artifact
         uses: actions/upload-artifact@v6
+        continue-on-error: true
         with:
           name: JARVIS-Pure-APK
           path: android/app/build/outputs/apk/debug/JARVIS.apk
+          retention-days: 1
           if-no-files-found: error
 
       - name: Publish Direct APK to GitHub Release
+        if: steps.build-apk.outcome == 'success'
         uses: softprops/action-gh-release@v2
         continue-on-error: true
         with:
