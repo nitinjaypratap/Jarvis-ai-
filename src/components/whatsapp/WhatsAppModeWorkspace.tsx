@@ -129,6 +129,8 @@ interface WhatsAppModeWorkspaceProps {
   onOpenMenu?: () => void;
   onOpenAppCentre?: () => void;
   onOpenCameraMode?: (mode: CameraHudMode) => void;
+  externalCameraRequest?: { mode: CameraHudMode; nonce: number } | null;
+  onExternalCameraConsumed?: () => void;
   onSpeakFeedback?: (text: string) => void;
   standalone?: boolean;
 }
@@ -187,6 +189,8 @@ export function WhatsAppModeWorkspace({
   onSendScheduledNow,
   onOpenMenu,
   onOpenCameraMode,
+  externalCameraRequest,
+  onExternalCameraConsumed,
   onSpeakFeedback,
   standalone = false,
 }: WhatsAppModeWorkspaceProps) {
@@ -367,6 +371,13 @@ export function WhatsAppModeWorkspace({
     setCameraOpen(true);
     onOpenCameraMode?.(mode);
   };
+
+  useEffect(() => {
+    if (!externalCameraRequest) return;
+    setCameraMode(externalCameraRequest.mode);
+    setCameraOpen(true);
+    onExternalCameraConsumed?.();
+  }, [externalCameraRequest, onExternalCameraConsumed]);
 
   const showUndo = (toast: UndoToastState) => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);

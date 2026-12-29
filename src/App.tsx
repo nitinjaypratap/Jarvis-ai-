@@ -134,6 +134,26 @@ import {
   parseYouTubeVoiceIntent,
 } from './utils/youtubeAutomation';
 import {
+  clampSettingPercent,
+  executeSettingsCommand,
+  parseSettingsIntent,
+  type SettingsExecutionReport,
+  type SettingsParsedIntent,
+} from './utils/settingsAutomation';
+import {
+  executeMultiAppWorkflow,
+  loadMultiAppPresets,
+  parseMultiAppWorkflow,
+  type MultiAppExecutionResult,
+  type MultiAppWorkflowPlan,
+  type MultiAppWorkflowPreset,
+} from './utils/multiAppWorkflow';
+import {
+  createWhatsAppPendingQueue,
+  WA_UNDO_WINDOW_MS,
+  type PendingWhatsAppItem,
+} from './utils/whatsappAutomation';
+import {
   createTerminalLog,
   parseJarvisCli,
   type TerminalLogEntry,
@@ -497,6 +517,17 @@ export function AppContent() {
   const [ringingAlarm, setRingingAlarm] = useState<JarvisAlarm | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [consoleEvents, setConsoleEvents] = useState<ConsoleActivityEvent[]>([]);
+  const [externalWaCameraReq, setExternalWaCameraReq] = useState<{
+    mode: 'ar' | 'standard';
+    nonce: number;
+  } | null>(null);
+  const [multiAppPendingUndo, setMultiAppPendingUndo] = useState<PendingWhatsAppItem | null>(null);
+  const multiAppPauseRef = useRef<{
+    confId: string;
+    plan: MultiAppWorkflowPlan;
+    priorResult: MultiAppExecutionResult;
+  } | null>(null);
+  const multiAppWaQueueRef = useRef<ReturnType<typeof createWhatsAppPendingQueue> | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalLogs, setTerminalLogs] = useState<TerminalLogEntry[]>(() => [
     createTerminalLog('agent', 'Coordinator', 'JARVIS OS v2 Kernel online. CLI mode ready.'),
@@ -2147,6 +2178,183 @@ export function AppContent() {
     [],
   );
 
+  const runSettingsIntent = useCallback(
+    (intent: SettingsParsedIntent): SettingsExecutionReport => {
+      return executeSettingsCommand(intent, {
+        currentVolumePercent: hardwareRef.current.volumePercent,
+        currentBrightnessPercent: hardwareRef.current.brightnessPercent,
+        applyWebHardwareState: ({ target, valuePercent }) => {
+          if (target === 'volume' && typeof valuePercent === 'number') {
+            setHardware((prev) => ({ ...prev, volumePercent: valuePercent }));
+            return valuePercent;
+          }
+          if (target === 'brightness' && typeof valuePercent === 'number') {
+            setHardware((prev) => ({ ...prev, brightnessPercent: valuePercent }));
+            return valuePercent;
+          }
+          if (target === 'hotspot' && (intent.direction === 'on' || intent.direction === 'off')) {
+            const nextHotspot = intent.direction === 'on';
+            setHotspotEnabled(nextHotspot);
+            setHardware((prev) => ({ ...prev, hotspotEnabled: nextHotspot }));
+          }
+          if (!isNativeAndroid() && intent.intentKind === 'open_panel') {
+            if (target === 'wifi' || target === 'hotspot' || target === 'wireless' || target === 'airplane') {
+              setActiveTab('connectivity');
+            } else if (target === 'bluetooth' || target === 'battery' || target === 'brightness' || target === 'volume' || target === 'dnd') {
+              setActiveTab('hardware');
+            }
+          }
+          return typeof valuePercent === 'number' ? valuePercent : null;
+        },
+      });
+    },
+    [],
+  );
+
+  if (!multiAppWaQueueRef.current) {
+    multiAppWaQueueRef.current = createWhatsAppPendingQueue({
+      undoWindowMs: WA_UNDO_WINDOW_MS,
+      onUpdate: (items) => {
+        const latestPending = [...items].reverse().find((item) => item.status === 'pending') ?? null;
+        setMultiAppPendingUndo(latestPending);
+      },
+      onFlushed: (item, dispatchRes) => {
+        logActivity(
+          'Multi-App WhatsApp Draft',
+          `${item.recipientName}: ${dispatchRes.message}`,
+          'comms',
+        );
+      },
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      multiAppWaQueueRef.current?.dispose();
+    };
+  }, []);
+
+  const handleExternalCameraConsumed = useCallback(() => {
+    setExternalWaCameraReq(null);
+  }, []);
+
+  const runMultiAppWorkflowCommand = useCallback(
+    async (
+      rawCommandOrPreset: string,
+      presetOverride?: MultiAppWorkflowPreset,
+      preParsedPlan?: MultiAppWorkflowPlan,
+      resumeOpts?: {
+        startFromIndex: number;
+        priorSummaries: MultiAppExecutionResult['stepSummaries'];
+        disambiguationChoice?: {
+          stepIndex: number;
+          candidate: { id: string; name: string; phone: string; threadId?: string; source: 'contact' | 'thread' | 'direct_phone' };
+        };
+      },
+    ): Promise<MultiAppExecutionResult> => {
+      const presets = presetOverride ? [presetOverride] : loadMultiAppPresets();
+      const plan =
+        preParsedPlan ??
+        parseMultiAppWorkflow(rawCommandOrPreset, workspace.contacts, [], presets) ?? {
+          rawCommand: rawCommandOrPreset,
+          title: presetOverride?.title || rawCommandOrPreset,
+          presetId: presetOverride?.id,
+          steps: [],
+        };
+
+      const res = executeMultiAppWorkflow(plan, {
+        contacts: workspace.contacts,
+        whatsappQueue: multiAppWaQueueRef.current ?? undefined,
+        startFromIndex: resumeOpts?.startFromIndex,
+        priorSummaries: resumeOpts?.priorSummaries,
+        disambiguationChoice: resumeOpts?.disambiguationChoice,
+        settingsDeps: {
+          currentVolumePercent: hardwareRef.current.volumePercent,
+          currentBrightnessPercent: hardwareRef.current.brightnessPercent,
+          applyWebHardwareState: ({ target, valuePercent, direction }) => {
+            if (target === 'volume' && typeof valuePercent === 'number') {
+              setHardware((prev) => ({ ...prev, volumePercent: valuePercent }));
+              return valuePercent;
+            }
+            if (target === 'brightness' && typeof valuePercent === 'number') {
+              setHardware((prev) => ({ ...prev, brightnessPercent: valuePercent }));
+              return valuePercent;
+            }
+            if (target === 'hotspot' && (direction === 'on' || direction === 'off')) {
+              const nextHotspot = direction === 'on';
+              setHotspotEnabled(nextHotspot);
+              setHardware((prev) => ({ ...prev, hotspotEnabled: nextHotspot }));
+            }
+            return typeof valuePercent === 'number' ? valuePercent : null;
+          },
+        },
+        onOpenCamera: ({ mode }) => {
+          setShowAppCentreGrid(false);
+          setActiveTab('whatsapp');
+          setExternalWaCameraReq({ mode, nonce: Date.now() });
+          return {
+            ok: true,
+            statusLabel: 'Opened',
+            message: `Opened Dual-Mode Camera in ${mode === 'ar' ? 'AR HUD' : 'Standard'} mode inside WhatsApp Hub.`,
+          };
+        },
+      });
+
+      const ytStepWithUrl = [...res.stepSummaries].reverse().find((s) => Boolean(s.url));
+      if (ytStepWithUrl?.url) {
+        setLaunchAction({
+          label: `${ytStepWithUrl.statusLabel}: ${ytStepWithUrl.label}`,
+          url: ytStepWithUrl.url,
+        });
+      }
+
+      if (res.paused && res.gate?.type === 'NEEDS_DISAMBIGUATION') {
+        const confId = `conf_multiapp_${Date.now()}`;
+        const matches: ContactMatch[] = res.gate.candidates.map((cand) => {
+          const full = workspace.contacts.find((c) => c.id === cand.id);
+          return (
+            full
+              ? contactToMatch(full)
+              : {
+                  id: cand.id,
+                  name: cand.name,
+                  phone: cand.phone,
+                  phones: cand.phone ? [{ number: cand.phone }] : [],
+                  whatsappAvailable: true,
+                }
+          );
+        });
+        multiAppPauseRef.current = { confId, plan, priorResult: res };
+        setPendingConfirmation({
+          id: confId,
+          title: `Select WhatsApp Contact for "${res.gate.query}"`,
+          description: res.gate.messageBody
+            ? `Workflow paused at Step ${res.gate.stepIndex + 1}. Choose which "${res.gate.query}" should receive "${res.gate.messageBody}".`
+            : `Workflow paused at Step ${res.gate.stepIndex + 1}. Choose which "${res.gate.query}" contact to use.`,
+          actionType: 'LAUNCH_EXTERNAL_MESSAGE',
+          contacts: matches,
+          selectedContactIndex: 0,
+          selectedPhoneIndex: 0,
+          metadata: {
+            label: 'Confirm Recipient & Queue (3s Undo)',
+            contactName: matches[0]?.name || res.gate.query,
+            phoneNumber: matches[0]?.phone,
+            channel: 'whatsapp',
+            messageBody: res.gate.messageBody,
+          },
+        });
+      }
+
+      logActivity(
+        `Multi-App Workflow (${res.paused ? 'Paused' : res.ok ? 'Done' : 'Partial'})`,
+        `${plan.title} [${res.stepSummaries.map((s) => s.statusLabel).join(' · ')}]`,
+        'automation',
+      );
+      return res;
+    },
+    [logActivity, workspace.contacts],
+  );
+
   const handleCallControl = useCallback(
     (
       action: 'answer' | 'mute' | 'unmute' | 'hold' | 'resume' | 'speaker_on' | 'speaker_off' | 'end',
@@ -2891,40 +3099,30 @@ export function AppContent() {
                 ? `Certainly. ${enable ? 'Turning on' : 'Turning off'} the flashlight. Flashlight ${enable ? 'enabled' : 'disabled'} successfully.`
                 : `Certainly. Toggled flashlight state to ${enable ? 'On' : 'Off'}. Hardware torch requires running the JARVIS Android APK on a physical phone.`;
             } else if (target === 'volume') {
-              const cur = hardwareRef.current.volumePercent;
-              if (action === 'mute') {
-                const res = adjustNativeVolume('mute', 0);
-                setHardware((prev) => ({ ...prev, volumePercent: res !== null ? res : 0 }));
-                spoken = 'Right away. Muting volume. Device volume muted.';
-              } else if (action === 'unmute') {
-                const res = adjustNativeVolume('unmute', 50);
-                setHardware((prev) => ({ ...prev, volumePercent: res !== null ? res : 50 }));
-                spoken = 'Right away. Unmuting volume. Volume restored.';
-              } else if (action === 'up') {
-                const res = adjustNativeVolume('up', Math.min(100, cur + 15));
-                const next = res !== null ? res : Math.min(100, cur + 15);
-                setHardware((prev) => ({ ...prev, volumePercent: next }));
-                spoken = `Right away. Increasing volume. Volume is now at ${next}%.`;
-              } else if (action === 'down') {
-                const res = adjustNativeVolume('down', Math.max(0, cur - 15));
-                const next = res !== null ? res : Math.max(0, cur - 15);
-                setHardware((prev) => ({ ...prev, volumePercent: next }));
-                spoken = `Right away. Decreasing volume. Volume is now at ${next}%.`;
-              } else if (action === 'set' && p?.deviceControlValue) {
-                const val = Number.parseInt(p.deviceControlValue, 10) || 50;
-                handleSetVolumePercent(val);
-                spoken = `Certainly. Setting volume to ${val}%. Volume updated to ${val}%.`;
-              }
+              const parsedPct = p?.deviceControlValue
+                ? clampSettingPercent(Number.parseInt(p.deviceControlValue, 10))
+                : undefined;
+              const direction =
+                action === 'mute' || action === 'unmute' || action === 'up' || action === 'down' || action === 'set'
+                  ? action
+                  : 'open';
+              const report = runSettingsIntent({
+                target: 'volume',
+                action: 'volume',
+                intentKind: direction === 'open' ? 'open_panel' : direction === 'set' || direction === 'mute' ? 'set_value' : 'adjust',
+                riskTier: direction === 'open' ? 'LOW' : 'MEDIUM',
+                direction,
+                valuePercent: direction === 'mute' ? 0 : parsedPct,
+                volumeStream: 'media',
+                requestedLabel: 'Device Volume',
+                rawCommand: `${action || ''} ${p?.deviceControlValue || ''}`.trim(),
+              });
+              logActivity(`Settings: ${report.statusLabel}`, `${report.message} [${report.mode}]`, 'system');
+              spoken = `[${report.statusLabel}] ${report.message}`;
             } else if (target === 'notifications') {
               const paused = action === 'off';
               setHardware((prev) => ({ ...prev, notificationsPaused: paused }));
               spoken = `Certainly. ${paused ? 'Pausing' : 'Resuming'} JARVIS workspace notifications. Notifications are now ${paused ? 'paused' : 'active'}.`;
-            } else if (target === 'hotspot' && (action === 'on' || action === 'off')) {
-              const nextHotspot = action === 'on';
-              setHotspotEnabled(nextHotspot);
-              setHardware((prev) => ({ ...prev, hotspotEnabled: nextHotspot }));
-              logActivity('Hotspot Toggle', nextHotspot ? 'Enabled' : 'Disabled', 'system');
-              spoken = `Certainly. Hotspot ${nextHotspot ? 'enabled' : 'disabled'} in Connectivity Center.`;
             } else if (
               target === 'wifi' ||
               target === 'bluetooth' ||
@@ -2932,15 +3130,30 @@ export function AppContent() {
               target === 'brightness' ||
               target === 'mobile_data'
             ) {
-              if (isNativeAndroid()) {
-                openNativeSystemPanel(target);
-                spoken = `Certainly. Opening Android ${target.replace('_', ' ')} control panel${p?.deviceControlValue ? ` for "${p.deviceControlValue}"` : ''}.`;
-              } else {
-                if (target === 'wifi' || target === 'hotspot') {
-                  setActiveTab('connectivity');
-                }
-                spoken = `Opened ${target.replace('_', ' ')} diagnostics. OS-level radio switches apply on Android APK / Desktop Companion.`;
-              }
+              const mappedTarget = target === 'mobile_data' ? 'wireless' : target;
+              const dir =
+                action === 'on' || action === 'connect'
+                  ? 'on'
+                  : action === 'off' || action === 'disconnect'
+                    ? 'off'
+                    : action === 'up' || action === 'down'
+                      ? action
+                      : 'open';
+              const report = runSettingsIntent({
+                target: mappedTarget,
+                action: mappedTarget,
+                intentKind: dir === 'open' ? 'open_panel' : dir === 'up' || dir === 'down' ? 'adjust' : 'toggle_attempt',
+                riskTier: dir === 'open' ? 'LOW' : 'MEDIUM',
+                direction: dir,
+                requestedLabel: mappedTarget.replace('_', ' '),
+                rawCommand: `${mappedTarget} ${action || ''}`.trim(),
+              });
+              logActivity(
+                `Settings: ${report.statusLabel}`,
+                `${target} [${report.mode}]`,
+                'system',
+              );
+              spoken = `[${report.statusLabel}] ${report.message}`;
             }
             break;
           }
@@ -3175,6 +3388,54 @@ export function AppContent() {
         executeDirectWhatsAppCall(phone || '', profile);
       }
     } else if (currentConf.actionType === 'LAUNCH_EXTERNAL_MESSAGE') {
+      if (multiAppPauseRef.current?.confId === currentConf.id) {
+        const pausedCtx = multiAppPauseRef.current;
+        multiAppPauseRef.current = null;
+        const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
+        const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
+        const chosenPhone =
+          phoneEntry?.number || selected?.phone || currentConf.metadata?.phoneNumber || '';
+        const chosenName =
+          selected?.name || currentConf.metadata?.contactName || 'Recipient';
+        const stepIdx = pausedCtx.priorResult.gate?.stepIndex ?? 0;
+        const priorBeforeGate = pausedCtx.priorResult.stepSummaries.filter(
+          (s) => s.stepIndex < stepIdx,
+        );
+        void runMultiAppWorkflowCommand(
+          pausedCtx.plan.rawCommand,
+          undefined,
+          pausedCtx.plan,
+          {
+            startFromIndex: stepIdx,
+            priorSummaries: priorBeforeGate,
+            disambiguationChoice: {
+              stepIndex: stepIdx,
+              candidate: {
+                id:
+                  workspace.contacts.find(
+                    (c) =>
+                      c.phone === chosenPhone ||
+                      c.name.toLowerCase() === chosenName.toLowerCase(),
+                  )?.id || `sel_${Date.now()}`,
+                name: chosenName,
+                phone: chosenPhone,
+                source: 'contact',
+              },
+            },
+          },
+        ).then((resumed) => {
+          appendMessage({
+            role: 'jarvis',
+            text: resumed.summaryText,
+            actionSummary: resumed.paused ? 'workflow paused' : 'multi-app workflow',
+            source: 'local',
+          });
+        });
+        setPendingConfirmation(null);
+        setAutoListenForConfirmation(false);
+        return;
+      }
+
       const selected = currentConf.contacts?.[currentConf.selectedContactIndex ?? 0];
       const phoneEntry = selected?.phones?.[currentConf.selectedPhoneIndex ?? 0];
       const chosenPhone =
@@ -3283,6 +3544,35 @@ export function AppContent() {
         }
       }
 
+      const multiPlan = parseMultiAppWorkflow(
+        rawCommand,
+        workspace.contacts,
+        [],
+        loadMultiAppPresets(),
+      );
+      if (multiPlan) {
+        setFeelPhase('Executing');
+        const res = await runMultiAppWorkflowCommand(rawCommand, undefined, multiPlan);
+        appendMessage({
+          role: 'jarvis',
+          text: res.summaryText,
+          actionSummary: res.paused ? 'workflow paused' : 'multi-app workflow',
+          source: 'local',
+        });
+        const spokenSummary =
+          res.paused && res.gate?.type === 'NEEDS_DISAMBIGUATION'
+            ? `Paused on step ${res.gate.stepIndex + 1}. Multiple contacts matched ${res.gate.query}. Please choose one.`
+            : res.paused && res.gate?.type === 'PENDING_QUEUE'
+              ? `Queued WhatsApp draft for ${res.gate.queueItem.recipientName} with a 3-second undo window.`
+              : res.stepSummaries.map((s) => `${s.statusLabel}: ${s.message}`).join(' ');
+        speakText(spokenSummary);
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
+        return;
+      }
+
       const ytIntent = parseYouTubeVoiceIntent(rawCommand);
       if (ytIntent && ytIntent.action !== 'youtube.volume') {
         setFeelPhase('Executing');
@@ -3308,6 +3598,29 @@ export function AppContent() {
         appendMessage({
           role: 'jarvis',
           text: spokenMsg,
+          actionSummary: report.statusLabel.toLowerCase(),
+          source: 'local',
+        });
+        speakText(report.message);
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        setVoiceTelemetry((prev) => ({ ...prev, voiceLatencyMs: latencyMs }));
+        setOrbState('idle');
+        setFeelPhase('Monitoring');
+        return;
+      }
+
+      const settingsIntent = parseSettingsIntent(rawCommand);
+      if (settingsIntent) {
+        setFeelPhase('Executing');
+        const report = runSettingsIntent(settingsIntent);
+        logActivity(
+          `Settings: ${report.statusLabel}`,
+          `${settingsIntent.requestedLabel} [${report.mode}]`,
+          'system',
+        );
+        appendMessage({
+          role: 'jarvis',
+          text: `[${report.statusLabel}] ${report.message}`,
           actionSummary: report.statusLabel.toLowerCase(),
           source: 'local',
         });
@@ -3890,6 +4203,8 @@ export function AppContent() {
               }}
               onOpenMenu={() => setMobileMenuOpen(true)}
               onOpenAppCentre={() => setShowAppCentreGrid(true)}
+              externalCameraRequest={externalWaCameraReq}
+              onExternalCameraConsumed={handleExternalCameraConsumed}
               onSpeakFeedback={speakText}
             />
           </div>
@@ -4499,6 +4814,9 @@ export function AppContent() {
           {(activeTab === 'commands' || activeTab === 'automation') && (
             <CommandsView
               onSpeakConfirmation={speakText}
+              onRunMultiAppWorkflow={(rawCmd, preset) =>
+                runMultiAppWorkflowCommand(rawCmd, preset)
+              }
               onLogTerminal={(level, source, message, extra) =>
                 pushTerminalLog(level, source, message, extra)
               }
@@ -4735,31 +5053,59 @@ export function AppContent() {
                     return { ok: true, message: `Timer started (${Math.round(secs / 60)} min).` };
                   }
                   case 'brightness': {
-                    const pct = Number.parseInt(param.replace(/[^\d]/g, ''), 10);
-                    const nextPct = Number.isNaN(pct)
-                      ? /down|low|dim/i.test(param)
-                        ? 40
-                        : 85
-                      : Math.max(0, Math.min(100, pct));
-                    setHardware((prev) => ({ ...prev, brightnessPercent: nextPct }));
-                    handleOpenDevicePanel('brightness');
-                    return { ok: true, message: `Brightness target set to ${nextPct}%.` };
+                    const parsed = parseSettingsIntent(`brightness ${param}`) ?? {
+                      target: 'brightness' as const,
+                      action: 'brightness' as const,
+                      intentKind: 'open_panel' as const,
+                      riskTier: 'LOW' as const,
+                      direction: 'open' as const,
+                      requestedLabel: 'Display Settings',
+                      rawCommand: param,
+                    };
+                    const report = runSettingsIntent(parsed);
+                    logActivity(
+                      `Orchestrator: Settings (${report.statusLabel})`,
+                      `${parsed.requestedLabel} [${report.mode}]`,
+                      'system',
+                    );
+                    return { ok: report.ok, message: `[${report.statusLabel}] ${report.message}` };
                   }
                   case 'volume': {
-                    const pct = Number.parseInt(param.replace(/[^\d]/g, ''), 10);
-                    const nextPct = Number.isNaN(pct)
-                      ? /mute/i.test(param)
-                        ? 0
-                        : /down|low/i.test(param)
-                          ? 30
-                          : 75
-                      : Math.max(0, Math.min(100, pct));
-                    handleSetVolumePercent(nextPct);
-                    return { ok: true, message: `Volume set to ${nextPct}%.` };
+                    const parsed = parseSettingsIntent(`volume ${param}`) ?? {
+                      target: 'volume' as const,
+                      action: 'volume' as const,
+                      intentKind: 'open_panel' as const,
+                      riskTier: 'LOW' as const,
+                      direction: 'open' as const,
+                      volumeStream: 'media' as const,
+                      requestedLabel: 'Sound & Volume Settings',
+                      rawCommand: param,
+                    };
+                    const report = runSettingsIntent(parsed);
+                    logActivity(
+                      `Orchestrator: Settings (${report.statusLabel})`,
+                      `${parsed.requestedLabel} [${report.mode}]`,
+                      'system',
+                    );
+                    return { ok: report.ok, message: `[${report.statusLabel}] ${report.message}` };
                   }
                   case 'wifi': {
-                    handleOpenDevicePanel('wifi');
-                    return { ok: true, message: `Opened WiFi panel (${param || 'status'}).` };
+                    const parsed = parseSettingsIntent(`wifi ${param}`) ?? {
+                      target: 'wifi' as const,
+                      action: 'wifi' as const,
+                      intentKind: 'open_panel' as const,
+                      riskTier: 'LOW' as const,
+                      direction: 'open' as const,
+                      requestedLabel: 'Wi-Fi Settings Panel',
+                      rawCommand: param,
+                    };
+                    const report = runSettingsIntent(parsed);
+                    logActivity(
+                      `Orchestrator: Settings (${report.statusLabel})`,
+                      `${parsed.requestedLabel} [${report.mode}]`,
+                      'system',
+                    );
+                    return { ok: report.ok, message: `[${report.statusLabel}] ${report.message}` };
                   }
                   case 'note': {
                     const newNote = {
@@ -5036,6 +5382,22 @@ export function AppContent() {
             );
             return;
           }
+          const settingsIntent = parseSettingsIntent(cmdText);
+          if (settingsIntent) {
+            const report = runSettingsIntent(settingsIntent);
+            pushTerminalLog(
+              'agent',
+              'Device Agent',
+              `Settings [${report.statusLabel}] (${report.mode}): ${report.message}`,
+              { jsonPayload: { ...report } },
+            );
+            logActivity(
+              `Terminal: Settings (${report.statusLabel})`,
+              `${settingsIntent.requestedLabel} [${report.mode}]`,
+              'system',
+            );
+            return;
+          }
           pushTerminalLog('agent', 'Coordinator -> Planner', `Executing command: "${cmdText}"`);
           await handleSendCommand(cmdText);
         }}
@@ -5071,6 +5433,30 @@ export function AppContent() {
         onConfirm={handleConfirmPending}
         onCancel={handleCancelPending}
       />
+
+      {multiAppPendingUndo && (
+        <div
+          role="status"
+          data-testid="multiapp-wa-undo-toast"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-slate-900/95 border border-emerald-400/50 shadow-xl text-xs text-slate-100"
+        >
+          <span>
+            Queued WhatsApp draft for <strong>{multiAppPendingUndo.recipientName}</strong>:{' '}
+            &ldquo;{multiAppPendingUndo.preview}&rdquo;
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              multiAppWaQueueRef.current?.cancelPending(multiAppPendingUndo.queueId);
+              setMultiAppPendingUndo(null);
+              logActivity('Multi-App Undo Send', 'Cancelled within 3s window', 'comms');
+            }}
+            className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/50 text-rose-200 font-semibold cursor-pointer"
+          >
+            Undo Send
+          </button>
+        </div>
+      )}
     </div>
   );
 

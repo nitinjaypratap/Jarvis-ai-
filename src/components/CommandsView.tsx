@@ -54,6 +54,18 @@ import {
   type LocalAgentContextMemory,
   type LocalAgentSkillPreset,
 } from '../utils/localAgentMemory';
+import {
+  createMultiAppPreset,
+  deleteMultiAppPreset,
+  executeMultiAppWorkflow,
+  loadMultiAppPresets,
+  parseMultiAppWorkflow,
+  updateMultiAppPreset,
+  type MultiAppDomain,
+  type MultiAppExecutionResult,
+  type MultiAppPresetStepSpec,
+  type MultiAppWorkflowPreset,
+} from '../utils/multiAppWorkflow';
 import { VoiceDictationButton } from './VoiceDictationButton';
 
 export interface CommandStepExecutionResult {
@@ -71,6 +83,10 @@ interface CommandsViewProps {
     context: { lastOutput: string },
   ) => Promise<CommandStepExecutionResult>;
   onSpeakConfirmation: (text: string) => void;
+  onRunMultiAppWorkflow?: (
+    rawCommandOrPreset: string,
+    preset?: MultiAppWorkflowPreset,
+  ) => Promise<MultiAppExecutionResult>;
   onLogTerminal?: (
     level: 'agent' | 'http' | 'stdout' | 'error',
     source: string,
@@ -94,6 +110,7 @@ function createEmptyStep(): ExecutableCommandStep {
 export function CommandsView({
   onExecuteCommandStep,
   onSpeakConfirmation,
+  onRunMultiAppWorkflow,
   onLogTerminal,
 }: CommandsViewProps) {
   const initialDraft = useMemo(() => loadActivePipeline(), []);
@@ -104,6 +121,17 @@ export function CommandsView({
   const [routineTitle, setRoutineTitle] = useState(() => initialDraft?.title ?? '');
   const [steps, setSteps] = useState<ExecutableCommandStep[]>(() => initialDraft?.steps ?? []);
   const [routines, setRoutines] = useState<SavedCommandRoutine[]>(() => loadCommandRoutines());
+  const [multiAppPresets, setMultiAppPresets] = useState<MultiAppWorkflowPreset[]>(() =>
+    loadMultiAppPresets(),
+  );
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const [presetFormOpen, setPresetFormOpen] = useState(false);
+  const [presetTitleInput, setPresetTitleInput] = useState('');
+  const [presetTriggerInput, setPresetTriggerInput] = useState('');
+  const [presetStepsInput, setPresetStepsInput] = useState('');
+  const [lastMultiAppResult, setLastMultiAppResult] = useState<MultiAppExecutionResult | null>(
+    null,
+  );
   const [isDecomposing, setIsDecomposing] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -696,6 +724,100 @@ export function CommandsView({
     requestGuardedRun(clonedSteps, preset.id, preset.title, 0);
   };
 
+  const inferPresetStepSpec = (rawLine: string): MultiAppPresetStepSpec => {
+    const cmd = rawLine.trim();
+    const lower = cmd.toLowerCase();
+    let domain: MultiAppDomain = 'settings';
+    if (/\b(ar\s+camera|ar\s+hud|camera)\b/i.test(lower)) domain = 'camera';
+    else if (/\b(whatsapp|bhejo|send\s+preview|chat)\b/i.test(lower)) domain = 'whatsapp';
+    else if (/\b(youtube|yt|chalao|bajao|lofi|music)\b/i.test(lower)) domain = 'youtube';
+    return { domain, commandText: cmd, label: cmd.slice(0, 48) };
+  };
+
+  const handleOpenNewPresetForm = () => {
+    setEditingPresetId(null);
+    setPresetTitleInput('');
+    setPresetTriggerInput('');
+    setPresetStepsInput('DND on karo\nYouTube pe lofi focus music chalao');
+    setPresetFormOpen(true);
+  };
+
+  const handleEditMultiAppPreset = (preset: MultiAppWorkflowPreset) => {
+    setEditingPresetId(preset.id);
+    setPresetTitleInput(preset.title);
+    setPresetTriggerInput(preset.triggerPhrases[0] || preset.title.toLowerCase());
+    setPresetStepsInput(preset.stepsSpec.map((s) => s.commandText).join('\n'));
+    setPresetFormOpen(true);
+  };
+
+  const handleSaveMultiAppPreset = (e: React.FormEvent) => {
+    e.preventDefault();
+    const lines = presetStepsInput
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!presetTitleInput.trim() || lines.length === 0) return;
+    const stepsSpec = lines.map(inferPresetStepSpec);
+    const triggers = presetTriggerInput
+      .split(/[,;]/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    if (editingPresetId) {
+      const next = updateMultiAppPreset(multiAppPresets, editingPresetId, {
+        title: presetTitleInput.trim(),
+        triggerPhrases: triggers.length > 0 ? triggers : [presetTitleInput.trim().toLowerCase()],
+        stepsSpec,
+      });
+      setMultiAppPresets(next);
+      setStatusNote(`Updated multi-app workflow "${presetTitleInput.trim()}".`);
+    } else {
+      const { presets: next, created } = createMultiAppPreset(multiAppPresets, {
+        title: presetTitleInput.trim(),
+        triggerPhrases: triggers.length > 0 ? triggers : [presetTitleInput.trim().toLowerCase()],
+        stepsSpec,
+      });
+      setMultiAppPresets(next);
+      setStatusNote(`Created multi-app workflow "${created.title}".`);
+    }
+    setPresetFormOpen(false);
+    setEditingPresetId(null);
+  };
+
+  const handleDeleteMultiAppPreset = (preset: MultiAppWorkflowPreset) => {
+    const next = deleteMultiAppPreset(multiAppPresets, preset.id);
+    setMultiAppPresets(next);
+    setStatusNote(`Deleted multi-app workflow "${preset.title}".`);
+  };
+
+  const handleRunMultiAppPreset = async (preset: MultiAppWorkflowPreset) => {
+    setStatusNote(`Running multi-app workflow "${preset.title}"…`);
+    let result: MultiAppExecutionResult;
+    if (onRunMultiAppWorkflow) {
+      result = await onRunMultiAppWorkflow(preset.triggerPhrases[0] || preset.title, preset);
+    } else {
+      const plan =
+        parseMultiAppWorkflow(preset.triggerPhrases[0] || preset.title, [], [], [preset]) ?? {
+          rawCommand: preset.title,
+          title: preset.title,
+          presetId: preset.id,
+          steps: [],
+        };
+      result = executeMultiAppWorkflow(plan);
+    }
+    setLastMultiAppResult(result);
+    const embedStep = result.stepSummaries.find((s) => Boolean(s.embedUrl));
+    if (embedStep?.embedUrl) {
+      setEmbedPreviewUrl(embedStep.embedUrl);
+    }
+    setStatusNote(
+      result.paused
+        ? `Workflow "${preset.title}" paused cleanly for user action.`
+        : `Workflow "${preset.title}" finished (${result.stepSummaries.length} steps).`,
+    );
+    onLogTerminal?.('agent', 'Multi-App Coordinator', result.summaryText);
+  };
+
   const handleClearMemoryGuarded = () => {
     const approval = evaluateSkillApproval({
       title: 'Persistent Context Memory',
@@ -965,6 +1087,211 @@ export function CommandsView({
             </article>
           ))}
         </div>
+      </section>
+
+      {/* Phase 09 — Multi-App Workflows & Presets */}
+      <section
+        data-testid="multi-app-presets-section"
+        className="space-y-3"
+        aria-label="Multi-App Workflows and Presets"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">
+              Multi-App Intelligence Workflows (YouTube · WhatsApp · Camera/AR · Settings)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Chains native resolvers sequentially and pauses cleanly on disambiguation or 3s Undo Queue.
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="new-multiapp-preset-btn"
+            onClick={handleOpenNewPresetForm}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-cyan-200 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            New Multi-App Preset
+          </button>
+        </div>
+
+        {presetFormOpen && (
+          <form
+            onSubmit={handleSaveMultiAppPreset}
+            className="glass-panel rounded-xl p-4 border border-cyan-400/35 space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="multiapp-preset-title"
+                  className="block text-[11px] font-medium text-slate-300 mb-1"
+                >
+                  Preset Name
+                </label>
+                <input
+                  id="multiapp-preset-title"
+                  type="text"
+                  value={presetTitleInput}
+                  onChange={(e) => setPresetTitleInput(e.target.value)}
+                  placeholder="e.g. Evening Chill"
+                  className="w-full px-3 py-2 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="multiapp-preset-trigger"
+                  className="block text-[11px] font-medium text-slate-300 mb-1"
+                >
+                  Voice Trigger Phrase
+                </label>
+                <input
+                  id="multiapp-preset-trigger"
+                  type="text"
+                  value={presetTriggerInput}
+                  onChange={(e) => setPresetTriggerInput(e.target.value)}
+                  placeholder="e.g. evening chill lagao"
+                  className="w-full px-3 py-2 text-xs text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+                />
+              </div>
+            </div>
+            <div>
+              <label
+                htmlFor="multiapp-preset-steps"
+                className="block text-[11px] font-medium text-slate-300 mb-1"
+              >
+                Ordered Steps (one command per line)
+              </label>
+              <textarea
+                id="multiapp-preset-steps"
+                rows={3}
+                value={presetStepsInput}
+                onChange={(e) => setPresetStepsInput(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono text-slate-100 bg-slate-900 border border-slate-700 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPresetFormOpen(false);
+                  setEditingPresetId(null);
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-900 border border-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 cursor-pointer"
+              >
+                {editingPresetId ? 'Save Changes' : 'Create Preset'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {multiAppPresets.map((preset) => (
+            <article
+              key={preset.id}
+              data-testid={`multiapp-preset-${preset.id}`}
+              className="glass-panel rounded-xl p-4 border border-slate-800 flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-100">{preset.title}</h3>
+                  <span className="text-[10px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded shrink-0">
+                    {preset.stepsSpec.length} steps
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">{preset.description}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {preset.stepsSpec.map((st, sIdx) => (
+                    <span
+                      key={`${preset.id}-st-${sIdx}`}
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-200"
+                    >
+                      {sIdx + 1}. {st.domain}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleRunMultiAppPreset(preset)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  Run Mode
+                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleEditMultiAppPreset(preset)}
+                    className="px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:text-white bg-slate-900 border border-slate-700 cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete workflow ${preset.title}`}
+                    onClick={() => handleDeleteMultiAppPreset(preset)}
+                    className="p-1.5 text-slate-400 hover:text-rose-300 rounded hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {lastMultiAppResult && (
+          <div
+            data-testid="multi-app-summary-panel"
+            className="glass-panel rounded-xl p-4 border border-cyan-500/35 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-cyan-200">
+                Last Multi-App Workflow Summary ({lastMultiAppResult.paused ? 'Paused on Gate' : 'Finished'})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLastMultiAppResult(null)}
+                className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+            <ol className="space-y-1.5">
+              {lastMultiAppResult.stepSummaries.map((item) => (
+                <li
+                  key={item.stepId}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs px-3 py-2 rounded-lg bg-slate-950/70 border border-slate-800"
+                >
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono text-cyan-300 mr-2">
+                      #{item.stepIndex + 1} [{item.domain} · {item.action}]
+                    </span>
+                    <span className="text-slate-200">{item.message}</span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold shrink-0 ${
+                      item.statusLabel === 'Applied' || item.statusLabel === 'Playing' || item.statusLabel === 'Opened'
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : item.statusLabel === 'Failed' || item.statusLabel === 'Permission Required'
+                          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                          : 'bg-amber-500/15 text-amber-200 border border-amber-500/30'
+                    }`}
+                  >
+                    {item.statusLabel}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
       </section>
 
       {/* Pipeline Stage Chips */}

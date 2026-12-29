@@ -1,5 +1,6 @@
 package com.jarvis.assistant;
 
+import android.app.NotificationManager;
 import android.app.SearchManager;
 import android.content.Context;
 import android.content.Intent;
@@ -62,7 +63,7 @@ public final class AppActionExecutor {
             }
 
             if (PKG_SETTINGS.equals(appId)) {
-                return executeSettingsAction(context, action);
+                return executeSettingsAction(context, action, params);
             }
             if (PKG_YOUTUBE.equals(appId)) {
                 return executeYouTubeAction(context, action, params);
@@ -83,64 +84,323 @@ public final class AppActionExecutor {
         }
     }
 
-    private static String executeSettingsAction(Context context, String action) {
+    private static String executeSettingsAction(Context context, String action, JSONObject params) {
+        String direction = params != null ? params.optString("direction", "open").trim().toLowerCase() : "open";
+        String intentKind = params != null ? params.optString("intentKind", "open_panel").trim().toLowerCase() : "open_panel";
+        String volumeStream = params != null ? params.optString("volumeStream", "media").trim().toLowerCase() : "media";
+        boolean hasValuePercent = params != null && params.has("valuePercent") && !params.isNull("valuePercent");
+        int rawPercent = hasValuePercent ? params.optInt("valuePercent", 50) : -1;
+        int clampedPercent = Math.max(0, Math.min(100, rawPercent));
+
         Intent primary;
-        Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+        Intent secondaryFallback = null;
+        Intent settingsFallback = new Intent(Settings.ACTION_SETTINGS);
         String label;
 
         switch (action) {
             case "wifi":
+            case "internet":
                 label = "Wi-Fi Settings";
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     primary = new Intent(Settings.Panel.ACTION_WIFI);
-                    fallback = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                    secondaryFallback = new Intent(Settings.ACTION_WIFI_SETTINGS);
                 } else {
                     primary = new Intent(Settings.ACTION_WIFI_SETTINGS);
                 }
                 break;
+
             case "bluetooth":
                 label = "Bluetooth Settings";
                 primary = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
                 break;
+
             case "display":
-            case "brightness":
+            case "brightness": {
                 label = "Display Settings";
+                boolean wantsWrite = ("set_value".equals(intentKind) || "adjust".equals(intentKind))
+                    && ("set".equals(direction) || "up".equals(direction) || "down".equals(direction));
+                if (wantsWrite && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.System.canWrite(context)) {
+                    try {
+                        int currentRaw = Settings.System.getInt(
+                            context.getContentResolver(),
+                            Settings.System.SCREEN_BRIGHTNESS,
+                            128
+                        );
+                        int currentPct = Math.round((currentRaw / 255.0f) * 100.0f);
+                        int nextPct = hasValuePercent
+                            ? clampedPercent
+                            : ("down".equals(direction)
+                                ? Math.max(0, currentPct - 20)
+                                : Math.min(100, currentPct + 20));
+                        int systemBrightness = Math.max(0, Math.min(255, Math.round((nextPct / 100.0f) * 255.0f)));
+                        Settings.System.putInt(
+                            context.getContentResolver(),
+                            Settings.System.SCREEN_BRIGHTNESS_MODE,
+                            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                        );
+                        Settings.System.putInt(
+                            context.getContentResolver(),
+                            Settings.System.SCREEN_BRIGHTNESS,
+                            systemBrightness
+                        );
+                        return buildSettingsResult(
+                            true,
+                            "OK",
+                            action,
+                            "brightness",
+                            "applied",
+                            "Brightness set to " + nextPct + "%.",
+                            false,
+                            nextPct
+                        );
+                    } catch (SecurityException ignored) {
+                        // Fall through cleanly to opening Display Settings
+                    } catch (Throwable ignored) {
+                        // Fall through cleanly to opening Display Settings
+                    }
+                }
                 primary = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
-                break;
+                if (tryStartActivity(context, primary) || tryStartActivity(context, settingsFallback)) {
+                    String panelMsg = hasValuePercent
+                        ? "Opened Display Settings to adjust brightness to " + clampedPercent + "% (system write permission not granted)."
+                        : "Opened Display Settings.";
+                    return buildSettingsResult(
+                        true,
+                        "OK",
+                        action,
+                        "brightness",
+                        "panel_opened",
+                        panelMsg,
+                        false,
+                        hasValuePercent ? clampedPercent : null
+                    );
+                }
+                return buildSettingsResult(
+                    false,
+                    "APP_NOT_INSTALLED",
+                    action,
+                    "brightness",
+                    "error",
+                    "Unable to open Display Settings on this device.",
+                    true,
+                    null
+                );
+            }
+
             case "sound":
-            case "volume":
-                label = "Sound Settings";
-                primary = new Intent(Settings.ACTION_SOUND_SETTINGS);
+            case "volume": {
+                boolean wantsAudioAdjustment = !"open".equals(direction) && !"open_panel".equals(intentKind);
+                if (wantsAudioAdjustment) {
+                    try {
+                        AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                        if (am != null) {
+                            int streamType = "ring".equals(volumeStream)
+                                ? AudioManager.STREAM_RING
+                                : AudioManager.STREAM_MUSIC;
+                            int maxVol = Math.max(1, am.getStreamMaxVolume(streamType));
+                            int curVol = am.getStreamVolume(streamType);
+                            int targetVol;
+                            if ("mute".equals(direction)) {
+                                targetVol = 0;
+                            } else if ("unmute".equals(direction)) {
+                                targetVol = Math.max(1, Math.round(maxVol * 0.5f));
+                            } else if ("set".equals(direction) && hasValuePercent) {
+                                targetVol = Math.max(0, Math.min(maxVol, Math.round((clampedPercent / 100.0f) * maxVol)));
+                            } else if ("up".equals(direction)) {
+                                int step = Math.max(1, Math.round(maxVol * 0.15f));
+                                targetVol = Math.min(maxVol, curVol + step);
+                            } else if ("down".equals(direction)) {
+                                int step = Math.max(1, Math.round(maxVol * 0.15f));
+                                targetVol = Math.max(0, curVol - step);
+                            } else {
+                                targetVol = curVol;
+                            }
+
+                            am.setStreamVolume(streamType, targetVol, AudioManager.FLAG_SHOW_UI);
+                            int appliedPct = Math.round((targetVol * 100.0f) / maxVol);
+                            String streamLabel = "ring".equals(volumeStream) ? "Ring" : "Media";
+                            return buildSettingsResult(
+                                true,
+                                "OK",
+                                action,
+                                "volume",
+                                "applied",
+                                streamLabel + " volume updated to " + appliedPct + "%.",
+                                false,
+                                appliedPct
+                            );
+                        }
+                    } catch (SecurityException se) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            tryStartActivity(context, new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+                        } else {
+                            tryStartActivity(context, new Intent(Settings.ACTION_SOUND_SETTINGS));
+                        }
+                        return buildSettingsResult(
+                            false,
+                            "PERMISSION_REQUIRED",
+                            action,
+                            "volume",
+                            "permission_required",
+                            "Android requires Do Not Disturb policy access to mute ring volume. Opened permission settings.",
+                            false,
+                            null
+                        );
+                    } catch (Throwable ignored) {
+                        // Fall through to opening Volume Panel
+                    }
+                }
+
+                label = "Sound & Volume Settings";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    primary = new Intent(Settings.Panel.ACTION_VOLUME);
+                    secondaryFallback = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                } else {
+                    primary = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                }
                 break;
+            }
+
+            case "dnd": {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (!"open".equals(direction) && !"open_panel".equals(intentKind)) {
+                        if (nm != null && nm.isNotificationPolicyAccessGranted()) {
+                            try {
+                                int filter = "off".equals(direction)
+                                    ? NotificationManager.INTERRUPTION_FILTER_ALL
+                                    : NotificationManager.INTERRUPTION_FILTER_PRIORITY;
+                                nm.setInterruptionFilter(filter);
+                                boolean enabled = filter != NotificationManager.INTERRUPTION_FILTER_ALL;
+                                return buildSettingsResult(
+                                    true,
+                                    "OK",
+                                    action,
+                                    "dnd",
+                                    "applied",
+                                    enabled ? "Do Not Disturb turned on." : "Do Not Disturb turned off.",
+                                    false,
+                                    null
+                                );
+                            } catch (SecurityException ignored) {
+                                // Fall through to opening permission settings cleanly
+                            }
+                        }
+                        Intent permIntent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                        boolean openedPerm = tryStartActivity(context, permIntent)
+                            || tryStartActivity(context, new Intent(Settings.ACTION_SOUND_SETTINGS));
+                        return buildSettingsResult(
+                            false,
+                            "PERMISSION_REQUIRED",
+                            action,
+                            "dnd",
+                            "permission_required",
+                            openedPerm
+                                ? "Do Not Disturb access is not granted yet. Opened Android Notification Policy settings so you can enable JARVIS."
+                                : "Do Not Disturb access permission is required on Android.",
+                            !openedPerm,
+                            null
+                        );
+                    }
+                    label = "Do Not Disturb Settings";
+                    primary = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                    secondaryFallback = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                } else {
+                    label = "Sound & Do Not Disturb Settings";
+                    primary = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                }
+                break;
+            }
+
             case "battery":
-                label = "Battery Saver Settings";
+                label = "Battery & Power Saver Settings";
                 primary = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS);
+                secondaryFallback = new Intent(Intent.ACTION_POWER_USAGE_SUMMARY);
                 break;
+
+            case "hotspot":
+                label = "Hotspot & Tethering Settings";
+                primary = new Intent();
+                primary.setClassName(PKG_SETTINGS, "com.android.settings.TetherSettings");
+                secondaryFallback = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+                break;
+
+            case "airplane":
+            case "airplane_mode":
+                label = "Airplane Mode Settings";
+                primary = new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS);
+                secondaryFallback = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+                break;
+
+            case "wireless":
+                label = "Wireless & Network Settings";
+                primary = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+                break;
+
             case "settings":
             case "app_settings":
                 label = "Android Settings";
                 primary = new Intent(Settings.ACTION_SETTINGS);
                 break;
+
             default:
-                return buildResult(
+                return buildSettingsResult(
                     false,
                     "UNSUPPORTED_ACTION",
+                    action,
+                    action,
+                    "error",
                     "Settings action \"" + action + "\" is not allowlisted.",
-                    true
+                    true,
+                    null
                 );
         }
 
         if (tryStartActivity(context, primary)) {
-            return buildResult(true, "OK", "Opened " + label + ".", false);
+            return buildSettingsResult(
+                true,
+                "OK",
+                action,
+                action,
+                "panel_opened",
+                "Opened " + label + ".",
+                false,
+                hasValuePercent ? clampedPercent : null
+            );
         }
-        if (tryStartActivity(context, fallback)) {
-            return buildResult(true, "OK", "Opened " + label + " (fallback panel).", false);
+        if (secondaryFallback != null && tryStartActivity(context, secondaryFallback)) {
+            return buildSettingsResult(
+                true,
+                "OK",
+                action,
+                action,
+                "panel_opened",
+                "Opened " + label + " (fallback panel).",
+                false,
+                hasValuePercent ? clampedPercent : null
+            );
         }
-        return buildResult(
+        if (tryStartActivity(context, settingsFallback)) {
+            return buildSettingsResult(
+                true,
+                "OK",
+                action,
+                action,
+                "panel_opened",
+                "Opened Android Settings for " + label + ".",
+                false,
+                hasValuePercent ? clampedPercent : null
+            );
+        }
+        return buildSettingsResult(
             false,
             "APP_NOT_INSTALLED",
+            action,
+            action,
+            "error",
             "Unable to open " + label + " on this device.",
-            true
+            true,
+            null
         );
     }
 
@@ -564,6 +824,34 @@ public final class AppActionExecutor {
             return obj.toString();
         } catch (Throwable ignored) {
             return "{\"ok\":false,\"status\":\"EXECUTION_ERROR\",\"action\":\"" + action + "\",\"mode\":\"failed\",\"message\":\"JSON serialization error\",\"fallbackNeeded\":true}";
+        }
+    }
+
+    private static String buildSettingsResult(
+        boolean ok,
+        String status,
+        String action,
+        String target,
+        String mode,
+        String message,
+        boolean fallbackNeeded,
+        Integer valuePercent
+    ) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", ok);
+            obj.put("status", status);
+            obj.put("action", action);
+            obj.put("target", target);
+            obj.put("mode", mode);
+            obj.put("message", message);
+            obj.put("fallbackNeeded", fallbackNeeded);
+            if (valuePercent != null) {
+                obj.put("valuePercent", valuePercent.intValue());
+            }
+            return obj.toString();
+        } catch (Throwable ignored) {
+            return "{\"ok\":false,\"status\":\"EXECUTION_ERROR\",\"action\":\"" + action + "\",\"target\":\"" + target + "\",\"mode\":\"error\",\"message\":\"JSON serialization error\",\"fallbackNeeded\":true}";
         }
     }
 
