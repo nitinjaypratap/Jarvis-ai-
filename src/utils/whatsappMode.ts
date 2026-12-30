@@ -37,10 +37,21 @@ export const SEED_DEMO_CONTACT_IDS: ReadonlySet<string> = new Set([
   'contact-priya',
 ]);
 
+export const WA_HUD_ACCENT_KEY = 'jarvis_wa_hud_accent_v1';
+export const MAX_PINNED_CHATS = 3;
+
 export type WaChatKind = 'direct' | 'group';
 export type WaTickStatus = 'queued' | 'sent' | 'delivered' | 'read';
-export type WaChatFilter = 'all' | 'unread' | 'groups' | 'scheduled';
+export type WaChatFilter = 'all' | 'unread' | 'groups' | 'scheduled' | 'starred';
 export type WaMediaFolder = 'All' | 'Camera' | 'AR Captures' | 'Screenshots';
+export type WaMuteDuration = '8h' | '1w' | 'always' | 'off';
+export type WaDeliveryMode =
+  | 'local_draft'
+  | 'queued'
+  | 'accessibility_sent'
+  | 'remote_input'
+  | 'file_provider'
+  | 'local_poll';
 
 export interface WaMediaItem {
   id: string;
@@ -63,12 +74,32 @@ export interface WaMessageMedia {
   durationSec?: number;
 }
 
+export interface WaMessageReplyRef {
+  id: string;
+  senderName: string;
+  snippet: string;
+}
+
+export interface WaPollOption {
+  id: string;
+  text: string;
+  votes: string[];
+}
+
+export interface WaPollData {
+  id: string;
+  question: string;
+  options: WaPollOption[];
+  allowMultiple?: boolean;
+  createdBy?: string;
+}
+
 export interface WaMessage {
   id: string;
   threadId: string;
   sender: 'me' | 'them';
   senderName?: string;
-  type: 'text' | 'voice' | 'media' | 'system';
+  type: 'text' | 'voice' | 'media' | 'system' | 'poll';
   text?: string;
   mediaItems?: WaMessageMedia[];
   caption?: string;
@@ -81,6 +112,13 @@ export interface WaMessage {
   timestampMs: number;
   timeLabel: string;
   status?: WaTickStatus;
+  replyTo?: WaMessageReplyRef;
+  reactions?: Record<string, string[]>;
+  starred?: boolean;
+  editedLocally?: boolean;
+  editedAtLabel?: string;
+  deliveryMode?: WaDeliveryMode;
+  poll?: WaPollData;
 }
 
 export interface WaThreadRecord {
@@ -100,6 +138,9 @@ export interface WaThreadRecord {
   timestampMs: number;
   unreadCount: number;
   pinned?: boolean;
+  archived?: boolean;
+  mutedUntilMs?: number | null;
+  markedUnread?: boolean;
   groupMembers?: string[];
   messages: WaMessage[];
 }
@@ -510,9 +551,11 @@ export function filterWaThreads(
   const q = searchQuery.trim().toLowerCase();
   return [...threads]
     .filter((t) => {
-      if (filter === 'unread' && t.unreadCount <= 0) return false;
+      if (t.archived) return false;
+      if (filter === 'unread' && t.unreadCount <= 0 && !t.markedUnread) return false;
       if (filter === 'groups' && t.kind !== 'group') return false;
       if (filter === 'scheduled') return false;
+      if (filter === 'starred' && !t.messages.some((m) => m.starred)) return false;
       if (!q) return true;
       return (
         t.contactName.toLowerCase().includes(q) ||
@@ -521,12 +564,16 @@ export function filterWaThreads(
       );
     })
     .sort((a, b) => {
-      if (b.timestampMs !== a.timestampMs) return b.timestampMs - a.timestampMs;
-      return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return b.timestampMs - a.timestampMs;
     });
 }
 
 export function formatMessagePreview(msg: WaMessage): string {
+  if (msg.type === 'poll' && msg.poll) {
+    return `Poll: ${msg.poll.question}`;
+  }
   if (msg.type === 'voice') {
     return `Voice note (${formatDuration(msg.voiceDurationSec ?? 0)})`;
   }
@@ -541,6 +588,231 @@ export function formatMessagePreview(msg: WaMessage): string {
     return msg.caption?.trim() ? `${label}: ${msg.caption.trim()}` : label;
   }
   return msg.text?.trim() || '';
+}
+
+export function toggleMessageReaction(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+  messageId: string,
+  emoji: string,
+  actorId = 'me',
+): WaThreadRecord[] {
+  return threads.map((t) => {
+    if (t.id !== threadId) return t;
+    return {
+      ...t,
+      messages: t.messages.map((m) => {
+        if (m.id !== messageId) return m;
+        const curr = { ...(m.reactions || {}) };
+        const existing = curr[emoji] || [];
+        if (existing.includes(actorId)) {
+          const filtered = existing.filter((id) => id !== actorId);
+          if (filtered.length === 0) delete curr[emoji];
+          else curr[emoji] = filtered;
+        } else {
+          curr[emoji] = [...existing, actorId];
+        }
+        return { ...m, reactions: curr };
+      }),
+    };
+  });
+}
+
+export function toggleMessageStar(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+  messageId: string,
+): WaThreadRecord[] {
+  return threads.map((t) => {
+    if (t.id !== threadId) return t;
+    return {
+      ...t,
+      messages: t.messages.map((m) =>
+        m.id === messageId ? { ...m, starred: !m.starred } : m,
+      ),
+    };
+  });
+}
+
+export function editLocalDraftMessage(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+  messageId: string,
+  newText: string,
+  now: Date = new Date(),
+): WaThreadRecord[] {
+  const clean = newText.trim();
+  if (!clean) return [...threads];
+  const editedAt = formatTimeLabel(now);
+  return threads.map((t) => {
+    if (t.id !== threadId) return t;
+    const nextMessages = t.messages.map((m) =>
+      m.id === messageId
+        ? { ...m, text: clean, editedLocally: true, editedAtLabel: editedAt }
+        : m,
+    );
+    const last = nextMessages[nextMessages.length - 1];
+    return {
+      ...t,
+      lastMessage: last ? formatMessagePreview(last) : t.lastMessage,
+      messages: nextMessages,
+    };
+  });
+}
+
+export function deleteMessageForMe(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+  messageId: string,
+): WaThreadRecord[] {
+  return threads.map((t) => {
+    if (t.id !== threadId) return t;
+    const nextMessages = t.messages.filter((m) => m.id !== messageId);
+    const last = nextMessages[nextMessages.length - 1];
+    return {
+      ...t,
+      lastMessage: last ? formatMessagePreview(last) : 'No messages yet',
+      lastMessageFromMe: last ? last.sender === 'me' : undefined,
+      lastMessageStatus: last && last.sender === 'me' ? last.status ?? 'sent' : undefined,
+      timeLabel: last ? last.timeLabel : t.timeLabel,
+      messages: nextMessages,
+    };
+  });
+}
+
+export function voteInPoll(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+  messageId: string,
+  optionId: string,
+  actorId = 'me',
+): WaThreadRecord[] {
+  return threads.map((t) => {
+    if (t.id !== threadId) return t;
+    return {
+      ...t,
+      messages: t.messages.map((m) => {
+        if (m.id !== messageId || !m.poll) return m;
+        const allowMulti = Boolean(m.poll.allowMultiple);
+        const options = m.poll.options.map((opt) => {
+          const voted = opt.votes.includes(actorId);
+          if (opt.id === optionId) {
+            return {
+              ...opt,
+              votes: voted
+                ? opt.votes.filter((v) => v !== actorId)
+                : [...opt.votes, actorId],
+            };
+          }
+          if (!allowMulti && voted) {
+            return { ...opt, votes: opt.votes.filter((v) => v !== actorId) };
+          }
+          return opt;
+        });
+        return { ...m, poll: { ...m.poll, options } };
+      }),
+    };
+  });
+}
+
+export function formatPollAsShareText(poll: WaPollData): string {
+  const totalVotes = poll.options.reduce((sum, opt) => sum + opt.votes.length, 0);
+  const lines = [`📊 *Poll:* ${poll.question}`];
+  poll.options.forEach((opt, idx) => {
+    const pct = totalVotes > 0 ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+    lines.push(`${idx + 1}. ${opt.text} (${opt.votes.length} vote${opt.votes.length === 1 ? '' : 's'} · ${pct}%)`);
+  });
+  return lines.join('\n');
+}
+
+export function toggleThreadPin(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+  maxPinned: number = MAX_PINNED_CHATS,
+): { threads: WaThreadRecord[]; changed: boolean; reason?: string } {
+  const target = threads.find((t) => t.id === threadId);
+  if (!target) return { threads: [...threads], changed: false, reason: 'Chat not found.' };
+  const currentlyPinned = Boolean(target.pinned);
+  if (!currentlyPinned) {
+    const currentPinnedCount = threads.filter((t) => Boolean(t.pinned) && !t.archived).length;
+    if (currentPinnedCount >= maxPinned) {
+      return {
+        threads: [...threads],
+        changed: false,
+        reason: `You can pin at most ${maxPinned} chats.`,
+      };
+    }
+  }
+  return {
+    changed: true,
+    threads: threads.map((t) =>
+      t.id === threadId ? { ...t, pinned: !currentlyPinned } : t,
+    ),
+  };
+}
+
+export function toggleThreadUnread(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+): WaThreadRecord[] {
+  return threads.map((t) => {
+    if (t.id !== threadId) return t;
+    const hasUnread = t.unreadCount > 0 || Boolean(t.markedUnread);
+    if (hasUnread) {
+      return { ...t, unreadCount: 0, markedUnread: false };
+    }
+    return { ...t, unreadCount: 1, markedUnread: true };
+  });
+}
+
+export function setThreadMute(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+  duration: WaMuteDuration,
+  nowMs: number = Date.now(),
+): WaThreadRecord[] {
+  let mutedUntilMs: number | null = null;
+  if (duration === '8h') mutedUntilMs = nowMs + 8 * 3600_000;
+  else if (duration === '1w') mutedUntilMs = nowMs + 7 * 24 * 3600_000;
+  else if (duration === 'always') mutedUntilMs = -1;
+
+  return threads.map((t) =>
+    t.id === threadId ? { ...t, mutedUntilMs } : t,
+  );
+}
+
+export function isThreadMuted(
+  thread: Pick<WaThreadRecord, 'mutedUntilMs'>,
+  nowMs: number = Date.now(),
+): boolean {
+  if (thread.mutedUntilMs === undefined || thread.mutedUntilMs === null) return false;
+  if (thread.mutedUntilMs === -1) return true;
+  return thread.mutedUntilMs > nowMs;
+}
+
+export function toggleThreadArchive(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+): WaThreadRecord[] {
+  return threads.map((t) =>
+    t.id === threadId
+      ? { ...t, archived: !t.archived, pinned: t.archived ? t.pinned : false }
+      : t,
+  );
+}
+
+export function getStarredMessages(
+  threads: readonly WaThreadRecord[],
+): Array<{ threadId: string; contactName: string; message: WaMessage }> {
+  const out: Array<{ threadId: string; contactName: string; message: WaMessage }> = [];
+  for (const t of threads) {
+    for (const m of t.messages) {
+      if (m.starred) {
+        out.push({ threadId: t.id, contactName: t.contactName, message: m });
+      }
+    }
+  }
+  return out.sort((a, b) => b.message.timestampMs - a.message.timestampMs);
 }
 
 export function appendMessageAndBumpThread(

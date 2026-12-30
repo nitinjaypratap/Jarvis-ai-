@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Archive,
+  ArchiveRestore,
   Bell,
+  BellOff,
   CalendarClock,
   Camera,
   ChevronDown,
@@ -9,21 +12,28 @@ import {
   CircleDashed,
   Edit3,
   Image as ImageIcon,
+  MailOpen,
   Menu,
   MessageCircle,
   Phone,
   PhoneCall,
   PhoneIncoming,
+  Pin,
+  PinOff,
   Plus,
   Search,
   Send,
   Settings,
   Shield,
   Sparkles,
+  Star,
   Trash2,
   Undo2,
   Users,
   Video,
+  Volume2,
+  VolumeX,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { JarvisContact } from '../../types/jarvis';
@@ -72,16 +82,23 @@ import {
 import {
   SEED_DEMO_CONTACT_IDS,
   SMART_QUICK_REPLIES,
+  WA_HUD_ACCENT_KEY,
   addPersistentWaContact,
   appendMessageAndBumpThread,
   buildSeedWhatsAppThreads,
   buildWhatsAppDirectUrl,
   clearDemoWaContactsAndThreads,
+  deleteMessageForMe,
   deletePersistentWaContact,
+  editLocalDraftMessage,
   ensureThreadForContact,
   filterWaThreads,
+  formatMessagePreview,
+  formatPollAsShareText,
   formatTimeLabel,
   getInitials,
+  getStarredMessages,
+  isThreadMuted,
   isWaDemoContactsCleared,
   loadPersistentWaContacts,
   loadWaMediaGallery,
@@ -94,12 +111,26 @@ import {
   saveWaMediaGallery,
   saveWaNotifications,
   saveWaThreads,
+  setThreadMute,
+  toggleMessageReaction,
+  toggleMessageStar,
+  toggleThreadArchive,
+  toggleThreadPin,
+  toggleThreadUnread,
+  voteInPoll,
   type WaChatFilter,
   type WaMediaItem,
   type WaMessage,
+  type WaMessageReplyRef,
+  type WaMuteDuration,
   type WaNotificationItem,
   type WaThreadRecord,
 } from '../../utils/whatsappMode';
+import {
+  isWaSfxMuted,
+  setWaSfxMuted,
+  triggerWaSfx,
+} from '../../utils/waSoundEffects';
 import { buildMediaMessagePayload } from '../../utils/whatsappMedia';
 import {
   executeNativeWhatsAppContactSync,
@@ -320,11 +351,34 @@ export function WhatsAppModeWorkspace({
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [undoRemainingMs, setUndoRemainingMs] = useState(0);
 
+  // Phase 13.5 UX, Audio SFX, HUD Accent, Connectivity, Swipe & Mute states
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => isWaSfxMuted());
+  const [hudAccentMode, setHudAccentMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WA_HUD_ACCENT_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [isJarvisPreparing, setIsJarvisPreparing] = useState(false);
+  const [mobileQuickSendExpanded, setMobileQuickSendExpanded] = useState(false);
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
+  const [mutePickerThreadId, setMutePickerThreadId] = useState<string | null>(null);
+  const [swipeRowOffset, setSwipeRowOffset] = useState<{ threadId: string; offsetX: number } | null>(null);
+
+  const rowSwipeStartRef = useRef<{ threadId: string; x: number; y: number } | null>(null);
+  const suppressRowClickRef = useRef(false);
+  const sfxMutedRef = useRef(sfxMuted);
+  sfxMutedRef.current = sfxMuted;
+  const isOnlineRef = useRef(isOnline);
+  isOnlineRef.current = isOnline;
   const notificationsSectionRef = useRef<HTMLElement | null>(null);
   const directRecipientRef = useRef<HTMLInputElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const schedNoteRef = useRef<HTMLInputElement | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingQueueRef = useRef<ReturnType<typeof createWhatsAppPendingQueue> | null>(null);
   const queueMessageMapRef = useRef<Map<string, { threadId: string; messageId: string }>>(new Map());
@@ -447,6 +501,17 @@ export function WhatsAppModeWorkspace({
         .map((item) => normalizeIncomingWaNotification(item, latestShield))
         .filter((item): item is NonNullable<typeof item> => Boolean(item));
       if (valid.length === 0) return;
+      const anyUnmutedAlert = valid.some((item) => {
+        const t = threadsRef.current.find(
+          (th) =>
+            th.id === item.threadId ||
+            th.contactName.toLowerCase() === item.sender.toLowerCase(),
+        );
+        return !t || !isThreadMuted(t);
+      });
+      if (anyUnmutedAlert) {
+        triggerWaSfx('alert_ping', { mutedOverride: sfxMutedRef.current });
+      }
       setNotifications((prev) => {
         const merged = new Map<string, (typeof valid)[number]>();
         for (const item of valid) {
@@ -486,14 +551,21 @@ export function WhatsAppModeWorkspace({
       mergeIncomingList([detail]);
     };
 
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+
     syncFromNative();
     window.addEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
     window.addEventListener('focus', syncFromNative);
     document.addEventListener('visibilitychange', syncFromNative);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     return () => {
       window.removeEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
       window.removeEventListener('focus', syncFromNative);
       document.removeEventListener('visibilitychange', syncFromNative);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, []);
 
@@ -533,6 +605,7 @@ export function WhatsAppModeWorkspace({
       queueMediaItemsMapRef.current.delete(undoToast.queueId);
       pendingQueueRef.current?.cancelPending(undoToast.queueId);
     }
+    triggerWaSfx('undo_chime', { mutedOverride: sfxMuted });
     setThreads(undoToast.previousThreads);
     setUndoToast(null);
     setUndoRemainingMs(0);
@@ -545,7 +618,9 @@ export function WhatsAppModeWorkspace({
     setActiveNavTab('chats');
     setMobileThreadOpen(true);
     setThreads((prev) =>
-      prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t)),
+      prev.map((t) =>
+        t.id === threadId ? { ...t, unreadCount: 0, markedUnread: false } : t,
+      ),
     );
     setNotifications((prev) =>
       prev.map((n) => (n.threadId === threadId ? { ...n, unread: false } : n)),
@@ -556,6 +631,7 @@ export function WhatsAppModeWorkspace({
     threadId: string,
     rawText: string,
     explicitTarget?: { contactName: string; phone: string },
+    replyTo?: WaMessageReplyRef,
   ) => {
     const text = rawText.trim();
     if (!text || !threadId) return;
@@ -580,17 +656,22 @@ export function WhatsAppModeWorkspace({
       sender: 'me',
       type: 'text',
       text,
+      replyTo,
+      deliveryMode: isOnlineRef.current ? 'local_draft' : 'queued',
       timestampMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
       status: queued?.queueId ? 'queued' : 'sent',
     };
+    triggerWaSfx('send_tick', { mutedOverride: sfxMuted });
     setThreads((prev) => {
       const next = appendMessageAndBumpThread(prev, threadId, msg);
       showUndo({
         queueId: queued?.queueId,
         messageId: msg.id,
         threadId,
-        label: `Draft to ${recipientName.split(' ')[0]} queued`,
+        label: isOnlineRef.current
+          ? `Draft to ${recipientName.split(' ')[0]} queued`
+          : `Offline — queued locally for ${recipientName.split(' ')[0]}`,
         expiresAtMs,
         previousThreads: prev,
       });
@@ -628,10 +709,12 @@ export function WhatsAppModeWorkspace({
       voiceDurationSec: Math.max(1, durationSec),
       waveform,
       audioUrl,
+      deliveryMode: isOnlineRef.current ? 'local_draft' : 'queued',
       timestampMs: now.getTime(),
       timeLabel: formatTimeLabel(now),
       status: queued?.queueId ? 'queued' : 'sent',
     };
+    triggerWaSfx('send_tick', { mutedOverride: sfxMuted });
     setThreads((prev) => {
       const next = appendMessageAndBumpThread(prev, threadId, msg);
       showUndo({
@@ -639,6 +722,63 @@ export function WhatsAppModeWorkspace({
         messageId: msg.id,
         threadId,
         label: 'Voice note queued',
+        expiresAtMs: queued?.expiresAtMs ?? now.getTime() + WA_UNDO_WINDOW_MS,
+        previousThreads: prev,
+      });
+      return next;
+    });
+  };
+
+  const handleCreatePollInThread = (
+    threadId: string,
+    payload: { question: string; options: string[]; allowMultiple: boolean },
+  ) => {
+    const cleanQ = payload.question.trim();
+    const cleanOpts = payload.options.map((o) => o.trim()).filter(Boolean);
+    if (!threadId || !cleanQ || cleanOpts.length < 2) return;
+    const target = threadsRef.current.find((t) => t.id === threadId);
+    const now = new Date();
+    const pollData = {
+      id: `poll-${now.getTime()}`,
+      question: cleanQ,
+      allowMultiple: payload.allowMultiple,
+      options: cleanOpts.map((optText, i) => ({
+        id: `opt-${i}-${now.getTime()}`,
+        text: optText,
+        votes: [] as string[],
+      })),
+    };
+    const msgId = `msg-poll-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`;
+    const shareText = formatPollAsShareText(pollData);
+    const queued = pendingQueueRef.current?.enqueue({
+      recipientName: target?.contactName || 'WhatsApp Contact',
+      recipientPhone: target?.phone || '',
+      threadId,
+      text: shareText,
+    });
+    if (queued?.queueId) {
+      queueMessageMapRef.current.set(queued.queueId, { threadId, messageId: msgId });
+    }
+    const msg: WaMessage = {
+      id: msgId,
+      threadId,
+      sender: 'me',
+      type: 'poll',
+      text: shareText,
+      poll: pollData,
+      deliveryMode: isOnlineRef.current ? 'local_poll' : 'queued',
+      timestampMs: now.getTime(),
+      timeLabel: formatTimeLabel(now),
+      status: queued?.queueId ? 'queued' : 'sent',
+    };
+    triggerWaSfx('send_tick', { mutedOverride: sfxMuted });
+    setThreads((prev) => {
+      const next = appendMessageAndBumpThread(prev, threadId, msg);
+      showUndo({
+        queueId: queued?.queueId,
+        messageId: msg.id,
+        threadId,
+        label: `Poll to ${target?.contactName.split(' ')[0] || 'chat'} queued`,
         expiresAtMs: queued?.expiresAtMs ?? now.getTime() + WA_UNDO_WINDOW_MS,
         previousThreads: prev,
       });
@@ -686,6 +826,7 @@ export function WhatsAppModeWorkspace({
       timeLabel: formatTimeLabel(now),
       status: queued?.queueId ? 'queued' : 'sent',
     });
+    triggerWaSfx('send_tick', { mutedOverride: sfxMuted });
     setThreads((prev) => {
       const next = appendMessageAndBumpThread(prev, payload.threadId, msg);
       showUndo({
@@ -854,10 +995,13 @@ export function WhatsAppModeWorkspace({
   };
 
   const handleJarvisVoiceCommand = (rawCommand: string) => {
+    setIsJarvisPreparing(true);
+    setTimeout(() => setIsJarvisPreparing(false), 750);
     const liveShield = loadExcludedChats();
     setExcludedChats(liveShield);
     setDisambiguation(null);
     setIntelligenceCard(null);
+    setMobileQuickSendExpanded(true);
 
     const autoIntent = parseWhatsAppAutomationCommand(rawCommand, localContacts, threads);
 
@@ -1045,6 +1189,40 @@ export function WhatsAppModeWorkspace({
     () => filterWaThreads(threads, chatFilter, chatSearch),
     [threads, chatFilter, chatSearch],
   );
+  const archivedThreads = useMemo(() => {
+    const q = chatSearch.trim().toLowerCase();
+    return threads.filter(
+      (t) =>
+        Boolean(t.archived) &&
+        (!q ||
+          t.contactName.toLowerCase().includes(q) ||
+          t.lastMessage.toLowerCase().includes(q)),
+    );
+  }, [threads, chatSearch]);
+  const starredMessages = useMemo(() => {
+    const q = chatSearch.trim().toLowerCase();
+    const list = getStarredMessages(threads);
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.contactName.toLowerCase().includes(q) ||
+        (item.message.text || '').toLowerCase().includes(q) ||
+        formatMessagePreview(item.message).toLowerCase().includes(q),
+    );
+  }, [threads, chatSearch]);
+  const forwardTargetThreads = useMemo(
+    () =>
+      threads
+        .filter((t) => !t.archived)
+        .map((t) => ({
+          id: t.id,
+          contactName: t.contactName,
+          phone: t.phone,
+          initials: t.initials,
+          avatarBg: t.avatarBg,
+        })),
+    [threads],
+  );
   const activeRecipient =
     threads.find((t) => t.id === composerRecipientId) || threads[0] || null;
   const desktopActiveThread =
@@ -1077,7 +1255,86 @@ export function WhatsAppModeWorkspace({
   const handleHeaderComposeClick = () => {
     setActiveNavTab('chats');
     setMobileThreadOpen(false);
-    setTimeout(() => directRecipientRef.current?.focus(), 60);
+    setMobileQuickSendExpanded(true);
+    setTimeout(() => directRecipientRef.current?.focus(), 80);
+  };
+
+  const handleTogglePinRow = (threadId: string) => {
+    const res = toggleThreadPin(threadsRef.current, threadId);
+    if (!res.changed && res.reason) {
+      triggerWaSfx('alert_ping', { mutedOverride: sfxMuted });
+      setVoiceConfirmHint(res.reason);
+      return;
+    }
+    setThreads(res.threads);
+    const target = res.threads.find((t) => t.id === threadId);
+    if (target) {
+      setVoiceConfirmHint(target.pinned ? `Pinned ${target.contactName}` : `Unpinned ${target.contactName}`);
+    }
+  };
+
+  const handleToggleUnreadRow = (threadId: string) => {
+    setThreads((prev) => toggleThreadUnread(prev, threadId));
+  };
+
+  const handleArchiveRow = (threadId: string) => {
+    const target = threadsRef.current.find((t) => t.id === threadId);
+    setThreads((prev) => toggleThreadArchive(prev, threadId));
+    if (target) {
+      setVoiceConfirmHint(
+        target.archived ? `Unarchived ${target.contactName}` : `Archived ${target.contactName}`,
+      );
+    }
+  };
+
+  const handleApplyMuteDuration = (threadId: string, duration: WaMuteDuration) => {
+    setThreads((prev) => setThreadMute(prev, threadId, duration));
+    setMutePickerThreadId(null);
+    const target = threadsRef.current.find((t) => t.id === threadId);
+    const label =
+      duration === 'off'
+        ? `Unmuted ${target?.contactName || 'chat'}`
+        : `Muted ${target?.contactName || 'chat'} (${duration})`;
+    setVoiceConfirmHint(label);
+  };
+
+  const handleRowPointerDown = (threadId: string, e: ReactPointerEvent<HTMLDivElement>) => {
+    rowSwipeStartRef.current = { threadId, x: e.clientX, y: e.clientY };
+    suppressRowClickRef.current = false;
+  };
+
+  const handleRowPointerMove = (threadId: string, e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = rowSwipeStartRef.current;
+    if (!start || start.threadId !== threadId) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) {
+      rowSwipeStartRef.current = null;
+      setSwipeRowOffset(null);
+      return;
+    }
+    if (Math.abs(dx) > 12) {
+      const clamped = Math.max(-96, Math.min(96, dx));
+      setSwipeRowOffset({ threadId, offsetX: clamped });
+    }
+  };
+
+  const handleRowPointerUp = (threadId: string, e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = rowSwipeStartRef.current;
+    rowSwipeStartRef.current = null;
+    if (!start || start.threadId !== threadId) {
+      setSwipeRowOffset(null);
+      return;
+    }
+    const dx = e.clientX - start.x;
+    if (dx > 64) {
+      suppressRowClickRef.current = true;
+      handleTogglePinRow(threadId);
+    } else if (dx < -64) {
+      suppressRowClickRef.current = true;
+      handleArchiveRow(threadId);
+    }
+    setSwipeRowOffset(null);
   };
 
   const undoSecondsLeft = Math.max(1, Math.ceil(undoRemainingMs / 1000));
@@ -1322,7 +1579,7 @@ export function WhatsAppModeWorkspace({
       data-testid="wa-mode-workspace"
       className={`w-full max-w-full min-w-0 bg-[#0b141a] text-[#e9edef] overflow-hidden flex flex-col ${
         standalone ? 'h-[100dvh]' : 'rounded-2xl border border-[#2a3942] min-h-[78dvh]'
-      }`}
+      } ${hudAccentMode ? 'ring-1 ring-[#22d3ee]/40 shadow-[0_0_24px_-8px_rgba(34,211,238,0.28)]' : ''}`}
     >
       {/* ── 1. HEADER ─────────────────────────────────────────────────── */}
       <header
@@ -1352,10 +1609,29 @@ export function WhatsAppModeWorkspace({
           </span>
           <span
             data-testid="wa-jarvis-pill"
-            className="px-2 py-0.5 rounded-full bg-[#22d3ee]/12 border border-[#22d3ee]/45 text-[10px] font-semibold tracking-wide text-[#22d3ee] whitespace-nowrap shrink-0"
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold tracking-wide whitespace-nowrap shrink-0 ${
+              isOnline
+                ? 'bg-[#22d3ee]/12 border-[#22d3ee]/45 text-[#22d3ee]'
+                : 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+            }`}
           >
-            JARVIS
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isOnline ? 'bg-[#25d366]' : 'bg-amber-400'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{isOnline ? 'AI: Live' : 'AI: Offline'}</span>
           </span>
+          {!isOnline && (
+            <span
+              data-testid="wa-offline-badge"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-[10px] text-amber-300 whitespace-nowrap"
+            >
+              <WifiOff className="w-3 h-3" aria-hidden="true" />
+              <span>Offline — queued locally</span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -1637,24 +1913,6 @@ export function WhatsAppModeWorkspace({
                                     aria-label={`Quick reply to ${notif.sender}`}
                                     className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
                                   />
-                                  <DualModeMicButton
-                                    value={replyVal}
-                                    onChangeValue={(next) =>
-                                      setNotifReplyDrafts((prev) => ({
-                                        ...prev,
-                                        [notif.id]: next,
-                                      }))
-                                    }
-                                    onVoiceNoteReady={(sec, wf) => {
-                                      sendVoiceToThread(notif.threadId, sec, wf);
-                                      setNotifications((prev) =>
-                                        dismissWaNotification(prev, notif.id),
-                                      );
-                                    }}
-                                    size="xs"
-                                    variant="subtle"
-                                    label={`Voice reply to ${notif.sender}`}
-                                  />
                                   <button
                                     type="submit"
                                     data-testid={`wa-notif-reply-send-${notif.id}`}
@@ -1674,15 +1932,42 @@ export function WhatsAppModeWorkspace({
                   )}
                 </section>
 
-                {/* ── 3. MIDDLE ZONE: QUICK SEND & ACTION BAR ────────────── */}
+                {/* ── 3. MIDDLE ZONE: QUICK SEND & ACTION BAR (Collapsible on mobile) ── */}
                 <section
                   aria-label="Quick Message Composer"
                   data-testid="wa-quick-composer"
-                  className="bg-[#111b21] border-b border-[#2a3942] px-3 py-3 space-y-2.5"
+                  className="bg-[#111b21] border-b border-[#2a3942] px-3 py-2.5 space-y-2.5"
                 >
-                  {/* Favorite / Recent Quick-Contact Chips */}
-                  {threads.length > 0 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  <button
+                    type="button"
+                    data-testid="wa-mobile-quicksend-toggle"
+                    onClick={() => setMobileQuickSendExpanded((v) => !v)}
+                    aria-expanded={mobileQuickSendExpanded}
+                    className="lg:hidden w-full flex items-center justify-between gap-2 py-1 text-left cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#e9edef] min-w-0">
+                      <Edit3 className="w-3.5 h-3.5 text-[#00a884] shrink-0" aria-hidden="true" />
+                      <span>Quick Send &amp; Call</span>
+                      {activeRecipient && (
+                        <span className="text-[11px] font-normal text-[#8696a0] truncate">
+                          · {activeRecipient.contactName.split(' ')[0]}
+                        </span>
+                      )}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[#25d366] shrink-0">
+                      <span>{mobileQuickSendExpanded ? 'Hide' : 'Compose'}</span>
+                      {mobileQuickSendExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                    </span>
+                  </button>
+
+                  <div className={mobileQuickSendExpanded ? 'space-y-2.5' : 'hidden lg:block space-y-2.5'}>
+                    {/* Favorite / Recent Quick-Contact Chips */}
+                    {threads.length > 0 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                       {threads.slice(0, 6).map((t) => {
                         const selected = !directRecipientInput.trim() && t.id === composerRecipientId;
                         return (
@@ -1782,7 +2067,7 @@ export function WhatsAppModeWorkspace({
                           ? `Direct WhatsApp -> ${directResolution.phone}`
                           : directResolution.kind === 'saved'
                             ? `Matched contact: ${directResolution.contactName}`
-                            : `Unsaved recipient "${directResolution.contactName}" -> opens WhatsApp share/search`}
+                            : `No matching contacts for "${directResolution.contactName}" — opens WhatsApp share picker`}
                       </p>
                     )}
                   </div>
@@ -1990,14 +2275,14 @@ export function WhatsAppModeWorkspace({
                       data-testid="wa-action-schedule"
                       onClick={() => setShowInlineSchedule((v) => !v)}
                       aria-expanded={showInlineSchedule}
-                      className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
+                      className={`flex items-center justify-center gap-1.5 py-2 px-1.5 rounded-xl text-[11px] font-medium cursor-pointer transition-colors ${
                         showInlineSchedule
                           ? 'bg-[#005c4b] text-[#e9edef] ring-1 ring-[#00a884]'
                           : 'bg-[#202c33] hover:bg-[#2a3942] text-[#e9edef]'
                       }`}
                     >
-                      <CalendarClock className="w-3.5 h-3.5 text-[#00a884]" aria-hidden="true" />
-                      <span>Schedule</span>
+                      <CalendarClock className="w-3.5 h-3.5 text-[#00a884] shrink-0" aria-hidden="true" />
+                      <span className="truncate">Send Later (JARVIS)</span>
                     </button>
                   </div>
 
@@ -2010,7 +2295,7 @@ export function WhatsAppModeWorkspace({
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-[#e9edef]">
-                          {editingScheduleId ? 'Edit Scheduled Message' : 'Schedule WhatsApp Message'}
+                          {editingScheduleId ? 'Edit Send Later Draft' : 'Send Later (JARVIS)'}
                         </span>
                         <button
                           type="button"
@@ -2019,32 +2304,21 @@ export function WhatsAppModeWorkspace({
                             setEditingScheduleId(null);
                             setSchedError(null);
                           }}
-                          aria-label="Close schedule picker"
+                          aria-label="Close Send Later picker"
                           className="text-[#8696a0] hover:text-white cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          ref={schedNoteRef}
-                          type="text"
-                          value={schedNote}
-                          onChange={(e) => setSchedNote(e.target.value)}
-                          placeholder="Scheduled message…"
-                          aria-label="Scheduled message note"
-                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none focus:border-[#00a884]"
-                        />
-                        <DualModeMicButton
-                          value={schedNote}
-                          onChangeValue={setSchedNote}
-                          inputRef={schedNoteRef}
-                          size="xs"
-                          variant="subtle"
-                          label="Dictate schedule note"
-                        />
-                      </div>
+                      <input
+                        type="text"
+                        value={schedNote}
+                        onChange={(e) => setSchedNote(e.target.value)}
+                        placeholder="Message to queue for later…"
+                        aria-label="Send Later message text"
+                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none focus:border-[#00a884]"
+                      />
 
                       <div className="grid grid-cols-2 gap-2">
                         <input
@@ -2073,10 +2347,11 @@ export function WhatsAppModeWorkspace({
                         type="submit"
                         className="w-full py-2 rounded-lg bg-[#00a884] hover:bg-[#25d366] text-[#0b141a] text-xs font-semibold cursor-pointer"
                       >
-                        {editingScheduleId ? 'Update Schedule' : 'Save Schedule'}
+                        {editingScheduleId ? 'Update Send Later' : 'Queue Send Later'}
                       </button>
                     </form>
                   )}
+                  </div>
                 </section>
 
                 {/* ── 4. BOTTOM ZONE: RECENT CHATS LIST ──────────────────── */}
@@ -2118,7 +2393,7 @@ export function WhatsAppModeWorkspace({
                     />
                   </div>
 
-                  {/* Filter Pills: All | Unread | Groups | Scheduled */}
+                  {/* Filter Pills: All | Unread | Groups | Starred | Send Later */}
                   <div
                     role="tablist"
                     aria-label="Filter chats"
@@ -2133,11 +2408,15 @@ export function WhatsAppModeWorkspace({
                         },
                         { id: 'groups', label: 'Groups' },
                         {
+                          id: 'starred',
+                          label: starredMessages.length > 0 ? `Starred (${starredMessages.length})` : 'Starred',
+                        },
+                        {
                           id: 'scheduled',
                           label:
                             scheduledUnified.length > 0
-                              ? `Scheduled (${scheduledUnified.length})`
-                              : 'Scheduled',
+                              ? `Send Later (${scheduledUnified.length})`
+                              : 'Send Later',
                         },
                       ] as const
                     ).map((pill) => {
@@ -2162,12 +2441,12 @@ export function WhatsAppModeWorkspace({
                     })}
                   </div>
 
-                  {/* Scheduled Queue Tab View */}
+                  {/* Send Later Queue Tab View */}
                   {chatFilter === 'scheduled' ? (
                     <div data-testid="wa-scheduled-list" className="space-y-2 pb-16">
                       {scheduledUnified.length === 0 ? (
                         <p className="text-xs text-[#8696a0] text-center py-8">
-                          No scheduled messages. Tap <strong>Schedule</strong> above to queue one.
+                          No queued Send Later drafts. Tap <strong>Send Later (JARVIS)</strong> above to queue one.
                         </p>
                       ) : (
                         scheduledUnified.map((item) => (
@@ -2233,6 +2512,7 @@ export function WhatsAppModeWorkspace({
                                     );
                                     if (matched) setComposerRecipientId(matched.id);
                                     setShowInlineSchedule(true);
+                                    setMobileQuickSendExpanded(true);
                                   }}
                                   className="p-1.5 rounded-lg bg-[#111b21] text-[#8696a0] hover:text-[#e9edef] cursor-pointer"
                                 >
@@ -2260,74 +2540,279 @@ export function WhatsAppModeWorkspace({
                       )}
                     </div>
                   ) : (
-                    /* Recent Chat Rows */
-                    <ul className="divide-y divide-[#202c33] pb-16">
-                      {filteredChats.length === 0 ? (
-                        <li className="text-xs text-[#8696a0] text-center py-8">
-                          No matching chats found.
-                        </li>
-                      ) : (
-                        filteredChats.map((thread) => {
-                          const isSelected = desktopActiveThread?.id === thread.id;
-                          return (
-                            <li key={thread.id}>
+                    <div className="space-y-2 pb-16">
+                      {/* Starred Messages Jump List (when Starred filter is active) */}
+                      {chatFilter === 'starred' && (
+                        <div data-testid="wa-starred-list" className="space-y-1.5">
+                          {starredMessages.length === 0 ? (
+                            <p className="text-xs text-[#8696a0] text-center py-6">
+                              No starred messages yet. Long-press or tap menu on any message to star it.
+                            </p>
+                          ) : (
+                            starredMessages.map((entry) => (
                               <button
+                                key={`star-${entry.message.id}`}
                                 type="button"
-                                data-testid={`wa-chat-row-${thread.id}`}
-                                onClick={() => openThread(thread.id)}
-                                className={`w-full flex items-center gap-3 px-2 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
-                                  isSelected ? 'lg:bg-[#2a3942]' : 'hover:bg-[#202c33]'
-                                }`}
+                                onClick={() => openThread(entry.threadId)}
+                                className="w-full rounded-xl bg-[#202c33] hover:bg-[#2a3942] px-3 py-2 text-left space-y-0.5 cursor-pointer"
                               >
-                                <div
-                                  className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
-                                  style={{ backgroundColor: thread.avatarBg }}
-                                >
-                                  {thread.kind === 'group' ? (
-                                    <Users className="w-5 h-5" aria-hidden="true" />
-                                  ) : (
-                                    thread.initials
-                                  )}
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="font-semibold text-[#25d366] inline-flex items-center gap-1 truncate">
+                                    <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">{entry.contactName}</span>
+                                  </span>
+                                  <span className="text-[#8696a0] tabular-nums shrink-0">
+                                    {entry.message.timeLabel}
+                                  </span>
                                 </div>
+                                <p className="text-xs text-[#e9edef] truncate">
+                                  {entry.message.text || formatMessagePreview(entry.message)}
+                                </p>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
 
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-sm font-semibold text-[#e9edef] truncate">
-                                      {thread.contactName}
-                                    </span>
-                                    <span
-                                      className={`text-[11px] tabular-nums shrink-0 ${
-                                        thread.unreadCount > 0
-                                          ? 'text-[#25d366] font-medium'
-                                          : 'text-[#8696a0]'
+                      {/* Collapsible Archived Drawer */}
+                      {archivedThreads.length > 0 && (
+                        <div data-testid="wa-archived-drawer" className="rounded-xl bg-[#111b21] border border-[#202c33] overflow-hidden">
+                          <button
+                            type="button"
+                            data-testid="wa-archived-toggle"
+                            onClick={() => setArchivedExpanded((v) => !v)}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[#e9edef] hover:bg-[#202c33] cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <Archive className="w-4 h-4 text-[#00a884]" aria-hidden="true" />
+                              <span>Archived</span>
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#00a884] tabular-nums">
+                              {archivedThreads.length}
+                            </span>
+                          </button>
+                          {archivedExpanded && (
+                            <ul className="divide-y divide-[#202c33] border-t border-[#202c33]">
+                              {archivedThreads.map((arch) => (
+                                <li
+                                  key={`arch-${arch.id}`}
+                                  data-testid={`wa-archived-row-${arch.id}`}
+                                  className="flex items-center justify-between gap-2 px-3 py-2 bg-[#0b141a]/60"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => openThread(arch.id)}
+                                    className="flex-1 min-w-0 text-left cursor-pointer"
+                                  >
+                                    <p className="text-xs font-semibold text-[#e9edef] truncate">
+                                      {arch.contactName}
+                                    </p>
+                                    <p className="text-[11px] text-[#8696a0] truncate">
+                                      {arch.lastMessage}
+                                    </p>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`wa-unarchive-${arch.id}`}
+                                    aria-label={`Unarchive ${arch.contactName}`}
+                                    onClick={() => handleArchiveRow(arch.id)}
+                                    className="px-2 py-1 rounded-lg bg-[#202c33] hover:bg-[#005c4b] text-[10px] font-semibold text-[#25d366] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                  >
+                                    <ArchiveRestore className="w-3 h-3" aria-hidden="true" />
+                                    <span>Unarchive</span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Recent Chat Rows (Swipe-right Pin/Unread, Swipe-left Mute/Archive + Desktop Buttons) */}
+                      <ul className="divide-y divide-[#202c33]">
+                        {filteredChats.length === 0 ? (
+                          chatFilter !== 'starred' && (
+                            <li className="text-xs text-[#8696a0] text-center py-8">
+                              {chatSearch.trim() ? 'No matching contacts or chats.' : 'No messages yet.'}
+                            </li>
+                          )
+                        ) : (
+                          filteredChats.map((thread) => {
+                            const isSelected = desktopActiveThread?.id === thread.id;
+                            const muted = isThreadMuted(thread);
+                            const rowShift =
+                              swipeRowOffset?.threadId === thread.id ? swipeRowOffset.offsetX : 0;
+                            return (
+                              <li
+                                key={thread.id}
+                                className="relative overflow-hidden rounded-xl"
+                              >
+                                {/* Behind-row Swipe Hints */}
+                                {rowShift !== 0 && (
+                                  <div
+                                    aria-hidden="true"
+                                    className={`absolute inset-0 flex items-center px-4 text-xs font-semibold pointer-events-none ${
+                                      rowShift > 0
+                                        ? 'justify-start bg-[#005c4b] text-[#25d366]'
+                                        : 'justify-end bg-amber-900/50 text-amber-200'
+                                    }`}
+                                  >
+                                    {rowShift > 0
+                                      ? thread.pinned
+                                        ? 'Release to Unpin'
+                                        : 'Release to Pin'
+                                      : 'Release to Archive'}
+                                  </div>
+                                )}
+
+                                <div
+                                  onPointerDown={(e) => handleRowPointerDown(thread.id, e)}
+                                  onPointerMove={(e) => handleRowPointerMove(thread.id, e)}
+                                  onPointerUp={(e) => handleRowPointerUp(thread.id, e)}
+                                  onPointerCancel={() => {
+                                    rowSwipeStartRef.current = null;
+                                    setSwipeRowOffset(null);
+                                  }}
+                                  style={
+                                    rowShift !== 0
+                                      ? { transform: `translateX(${rowShift}px)` }
+                                      : undefined
+                                  }
+                                  className={`group relative flex items-center gap-2 px-2 py-2 rounded-xl transition-transform touch-pan-y ${
+                                    isSelected ? 'lg:bg-[#2a3942] bg-[#111b21]' : 'bg-[#111b21] hover:bg-[#202c33]'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    data-testid={`wa-chat-row-${thread.id}`}
+                                    onClick={() => {
+                                      if (suppressRowClickRef.current) {
+                                        suppressRowClickRef.current = false;
+                                        return;
+                                      }
+                                      openThread(thread.id);
+                                    }}
+                                    className="flex-1 flex items-center gap-3 min-w-0 text-left cursor-pointer py-0.5"
+                                  >
+                                    <div
+                                      className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+                                      style={{ backgroundColor: thread.avatarBg }}
+                                    >
+                                      {thread.kind === 'group' ? (
+                                        <Users className="w-5 h-5" aria-hidden="true" />
+                                      ) : (
+                                        thread.initials
+                                      )}
+                                    </div>
+
+                                    <div className="flex-1 min-w-0">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-sm font-semibold text-[#e9edef] truncate inline-flex items-center gap-1.5">
+                                          <span className="truncate">{thread.contactName}</span>
+                                          {thread.pinned && (
+                                            <Pin
+                                              className="w-3 h-3 text-[#25d366] shrink-0"
+                                              aria-label="Pinned chat"
+                                            />
+                                          )}
+                                          {muted && (
+                                            <BellOff
+                                              className="w-3 h-3 text-[#8696a0] shrink-0"
+                                              aria-label="Muted notifications"
+                                            />
+                                          )}
+                                        </span>
+                                        <span
+                                          className={`text-[11px] tabular-nums shrink-0 ${
+                                            thread.unreadCount > 0 || thread.markedUnread
+                                              ? 'text-[#25d366] font-medium'
+                                              : 'text-[#8696a0]'
+                                          }`}
+                                        >
+                                          {thread.timeLabel}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                                        <div className="flex items-center gap-1 min-w-0 flex-1">
+                                          {thread.lastMessageFromMe && (
+                                            <StatusTicks status={thread.lastMessageStatus ?? 'sent'} />
+                                          )}
+                                          <p className="text-xs text-[#8696a0] truncate">
+                                            {thread.lastMessage}
+                                          </p>
+                                        </div>
+                                        {(thread.unreadCount > 0 || thread.markedUnread) && (
+                                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#25d366] text-[#0b141a] text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
+                                            {thread.unreadCount > 0 ? thread.unreadCount : '•'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </button>
+
+                                  {/* Quick Row Action Strip (Pin / Mark Unread / Mute / Archive — desktop hover/focus; mobile uses swipe) */}
+                                  <div className="hidden sm:flex items-center gap-0.5 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                                    <button
+                                      type="button"
+                                      data-testid={`wa-row-pin-${thread.id}`}
+                                      aria-label={thread.pinned ? `Unpin ${thread.contactName}` : `Pin ${thread.contactName}`}
+                                      title={thread.pinned ? 'Unpin' : 'Pin'}
+                                      onClick={() => handleTogglePinRow(thread.id)}
+                                      className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${
+                                        thread.pinned
+                                          ? 'text-[#25d366] bg-[#0b141a]'
+                                          : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#0b141a]'
                                       }`}
                                     >
-                                      {thread.timeLabel}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center justify-between gap-2 mt-0.5">
-                                    <div className="flex items-center gap-1 min-w-0 flex-1">
-                                      {thread.lastMessageFromMe && (
-                                        <StatusTicks status={thread.lastMessageStatus ?? 'sent'} />
+                                      {thread.pinned ? (
+                                        <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                      ) : (
+                                        <Pin className="w-3.5 h-3.5" aria-hidden="true" />
                                       )}
-                                      <p className="text-xs text-[#8696a0] truncate">
-                                        {thread.lastMessage}
-                                      </p>
-                                    </div>
-                                    {thread.unreadCount > 0 && (
-                                      <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#25d366] text-[#0b141a] text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
-                                        {thread.unreadCount}
-                                      </span>
-                                    )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid={`wa-row-unread-${thread.id}`}
+                                      aria-label={`Toggle unread for ${thread.contactName}`}
+                                      title="Mark unread / read"
+                                      onClick={() => handleToggleUnreadRow(thread.id)}
+                                      className="w-7 h-7 rounded-full text-[#8696a0] hover:text-[#25d366] hover:bg-[#0b141a] flex items-center justify-center cursor-pointer"
+                                    >
+                                      <MailOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid={`wa-row-mute-${thread.id}`}
+                                      aria-label={`Mute ${thread.contactName}`}
+                                      title={muted ? 'Muted' : 'Mute'}
+                                      onClick={() => setMutePickerThreadId(thread.id)}
+                                      className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${
+                                        muted
+                                          ? 'text-amber-300 bg-[#0b141a]'
+                                          : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#0b141a]'
+                                      }`}
+                                    >
+                                      <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid={`wa-row-archive-${thread.id}`}
+                                      aria-label={`Archive ${thread.contactName}`}
+                                      title="Archive"
+                                      onClick={() => handleArchiveRow(thread.id)}
+                                      className="w-7 h-7 rounded-full text-[#8696a0] hover:text-[#e9edef] hover:bg-[#0b141a] flex items-center justify-center cursor-pointer"
+                                    >
+                                      <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
                                   </div>
                                 </div>
-                              </button>
-                            </li>
-                          );
-                        })
-                      )}
-                    </ul>
+                              </li>
+                            );
+                          })
+                        )}
+                      </ul>
+                    </div>
                   )}
                 </section>
               </>
@@ -2846,6 +3331,88 @@ export function WhatsAppModeWorkspace({
                   </div>
                 </div>
 
+                {/* Sound Effects & HUD Accent Preferences */}
+                <div className="rounded-xl bg-[#202c33] p-3.5 space-y-3">
+                  <h3 className="text-xs font-semibold text-[#e9edef]">
+                    Sound &amp; Visual Experience
+                  </h3>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {sfxMuted ? (
+                        <VolumeX className="w-4 h-4 text-[#8696a0] shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="w-4 h-4 text-[#25d366] shrink-0" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[#e9edef]">
+                          Web Audio SFX
+                        </p>
+                        <p className="text-[11px] text-[#8696a0]">
+                          Subtle tactile cues on send, reaction, undo &amp; alerts.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!sfxMuted}
+                      data-testid="wa-sfx-toggle"
+                      onClick={() => {
+                        const nextMuted = !sfxMuted;
+                        setSfxMuted(nextMuted);
+                        setWaSfxMuted(nextMuted);
+                        if (!nextMuted) {
+                          triggerWaSfx('reaction_pop', { mutedOverride: false });
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer ${
+                        !sfxMuted
+                          ? 'bg-[#00a884] text-[#0b141a]'
+                          : 'bg-[#111b21] text-[#8696a0] border border-[#2a3942]'
+                      }`}
+                    >
+                      {sfxMuted ? 'Muted' : 'On'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#2a3942]/70">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-4 h-4 text-[#22d3ee] shrink-0" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[#e9edef]">
+                          HUD Accent Mode
+                        </p>
+                        <p className="text-[11px] text-[#8696a0]">
+                          Subtle cyan JARVIS edge glow around active hub &amp; composer.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hudAccentMode}
+                      data-testid="wa-hud-accent-toggle"
+                      onClick={() => {
+                        const next = !hudAccentMode;
+                        setHudAccentMode(next);
+                        try {
+                          localStorage.setItem(WA_HUD_ACCENT_KEY, String(next));
+                        } catch {
+                          // Ignore storage errors
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer ${
+                        hudAccentMode
+                          ? 'bg-[#22d3ee] text-[#0b141a]'
+                          : 'bg-[#111b21] text-[#8696a0] border border-[#2a3942]'
+                      }`}
+                    >
+                      {hudAccentMode ? 'HUD On' : 'Standard'}
+                    </button>
+                  </div>
+                </div>
+
                 {/* Camera / AR HUD Quick Controls */}
                 <div className="rounded-xl bg-[#202c33] p-3.5 space-y-2.5">
                   <h3 className="text-xs font-semibold text-[#e9edef]">Camera &amp; AR HUD</h3>
@@ -2872,11 +3439,11 @@ export function WhatsAppModeWorkspace({
             )}
           </div>
 
-          {/* ── 5. BOTTOM NAVIGATION BAR (5 WhatsApp-style items) ──────── */}
+          {/* ── 5. BOTTOM NAVIGATION BAR (5 WhatsApp-style items + safe-area) ── */}
           <nav
             aria-label="WhatsApp navigation"
             data-testid="wa-bottom-nav"
-            className="grid grid-cols-5 bg-[#202c33] border-t border-[#2a3942] shrink-0 pb-7"
+            className="grid grid-cols-5 bg-[#202c33] border-t border-[#2a3942] shrink-0 pb-[max(2.35rem,calc(env(safe-area-inset-bottom)+1.5rem))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
           >
             {(
               [
@@ -2954,6 +3521,11 @@ export function WhatsAppModeWorkspace({
                 },
                 excludedChats,
               )}
+              isJarvisPreparing={isJarvisPreparing}
+              hudAccentMode={hudAccentMode}
+              sfxMuted={sfxMuted}
+              forwardTargets={forwardTargetThreads}
+              savedContacts={localContacts}
               onToggleExcludeFromMemory={() => {
                 const currentlyBlocked = isChatExcluded(
                   {
@@ -2979,7 +3551,9 @@ export function WhatsAppModeWorkspace({
                 }
               }}
               onBack={() => setMobileThreadOpen(false)}
-              onSendText={(txt) => sendTextToThread(desktopActiveThread.id, txt)}
+              onSendText={(txt, replyTo) =>
+                sendTextToThread(desktopActiveThread.id, txt, undefined, replyTo)
+              }
               onSendVoiceNote={(sec, wf, audioUrl) =>
                 sendVoiceToThread(desktopActiveThread.id, sec, wf, audioUrl)
               }
@@ -3000,6 +3574,39 @@ export function WhatsAppModeWorkspace({
                   ),
                 );
               }}
+              onToggleReaction={(messageId, emoji) =>
+                setThreads((prev) =>
+                  toggleMessageReaction(prev, desktopActiveThread.id, messageId, emoji),
+                )
+              }
+              onToggleStar={(messageId) =>
+                setThreads((prev) => toggleMessageStar(prev, desktopActiveThread.id, messageId))
+              }
+              onForwardMessage={(targetThreadId, msg) => {
+                const textToSend = msg.poll
+                  ? formatPollAsShareText(msg.poll)
+                  : msg.text?.trim() || formatMessagePreview(msg);
+                sendTextToThread(targetThreadId, textToSend);
+              }}
+              onEditLocalMessage={(messageId, newText) =>
+                setThreads((prev) =>
+                  editLocalDraftMessage(prev, desktopActiveThread.id, messageId, newText),
+                )
+              }
+              onDeleteMessageForMe={(messageId) =>
+                setThreads((prev) =>
+                  deleteMessageForMe(prev, desktopActiveThread.id, messageId),
+                )
+              }
+              onCreatePoll={(payload) =>
+                handleCreatePollInThread(desktopActiveThread.id, payload)
+              }
+              onVotePoll={(messageId, optionId) =>
+                setThreads((prev) =>
+                  voteInPoll(prev, desktopActiveThread.id, messageId, optionId),
+                )
+              }
+              onStatusNotice={(msg) => setVoiceConfirmHint(msg)}
             />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8 gap-3">
@@ -3011,6 +3618,61 @@ export function WhatsAppModeWorkspace({
           )}
         </div>
       </div>
+
+      {/* Portaled Mute Duration Picker */}
+      {mutePickerThreadId &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mute chat notifications"
+            data-testid="wa-mute-picker-modal"
+            className="fixed inset-0 z-[120] bg-black/65 flex items-center justify-center p-4"
+            onClick={() => setMutePickerThreadId(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-[min(22rem,calc(100vw-2rem))] rounded-2xl bg-[#202c33] border border-[#2a3942] p-4 space-y-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#e9edef]">Mute Notifications</h3>
+                <button
+                  type="button"
+                  onClick={() => setMutePickerThreadId(null)}
+                  aria-label="Close mute picker"
+                  className="text-[#8696a0] hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+              <p className="text-xs text-[#8696a0]">
+                Silence JARVIS alert pings for this chat while keeping messages visible.
+              </p>
+              <div className="grid grid-cols-1 gap-1.5">
+                {(
+                  [
+                    { id: '8h', label: '8 Hours' },
+                    { id: '1w', label: '1 Week' },
+                    { id: 'always', label: 'Always' },
+                    { id: 'off', label: 'Unmute Alerts' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`wa-mute-opt-${opt.id}`}
+                    onClick={() => handleApplyMuteDuration(mutePickerThreadId, opt.id)}
+                    className="w-full py-2 px-3 rounded-xl bg-[#111b21] hover:bg-[#005c4b] text-xs font-medium text-[#e9edef] text-left cursor-pointer transition-colors"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Portaled Interactive Overlays */}
       <DualModeCameraModal

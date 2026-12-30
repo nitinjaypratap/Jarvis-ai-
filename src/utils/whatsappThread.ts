@@ -209,6 +209,9 @@ export function matchesInThreadQuery(
     msg.type,
   ];
 
+  if (msg.type === 'poll' && msg.poll) {
+    haystacks.push('poll', msg.poll.question, ...msg.poll.options.map((o) => o.text));
+  }
   if (msg.type === 'voice') {
     haystacks.push('voice', 'voice note', 'audio');
   }
