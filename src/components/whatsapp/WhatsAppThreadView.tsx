@@ -19,7 +19,9 @@ import {
   Clock,
   Contact,
   Copy,
+  Download,
   Edit3,
+  ExternalLink,
   FileText,
   Forward,
   Image as ImageIcon,
@@ -48,9 +50,12 @@ import {
 import type { JarvisContact } from '../../types/jarvis';
 import {
   WA_EMOJIS,
+  extractUrlsFromText,
   formatDuration,
   formatMessagePreview,
   formatPollAsShareText,
+  parseDocumentFromText,
+  type WaDocumentMeta,
   type WaMessage,
   type WaMessageReplyRef,
   type WaPollData,
@@ -113,6 +118,10 @@ interface WhatsAppThreadViewProps {
     allowMultiple: boolean;
   }) => void;
   onVotePoll?: (messageId: string, optionId: string) => void;
+  onSendDocument?: (doc: WaDocumentMeta) => void;
+  onOpenContactInfo?: () => void;
+  onExportChat?: () => void;
+  onClearChat?: () => void;
   onStatusNotice?: (msg: string) => void;
 }
 
@@ -494,6 +503,10 @@ export function WhatsAppThreadView({
   onDeleteMessageForMe,
   onCreatePoll,
   onVotePoll,
+  onSendDocument,
+  onOpenContactInfo,
+  onExportChat,
+  onClearChat,
   onStatusNotice,
 }: WhatsAppThreadViewProps) {
   const [draft, setDraft] = useState('');
@@ -522,6 +535,7 @@ export function WhatsAppThreadView({
   const [editDraftText, setEditDraftText] = useState('');
   const [infoMsg, setInfoMsg] = useState<WaMessage | null>(null);
   const [contactShareOpen, setContactShareOpen] = useState(false);
+  const [confirmClearChat, setConfirmClearChat] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
@@ -820,13 +834,25 @@ export function WhatsAppThreadView({
           const file = e.target.files?.[0];
           if (file) {
             const kb = Math.max(1, Math.round(file.size / 1024));
-            setDraft((prev) =>
-              prev.trim()
-                ? `${prev.trim()}\n📎 Document: ${file.name} (${kb} KB)`
-                : `📎 Document: ${file.name} (${kb} KB)`,
-            );
-            onStatusNotice?.(`Attached "${file.name}" metadata to draft (attach file inside WhatsApp if needed).`);
-            textareaRef.current?.focus();
+            const sizeLabel = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+            const extMatch = file.name.match(/\.([a-z0-9]{1,6})$/i);
+            const ext = (extMatch?.[1] || 'FILE').toUpperCase();
+            if (onSendDocument) {
+              onSendDocument({
+                name: file.name,
+                sizeLabel,
+                ext,
+                mime: file.type || undefined,
+              });
+            } else {
+              setDraft((prev) =>
+                prev.trim()
+                  ? `${prev.trim()}\n📎 Document: ${file.name} (${sizeLabel})`
+                  : `📎 Document: ${file.name} (${sizeLabel})`,
+              );
+              onStatusNotice?.(`Attached "${file.name}" metadata to draft (attach file inside WhatsApp if needed).`);
+              textareaRef.current?.focus();
+            }
           }
           e.target.value = '';
         }}
@@ -849,37 +875,45 @@ export function WhatsAppThreadView({
             <ArrowLeft className="w-5 h-5" aria-hidden="true" />
           </button>
 
-          <div
-            className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
-            style={{ backgroundColor: thread.avatarBg }}
+          <button
+            type="button"
+            data-testid="wa-thread-header-info-btn"
+            onClick={() => onOpenContactInfo?.()}
+            aria-label={`Open ${thread.contactName} info`}
+            className="flex items-center gap-2 min-w-0 flex-1 text-left rounded-lg hover:bg-[#2a3942]/60 py-0.5 pr-1 cursor-pointer"
           >
-            {thread.kind === 'group' ? (
-              <Users className="w-5 h-5" aria-hidden="true" />
-            ) : (
-              thread.initials
-            )}
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <h2 className="text-sm font-semibold text-[#e9edef] truncate leading-tight">
-                {thread.contactName}
-              </h2>
-              {isExcludedFromMemory && (
-                <Shield
-                  className="w-3.5 h-3.5 text-[#00a884] shrink-0"
-                  aria-label="Excluded from JARVIS Memory"
-                />
+            <div
+              className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+              style={{ backgroundColor: thread.avatarBg }}
+            >
+              {thread.kind === 'group' ? (
+                <Users className="w-5 h-5" aria-hidden="true" />
+              ) : (
+                thread.initials
               )}
             </div>
-            <p
-              className={`text-[11px] truncate leading-tight ${
-                isExcludedFromMemory ? 'text-[#00a884]' : 'text-[#8696a0]'
-              }`}
-            >
-              {honestStatusLine}
-            </p>
-          </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h2 className="text-sm font-semibold text-[#e9edef] truncate leading-tight">
+                  {thread.contactName}
+                </h2>
+                {isExcludedFromMemory && (
+                  <Shield
+                    className="w-3.5 h-3.5 text-[#00a884] shrink-0"
+                    aria-label="Excluded from JARVIS Memory"
+                  />
+                )}
+              </div>
+              <p
+                className={`text-[11px] truncate leading-tight ${
+                  isExcludedFromMemory ? 'text-[#00a884]' : 'text-[#8696a0]'
+                }`}
+              >
+                {honestStatusLine}
+              </p>
+            </div>
+          </button>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -995,18 +1029,93 @@ export function WhatsAppThreadView({
                   <BarChart2 className="w-4 h-4 text-[#25d366] shrink-0" aria-hidden="true" />
                   <span>Create Poll</span>
                 </button>
+                {onOpenContactInfo && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMenu(false);
+                      setConfirmClearChat(false);
+                      onOpenContactInfo();
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs text-[#e9edef] hover:bg-[#2a3942] cursor-pointer"
+                  >
+                    <Info className="w-4 h-4 text-[#00a884] shrink-0" aria-hidden="true" />
+                    <span>{thread.kind === 'group' ? 'Group Info' : 'Contact Info'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     setShowMenu(false);
-                    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                    listContainerRef.current?.scrollTo({
+                      top: listContainerRef.current.scrollHeight,
+                      behavior: 'smooth',
+                    });
                   }}
                   className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs text-[#e9edef] hover:bg-[#2a3942] cursor-pointer"
                 >
                   <ChevronDown className="w-4 h-4 text-[#8696a0] shrink-0" aria-hidden="true" />
                   <span>Jump to latest</span>
                 </button>
+                {onExportChat && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="wa-thread-export-btn"
+                    onClick={() => {
+                      setShowMenu(false);
+                      setConfirmClearChat(false);
+                      onExportChat();
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs text-[#e9edef] hover:bg-[#2a3942] cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-[#22d3ee] shrink-0" aria-hidden="true" />
+                    <span>Export chat (.txt)</span>
+                  </button>
+                )}
+                {onClearChat && (
+                  confirmClearChat ? (
+                    <div className="mx-2 my-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 p-2 space-y-1.5">
+                      <p className="text-[11px] text-rose-200">
+                        Clear local messages in this thread?
+                      </p>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearChat(false)}
+                          className="px-2 py-0.5 rounded bg-[#202c33] text-[10px] text-[#e9edef] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="wa-thread-clear-confirm-btn"
+                          onClick={() => {
+                            setConfirmClearChat(false);
+                            setShowMenu(false);
+                            onClearChat();
+                          }}
+                          className="px-2 py-0.5 rounded bg-rose-500 text-[10px] font-semibold text-white cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="wa-thread-clear-btn"
+                      onClick={() => setConfirmClearChat(true)}
+                      className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs text-rose-300 hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Clear chat</span>
+                    </button>
+                  )
+                )}
               </div>
             )}
           </div>
@@ -1256,11 +1365,73 @@ export function WhatsAppThreadView({
                         </button>
                       )}
 
-                      {msg.type === 'text' && (
-                        <div className="text-[13.5px] leading-snug whitespace-pre-wrap break-words pr-12">
-                          <FormattedWhatsAppText text={msg.text || ''} />
+                      {msg.type === 'document' && msg.document && (
+                        <div
+                          data-testid={`wa-doc-card-${msg.id}`}
+                          className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg bg-black/25 border border-white/10 min-w-[13rem] max-w-full"
+                        >
+                          <span className="w-9 h-9 rounded-lg bg-[#00a884]/25 border border-[#00a884]/40 text-[#25d366] flex items-center justify-center shrink-0">
+                            <FileText className="w-4.5 h-4.5" aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-[#e9edef] truncate">
+                              {msg.document.name}
+                            </p>
+                            <p className="text-[10px] text-[#8696a0]">
+                              {msg.document.ext} · {msg.document.sizeLabel} · Local preview
+                            </p>
+                          </div>
                         </div>
                       )}
+
+                      {msg.type === 'text' && (() => {
+                        const docMeta = parseDocumentFromText(msg.text);
+                        const urls = extractUrlsFromText(msg.text || '');
+                        return (
+                          <div className="space-y-1.5">
+                            {docMeta && (
+                              <div
+                                data-testid={`wa-doc-card-${msg.id}`}
+                                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg bg-black/25 border border-white/10 max-w-full"
+                              >
+                                <span className="w-8 h-8 rounded-lg bg-[#00a884]/25 border border-[#00a884]/40 text-[#25d366] flex items-center justify-center shrink-0">
+                                  <FileText className="w-4 h-4" aria-hidden="true" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-semibold text-[#e9edef] truncate">
+                                    {docMeta.name}
+                                  </p>
+                                  <p className="text-[10px] text-[#8696a0]">
+                                    {docMeta.ext} · {docMeta.sizeLabel}
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+                            <div className="text-[13.5px] leading-snug whitespace-pre-wrap break-words pr-12">
+                              <FormattedWhatsAppText text={msg.text || ''} />
+                            </div>
+                            {urls.length > 0 && (
+                              <a
+                                href={urls[0].url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-testid={`wa-link-preview-${msg.id}`}
+                                className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-black/25 border border-white/10 hover:bg-black/40 transition-colors"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold text-[#22d3ee] truncate">
+                                    {urls[0].domain}
+                                  </p>
+                                  <p className="text-[10px] text-[#8696a0] truncate">
+                                    {urls[0].url}
+                                  </p>
+                                </div>
+                                <ExternalLink className="w-3.5 h-3.5 text-[#8696a0] shrink-0" aria-hidden="true" />
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {msg.type === 'voice' && <VoiceNoteBubble message={msg} isMe={isMe} />}
 

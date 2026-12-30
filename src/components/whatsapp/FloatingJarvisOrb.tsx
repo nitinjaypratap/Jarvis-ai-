@@ -105,8 +105,8 @@ export function FloatingJarvisOrb({
     <div
       className={`fixed right-4 z-[85] flex flex-col items-end gap-2.5 pointer-events-none ${
         liftAboveComposer
-          ? 'bottom-[max(5.25rem,calc(env(safe-area-inset-bottom)+5rem))]'
-          : 'bottom-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.5rem))]'
+          ? 'bottom-[max(6.5rem,calc(env(safe-area-inset-bottom)+6rem))] sm:bottom-[max(5.5rem,calc(env(safe-area-inset-bottom)+5rem))]'
+          : 'bottom-[max(6.25rem,calc(env(safe-area-inset-bottom)+5.75rem))] sm:bottom-[max(5.25rem,calc(env(safe-area-inset-bottom)+4.75rem))]'
       }`}
       style={{
         transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,

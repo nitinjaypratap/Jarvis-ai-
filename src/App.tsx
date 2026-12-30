@@ -4282,6 +4282,7 @@ export function AppContent() {
             <WhatsAppModeWorkspace
               standalone
               contacts={workspace.contacts}
+              studyNotes={workspace.notes}
               scheduledMessages={scheduledMessages}
               onSaveScheduledMessage={(msg) => {
                 setScheduledMessages((prev) => {

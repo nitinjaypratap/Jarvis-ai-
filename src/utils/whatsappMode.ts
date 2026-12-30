@@ -42,7 +42,7 @@ export const MAX_PINNED_CHATS = 3;
 
 export type WaChatKind = 'direct' | 'group';
 export type WaTickStatus = 'queued' | 'sent' | 'delivered' | 'read';
-export type WaChatFilter = 'all' | 'unread' | 'groups' | 'scheduled' | 'starred';
+export type WaChatFilter = 'all' | 'unread' | 'favorites' | 'groups' | 'scheduled' | 'starred';
 export type WaMediaFolder = 'All' | 'Camera' | 'AR Captures' | 'Screenshots';
 export type WaMuteDuration = '8h' | '1w' | 'always' | 'off';
 export type WaDeliveryMode =
@@ -94,14 +94,22 @@ export interface WaPollData {
   createdBy?: string;
 }
 
+export interface WaDocumentMeta {
+  name: string;
+  sizeLabel: string;
+  ext: string;
+  mime?: string;
+}
+
 export interface WaMessage {
   id: string;
   threadId: string;
   sender: 'me' | 'them';
   senderName?: string;
-  type: 'text' | 'voice' | 'media' | 'system' | 'poll';
+  type: 'text' | 'voice' | 'media' | 'system' | 'poll' | 'document';
   text?: string;
   mediaItems?: WaMessageMedia[];
+  document?: WaDocumentMeta;
   caption?: string;
   isHd?: boolean;
   viewOnce?: boolean;
@@ -138,6 +146,7 @@ export interface WaThreadRecord {
   timestampMs: number;
   unreadCount: number;
   pinned?: boolean;
+  favorite?: boolean;
   archived?: boolean;
   mutedUntilMs?: number | null;
   markedUnread?: boolean;
@@ -553,6 +562,7 @@ export function filterWaThreads(
     .filter((t) => {
       if (t.archived) return false;
       if (filter === 'unread' && t.unreadCount <= 0 && !t.markedUnread) return false;
+      if (filter === 'favorites' && !t.favorite) return false;
       if (filter === 'groups' && t.kind !== 'group') return false;
       if (filter === 'scheduled') return false;
       if (filter === 'starred' && !t.messages.some((m) => m.starred)) return false;
@@ -571,6 +581,9 @@ export function filterWaThreads(
 }
 
 export function formatMessagePreview(msg: WaMessage): string {
+  if (msg.type === 'document' && msg.document) {
+    return `${msg.document.ext.toUpperCase()}: ${msg.document.name}`;
+  }
   if (msg.type === 'poll' && msg.poll) {
     return `Poll: ${msg.poll.question}`;
   }
@@ -813,6 +826,109 @@ export function getStarredMessages(
     }
   }
   return out.sort((a, b) => b.message.timestampMs - a.message.timestampMs);
+}
+
+export function toggleThreadFavorite(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+): WaThreadRecord[] {
+  return threads.map((t) =>
+    t.id === threadId ? { ...t, favorite: !t.favorite } : t,
+  );
+}
+
+export function clearThreadMessages(
+  threads: readonly WaThreadRecord[],
+  threadId: string,
+): WaThreadRecord[] {
+  return threads.map((t) =>
+    t.id === threadId
+      ? {
+          ...t,
+          messages: [],
+          lastMessage: 'No messages yet',
+          lastMessageFromMe: undefined,
+          lastMessageStatus: undefined,
+          unreadCount: 0,
+          markedUnread: false,
+        }
+      : t,
+  );
+}
+
+export function formatThreadAsExportText(thread: WaThreadRecord): string {
+  const header = [
+    `WhatsApp Chat Export (Local) — ${thread.contactName}`,
+    thread.phone ? `Phone: ${thread.phone}` : 'Group chat',
+    `Messages: ${thread.messages.length}`,
+    '----------------------------------------',
+  ];
+  const lines = thread.messages.map((m) => {
+    const sender = m.sender === 'me' ? 'You' : m.senderName || thread.contactName;
+    const body = m.text?.trim() || formatMessagePreview(m);
+    return `[${m.timeLabel}] ${sender}: ${body}`;
+  });
+  return [...header, ...lines].join('\n');
+}
+
+export function extractUrlsFromText(text: string): Array<{ url: string; domain: string }> {
+  if (!text) return [];
+  const matches = text.match(/https?:\/\/[^\s<>()"']+/gi) || [];
+  const seen = new Set<string>();
+  const out: Array<{ url: string; domain: string }> = [];
+  for (const raw of matches) {
+    const clean = raw.replace(/[.,!?;:]+$/, '');
+    if (seen.has(clean)) continue;
+    try {
+      const parsed = new URL(clean);
+      seen.add(clean);
+      out.push({ url: clean, domain: parsed.hostname.replace(/^www\./i, '') });
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+  return out;
+}
+
+export function parseDocumentFromText(text?: string): WaDocumentMeta | null {
+  if (!text) return null;
+  const m = text.match(/Document:\s*([^\n(]+?)\s*\(([^)]+)\)/i);
+  if (!m?.[1]) return null;
+  const name = m[1].trim();
+  const extMatch = name.match(/\.([a-z0-9]{1,6})$/i);
+  return {
+    name,
+    sizeLabel: (m[2] || 'File').trim(),
+    ext: (extMatch?.[1] || 'FILE').toUpperCase(),
+  };
+}
+
+export function extractThreadMediaLinksDocs(thread: WaThreadRecord): {
+  media: WaMessageMedia[];
+  links: Array<{ url: string; domain: string; timeLabel: string }>;
+  docs: Array<WaDocumentMeta & { timeLabel: string }>;
+} {
+  const media: WaMessageMedia[] = [];
+  const links: Array<{ url: string; domain: string; timeLabel: string }> = [];
+  const docs: Array<WaDocumentMeta & { timeLabel: string }> = [];
+
+  for (const m of thread.messages) {
+    if (m.type === 'media' && m.mediaItems && !m.viewOnce) {
+      media.push(...m.mediaItems);
+    }
+    if (m.type === 'document' && m.document) {
+      docs.push({ ...m.document, timeLabel: m.timeLabel });
+    } else if (m.text) {
+      const parsedDoc = parseDocumentFromText(m.text);
+      if (parsedDoc) docs.push({ ...parsedDoc, timeLabel: m.timeLabel });
+    }
+    if (m.text) {
+      for (const u of extractUrlsFromText(m.text)) {
+        links.push({ ...u, timeLabel: m.timeLabel });
+      }
+    }
+  }
+  return { media, links, docs };
 }
 
 export function appendMessageAndBumpThread(

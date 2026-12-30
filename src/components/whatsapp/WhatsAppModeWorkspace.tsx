@@ -5,6 +5,7 @@ import {
   ArchiveRestore,
   Bell,
   BellOff,
+  Bot,
   CalendarClock,
   Camera,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   CircleDashed,
   Edit3,
   Image as ImageIcon,
+  Info,
   MailOpen,
   Menu,
   MessageCircle,
@@ -36,7 +38,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { JarvisContact } from '../../types/jarvis';
+import type { JarvisContact, JarvisNote } from '../../types/jarvis';
 import {
   formatScheduledCountdown,
   type ScheduledWhatsAppMessage,
@@ -88,6 +90,7 @@ import {
   buildSeedWhatsAppThreads,
   buildWhatsAppDirectUrl,
   clearDemoWaContactsAndThreads,
+  clearThreadMessages,
   deleteMessageForMe,
   deletePersistentWaContact,
   editLocalDraftMessage,
@@ -95,6 +98,7 @@ import {
   filterWaThreads,
   formatMessagePreview,
   formatPollAsShareText,
+  formatThreadAsExportText,
   formatTimeLabel,
   getInitials,
   getStarredMessages,
@@ -115,10 +119,12 @@ import {
   toggleMessageReaction,
   toggleMessageStar,
   toggleThreadArchive,
+  toggleThreadFavorite,
   toggleThreadPin,
   toggleThreadUnread,
   voteInPoll,
   type WaChatFilter,
+  type WaDocumentMeta,
   type WaMediaItem,
   type WaMessage,
   type WaMessageReplyRef,
@@ -126,6 +132,29 @@ import {
   type WaNotificationItem,
   type WaThreadRecord,
 } from '../../utils/whatsappMode';
+import {
+  appendAutoPilotLog,
+  buildQuickTemplateRules,
+  clearAutoPilotLog,
+  deleteAutoPilotRule,
+  evaluateIncomingForAutoPilot,
+  getContactTone,
+  loadAutoPilotEnabled,
+  loadAutoPilotLog,
+  loadAutoPilotRules,
+  loadContactToneProfiles,
+  loadCooldownHistory,
+  saveAutoPilotEnabled,
+  saveCooldownHistory,
+  setContactToneProfile,
+  toggleAutoPilotRule,
+  upsertAutoPilotRule,
+  type AutoPilotActivityEntry,
+  type AutoPilotCooldownRecord,
+  type AutoPilotRule,
+  type AutoPilotTone,
+  type ContactToneProfile,
+} from '../../utils/whatsappAutoPilot';
 import {
   isWaSfxMuted,
   setWaSfxMuted,
@@ -138,6 +167,8 @@ import {
   executeWhatsAppNativeCall,
   executeWhatsAppRemoteInputReply,
 } from '../../utils/whatsappNativeActions';
+import { AutoPilotPanel } from './AutoPilotPanel';
+import { ContactInfoModal } from './ContactInfoModal';
 import { DualModeCameraModal, type CameraHudMode } from './DualModeCameraModal';
 import { DualModeMicButton } from './DualModeMicButton';
 import { FloatingJarvisOrb } from './FloatingJarvisOrb';
@@ -177,6 +208,7 @@ interface UndoToastState {
 
 interface WhatsAppModeWorkspaceProps {
   contacts: JarvisContact[];
+  studyNotes?: JarvisNote[];
   scheduledMessages: ScheduledWhatsAppMessage[];
   onSaveScheduledMessage: (msg: ScheduledWhatsAppMessage) => void;
   onCancelScheduledMessage: (id: string) => void;
@@ -246,6 +278,7 @@ function saveCallLog(entries: CallLogEntry[]) {
  */
 export function WhatsAppModeWorkspace({
   contacts,
+  studyNotes = [],
   scheduledMessages,
   onSaveScheduledMessage,
   onCancelScheduledMessage,
@@ -369,6 +402,32 @@ export function WhatsAppModeWorkspace({
   const [mutePickerThreadId, setMutePickerThreadId] = useState<string | null>(null);
   const [swipeRowOffset, setSwipeRowOffset] = useState<{ threadId: string; offsetX: number } | null>(null);
 
+  // Phase 13.6 Auto-Pilot AI & Quick Video Polish states
+  const [settingsSubTab, setSettingsSubTab] = useState<'general' | 'autopilot'>('general');
+  const [autoPilotEnabled, setAutoPilotEnabled] = useState<boolean>(() => loadAutoPilotEnabled());
+  const [autoPilotRules, setAutoPilotRules] = useState<AutoPilotRule[]>(() => loadAutoPilotRules());
+  const [autoPilotLog, setAutoPilotLog] = useState<AutoPilotActivityEntry[]>(() => loadAutoPilotLog());
+  const [autoPilotTones, setAutoPilotTones] = useState<ContactToneProfile[]>(() => loadContactToneProfiles());
+  const [autoPilotCooldowns, setAutoPilotCooldowns] = useState<AutoPilotCooldownRecord[]>(() => loadCooldownHistory());
+  const [avatarQuickCardThreadId, setAvatarQuickCardThreadId] = useState<string | null>(null);
+  const [contactInfoThreadId, setContactInfoThreadId] = useState<string | null>(null);
+  const [deleteUndoState, setDeleteUndoState] = useState<{
+    messageId: string;
+    threadId: string;
+    previousThreads: WaThreadRecord[];
+  } | null>(null);
+
+  const deleteUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoPilotEnabledRef = useRef(autoPilotEnabled);
+  autoPilotEnabledRef.current = autoPilotEnabled;
+  const autoPilotRulesRef = useRef(autoPilotRules);
+  autoPilotRulesRef.current = autoPilotRules;
+  const autoPilotTonesRef = useRef(autoPilotTones);
+  autoPilotTonesRef.current = autoPilotTones;
+  const autoPilotCooldownsRef = useRef(autoPilotCooldowns);
+  autoPilotCooldownsRef.current = autoPilotCooldowns;
+  const studyNotesRef = useRef(studyNotes);
+  studyNotesRef.current = studyNotes;
   const rowSwipeStartRef = useRef<{ threadId: string; x: number; y: number } | null>(null);
   const suppressRowClickRef = useRef(false);
   const sfxMutedRef = useRef(sfxMuted);
@@ -524,6 +583,57 @@ export function WhatsAppModeWorkspace({
         }
         return [...merged.values()].slice(0, 40);
       });
+
+      // Phase 13.6 Auto-Pilot evaluation on incoming live notifications (always respects Privacy Shield & cooldown)
+      if (autoPilotEnabledRef.current && autoPilotRulesRef.current.length > 0) {
+        let nextHistory = autoPilotCooldownsRef.current;
+        for (const item of valid) {
+          const matchedThread = threadsRef.current.find(
+            (th) =>
+              th.id === item.threadId ||
+              th.contactName.toLowerCase() === item.sender.toLowerCase(),
+          );
+          const evalRes = evaluateIncomingForAutoPilot({
+            enabled: autoPilotEnabledRef.current,
+            messageText: item.preview,
+            sender: item.sender,
+            threadId: matchedThread?.id || item.threadId,
+            phone: matchedThread?.phone,
+            isGroup: matchedThread?.kind === 'group',
+            notificationKey: item.notificationKey,
+            hasQuickReply: item.hasQuickReply,
+            recentAllowedMessages: matchedThread?.messages,
+            rules: autoPilotRulesRef.current,
+            toneProfiles: autoPilotTonesRef.current,
+            studyNotes: studyNotesRef.current,
+            excludedChats: latestShield,
+            cooldownHistory: nextHistory,
+            dispatchRemoteInput: (payload) => {
+              const r = executeWhatsAppRemoteInputReply(
+                {
+                  notificationKey: payload.notificationKey,
+                  sender: payload.sender,
+                  threadId: payload.threadId,
+                  phone: payload.phone,
+                  replyText: payload.replyText,
+                },
+                {
+                  excludedChats: latestShield,
+                  openDraftFallback: () => false,
+                },
+              );
+              return { ok: r.ok, mode: r.mode, message: r.message };
+            },
+          });
+          nextHistory = evalRes.nextCooldownHistory;
+          if (evalRes.logEntry) {
+            const logEntry = evalRes.logEntry;
+            setAutoPilotLog((prev) => appendAutoPilotLog(prev, logEntry));
+          }
+        }
+        saveCooldownHistory(nextHistory);
+        setAutoPilotCooldowns(nextHistory);
+      }
     };
 
     const syncFromNative = () => {
@@ -572,6 +682,7 @@ export function WhatsAppModeWorkspace({
   useEffect(() => {
     return () => {
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+      if (deleteUndoTimerRef.current) clearTimeout(deleteUndoTimerRef.current);
       pendingQueueRef.current?.dispose();
     };
   }, []);
@@ -1141,7 +1252,204 @@ export function WhatsAppModeWorkspace({
     ? shieldedNotifications
     : shieldedNotifications.slice(0, 2);
 
+  // Phase 13.6 Auto-Pilot & Video-Requested Quick Polish handlers
+  const syncScheduledRuleToQueue = (rule: AutoPilotRule): AutoPilotRule => {
+    if (rule.triggerType !== 'scheduled_event' || !rule.scheduledAtIso) return rule;
+    const recipientName = rule.targetName?.trim() || 'Stark Labs Squad';
+    const messageBody =
+      rule.replyTemplate?.trim() ||
+      `Scheduled message for ${recipientName} via JARVIS Auto-Pilot.`;
+    const matchedThread = threadsRef.current.find(
+      (t) =>
+        t.id === rule.targetThreadId ||
+        t.contactName.toLowerCase() === recipientName.toLowerCase(),
+    );
+    const scheduledAtMs = new Date(rule.scheduledAtIso).getTime();
+    if (!Number.isFinite(scheduledAtMs)) return rule;
+    const res = createScheduledWaItem(localScheduledQueue, {
+      recipientName: matchedThread?.contactName || recipientName,
+      recipientPhone: matchedThread?.phone || rule.targetPhone || '',
+      threadId: matchedThread?.id || rule.targetThreadId,
+      message: messageBody,
+      scheduledAtMs,
+    });
+    if (res.created) {
+      setLocalScheduledQueue(res.items);
+      onSaveScheduledMessage({
+        id: res.created.id,
+        contactName: res.created.recipientName,
+        phone: res.created.recipientPhone,
+        message: res.created.message,
+        scheduledAtIso: res.created.scheduledAtIso,
+        status: 'scheduled',
+        createdAtIso: res.created.createdAtIso,
+      });
+      return { ...rule, linkedScheduledId: res.created.id };
+    }
+    return rule;
+  };
+
+  const handleToggleAutoPilotEnabled = () => {
+    setAutoPilotEnabled((prev) => saveAutoPilotEnabled(!prev));
+  };
+
+  const handleUpsertAutoPilotRule = (rule: AutoPilotRule) => {
+    const synced =
+      rule.triggerType === 'scheduled_event' && !rule.linkedScheduledId
+        ? syncScheduledRuleToQueue(rule)
+        : rule;
+    setAutoPilotRules((prev) => upsertAutoPilotRule(prev, synced));
+    setVoiceConfirmHint(
+      synced.triggerType === 'scheduled_event'
+        ? `Saved "${synced.name}" & synced into Send Later (JARVIS).`
+        : `Saved Auto-Pilot rule "${synced.name}".`,
+    );
+  };
+
+  const handleDeleteAutoPilotRule = (ruleId: string) => {
+    setAutoPilotRules((prev) => deleteAutoPilotRule(prev, ruleId));
+  };
+
+  const handleToggleAutoPilotRule = (ruleId: string) => {
+    setAutoPilotRules((prev) => toggleAutoPilotRule(prev, ruleId));
+  };
+
+  const handleApplyQuickTemplate = (templateId: string) => {
+    const tpl = buildQuickTemplateRules().find((t) => t.id === templateId);
+    if (!tpl) return;
+    const synced = syncScheduledRuleToQueue(tpl);
+    setAutoPilotRules((prev) => upsertAutoPilotRule(prev, synced));
+    setVoiceConfirmHint(
+      synced.triggerType === 'scheduled_event'
+        ? `Added "${synced.name}" and synced to Send Later (JARVIS).`
+        : `Added Quick Template "${synced.name}".`,
+    );
+  };
+
+  const handleTestAutoPilotRule = (
+    rule: AutoPilotRule,
+    sampleText: string,
+    sampleSender: string,
+  ) => {
+    const matchedThread = threadsRef.current.find(
+      (t) => t.contactName.toLowerCase() === sampleSender.trim().toLowerCase(),
+    );
+    const evalRes = evaluateIncomingForAutoPilot({
+      enabled: true, // Dry-run test evaluates rule regardless of master kill-switch
+      messageText: sampleText,
+      sender: sampleSender || 'Ankit',
+      threadId: matchedThread?.id,
+      phone: matchedThread?.phone,
+      isGroup: matchedThread?.kind === 'group',
+      recentAllowedMessages: matchedThread?.messages,
+      rules: [{ ...rule, enabled: true }],
+      toneProfiles: autoPilotTones,
+      studyNotes,
+      excludedChats,
+      cooldownHistory: autoPilotCooldowns,
+    });
+    if (evalRes.logEntry) {
+      const testEntry: AutoPilotActivityEntry = {
+        ...evalRes.logEntry,
+        ruleName: `${evalRes.logEntry.ruleName} (Test)`,
+      };
+      setAutoPilotLog((prev) => appendAutoPilotLog(prev, testEntry));
+      setVoiceConfirmHint(
+        evalRes.replyText
+          ? `Test result (${evalRes.status}): "${evalRes.replyText.slice(0, 80)}"`
+          : `Test result: ${evalRes.status} — ${evalRes.reason}`,
+      );
+    } else {
+      const noHitEntry: AutoPilotActivityEntry = {
+        id: `ap-test-${Date.now()}`,
+        timestampMs: Date.now(),
+        timeLabel: formatTimeLabel(new Date()),
+        contact: sampleSender || 'Test',
+        ruleId: rule.id,
+        ruleName: `${rule.name} (Test)`,
+        triggerType: rule.triggerType,
+        status: 'Draft Suggested',
+        noteMatchSummary: evalRes.reason,
+      };
+      setAutoPilotLog((prev) => appendAutoPilotLog(prev, noHitEntry));
+      setVoiceConfirmHint(evalRes.reason);
+    }
+  };
+
+  const handleSetContactTone = (contactName: string, tone: AutoPilotTone) => {
+    setAutoPilotTones((prev) => setContactToneProfile(prev, contactName, tone));
+  };
+
+  const handleClearAutoPilotLog = () => {
+    setAutoPilotLog(clearAutoPilotLog());
+  };
+
+  const handleToggleFavoriteThread = (threadId: string) => {
+    setThreads((prev) => toggleThreadFavorite(prev, threadId));
+  };
+
+  const handleExportThreadTxt = (thread: WaThreadRecord) => {
+    const content = formatThreadAsExportText(thread);
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = thread.contactName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'chat';
+    a.href = url;
+    a.download = `whatsapp-${safeName}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setVoiceConfirmHint(`Exported local chat "${thread.contactName}" as .txt.`);
+  };
+
+  const handleClearThreadLocal = (threadId: string) => {
+    setThreads((prev) => clearThreadMessages(prev, threadId));
+    setVoiceConfirmHint('Cleared local thread messages (WhatsApp app history untouched).');
+  };
+
+  const handleSendDocumentToThread = (threadId: string, doc: WaDocumentMeta) => {
+    const now = new Date();
+    const msg: WaMessage = {
+      id: `msg-doc-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`,
+      threadId,
+      sender: 'me',
+      type: 'document',
+      text: `Document: ${doc.name} (${doc.sizeLabel})`,
+      document: doc,
+      timeLabel: formatTimeLabel(now),
+      timestampMs: now.getTime(),
+      status: isOnlineRef.current ? 'sent' : 'queued',
+      deliveryMode: 'local_draft',
+    };
+    setThreads((prev) => appendMessageAndBumpThread(prev, threadId, msg));
+    setVoiceConfirmHint(`Added "${doc.name}" preview card (attach actual file in WhatsApp if sending externally).`);
+  };
+
+  const handleDeleteMessageWithUndo = (threadId: string, messageId: string) => {
+    const snapshot = threadsRef.current;
+    if (deleteUndoTimerRef.current) clearTimeout(deleteUndoTimerRef.current);
+    setThreads((prev) => deleteMessageForMe(prev, threadId, messageId));
+    setDeleteUndoState({ messageId, threadId, previousThreads: snapshot });
+    deleteUndoTimerRef.current = setTimeout(() => {
+      setDeleteUndoState(null);
+      deleteUndoTimerRef.current = null;
+    }, 5000);
+  };
+
+  const handleUndoDeleteMessage = () => {
+    if (!deleteUndoState) return;
+    if (deleteUndoTimerRef.current) {
+      clearTimeout(deleteUndoTimerRef.current);
+      deleteUndoTimerRef.current = null;
+    }
+    setThreads(deleteUndoState.previousThreads);
+    setDeleteUndoState(null);
+    setVoiceConfirmHint('Restored deleted message.');
+  };
+
   const totalUnreadChats = threads.reduce((acc, t) => acc + t.unreadCount, 0);
+  const favoriteCount = threads.filter((t) => Boolean(t.favorite) && !t.archived).length;
   const groupThreads = useMemo(() => threads.filter((t) => t.kind === 'group'), [threads]);
 
   // Unified scheduled list combining parent scheduledMessages + Phase 04 queue without duplicates
@@ -2406,6 +2714,10 @@ export function WhatsAppModeWorkspace({
                           id: 'unread',
                           label: totalUnreadChats > 0 ? `Unread (${totalUnreadChats})` : 'Unread',
                         },
+                        {
+                          id: 'favorites',
+                          label: favoriteCount > 0 ? `Favorites (${favoriteCount})` : 'Favorites',
+                        },
                         { id: 'groups', label: 'Groups' },
                         {
                           id: 'starred',
@@ -2684,6 +2996,24 @@ export function WhatsAppModeWorkspace({
                                 >
                                   <button
                                     type="button"
+                                    data-testid={`wa-row-avatar-${thread.id}`}
+                                    aria-label={`Quick actions for ${thread.contactName}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setAvatarQuickCardThreadId(thread.id);
+                                    }}
+                                    className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0 cursor-pointer hover:ring-2 hover:ring-[#22d3ee]/60 transition-shadow"
+                                    style={{ backgroundColor: thread.avatarBg }}
+                                  >
+                                    {thread.kind === 'group' ? (
+                                      <Users className="w-5 h-5" aria-hidden="true" />
+                                    ) : (
+                                      thread.initials
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
                                     data-testid={`wa-chat-row-${thread.id}`}
                                     onClick={() => {
                                       if (suppressRowClickRef.current) {
@@ -2694,17 +3024,6 @@ export function WhatsAppModeWorkspace({
                                     }}
                                     className="flex-1 flex items-center gap-3 min-w-0 text-left cursor-pointer py-0.5"
                                   >
-                                    <div
-                                      className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
-                                      style={{ backgroundColor: thread.avatarBg }}
-                                    >
-                                      {thread.kind === 'group' ? (
-                                        <Users className="w-5 h-5" aria-hidden="true" />
-                                      ) : (
-                                        thread.initials
-                                      )}
-                                    </div>
-
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center justify-between gap-2">
                                         <span className="text-sm font-semibold text-[#e9edef] truncate inline-flex items-center gap-1.5">
@@ -3054,6 +3373,71 @@ export function WhatsAppModeWorkspace({
                 className="p-3 space-y-3 pb-20"
                 aria-label="WhatsApp Hub Settings"
               >
+                {/* Sub-tabs: General | Auto-Pilot AI */}
+                <div
+                  role="tablist"
+                  aria-label="Settings sections"
+                  className="grid grid-cols-2 gap-1 rounded-xl bg-[#202c33] p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === 'general'}
+                    data-testid="wa-settings-tab-general"
+                    onClick={() => setSettingsSubTab('general')}
+                    className={`py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      settingsSubTab === 'general'
+                        ? 'bg-[#00a884] text-[#0b141a]'
+                        : 'text-[#8696a0] hover:text-[#e9edef]'
+                    }`}
+                  >
+                    <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>General &amp; Shield</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === 'autopilot'}
+                    data-testid="wa-settings-tab-autopilot"
+                    onClick={() => setSettingsSubTab('autopilot')}
+                    className={`py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      settingsSubTab === 'autopilot'
+                        ? 'bg-[#22d3ee] text-[#0b141a]'
+                        : 'text-[#8696a0] hover:text-[#e9edef]'
+                    }`}
+                  >
+                    <Bot className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Auto-Pilot AI</span>
+                  </button>
+                </div>
+
+                {settingsSubTab === 'autopilot' && (
+                  <AutoPilotPanel
+                    enabled={autoPilotEnabled}
+                    rules={autoPilotRules}
+                    toneProfiles={autoPilotTones}
+                    activityLog={autoPilotLog}
+                    threads={threads}
+                    contacts={localContacts}
+                    studyNotes={studyNotes}
+                    excludedChats={excludedChats}
+                    onToggleEnabled={handleToggleAutoPilotEnabled}
+                    onUpsertRule={handleUpsertAutoPilotRule}
+                    onDeleteRule={handleDeleteAutoPilotRule}
+                    onToggleRule={handleToggleAutoPilotRule}
+                    onApplyQuickTemplate={handleApplyQuickTemplate}
+                    onTestRule={handleTestAutoPilotRule}
+                    onSetContactTone={handleSetContactTone}
+                    onClearLog={handleClearAutoPilotLog}
+                    onJumpToSendLater={() => {
+                      setActiveNavTab('chats');
+                      setChatFilter('scheduled');
+                    }}
+                  />
+                )}
+
+                {settingsSubTab === 'general' && (
+                  <div className="space-y-3">
                 <div className="rounded-xl bg-[#202c33] p-3.5 space-y-3">
                   <div className="flex items-start gap-2.5">
                     <span className="w-9 h-9 rounded-xl bg-[#0b141a] border border-[#00a884]/45 text-[#00a884] flex items-center justify-center shrink-0">
@@ -3435,6 +3819,8 @@ export function WhatsAppModeWorkspace({
                     </button>
                   </div>
                 </div>
+                  </div>
+                )}
               </section>
             )}
           </div>
@@ -3594,9 +3980,7 @@ export function WhatsAppModeWorkspace({
                 )
               }
               onDeleteMessageForMe={(messageId) =>
-                setThreads((prev) =>
-                  deleteMessageForMe(prev, desktopActiveThread.id, messageId),
-                )
+                handleDeleteMessageWithUndo(desktopActiveThread.id, messageId)
               }
               onCreatePoll={(payload) =>
                 handleCreatePollInThread(desktopActiveThread.id, payload)
@@ -3606,6 +3990,10 @@ export function WhatsAppModeWorkspace({
                   voteInPoll(prev, desktopActiveThread.id, messageId, optionId),
                 )
               }
+              onSendDocument={(doc) => handleSendDocumentToThread(desktopActiveThread.id, doc)}
+              onOpenContactInfo={() => setContactInfoThreadId(desktopActiveThread.id)}
+              onExportChat={() => handleExportThreadTxt(desktopActiveThread)}
+              onClearChat={() => handleClearThreadLocal(desktopActiveThread.id)}
               onStatusNotice={(msg) => setVoiceConfirmHint(msg)}
             />
           ) : (
@@ -3705,6 +4093,168 @@ export function WhatsAppModeWorkspace({
         }}
         onSend={handleSendMedia}
       />
+
+      {/* Portaled Avatar Quick-Card Popup (Chat | Voice Call | Video Call | Info) */}
+      {(() => {
+        const quickThread = avatarQuickCardThreadId
+          ? threads.find((t) => t.id === avatarQuickCardThreadId) || null
+          : null;
+        if (!quickThread || typeof document === 'undefined') return null;
+        return createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${quickThread.contactName} quick actions`}
+            data-testid="wa-avatar-quickcard"
+            className="fixed inset-0 z-[125] bg-black/70 flex items-center justify-center p-4"
+            onClick={() => setAvatarQuickCardThreadId(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-[min(19rem,calc(100vw-2rem))] rounded-2xl bg-[#202c33] border border-[#2a3942] overflow-hidden shadow-2xl"
+            >
+              <div
+                className="h-32 flex flex-col items-center justify-center gap-1.5 relative px-3"
+                style={{ backgroundColor: quickThread.avatarBg }}
+              >
+                <span className="text-lg font-bold text-white drop-shadow truncate max-w-full">
+                  {quickThread.contactName}
+                </span>
+                <span className="text-[11px] text-white/85">
+                  {quickThread.kind === 'group' ? 'Group chat' : quickThread.phone || 'Contact'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAvatarQuickCardThreadId(null)}
+                  aria-label="Close quick card"
+                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/30 hover:bg-black/50 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="grid grid-cols-4 divide-x divide-[#2a3942] bg-[#111b21]">
+                <button
+                  type="button"
+                  data-testid="wa-quickcard-chat-btn"
+                  onClick={() => {
+                    const id = quickThread.id;
+                    setAvatarQuickCardThreadId(null);
+                    openThread(id);
+                  }}
+                  className="py-3 flex flex-col items-center gap-1 text-[#00a884] hover:bg-[#202c33] text-[10px] font-medium cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  <span>Chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = quickThread.id;
+                    setAvatarQuickCardThreadId(null);
+                    startCallForThread(id, 'voice');
+                  }}
+                  className="py-3 flex flex-col items-center gap-1 text-[#00a884] hover:bg-[#202c33] text-[10px] font-medium cursor-pointer"
+                >
+                  <Phone className="w-4 h-4" aria-hidden="true" />
+                  <span>Voice</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = quickThread.id;
+                    setAvatarQuickCardThreadId(null);
+                    startCallForThread(id, 'video');
+                  }}
+                  className="py-3 flex flex-col items-center gap-1 text-[#00a884] hover:bg-[#202c33] text-[10px] font-medium cursor-pointer"
+                >
+                  <Video className="w-4 h-4" aria-hidden="true" />
+                  <span>Video</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="wa-quickcard-info-btn"
+                  onClick={() => {
+                    const id = quickThread.id;
+                    setAvatarQuickCardThreadId(null);
+                    setContactInfoThreadId(id);
+                  }}
+                  className="py-3 flex flex-col items-center gap-1 text-[#22d3ee] hover:bg-[#202c33] text-[10px] font-medium cursor-pointer"
+                >
+                  <Info className="w-4 h-4" aria-hidden="true" />
+                  <span>Info</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        );
+      })()}
+
+      {/* Portaled Contact / Group Info Modal */}
+      {(() => {
+        const infoThread = contactInfoThreadId
+          ? threads.find((t) => t.id === contactInfoThreadId) || null
+          : null;
+        if (!infoThread) return null;
+        const shielded = isChatExcluded(
+          { sender: infoThread.contactName, chatId: infoThread.id },
+          excludedChats,
+        );
+        return (
+          <ContactInfoModal
+            open
+            thread={infoThread}
+            isShielded={shielded}
+            currentTone={getContactTone(autoPilotTones, infoThread.contactName, 'casual')}
+            onClose={() => setContactInfoThreadId(null)}
+            onStartCall={(mode) => startCallForThread(infoThread.id, mode)}
+            onToggleFavorite={() => handleToggleFavoriteThread(infoThread.id)}
+            onToggleShield={() => {
+              if (shielded) {
+                setExcludedChats((prev) =>
+                  removeExcludedChatId(
+                    removeExcludedChatSender(prev, infoThread.contactName),
+                    infoThread.id,
+                  ),
+                );
+              } else {
+                setExcludedChats((prev) =>
+                  addExcludedChatId(
+                    addExcludedChatSender(prev, infoThread.contactName),
+                    infoThread.id,
+                  ),
+                );
+              }
+            }}
+            onOpenMutePicker={() => setMutePickerThreadId(infoThread.id)}
+            onChangeTone={(tone) => handleSetContactTone(infoThread.contactName, tone)}
+            onExportChat={() => handleExportThreadTxt(infoThread)}
+            onClearChat={() => handleClearThreadLocal(infoThread.id)}
+          />
+        );
+      })()}
+
+      {/* Delete-for-me UNDO Snackbar */}
+      {deleteUndoState &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="status"
+            data-testid="wa-delete-undo-snackbar"
+            className="fixed bottom-[max(6.5rem,calc(env(safe-area-inset-bottom)+5.5rem))] left-1/2 -translate-x-1/2 z-[140] max-w-[calc(100vw-2rem)] flex items-center gap-3 px-4 py-2.5 rounded-full bg-[#202c33] border border-[#2a3942] shadow-2xl text-xs text-[#e9edef]"
+          >
+            <span className="truncate">Message deleted for me</span>
+            <button
+              type="button"
+              data-testid="wa-delete-undo-btn"
+              onClick={handleUndoDeleteMessage}
+              className="text-[#22d3ee] hover:text-[#67e8f9] font-bold uppercase tracking-wide shrink-0 cursor-pointer"
+            >
+              UNDO
+            </button>
+          </div>,
+          document.body,
+        )}
 
       {/* 6. Floating Cyan JARVIS Voice Orb */}
       <FloatingJarvisOrb
