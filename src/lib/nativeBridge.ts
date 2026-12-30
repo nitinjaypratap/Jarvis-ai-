@@ -18,6 +18,7 @@ import { speakViaLocalXtts, stopLocalXttsAudio } from './localVoiceServer';
 interface JarvisNativeInterface {
   isNativeAndroid?: () => boolean;
   isAccessibilityAutoSendEnabled?: () => boolean;
+  getAccessibilityServiceStatus?: () => string;
   openAccessibilitySettings?: () => boolean;
   openAppInfoSettings?: () => boolean;
   launchInstalledApp?: (appName: string) => string;
@@ -179,6 +180,31 @@ export function isAccessibilityAutoSendEnabled(): boolean {
     }
   }
   return false;
+}
+
+export interface AccessibilityServiceStatus {
+  enabledInSettings: boolean;
+  connected: boolean;
+}
+
+export function getAccessibilityServiceStatus(): AccessibilityServiceStatus {
+  if (typeof window === 'undefined') {
+    return { enabledInSettings: false, connected: false };
+  }
+  if (window.JarvisNative && typeof window.JarvisNative.getAccessibilityServiceStatus === 'function') {
+    try {
+      const raw = window.JarvisNative.getAccessibilityServiceStatus();
+      const parsed = JSON.parse(raw) as { enabledInSettings?: boolean; connected?: boolean };
+      return {
+        enabledInSettings: Boolean(parsed.enabledInSettings),
+        connected: Boolean(parsed.connected),
+      };
+    } catch {
+      // Fall through to legacy single-boolean check
+    }
+  }
+  const enabled = isAccessibilityAutoSendEnabled();
+  return { enabledInSettings: enabled, connected: enabled };
 }
 
 export function openAccessibilitySettings(): boolean {

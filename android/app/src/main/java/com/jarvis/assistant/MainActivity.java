@@ -447,6 +447,12 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
         });
 
+        JarvisAccessibilityService.setWhatsAppSendListener(resultJson -> {
+            if (getBridge() == null || getBridge().getWebView() == null || resultJson == null) return;
+            final String script = "window.dispatchEvent(new CustomEvent('jarvis-whatsapp-send-result', { detail: " + resultJson.toString() + " }));";
+            runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+        });
+
         LocalLlmManager.getInstance(this).setStatusListener(this::dispatchLocalLlmStatusEvent);
 
         arenaBackCallback = new OnBackPressedCallback(false) {
@@ -1006,6 +1012,21 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean isAccessibilityAutoSendEnabled() {
             return JarvisAccessibilityService.isAccessibilityEnabledInSettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String getAccessibilityServiceStatus() {
+            JSONObject obj = new JSONObject();
+            try {
+                boolean enabledInSettings =
+                    JarvisAccessibilityService.isAccessibilityEnabledInSettings(MainActivity.this);
+                boolean connected = JarvisAccessibilityService.isServiceConnected();
+                obj.put("enabledInSettings", enabledInSettings);
+                obj.put("connected", connected);
+            } catch (Exception ignored) {
+                // Keep default JSON
+            }
+            return obj.toString();
         }
 
         @JavascriptInterface

@@ -22,6 +22,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -52,6 +53,30 @@ public class JarvisAccessibilityService extends AccessibilityService {
 
     public interface UiChangeListener {
         void onUiChanged(String packageName, int eventType, long eventTimeMs);
+    }
+
+    public interface WhatsAppSendListener {
+        void onWhatsAppSendResult(JSONObject resultJson);
+    }
+
+    private static final class ArmedSendRequest {
+        final String expectedRecipient;
+        final String expectedMessage;
+        final String idempotencyKey;
+        final long armedAtMs;
+        final long deadlineMs;
+        boolean sawTargetPackage;
+        boolean clickDispatched;
+
+        ArmedSendRequest(String expectedRecipient, String expectedMessage, String idempotencyKey, long nowMs) {
+            this.expectedRecipient = expectedRecipient != null ? expectedRecipient.trim() : "";
+            this.expectedMessage = expectedMessage != null ? expectedMessage : "";
+            this.idempotencyKey = idempotencyKey != null ? idempotencyKey.trim() : "";
+            this.armedAtMs = nowMs;
+            this.deadlineMs = nowMs + WA_SEND_TIMEOUT_MS;
+            this.sawTargetPackage = false;
+            this.clickDispatched = false;
+        }
     }
 
     public static final class NodeTarget {
@@ -120,13 +145,30 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
     }
 
+    private static final long WA_SEND_TIMEOUT_MS = 5_000L;
+    private static final long WA_POLL_INTERVAL_MS = 300L;
+    private static final long WA_VERIFY_DELAY_MS = 550L;
+    private static final long IDEMPOTENCY_TTL_MS = 120_000L;
+    private static final int MAX_IDEMPOTENCY_ENTRIES = 32;
+
     private static volatile JarvisAccessibilityService activeInstance = null;
-    private static volatile long pendingAutoSendUntilMs = 0L;
+    private static volatile ArmedSendRequest pendingArmedSend = null;
     private static volatile boolean agentEmergencyStopArmed = false;
     private static volatile EmergencyStopListener emergencyStopListener = null;
     private static volatile UiChangeListener uiChangeListener = null;
+    private static volatile WhatsAppSendListener whatsAppSendListener = null;
     private static volatile long lastUiEventMs = 0L;
     private static volatile String lastObservedPackage = "";
+    private static final Object IDEMPOTENCY_LOCK = new Object();
+    private static final LinkedHashMap<String, Long> SENT_IDEMPOTENCY_CACHE =
+        new LinkedHashMap<String, Long>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                return size() > MAX_IDEMPOTENCY_ENTRIES;
+            }
+        };
+
+    private static final AppAccessibilityAdapter WHATSAPP_ADAPTER = new WhatsAppAccessibilityAdapter();
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
     static {
@@ -154,11 +196,32 @@ public class JarvisAccessibilityService extends AccessibilityService {
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
-            if (System.currentTimeMillis() > pendingAutoSendUntilMs) {
+            ArmedSendRequest req = pendingArmedSend;
+            if (req == null || req.clickDispatched) return;
+            if (gesturesAborted) {
+                finishArmedSend(
+                    false,
+                    AppAccessibilityAdapter.STATUS_ABORTED,
+                    "Stopped safely — emergency abort active.",
+                    req
+                );
                 return;
             }
-            if (!tryClickWhatsAppSend()) {
-                handler.postDelayed(this, 350L);
+            if (System.currentTimeMillis() > req.deadlineMs) {
+                finishArmedSend(
+                    false,
+                    req.sawTargetPackage
+                        ? AppAccessibilityAdapter.STATUS_BUTTON_NOT_FOUND
+                        : AppAccessibilityAdapter.STATUS_TIMEOUT,
+                    req.sawTargetPackage
+                        ? "Send button not found — tap Send inside WhatsApp."
+                        : "Timed out waiting for WhatsApp composer — tap Send manually.",
+                    req
+                );
+                return;
+            }
+            if (!tryExecuteArmedSend(req)) {
+                handler.postDelayed(this, WA_POLL_INTERVAL_MS);
             }
         }
     };
@@ -201,6 +264,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
         uiChangeListener = listener;
     }
 
+    public static void setWhatsAppSendListener(WhatsAppSendListener listener) {
+        whatsAppSendListener = listener;
+    }
+
     public static long getLastUiEventMs() {
         return lastUiEventMs;
     }
@@ -209,13 +276,63 @@ public class JarvisAccessibilityService extends AccessibilityService {
         return lastObservedPackage;
     }
 
+    /** Backwards-compatible zero-arg arm wrapper. Prefer the 3-arg verified overload. */
     public static void armWhatsAppAutoSend() {
-        pendingAutoSendUntilMs = System.currentTimeMillis() + 20000L;
+        armWhatsAppAutoSend("", "", "");
+    }
+
+    /**
+     * Path B (New Outgoing Message): arms the bounded 5-second reliable WhatsApp send engine.
+     * Path A (Incoming Notification RemoteInput) remains completely separate in JarvisNotificationListenerService.
+     */
+    public static AppAccessibilityAdapter.SendResult armWhatsAppAutoSend(
+        String expectedRecipient,
+        String expectedMessage,
+        String rawIdempotencyKey
+    ) {
         JarvisAccessibilityService instance = activeInstance;
-        if (instance != null) {
-            instance.handler.removeCallbacks(instance.pollRunnable);
-            instance.handler.postDelayed(instance.pollRunnable, 450L);
+        if (instance == null) {
+            AppAccessibilityAdapter.SendResult disabled = new AppAccessibilityAdapter.SendResult(
+                false,
+                AppAccessibilityAdapter.STATUS_ACCESSIBILITY_DISABLED,
+                "System Accessibility Service is OFF — enable it or tap Send manually.",
+                rawIdempotencyKey,
+                expectedRecipient
+            );
+            emitWhatsAppSendResult(disabled);
+            return disabled;
         }
+
+        long nowMs = System.currentTimeMillis();
+        String key = (rawIdempotencyKey != null && !rawIdempotencyKey.trim().isEmpty())
+            ? rawIdempotencyKey.trim()
+            : buildFallbackIdempotencyKey(expectedRecipient, expectedMessage, nowMs);
+
+        if (isDuplicateKey(key, nowMs)) {
+            AppAccessibilityAdapter.SendResult dup = new AppAccessibilityAdapter.SendResult(
+                false,
+                AppAccessibilityAdapter.STATUS_DUPLICATE_BLOCKED,
+                "Duplicate send blocked safely — this exact message was already dispatched.",
+                key,
+                expectedRecipient
+            );
+            emitWhatsAppSendResult(dup);
+            return dup;
+        }
+
+        instance.gesturesAborted = false;
+        ArmedSendRequest req = new ArmedSendRequest(expectedRecipient, expectedMessage, key, nowMs);
+        pendingArmedSend = req;
+        instance.handler.removeCallbacks(instance.pollRunnable);
+        instance.handler.postDelayed(instance.pollRunnable, 400L);
+
+        return new AppAccessibilityAdapter.SendResult(
+            true,
+            "armed",
+            "Armed reliable WhatsApp send verification (5s window, sensitive fields blocked).",
+            key,
+            expectedRecipient
+        );
     }
 
     @Override
@@ -269,7 +386,18 @@ public class JarvisAccessibilityService extends AccessibilityService {
      */
     public void abortActiveGestures(String reason) {
         gesturesAborted = true;
+        ArmedSendRequest req = pendingArmedSend;
+        pendingArmedSend = null;
         handler.removeCallbacksAndMessages(null);
+        if (req != null && !req.clickDispatched) {
+            emitWhatsAppSendResult(new AppAccessibilityAdapter.SendResult(
+                false,
+                AppAccessibilityAdapter.STATUS_ABORTED,
+                reason != null ? reason : "Aborted by user.",
+                req.idempotencyKey,
+                req.expectedRecipient
+            ));
+        }
         EmergencyStopListener listener = emergencyStopListener;
         if (listener != null) {
             handler.post(() -> listener.onEmergencyStop(reason != null ? reason : "Aborted by user."));
@@ -303,10 +431,37 @@ public class JarvisAccessibilityService extends AccessibilityService {
             }
         }
 
-        if (System.currentTimeMillis() > pendingAutoSendUntilMs) return;
-        if (!"com.whatsapp".equals(pkg) && !"com.whatsapp.w4b".equals(pkg)) return;
+        ArmedSendRequest req = pendingArmedSend;
+        if (req == null || req.clickDispatched) return;
+        if (System.currentTimeMillis() > req.deadlineMs) {
+            finishArmedSend(
+                false,
+                req.sawTargetPackage
+                    ? AppAccessibilityAdapter.STATUS_BUTTON_NOT_FOUND
+                    : AppAccessibilityAdapter.STATUS_TIMEOUT,
+                req.sawTargetPackage
+                    ? "Send button not found — tap Send inside WhatsApp."
+                    : "Timed out waiting for WhatsApp composer — tap Send manually.",
+                req
+            );
+            return;
+        }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            && req.sawTargetPackage
+            && !pkg.isEmpty()
+            && !WHATSAPP_ADAPTER.supportsPackage(pkg)
+            && !pkg.equals(getPackageName())) {
+            finishArmedSend(
+                false,
+                AppAccessibilityAdapter.STATUS_ABORTED,
+                "Window changed away from WhatsApp — stopped safely.",
+                req
+            );
+            return;
+        }
+        if (!WHATSAPP_ADAPTER.supportsPackage(pkg)) return;
 
-        tryClickWhatsAppSend();
+        tryExecuteArmedSend(req);
     }
 
     private AccessibilityNodeInfo safeGetRoot() {
@@ -680,7 +835,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
         );
     }
 
-    private static boolean isSensitiveInputNode(AccessibilityNodeInfo node) {
+    static boolean isSensitiveInputNode(AccessibilityNodeInfo node) {
         if (node == null) return false;
         if (node.isPassword()) return true;
         String meta = (
@@ -1359,55 +1514,168 @@ public class JarvisAccessibilityService extends AccessibilityService {
         return clean.substring(0, Math.max(0, maxLen - 1)).trim() + "…";
     }
 
-    // ---- Existing WhatsApp auto-send (only runs when explicitly armed) ----
+    // ---- Reliable WhatsApp Send Engine (delegated to AppAccessibilityAdapter) ----
 
-    private boolean tryClickWhatsAppSend() {
-        if (System.currentTimeMillis() > pendingAutoSendUntilMs) return false;
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+    private boolean tryExecuteArmedSend(ArmedSendRequest req) {
+        if (req == null || req.clickDispatched || pendingArmedSend != req) return false;
+        if (gesturesAborted) {
+            finishArmedSend(
+                false,
+                AppAccessibilityAdapter.STATUS_ABORTED,
+                "Stopped safely — emergency abort active.",
+                req
+            );
+            return true;
+        }
+        if (System.currentTimeMillis() > req.deadlineMs) {
+            finishArmedSend(
+                false,
+                req.sawTargetPackage
+                    ? AppAccessibilityAdapter.STATUS_BUTTON_NOT_FOUND
+                    : AppAccessibilityAdapter.STATUS_TIMEOUT,
+                req.sawTargetPackage
+                    ? "Send button not found — tap Send inside WhatsApp."
+                    : "Timed out waiting for WhatsApp composer — tap Send manually.",
+                req
+            );
+            return true;
+        }
+
+        AccessibilityNodeInfo root = safeGetRoot();
         if (root == null) return false;
 
         try {
             CharSequence rootPkgChars = root.getPackageName();
             if (rootPkgChars == null) return false;
             String pkg = rootPkgChars.toString();
-            if (!"com.whatsapp".equals(pkg) && !"com.whatsapp.w4b".equals(pkg)) return false;
+            if (!WHATSAPP_ADAPTER.supportsPackage(pkg)) {
+                if (req.sawTargetPackage && !pkg.equals(getPackageName())) {
+                    finishArmedSend(
+                        false,
+                        AppAccessibilityAdapter.STATUS_ABORTED,
+                        "Window changed away from WhatsApp — stopped safely.",
+                        req
+                    );
+                    return true;
+                }
+                return false;
+            }
+            req.sawTargetPackage = true;
 
-            if (hasSensitiveInputInSubtree(root)) {
-                pendingAutoSendUntilMs = 0L;
-                handler.removeCallbacks(pollRunnable);
+            AppAccessibilityAdapter.ValidationResult validation =
+                WHATSAPP_ADAPTER.validateScreen(root, pkg, req.expectedRecipient, req.expectedMessage);
+            if (!validation.ok) {
+                if (AppAccessibilityAdapter.STATUS_WAITING_COMPOSER.equals(validation.status)) {
+                    return false;
+                }
+                finishArmedSend(false, validation.status, validation.message, req);
+                return true;
+            }
+
+            if (isDuplicateKey(req.idempotencyKey, System.currentTimeMillis())) {
+                finishArmedSend(
+                    false,
+                    AppAccessibilityAdapter.STATUS_DUPLICATE_BLOCKED,
+                    "Duplicate send blocked safely — this exact message was already dispatched.",
+                    req
+                );
+                return true;
+            }
+
+            AccessibilityNodeInfo sendBtn = WHATSAPP_ADAPTER.findTargetActionNode(root, pkg);
+            if (sendBtn == null) {
                 return false;
             }
 
-            boolean hasText = hasComposeText(root, pkg);
-            if (!hasText) return false;
-
-            List<AccessibilityNodeInfo> sendNodes = root.findAccessibilityNodeInfosByViewId(pkg + ":id/send");
-            if (clickFirstClickable(sendNodes)) {
-                pendingAutoSendUntilMs = 0L;
-                handler.removeCallbacks(pollRunnable);
-                return true;
+            boolean clicked = sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            if (!clicked) {
+                return false;
             }
 
-            AccessibilityNodeInfo fallback = findSendButtonByDesc(root);
-            if (fallback != null && clickNodeOrParent(fallback)) {
-                pendingAutoSendUntilMs = 0L;
-                handler.removeCallbacks(pollRunnable);
-                return true;
-            }
+            // Record idempotency key immediately and disarm polling so it can NEVER click twice
+            recordIdempotencyKey(req.idempotencyKey, System.currentTimeMillis());
+            req.clickDispatched = true;
+            pendingArmedSend = null;
+            handler.removeCallbacks(pollRunnable);
+
+            final String capturedPkg = pkg;
+            handler.postDelayed(() -> {
+                AccessibilityNodeInfo postRoot = safeGetRoot();
+                String postPkg = (postRoot != null && postRoot.getPackageName() != null)
+                    ? postRoot.getPackageName().toString()
+                    : capturedPkg;
+                boolean verified = postRoot != null
+                    && WHATSAPP_ADAPTER.verifyPostAction(postRoot, postPkg);
+                if (verified) {
+                    emitWhatsAppSendResult(new AppAccessibilityAdapter.SendResult(
+                        true,
+                        AppAccessibilityAdapter.STATUS_SENT_VERIFIED,
+                        "Sent & verified — WhatsApp composer cleared.",
+                        req.idempotencyKey,
+                        req.expectedRecipient
+                    ));
+                } else {
+                    emitWhatsAppSendResult(new AppAccessibilityAdapter.SendResult(
+                        false,
+                        AppAccessibilityAdapter.STATUS_CLICK_ATTEMPTED_UNVERIFIED,
+                        "Clicked Send, but could not verify composer cleared — check WhatsApp.",
+                        req.idempotencyKey,
+                        req.expectedRecipient
+                    ));
+                }
+            }, WA_VERIFY_DELAY_MS);
+            return true;
         } catch (Exception ignored) {
-            // Ignore transient accessibility tree state exceptions
+            return false;
         }
-        return false;
     }
 
-    private static boolean clickFirstClickable(List<AccessibilityNodeInfo> nodes) {
-        if (nodes == null) return false;
-        for (AccessibilityNodeInfo node : nodes) {
-            if (node != null && clickNodeOrParent(node)) {
+    private void finishArmedSend(boolean ok, String status, String message, ArmedSendRequest req) {
+        if (pendingArmedSend == req) {
+            pendingArmedSend = null;
+        }
+        handler.removeCallbacks(pollRunnable);
+        emitWhatsAppSendResult(new AppAccessibilityAdapter.SendResult(
+            ok,
+            status,
+            message,
+            req != null ? req.idempotencyKey : "",
+            req != null ? req.expectedRecipient : ""
+        ));
+    }
+
+    private static void emitWhatsAppSendResult(AppAccessibilityAdapter.SendResult result) {
+        WhatsAppSendListener listener = whatsAppSendListener;
+        if (listener != null && result != null) {
+            listener.onWhatsAppSendResult(result.toJson());
+        }
+    }
+
+    private static String buildFallbackIdempotencyKey(String recipient, String message, long nowMs) {
+        String bucket = String.valueOf(nowMs / 15_000L);
+        String r = WhatsAppAccessibilityAdapter.normalizeRecipient(recipient);
+        String m = WhatsAppAccessibilityAdapter.normalizeMessage(message);
+        return "wa-" + Integer.toHexString((r + "|" + m + "|" + bucket).hashCode());
+    }
+
+    private static boolean isDuplicateKey(String key, long nowMs) {
+        if (key == null || key.isEmpty()) return false;
+        synchronized (IDEMPOTENCY_LOCK) {
+            Long seenAt = SENT_IDEMPOTENCY_CACHE.get(key);
+            if (seenAt == null) return false;
+            if (nowMs - seenAt <= IDEMPOTENCY_TTL_MS) {
                 return true;
             }
+            SENT_IDEMPOTENCY_CACHE.remove(key);
+            return false;
         }
-        return false;
+    }
+
+    private static void recordIdempotencyKey(String key, long nowMs) {
+        if (key == null || key.isEmpty()) return;
+        synchronized (IDEMPOTENCY_LOCK) {
+            SENT_IDEMPOTENCY_CACHE.put(key, nowMs);
+        }
     }
 
     private static boolean clickNodeOrParent(AccessibilityNodeInfo node) {
@@ -1421,60 +1689,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    private static AccessibilityNodeInfo findSendButtonByDesc(AccessibilityNodeInfo node) {
-        if (node == null) return null;
-        CharSequence desc = node.getContentDescription();
-        if (desc != null) {
-            String d = desc.toString().trim().toLowerCase(Locale.US);
-            if ("send".equals(d) || "भेजें".equals(d)) {
-                return node;
-            }
-        }
-        int childCount = node.getChildCount();
-        for (int i = 0; i < childCount; i++) {
-            AccessibilityNodeInfo match = findSendButtonByDesc(node.getChild(i));
-            if (match != null) return match;
-        }
-        return null;
-    }
-
-    private static boolean hasComposeText(AccessibilityNodeInfo root, String pkg) {
-        List<AccessibilityNodeInfo> entries = root.findAccessibilityNodeInfosByViewId(pkg + ":id/entry");
-        if (entries != null) {
-            for (AccessibilityNodeInfo node : entries) {
-                if (node != null && !isSensitiveInputNode(node) && node.getText() != null && node.getText().toString().trim().length() > 0) {
-                    return true;
-                }
-            }
-        }
-        return hasNonEmptyEditText(root);
-    }
-
-    private static boolean hasSensitiveInputInSubtree(AccessibilityNodeInfo node) {
+    static boolean hasSensitiveInputInSubtree(AccessibilityNodeInfo node) {
         if (node == null) return false;
         if (isSensitiveInputNode(node)) return true;
         int childCount = node.getChildCount();
         for (int i = 0; i < childCount; i++) {
             if (hasSensitiveInputInSubtree(node.getChild(i))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasNonEmptyEditText(AccessibilityNodeInfo node) {
-        if (node == null) return false;
-        if (isSensitiveInputNode(node)) return false;
-        CharSequence cls = node.getClassName();
-        if (cls != null && "android.widget.EditText".equals(cls.toString())) {
-            CharSequence txt = node.getText();
-            if (txt != null && txt.toString().trim().length() > 0) {
-                return true;
-            }
-        }
-        int childCount = node.getChildCount();
-        for (int i = 0; i < childCount; i++) {
-            if (hasNonEmptyEditText(node.getChild(i))) {
                 return true;
             }
         }

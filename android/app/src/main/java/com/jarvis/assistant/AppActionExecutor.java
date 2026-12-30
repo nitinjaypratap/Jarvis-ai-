@@ -858,11 +858,16 @@ public final class AppActionExecutor {
                 String message = params != null ? params.optString("message", "").trim() : "";
                 String recipient = params != null ? params.optString("recipient", "").trim() : "";
                 String rawPhone = params != null ? params.optString("phone", "").trim() : "";
+                String idempotencyKey = params != null ? params.optString("idempotencyKey", "").trim() : "";
                 String digits = normalizeWaDigits(rawPhone);
                 boolean wantsAutoSend = params != null && params.optBoolean("autoSend", false);
                 String draftLabel = recipient.isEmpty()
                     ? "pre-filled WhatsApp composer"
                     : "WhatsApp draft for " + recipient;
+
+                boolean accessibilityReady =
+                    JarvisAccessibilityService.isAccessibilityEnabledInSettings(context)
+                    && JarvisAccessibilityService.isServiceConnected();
 
                 boolean opened = false;
                 if (digits.length() >= 8) {
@@ -907,24 +912,45 @@ public final class AppActionExecutor {
                     );
                 }
 
-                boolean canAutoSend = wantsAutoSend
-                    && JarvisAccessibilityService.isAccessibilityEnabledInSettings(context)
-                    && JarvisAccessibilityService.isServiceConnected();
-                if (canAutoSend && !message.isEmpty()) {
-                    JarvisAccessibilityService.armWhatsAppAutoSend();
+                if (wantsAutoSend && accessibilityReady && !message.isEmpty()) {
+                    AppAccessibilityAdapter.SendResult armed =
+                        JarvisAccessibilityService.armWhatsAppAutoSend(recipient, message, idempotencyKey);
+                    if (AppAccessibilityAdapter.STATUS_DUPLICATE_BLOCKED.equals(armed.status)) {
+                        return buildWhatsAppResult(
+                            false,
+                            AppAccessibilityAdapter.STATUS_DUPLICATE_BLOCKED,
+                            action,
+                            "duplicate_blocked",
+                            armed.message,
+                            false
+                        );
+                    }
+                    return buildWhatsAppResult(
+                        armed.ok,
+                        armed.status,
+                        action,
+                        armed.ok ? "accessibility_armed" : armed.status,
+                        armed.ok
+                            ? "Opened " + draftLabel + " — verifying recipient & message before clicking Send."
+                            : armed.message,
+                        false
+                    );
+                }
+
+                if (wantsAutoSend && !accessibilityReady) {
                     return buildWhatsAppResult(
                         true,
-                        "OK",
+                        AppAccessibilityAdapter.STATUS_ACCESSIBILITY_DISABLED,
                         action,
-                        "accessibility_sent",
-                        "Opened " + draftLabel + " & armed Accessibility auto-send (blocked on sensitive fields).",
+                        "native_draft",
+                        "System Accessibility Service is OFF — opened " + draftLabel + ". Tap Send manually.",
                         false
                     );
                 }
 
                 return buildWhatsAppResult(
                     true,
-                    "OK",
+                    AppAccessibilityAdapter.STATUS_NOT_ARMED,
                     action,
                     "native_draft",
                     "Opened " + draftLabel + " — tap Send inside WhatsApp.",

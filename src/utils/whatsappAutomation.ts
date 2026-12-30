@@ -22,6 +22,7 @@ import {
   type WaNotificationItem,
   type WaThreadRecord,
 } from './whatsappMode';
+import { generateWaSendIdempotencyKey } from './whatsappNativeActions';
 
 export const WA_UNDO_WINDOW_MS = 3000;
 export const WA_SCHEDULED_QUEUE_KEY = 'jarvis_wa_scheduled_queue_v1';
@@ -363,6 +364,10 @@ export function dispatchWhatsAppDraft(
   if (isNative()) {
     const action = req.openOnly ? 'open' : 'draft_message';
     const allowAutoSend = Boolean(req.autoSend && deps.isAccessibilityEnabled?.());
+    const idempotencyKey =
+      !req.openOnly && allowAutoSend && body
+        ? generateWaSendIdempotencyKey(recipientLabel, body)
+        : undefined;
     const params: Record<string, string | boolean> = {};
     if (!req.openOnly) {
       if (body) params.message = body;
@@ -370,6 +375,7 @@ export function dispatchWhatsAppDraft(
       if (req.recipientPhone?.trim()) params.phone = req.recipientPhone.trim();
       if (req.mediaRef) params.mediaRef = req.mediaRef;
       if (allowAutoSend) params.autoSend = true;
+      if (idempotencyKey) params.idempotencyKey = idempotencyKey;
     }
     const payload = JSON.stringify({
       appId: 'com.whatsapp',
@@ -387,24 +393,27 @@ export function dispatchWhatsAppDraft(
           mode?: string;
         };
         if (parsed.ok) {
-          const isAccessibilitySent = parsed.mode === 'accessibility_sent';
+          const isLegacySent = parsed.mode === 'accessibility_sent';
+          const isArmed = parsed.mode === 'accessibility_armed';
           return {
             ok: true,
             status: req.openOnly ? 'draft_opened' : 'pending_user_send',
-            mode: parsed.mode || (req.openOnly ? 'native_draft' : 'native_draft'),
+            mode: parsed.mode || 'native_draft',
             message:
               parsed.message?.trim() ||
               (req.openOnly
                 ? 'Opened WhatsApp.'
-                : `Opened WhatsApp draft for ${recipientLabel || 'recipient'} — tap Send manually.`),
+                : isArmed
+                  ? `Opened WhatsApp draft for ${recipientLabel || 'recipient'} — verifying recipient & text before sending.`
+                  : `Opened WhatsApp draft for ${recipientLabel || 'recipient'} — tap Send manually.`),
             url: fallbackUrl,
-            autoSent: isAccessibilitySent,
+            autoSent: isLegacySent,
           };
         }
         return {
           ok: false,
           status: 'failed',
-          mode: parsed.mode || 'error',
+          mode: parsed.mode || parsed.status || 'error',
           message: parsed.message?.trim() || 'Native WhatsApp draft intent failed.',
           url: fallbackUrl,
           autoSent: false,

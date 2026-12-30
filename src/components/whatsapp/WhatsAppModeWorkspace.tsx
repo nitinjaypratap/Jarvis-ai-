@@ -53,12 +53,15 @@ import {
   type ExcludedChatsConfig,
 } from '../../utils/jarvisV2Engine';
 import {
+  getAccessibilityServiceStatus,
   getIncomingNativeNotifications,
   isAccessibilityAutoSendEnabled,
   isNativeAndroid,
+  openAccessibilitySettings,
   openAndroidAppInfoSettings,
   openExternalUrl,
   openNativeNotificationAccessSettings,
+  type AccessibilityServiceStatus,
 } from '../../lib/nativeBridge';
 import {
   WA_UNDO_WINDOW_MS,
@@ -162,10 +165,13 @@ import {
 } from '../../utils/waSoundEffects';
 import { buildMediaMessagePayload } from '../../utils/whatsappMedia';
 import {
+  evaluateDualSendToggleReadiness,
   executeNativeWhatsAppContactSync,
   executeWhatsAppMediaShare,
   executeWhatsAppNativeCall,
   executeWhatsAppRemoteInputReply,
+  parseReliableSendEventDetail,
+  type WaReliableSendEvent,
 } from '../../utils/whatsappNativeActions';
 import { AutoPilotPanel } from './AutoPilotPanel';
 import { ContactInfoModal } from './ContactInfoModal';
@@ -381,6 +387,9 @@ export function WhatsAppModeWorkspace({
       return false;
     }
   });
+  const [systemAccessibilityStatus, setSystemAccessibilityStatus] =
+    useState<AccessibilityServiceStatus>(() => getAccessibilityServiceStatus());
+  const [reliableSendBanner, setReliableSendBanner] = useState<WaReliableSendEvent | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [undoRemainingMs, setUndoRemainingMs] = useState(0);
 
@@ -488,7 +497,10 @@ export function WhatsAppModeWorkspace({
         const mapped = queueMessageMapRef.current.get(item.queueId);
         if (mapped) {
           queueMessageMapRef.current.delete(item.queueId);
-          markMessageAsSent(mapped.threadId, mapped.messageId);
+          // Only mark as sent immediately when NOT awaiting verified Accessibility post-send result
+          if (result.mode !== 'accessibility_armed' && result.mode !== 'duplicate_blocked') {
+            markMessageAsSent(mapped.threadId, mapped.messageId);
+          }
         }
         const mediaPayload = queueMediaItemsMapRef.current.get(item.queueId);
         if (mediaPayload) {
@@ -664,16 +676,34 @@ export function WhatsAppModeWorkspace({
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
+    const refreshAccessibilityStatus = () => {
+      setSystemAccessibilityStatus(getAccessibilityServiceStatus());
+    };
+
+    const onReliableSendResult = (ev: Event) => {
+      const parsed = parseReliableSendEventDetail((ev as CustomEvent<unknown>).detail);
+      if (!parsed) return;
+      setReliableSendBanner(parsed);
+      setVoiceConfirmHint(null);
+    };
+
     syncFromNative();
+    refreshAccessibilityStatus();
     window.addEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
+    window.addEventListener('jarvis-whatsapp-send-result', onReliableSendResult);
     window.addEventListener('focus', syncFromNative);
+    window.addEventListener('focus', refreshAccessibilityStatus);
     document.addEventListener('visibilitychange', syncFromNative);
+    document.addEventListener('visibilitychange', refreshAccessibilityStatus);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
       window.removeEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
+      window.removeEventListener('jarvis-whatsapp-send-result', onReliableSendResult);
       window.removeEventListener('focus', syncFromNative);
+      window.removeEventListener('focus', refreshAccessibilityStatus);
       document.removeEventListener('visibilitychange', syncFromNative);
+      document.removeEventListener('visibilitychange', refreshAccessibilityStatus);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -1977,6 +2007,34 @@ export function WhatsAppModeWorkspace({
           </button>
         </div>
       </header>
+
+      {reliableSendBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="wa-reliable-send-banner"
+          className={`flex items-center justify-between gap-2 px-3 py-2 border-b text-xs shrink-0 ${
+            reliableSendBanner.ok
+              ? 'bg-[#062b22] border-[#00a884]/45 text-[#25d366]'
+              : 'bg-[#2a1f16] border-amber-500/45 text-amber-200'
+          }`}
+        >
+          <span className="min-w-0 flex-1 leading-snug">
+            <strong className="uppercase text-[10px] tracking-wide mr-1.5 opacity-80">
+              {reliableSendBanner.status.replace(/_/g, ' ')}
+            </strong>
+            {reliableSendBanner.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => setReliableSendBanner(null)}
+            aria-label="Dismiss send status"
+            className="text-current opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {voiceConfirmHint && (
         <div
@@ -3663,57 +3721,128 @@ export function WhatsAppModeWorkspace({
                   )}
                 </div>
 
-                {/* Native Execution & Accessibility Auto-Send Control */}
-                <div className="rounded-xl bg-[#202c33] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-semibold text-[#e9edef]">
-                        Real WhatsApp Execution &amp; Permissions
-                      </h3>
-                      <p className="text-[11px] text-[#8696a0]">
-                        Optional Accessibility auto-send only activates when Android Accessibility Service is enabled (always blocked on OTP/PIN fields).
-                      </p>
+                {/* Native Execution & Dual-Toggle Reliable Auto-Send Control */}
+                {(() => {
+                  const dualReadiness = evaluateDualSendToggleReadiness({
+                    systemAccessibilityEnabled: systemAccessibilityStatus.enabledInSettings,
+                    systemAccessibilityConnected: systemAccessibilityStatus.connected,
+                    inAppAutoSendArmed: accessibilityAutoSendOptIn,
+                  });
+                  return (
+                    <div
+                      data-testid="wa-reliable-send-settings-card"
+                      className="rounded-xl bg-[#202c33] p-3.5 space-y-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold text-[#e9edef]">
+                            Reliable Send Engine &amp; Permissions
+                          </h3>
+                          <span
+                            data-testid="wa-dual-readiness-pill"
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                              dualReadiness.ready
+                                ? 'bg-[#00a884]/20 text-[#25d366] border border-[#00a884]/40'
+                                : 'bg-[#111b21] text-amber-300 border border-amber-500/35'
+                            }`}
+                          >
+                            {dualReadiness.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#8696a0] leading-relaxed">
+                          {dualReadiness.reason}
+                        </p>
+                      </div>
+
+                      {/* Toggle 1: System Accessibility Service (read-only live status + Settings link) */}
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#111b21] border border-[#2a3942]">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-[#e9edef]">
+                            System Accessibility Service
+                          </p>
+                          <p className="text-[10px] text-[#8696a0]">
+                            Android OS permission (required for Path B outgoing auto-send)
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            data-testid="wa-sys-accessibility-status"
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              systemAccessibilityStatus.enabledInSettings &&
+                              systemAccessibilityStatus.connected
+                                ? 'bg-[#00a884] text-[#0b141a]'
+                                : 'bg-[#202c33] text-[#8696a0] border border-[#2a3942]'
+                            }`}
+                          >
+                            {systemAccessibilityStatus.enabledInSettings &&
+                            systemAccessibilityStatus.connected
+                              ? 'ON'
+                              : 'OFF'}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="wa-open-accessibility-settings-btn"
+                            onClick={() => openAccessibilitySettings()}
+                            className="px-2 py-1 rounded-md bg-[#202c33] hover:bg-[#2a3942] border border-[#2a3942] text-[10px] font-medium text-[#22d3ee] cursor-pointer"
+                          >
+                            Settings
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Toggle 2: In-App Auto-Send Armed opt-in */}
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#111b21] border border-[#2a3942]">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-[#e9edef]">
+                            In-App Auto-Send Armed
+                          </p>
+                          <p className="text-[10px] text-[#8696a0]">
+                            Verifies recipient, message text &amp; cleared composer (blocked on OTP/PIN/UPI)
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={accessibilityAutoSendOptIn}
+                          data-testid="wa-autosend-optin-toggle"
+                          onClick={() => {
+                            const next = !accessibilityAutoSendOptIn;
+                            setAccessibilityAutoSendOptIn(next);
+                            try {
+                              localStorage.setItem('jarvis_wa_accessibility_autosend', String(next));
+                            } catch {
+                              // Ignore storage errors
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer ${
+                            accessibilityAutoSendOptIn
+                              ? 'bg-[#00a884] text-[#0b141a]'
+                              : 'bg-[#202c33] text-[#8696a0] border border-[#2a3942]'
+                          }`}
+                        >
+                          {accessibilityAutoSendOptIn ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openNativeNotificationAccessSettings()}
+                          className="py-1.5 px-2 rounded-lg bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
+                        >
+                          Notification Access
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openAndroidAppInfoSettings()}
+                          className="py-1.5 px-2 rounded-lg bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
+                        >
+                          App Permissions
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={accessibilityAutoSendOptIn}
-                      data-testid="wa-autosend-optin-toggle"
-                      onClick={() => {
-                        const next = !accessibilityAutoSendOptIn;
-                        setAccessibilityAutoSendOptIn(next);
-                        try {
-                          localStorage.setItem('jarvis_wa_accessibility_autosend', String(next));
-                        } catch {
-                          // Ignore storage errors
-                        }
-                      }}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer ${
-                        accessibilityAutoSendOptIn
-                          ? 'bg-[#00a884] text-[#0b141a]'
-                          : 'bg-[#111b21] text-[#8696a0] border border-[#2a3942]'
-                      }`}
-                    >
-                      {accessibilityAutoSendOptIn ? 'Auto-Send On' : 'Draft Only'}
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openNativeNotificationAccessSettings()}
-                      className="py-1.5 px-2 rounded-lg bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
-                    >
-                      Notification Access
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openAndroidAppInfoSettings()}
-                      className="py-1.5 px-2 rounded-lg bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
-                    >
-                      App Permissions
-                    </button>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Sound Effects & HUD Accent Preferences */}
                 <div className="rounded-xl bg-[#202c33] p-3.5 space-y-3">

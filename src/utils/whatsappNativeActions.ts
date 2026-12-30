@@ -34,6 +34,8 @@ export type WhatsAppNativeActionMode =
   | 'native_draft'
   | 'native_media_share'
   | 'accessibility_sent'
+  | 'accessibility_armed'
+  | 'duplicate_blocked'
   | 'permission_required'
   | 'chat_fallback'
   | 'native_sync'
@@ -90,6 +92,8 @@ function normalizeNativeMode(rawMode: unknown): WhatsAppNativeActionMode {
     case 'native_draft':
     case 'native_media_share':
     case 'accessibility_sent':
+    case 'accessibility_armed':
+    case 'duplicate_blocked':
     case 'permission_required':
     case 'chat_fallback':
     case 'native_sync':
@@ -539,4 +543,196 @@ export function executeNativeWhatsAppContactSync(deps: {
       contacts: [],
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp Reliable Send Engine — Shared JS/TS Contract & Honest Status Map
+// ---------------------------------------------------------------------------
+
+export const WA_RELIABLE_SEND_STATUSES = [
+  'sent_verified',
+  'click_attempted_unverified',
+  'recipient_mismatch',
+  'text_mismatch',
+  'button_not_found',
+  'duplicate_blocked',
+  'timeout',
+  'accessibility_disabled',
+  'not_armed',
+  'aborted',
+] as const;
+
+export type WaReliableSendStatus = (typeof WA_RELIABLE_SEND_STATUSES)[number];
+
+export interface WaReliableSendEvent {
+  readonly ok: boolean;
+  readonly status: WaReliableSendStatus;
+  readonly message: string;
+  readonly idempotencyKey?: string;
+  readonly recipient?: string;
+  readonly timestampMs?: number;
+}
+
+export interface DualSendToggleReadiness {
+  readonly ready: boolean;
+  readonly status: 'ready' | 'accessibility_disabled' | 'accessibility_disconnected' | 'not_armed';
+  readonly label: string;
+  readonly reason: string;
+}
+
+export function normalizeWaMessageText(raw: string): string {
+  return (raw || '').replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function normalizeWaRecipientText(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f\s+]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Deterministic short-lived idempotency key (hash of recipient + message + armed timestamp).
+ * Uses a fast 32-bit FNV-1a mix so it works identically in browser WebView and Node tests.
+ */
+export function generateWaSendIdempotencyKey(
+  recipient: string,
+  message: string,
+  armedAtMs: number = Date.now(),
+): string {
+  const input = `${normalizeWaRecipientText(recipient)}|${normalizeWaMessageText(message)}|${Math.floor(armedAtMs)}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const hex = (hash >>> 0).toString(16).padStart(8, '0');
+  const timePart = Math.floor(armedAtMs).toString(36);
+  return `wa-${timePart}-${hex}`;
+}
+
+/**
+ * Returns honest user-facing copy for every Reliable Send Engine outcome.
+ * Never claims a message was sent/verified unless status === 'sent_verified'.
+ */
+export function formatReliableSendStatusMessage(
+  status: WaReliableSendStatus,
+  rawMessage?: string,
+  recipient?: string,
+): string {
+  const cleanRecipient = (recipient || '').trim();
+  const target = cleanRecipient ? ` for ${cleanRecipient}` : '';
+  const serverNote = (rawMessage || '').trim();
+
+  switch (status) {
+    case 'sent_verified':
+      return serverNote || `Sent & verified${target} — WhatsApp composer cleared.`;
+    case 'click_attempted_unverified':
+      return (
+        serverNote ||
+        `Clicked Send${target}, but could not verify composer cleared — please check WhatsApp.`
+      );
+    case 'recipient_mismatch':
+      return serverNote || 'Recipient mismatch — stopped safely before sending.';
+    case 'text_mismatch':
+      return serverNote || 'Composer text mismatch — stopped safely before sending.';
+    case 'button_not_found':
+      return serverNote || 'Send button not found — tap Send inside WhatsApp.';
+    case 'duplicate_blocked':
+      return serverNote || 'Duplicate send blocked safely — message was already dispatched.';
+    case 'timeout':
+      return serverNote || 'Timed out waiting for WhatsApp composer (5s) — tap Send manually.';
+    case 'accessibility_disabled':
+      return serverNote || 'System Accessibility Service is OFF — tap Send manually in WhatsApp.';
+    case 'not_armed':
+      return serverNote || `In-app Auto-Send is OFF — opened draft${target}. Tap Send in WhatsApp.`;
+    case 'aborted':
+      return serverNote || 'Auto-send stopped safely — check WhatsApp before retrying.';
+  }
+}
+
+export function isValidReliableSendStatus(raw: unknown): raw is WaReliableSendStatus {
+  return (
+    typeof raw === 'string' &&
+    (WA_RELIABLE_SEND_STATUSES as readonly string[]).includes(raw)
+  );
+}
+
+/**
+ * Safely parses native `jarvis-whatsapp-send-result` event payloads.
+ * Never turns malformed or unknown statuses into fake `sent_verified` success.
+ */
+export function parseReliableSendEventDetail(rawDetail: unknown): WaReliableSendEvent | null {
+  if (!rawDetail || typeof rawDetail !== 'object') return null;
+  const obj = rawDetail as Record<string, unknown>;
+  const rawStatus = obj.status;
+  if (!isValidReliableSendStatus(rawStatus)) {
+    return null;
+  }
+  const recipient = typeof obj.recipient === 'string' ? obj.recipient.trim() : undefined;
+  const rawMessage = typeof obj.message === 'string' ? obj.message.trim() : undefined;
+  const ok = rawStatus === 'sent_verified' ? Boolean(obj.ok) : false;
+
+  return {
+    ok,
+    status: rawStatus,
+    message: formatReliableSendStatusMessage(rawStatus, rawMessage, recipient),
+    idempotencyKey:
+      typeof obj.idempotencyKey === 'string' && obj.idempotencyKey.trim()
+        ? obj.idempotencyKey.trim()
+        : undefined,
+    recipient: recipient || undefined,
+    timestampMs:
+      typeof obj.timestampMs === 'number' && Number.isFinite(obj.timestampMs)
+        ? obj.timestampMs
+        : undefined,
+  };
+}
+
+/**
+ * Checks BOTH independent toggles required for Path B (New Outgoing Message) auto-send:
+ * 1) System Accessibility Service enabled (and connected)
+ * 2) In-App Auto-Send Armed opt-in toggle
+ */
+export function evaluateDualSendToggleReadiness(input: {
+  systemAccessibilityEnabled: boolean;
+  systemAccessibilityConnected?: boolean;
+  inAppAutoSendArmed: boolean;
+}): DualSendToggleReadiness {
+  const connected = input.systemAccessibilityConnected ?? input.systemAccessibilityEnabled;
+
+  if (!input.systemAccessibilityEnabled) {
+    return {
+      ready: false,
+      status: 'accessibility_disabled',
+      label: 'Draft Only (Accessibility OFF)',
+      reason: 'Enable JARVIS in Android Accessibility Settings to allow verified auto-send.',
+    };
+  }
+
+  if (!connected) {
+    return {
+      ready: false,
+      status: 'accessibility_disconnected',
+      label: 'Draft Only (Service Reconnecting)',
+      reason: 'Accessibility is enabled in Settings but not yet connected — toggle it off and on if needed.',
+    };
+  }
+
+  if (!input.inAppAutoSendArmed) {
+    return {
+      ready: false,
+      status: 'not_armed',
+      label: 'Draft Only (Not Armed)',
+      reason: 'Turn ON "In-App Auto-Send Armed" below to verify and click Send for outgoing drafts.',
+    };
+  }
+
+  return {
+    ready: true,
+    status: 'ready',
+    label: 'Reliable Auto-Send Ready',
+    reason: 'Both toggles are ON. Outgoing drafts verify recipient, text, and cleared composer (5s cap, blocked on OTP/PIN/UPI).',
+  };
 }
