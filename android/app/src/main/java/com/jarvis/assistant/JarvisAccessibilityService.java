@@ -1372,6 +1372,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
             String pkg = rootPkgChars.toString();
             if (!"com.whatsapp".equals(pkg) && !"com.whatsapp.w4b".equals(pkg)) return false;
 
+            if (hasSensitiveInputInSubtree(root)) {
+                pendingAutoSendUntilMs = 0L;
+                handler.removeCallbacks(pollRunnable);
+                return false;
+            }
+
             boolean hasText = hasComposeText(root, pkg);
             if (!hasText) return false;
 
@@ -1436,7 +1442,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
         List<AccessibilityNodeInfo> entries = root.findAccessibilityNodeInfosByViewId(pkg + ":id/entry");
         if (entries != null) {
             for (AccessibilityNodeInfo node : entries) {
-                if (node != null && node.getText() != null && node.getText().toString().trim().length() > 0) {
+                if (node != null && !isSensitiveInputNode(node) && node.getText() != null && node.getText().toString().trim().length() > 0) {
                     return true;
                 }
             }
@@ -1444,8 +1450,21 @@ public class JarvisAccessibilityService extends AccessibilityService {
         return hasNonEmptyEditText(root);
     }
 
+    private static boolean hasSensitiveInputInSubtree(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        if (isSensitiveInputNode(node)) return true;
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            if (hasSensitiveInputInSubtree(node.getChild(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean hasNonEmptyEditText(AccessibilityNodeInfo node) {
         if (node == null) return false;
+        if (isSensitiveInputNode(node)) return false;
         CharSequence cls = node.getClassName();
         if (cls != null && "android.widget.EditText".equals(cls.toString())) {
             CharSequence txt = node.getText();

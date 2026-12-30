@@ -40,7 +40,14 @@ import {
   removeExcludedChatSender,
   type ExcludedChatsConfig,
 } from '../../utils/jarvisV2Engine';
-import { openExternalUrl } from '../../lib/nativeBridge';
+import {
+  getIncomingNativeNotifications,
+  isAccessibilityAutoSendEnabled,
+  isNativeAndroid,
+  openAndroidAppInfoSettings,
+  openExternalUrl,
+  openNativeNotificationAccessSettings,
+} from '../../lib/nativeBridge';
 import {
   WA_UNDO_WINDOW_MS,
   cancelScheduledWaItem,
@@ -80,6 +87,7 @@ import {
   loadWaMediaGallery,
   loadWaNotifications,
   loadWaThreads,
+  mergeSyncedWaContacts,
   normalizeIndianPhone,
   parseJarvisWaCommand,
   resolveDirectRecipientInput,
@@ -93,12 +101,17 @@ import {
   type WaThreadRecord,
 } from '../../utils/whatsappMode';
 import { buildMediaMessagePayload } from '../../utils/whatsappMedia';
+import {
+  executeNativeWhatsAppContactSync,
+  executeWhatsAppMediaShare,
+  executeWhatsAppNativeCall,
+  executeWhatsAppRemoteInputReply,
+} from '../../utils/whatsappNativeActions';
 import { DualModeCameraModal, type CameraHudMode } from './DualModeCameraModal';
 import { DualModeMicButton } from './DualModeMicButton';
 import { FloatingJarvisOrb } from './FloatingJarvisOrb';
 import { MediaSendPreviewModal } from './MediaSendPreviewModal';
 import { SmartAlbumSheet } from './SmartAlbumSheet';
-import { WhatsAppCallModal, type ActiveWaCall } from './WhatsAppCallModal';
 import { StatusTicks, WhatsAppThreadView } from './WhatsAppThreadView';
 
 type WaNavTab = 'chats' | 'updates' | 'communities' | 'calls' | 'settings';
@@ -290,14 +303,20 @@ export function WhatsAppModeWorkspace({
   const [newContactPhone, setNewContactPhone] = useState('');
   const [contactsNotice, setContactsNotice] = useState<string | null>(null);
 
-  // Overlays: Camera, Smart Album, Send Preview, Calling Modal, 3s Undo Toast
+  // Overlays: Camera, Smart Album, Send Preview, 3s Undo Toast, Auto-Send Opt-In
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraHudMode>('standard');
   const [albumOpen, setAlbumOpen] = useState(false);
   const [previewItems, setPreviewItems] = useState<WaMediaItem[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewTargetThreadId, setPreviewTargetThreadId] = useState<string | null>(null);
-  const [activeCall, setActiveCall] = useState<ActiveWaCall | null>(null);
+  const [accessibilityAutoSendOptIn, setAccessibilityAutoSendOptIn] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('jarvis_wa_accessibility_autosend') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [undoRemainingMs, setUndoRemainingMs] = useState(0);
 
@@ -309,6 +328,9 @@ export function WhatsAppModeWorkspace({
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingQueueRef = useRef<ReturnType<typeof createWhatsAppPendingQueue> | null>(null);
   const queueMessageMapRef = useRef<Map<string, { threadId: string; messageId: string }>>(new Map());
+  const queueMediaItemsMapRef = useRef<Map<string, WaMediaItem[]>>(new Map());
+  const autoSendOptInRef = useRef<boolean>(accessibilityAutoSendOptIn);
+  autoSendOptInRef.current = accessibilityAutoSendOptIn;
   const threadsRef = useRef<WaThreadRecord[]>(threads);
   threadsRef.current = threads;
 
@@ -336,17 +358,37 @@ export function WhatsAppModeWorkspace({
     pendingQueueRef.current = createWhatsAppPendingQueue({
       undoWindowMs: WA_UNDO_WINDOW_MS,
       dispatch: (req) =>
-        dispatchWhatsAppDraft(req, {
-          openExternal: () => {
-            const body = [req.text?.trim(), req.caption?.trim()].filter(Boolean).join('\n').trim();
-            return openExternalUrl(buildWhatsAppDirectUrl(req.recipientPhone, body));
+        dispatchWhatsAppDraft(
+          {
+            ...req,
+            autoSend: autoSendOptInRef.current,
           },
-        }),
+          {
+            isAccessibilityEnabled: isAccessibilityAutoSendEnabled,
+            openExternal: () => {
+              const body = [req.text?.trim(), req.caption?.trim()].filter(Boolean).join('\n').trim();
+              return openExternalUrl(buildWhatsAppDirectUrl(req.recipientPhone, body));
+            },
+          },
+        ),
       onFlushed: (item, result) => {
         const mapped = queueMessageMapRef.current.get(item.queueId);
         if (mapped) {
           queueMessageMapRef.current.delete(item.queueId);
           markMessageAsSent(mapped.threadId, mapped.messageId);
+        }
+        const mediaPayload = queueMediaItemsMapRef.current.get(item.queueId);
+        if (mediaPayload) {
+          queueMediaItemsMapRef.current.delete(item.queueId);
+          const shareRes = executeWhatsAppMediaShare({
+            items: mediaPayload,
+            caption: item.caption || item.text,
+            recipientName: item.recipientName,
+            recipientPhone: item.recipientPhone,
+          });
+          setUndoToast((curr) => (curr?.queueId === item.queueId ? null : curr));
+          setVoiceConfirmHint(shareRes.message);
+          return;
         }
         setUndoToast((curr) => (curr?.queueId === item.queueId ? null : curr));
         setVoiceConfirmHint(result.message);
@@ -397,20 +439,61 @@ export function WhatsAppModeWorkspace({
 
   // Live native WhatsApp notification bridge (strictly enforces Phase 01 Privacy Shield)
   useEffect(() => {
+    const mergeIncomingList = (rawList: RawIncomingWaNotification[]) => {
+      if (rawList.length === 0) return;
+      const latestShield = loadExcludedChats();
+      setExcludedChats(latestShield);
+      const valid = rawList
+        .map((item) => normalizeIncomingWaNotification(item, latestShield))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+      if (valid.length === 0) return;
+      setNotifications((prev) => {
+        const merged = new Map<string, (typeof valid)[number]>();
+        for (const item of valid) {
+          merged.set(item.id, item);
+        }
+        for (const existing of prev) {
+          if (!merged.has(existing.id)) {
+            merged.set(existing.id, existing);
+          }
+        }
+        return [...merged.values()].slice(0, 40);
+      });
+    };
+
+    const syncFromNative = () => {
+      if (!isNativeAndroid()) return;
+      const incoming = getIncomingNativeNotifications();
+      mergeIncomingList(
+        incoming.map((n) => ({
+          id: n.id,
+          sender: n.sender,
+          preview: n.preview,
+          time: n.timeLabel,
+          unread: n.unread,
+          notificationKey: n.notificationKey,
+          hasQuickReply: n.hasQuickReply,
+          chatKey: n.chatKey,
+          timestamp: n.timestamp,
+          isGroup: n.isGroup,
+        })),
+      );
+    };
+
     const onNativeWaNotif = (ev: Event) => {
       const detail = (ev as CustomEvent<RawIncomingWaNotification>).detail;
       if (!detail) return;
-      const latestShield = loadExcludedChats();
-      setExcludedChats(latestShield);
-      const normalized = normalizeIncomingWaNotification(detail, latestShield);
-      if (!normalized) return;
-      setNotifications((prev) =>
-        [normalized, ...prev.filter((n) => n.id !== normalized.id)].slice(0, 40),
-      );
+      mergeIncomingList([detail]);
     };
+
+    syncFromNative();
     window.addEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
+    window.addEventListener('focus', syncFromNative);
+    document.addEventListener('visibilitychange', syncFromNative);
     return () => {
       window.removeEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
+      window.removeEventListener('focus', syncFromNative);
+      document.removeEventListener('visibilitychange', syncFromNative);
     };
   }, []);
 
@@ -447,6 +530,7 @@ export function WhatsAppModeWorkspace({
     if (!undoToast) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     if (undoToast.queueId) {
+      queueMediaItemsMapRef.current.delete(undoToast.queueId);
       pendingQueueRef.current?.cancelPending(undoToast.queueId);
     }
     setThreads(undoToast.previousThreads);
@@ -582,12 +666,14 @@ export function WhatsAppModeWorkspace({
       recipientPhone: target?.phone || '',
       threadId: payload.threadId,
       text: labelText,
+      caption: payload.caption.trim() || undefined,
     });
     if (queued?.queueId) {
       queueMessageMapRef.current.set(queued.queueId, {
         threadId: payload.threadId,
         messageId: msgId,
       });
+      queueMediaItemsMapRef.current.set(queued.queueId, payload.items);
     }
     const msg = buildMediaMessagePayload({
       messageId: msgId,
@@ -606,7 +692,7 @@ export function WhatsAppModeWorkspace({
         queueId: queued?.queueId,
         messageId: msg.id,
         threadId: payload.threadId,
-        label: 'Media queued',
+        label: 'Media share queued',
         expiresAtMs: queued?.expiresAtMs ?? now.getTime() + WA_UNDO_WINDOW_MS,
         previousThreads: prev,
       });
@@ -652,13 +738,13 @@ export function WhatsAppModeWorkspace({
         ...prev,
       ].slice(0, 30),
     );
-    setActiveCall({
+    const callRes = executeWhatsAppNativeCall({
       contactName: target.contactName,
       phone: target.phone,
-      initials: target.initials,
-      avatarBg: target.avatarBg,
-      mode,
+      callType: mode,
     });
+    setVoiceConfirmHint(callRes.message);
+    onSpeakFeedback?.(callRes.message);
   };
 
   const handleInlineScheduleSubmit = (e: FormEvent) => {
@@ -1121,6 +1207,26 @@ export function WhatsAppModeWorkspace({
     setContactsNotice(`Deleted ${contact.name}.`);
   };
 
+  const handleSyncPhoneContacts = () => {
+    const synced = executeNativeWhatsAppContactSync();
+    if (!synced.ok) {
+      setContactsNotice(synced.message);
+      return;
+    }
+    const merged = mergeSyncedWaContacts(localContacts, synced.contacts);
+    setLocalContacts(merged.contacts);
+    let nextThreads = [...threadsRef.current];
+    for (const c of synced.contacts.slice(0, 30)) {
+      const ensured = ensureThreadForContact(nextThreads, c.name, c.phone, c.id);
+      nextThreads = ensured.threads;
+    }
+    setThreads(nextThreads);
+    threadsRef.current = nextThreads;
+    setContactsNotice(
+      `Synced ${synced.contacts.length} device contact(s) (${merged.addedCount} added, ${merged.updatedCount} updated).`,
+    );
+  };
+
   const handleClearDemoWaContacts = () => {
     const cleared = clearDemoWaContactsAndThreads(localContacts, threadsRef.current);
     setLocalContacts(cleared.contacts);
@@ -1288,6 +1394,25 @@ export function WhatsAppModeWorkspace({
         </div>
       </header>
 
+      {voiceConfirmHint && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="wa-voice-confirm-banner"
+          className="flex items-center justify-between gap-2 px-3 py-2 bg-[#111b21] border-b border-[#22d3ee]/40 text-xs text-[#22d3ee] shrink-0"
+        >
+          <span className="min-w-0 flex-1 leading-snug">{voiceConfirmHint}</span>
+          <button
+            type="button"
+            onClick={() => setVoiceConfirmHint(null)}
+            aria-label="Dismiss status notice"
+            className="text-[#8696a0] hover:text-white cursor-pointer shrink-0 p-0.5"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Main Split-Pane Layout (Desktop side-by-side, Mobile single pane + slide-in thread) */}
       <div className="relative flex-1 min-h-0 flex w-full overflow-hidden">
         {/* LEFT / PRIMARY HUB PANE */}
@@ -1393,18 +1518,23 @@ export function WhatsAppModeWorkspace({
                                     onClick={() => openThread(notif.threadId)}
                                     className="text-left min-w-0 flex-1 cursor-pointer"
                                   >
-                                    <div className="flex items-center justify-between gap-2 text-xs">
-                                      <span className="font-semibold text-[#e9edef] truncate">
-                                        {notif.sender}
-                                      </span>
-                                      <span className="text-[10px] text-[#8696a0] shrink-0 tabular-nums">
-                                        {notif.timeLabel}
-                                      </span>
-                                    </div>
-                                    <p className="text-xs text-[#d1d7db]/85 truncate mt-0.5">
-                                      {notif.preview}
-                                    </p>
-                                  </button>
+                                      <div className="flex items-center justify-between gap-2 text-xs">
+                                        <span className="font-semibold text-[#e9edef] truncate inline-flex items-center gap-1.5">
+                                          <span className="truncate">{notif.sender}</span>
+                                          {notif.hasQuickReply && (
+                                            <span className="px-1.5 py-0.2 rounded bg-[#00a884]/20 text-[#25d366] text-[9px] font-semibold shrink-0">
+                                              Quick Reply
+                                            </span>
+                                          )}
+                                        </span>
+                                        <span className="text-[10px] text-[#8696a0] shrink-0 tabular-nums">
+                                          {notif.timeLabel}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs text-[#d1d7db]/85 truncate mt-0.5">
+                                        {notif.preview}
+                                      </p>
+                                    </button>
 
                                   <button
                                     type="button"
@@ -1420,13 +1550,69 @@ export function WhatsAppModeWorkspace({
                                   </button>
                                 </div>
 
-                                {/* Inline Quick Reply (Typing + Dual-Mode Mic) */}
+                                {/* Inline Quick Reply (Native RemoteInput when live, or honest Chat Draft fallback) */}
                                 <form
                                   onSubmit={(e) => {
                                     e.preventDefault();
                                     const clean = replyVal.trim();
                                     if (!clean) return;
-                                    sendTextToThread(notif.threadId, clean);
+                                    const matchedThread = threadsRef.current.find(
+                                      (t) =>
+                                        t.id === notif.threadId ||
+                                        t.contactName.toLowerCase() === notif.sender.toLowerCase(),
+                                    );
+                                    const resolvedPhone = notif.phone || matchedThread?.phone || '';
+                                    const replyRes = executeWhatsAppRemoteInputReply(
+                                      {
+                                        notificationKey: notif.notificationKey,
+                                        sender: notif.sender,
+                                        threadId: notif.threadId,
+                                        phone: resolvedPhone,
+                                        replyText: clean,
+                                      },
+                                      {
+                                        excludedChats,
+                                        openDraftFallback: () => {
+                                          if (matchedThread) {
+                                            sendTextToThread(matchedThread.id, clean, {
+                                              contactName: matchedThread.contactName,
+                                              phone: resolvedPhone,
+                                            });
+                                            return true;
+                                          }
+                                          const ensured = ensureThreadForContact(
+                                            threadsRef.current,
+                                            notif.sender,
+                                            resolvedPhone,
+                                            notif.contactId,
+                                          );
+                                          setThreads(ensured.threads);
+                                          threadsRef.current = ensured.threads;
+                                          sendTextToThread(ensured.threadId, clean, {
+                                            contactName: notif.sender,
+                                            phone: resolvedPhone,
+                                          });
+                                          return true;
+                                        },
+                                      },
+                                    );
+                                    if (replyRes.mode === 'native_remote_input_reply') {
+                                      const now = new Date();
+                                      const tid = matchedThread?.id || notif.threadId;
+                                      setThreads((prev) =>
+                                        appendMessageAndBumpThread(prev, tid, {
+                                          id: `msg-${now.getTime()}`,
+                                          threadId: tid,
+                                          sender: 'me',
+                                          type: 'text',
+                                          text: clean,
+                                          timestampMs: now.getTime(),
+                                          timeLabel: formatTimeLabel(now),
+                                          status: 'sent',
+                                        }),
+                                      );
+                                    }
+                                    setVoiceConfirmHint(replyRes.message);
                                     setNotifReplyDrafts((prev) => ({
                                       ...prev,
                                       [notif.id]: '',
@@ -1674,23 +1860,6 @@ export function WhatsAppModeWorkspace({
                           </span>
                         </p>
                       )}
-                    </div>
-                  )}
-
-                  {voiceConfirmHint && (
-                    <div
-                      data-testid="wa-voice-confirm-banner"
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0b141a] border border-[#22d3ee]/40 text-[11px] text-[#22d3ee]"
-                    >
-                      <span className="truncate">{voiceConfirmHint}</span>
-                      <button
-                        type="button"
-                        onClick={() => setVoiceConfirmHint(null)}
-                        aria-label="Dismiss voice hint"
-                        className="text-[#8696a0] hover:text-white cursor-pointer shrink-0"
-                      >
-                        <X className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
                     </div>
                   )}
 
@@ -2513,23 +2682,33 @@ export function WhatsAppModeWorkspace({
                   data-testid="wa-contacts-settings-card"
                   className="rounded-xl bg-[#202c33] p-3.5 space-y-3"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-semibold text-[#e9edef]">WhatsApp Contacts</h3>
                       <p className="text-[11px] text-[#8696a0]">
-                        Add custom contacts (+91 auto-prefixed) or remove any demo contact permanently.
+                        Sync real phone contacts (READ_CONTACTS), add custom numbers (+91 auto), or clear demos.
                       </p>
                     </div>
-                    {localContacts.some((c) => SEED_DEMO_CONTACT_IDS.has(c.id)) && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        data-testid="wa-clear-demo-contacts-btn"
-                        onClick={handleClearDemoWaContacts}
-                        className="px-2.5 py-1 rounded-lg bg-[#111b21] hover:bg-rose-500/15 border border-[#2a3942] hover:border-rose-400/40 text-[11px] font-medium text-rose-300 shrink-0 cursor-pointer"
+                        data-testid="wa-sync-contacts-btn"
+                        onClick={handleSyncPhoneContacts}
+                        className="px-2.5 py-1 rounded-lg bg-[#0b141a] hover:bg-[#005c4b] border border-[#00a884]/50 text-[11px] font-medium text-[#25d366] shrink-0 cursor-pointer"
                       >
-                        Clear Demo Contacts
+                        Sync Phone Contacts
                       </button>
-                    )}
+                      {localContacts.some((c) => SEED_DEMO_CONTACT_IDS.has(c.id)) && (
+                        <button
+                          type="button"
+                          data-testid="wa-clear-demo-contacts-btn"
+                          onClick={handleClearDemoWaContacts}
+                          className="px-2.5 py-1 rounded-lg bg-[#111b21] hover:bg-rose-500/15 border border-[#2a3942] hover:border-rose-400/40 text-[11px] font-medium text-rose-300 shrink-0 cursor-pointer"
+                        >
+                          Clear Demo Contacts
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Add Contact Form */}
@@ -2563,7 +2742,13 @@ export function WhatsAppModeWorkspace({
                   </form>
 
                   {contactsNotice && (
-                    <p className="text-[11px] text-[#22d3ee]">{contactsNotice}</p>
+                    <p
+                      role="status"
+                      data-testid="wa-contacts-notice"
+                      className="text-[11px] text-[#22d3ee]"
+                    >
+                      {contactsNotice}
+                    </p>
                   )}
 
                   {localContacts.length === 0 ? (
@@ -2607,6 +2792,58 @@ export function WhatsAppModeWorkspace({
                       })}
                     </ul>
                   )}
+                </div>
+
+                {/* Native Execution & Accessibility Auto-Send Control */}
+                <div className="rounded-xl bg-[#202c33] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-semibold text-[#e9edef]">
+                        Real WhatsApp Execution &amp; Permissions
+                      </h3>
+                      <p className="text-[11px] text-[#8696a0]">
+                        Optional Accessibility auto-send only activates when Android Accessibility Service is enabled (always blocked on OTP/PIN fields).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={accessibilityAutoSendOptIn}
+                      data-testid="wa-autosend-optin-toggle"
+                      onClick={() => {
+                        const next = !accessibilityAutoSendOptIn;
+                        setAccessibilityAutoSendOptIn(next);
+                        try {
+                          localStorage.setItem('jarvis_wa_accessibility_autosend', String(next));
+                        } catch {
+                          // Ignore storage errors
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer ${
+                        accessibilityAutoSendOptIn
+                          ? 'bg-[#00a884] text-[#0b141a]'
+                          : 'bg-[#111b21] text-[#8696a0] border border-[#2a3942]'
+                      }`}
+                    >
+                      {accessibilityAutoSendOptIn ? 'Auto-Send On' : 'Draft Only'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openNativeNotificationAccessSettings()}
+                      className="py-1.5 px-2 rounded-lg bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
+                    >
+                      Notification Access
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAndroidAppInfoSettings()}
+                      className="py-1.5 px-2 rounded-lg bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] text-[11px] font-medium text-[#e9edef] cursor-pointer"
+                    >
+                      App Permissions
+                    </button>
+                  </div>
                 </div>
 
                 {/* Camera / AR HUD Quick Controls */}
@@ -2806,8 +3043,6 @@ export function WhatsAppModeWorkspace({
         }}
         onSend={handleSendMedia}
       />
-
-      <WhatsAppCallModal call={activeCall} onEndCall={() => setActiveCall(null)} />
 
       {/* 6. Floating Cyan JARVIS Voice Orb */}
       <FloatingJarvisOrb

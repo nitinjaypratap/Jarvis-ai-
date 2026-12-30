@@ -1,17 +1,28 @@
 package com.jarvis.assistant;
 
+import android.Manifest;
 import android.app.NotificationManager;
 import android.app.SearchManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.ContactsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
 import android.view.KeyEvent;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.Locale;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -695,24 +706,150 @@ public final class AppActionExecutor {
         switch (action) {
             case "open": {
                 if (installedPkg == null) {
-                    return buildResult(
+                    return buildWhatsAppResult(
                         false,
                         "APP_NOT_INSTALLED",
+                        "open",
+                        "error",
                         "WhatsApp (or WhatsApp Business) is not installed.",
                         true
                     );
                 }
                 Intent launch = pm.getLaunchIntentForPackage(installedPkg);
                 if (launch != null && tryStartActivity(context, launch)) {
-                    return buildResult(true, "OK", "Opened WhatsApp (" + installedPkg + ").", false);
+                    return buildWhatsAppResult(
+                        true,
+                        "OK",
+                        "open",
+                        "native_draft",
+                        "Opened WhatsApp (" + installedPkg + ").",
+                        false
+                    );
                 }
-                return buildResult(false, "EXECUTION_ERROR", "Unable to launch WhatsApp.", true);
+                return buildWhatsAppResult(
+                    false,
+                    "EXECUTION_ERROR",
+                    "open",
+                    "error",
+                    "Unable to launch WhatsApp.",
+                    true
+                );
             }
-            case "draft_message": {
+
+            case "voice_call":
+            case "video_call": {
+                boolean isVideo = "video_call".equals(action);
                 if (installedPkg == null) {
-                    return buildResult(
+                    return buildWhatsAppResult(
                         false,
                         "APP_NOT_INSTALLED",
+                        action,
+                        "error",
+                        "WhatsApp (or WhatsApp Business) is not installed.",
+                        true
+                    );
+                }
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    return buildWhatsAppResult(
+                        false,
+                        "PERMISSION_REQUIRED",
+                        action,
+                        "permission_required",
+                        "Contacts permission is required to place a WhatsApp "
+                            + (isVideo ? "video" : "voice") + " call.",
+                        true
+                    );
+                }
+
+                String recipient = params != null ? params.optString("recipient", "").trim() : "";
+                String rawPhone = params != null ? params.optString("phone", "").trim() : "";
+                String digits = normalizeWaDigits(rawPhone);
+                String mimeType = isVideo
+                    ? "vnd.android.cursor.item/vnd.com.whatsapp.video.call"
+                    : "vnd.android.cursor.item/vnd.com.whatsapp.voip.call";
+
+                long dataId = findWhatsAppCallDataId(context, mimeType, digits, recipient);
+                if (dataId > 0) {
+                    Uri callUri = Uri.parse("content://com.android.contacts/data/" + dataId);
+                    Intent callIntent = new Intent(Intent.ACTION_VIEW);
+                    callIntent.setDataAndType(callUri, mimeType);
+                    callIntent.setPackage(installedPkg);
+                    if (tryStartActivity(context, callIntent)) {
+                        return buildWhatsAppResult(
+                            true,
+                            "OK",
+                            action,
+                            "native_call",
+                            "Started WhatsApp " + (isVideo ? "video" : "voice") + " call with "
+                                + (!recipient.isEmpty() ? recipient : (!digits.isEmpty() ? "+" + digits : "contact")) + ".",
+                            false
+                        );
+                    }
+                    // Retry WhatsApp Business if primary WhatsApp package failed
+                    if (PKG_WHATSAPP.equals(installedPkg) && pm.getLaunchIntentForPackage(PKG_WHATSAPP_BUSINESS) != null) {
+                        Intent bizIntent = new Intent(Intent.ACTION_VIEW);
+                        bizIntent.setDataAndType(callUri, mimeType);
+                        bizIntent.setPackage(PKG_WHATSAPP_BUSINESS);
+                        if (tryStartActivity(context, bizIntent)) {
+                            return buildWhatsAppResult(
+                                true,
+                                "OK",
+                                action,
+                                "native_call",
+                                "Started WhatsApp Business " + (isVideo ? "video" : "voice") + " call.",
+                                false
+                            );
+                        }
+                    }
+                }
+
+                // Graceful honest fallback: open real WhatsApp chat so user can tap Call
+                if (digits.length() >= 8) {
+                    Uri chatUri = Uri.parse("https://api.whatsapp.com/send?phone=" + digits);
+                    Intent chatIntent = new Intent(Intent.ACTION_VIEW, chatUri);
+                    chatIntent.setPackage(installedPkg);
+                    if (tryStartActivity(context, chatIntent) || tryStartActivity(context, new Intent(Intent.ACTION_VIEW, chatUri))) {
+                        return buildWhatsAppResult(
+                            true,
+                            "OK",
+                            action,
+                            "chat_fallback",
+                            "Opened chat — tap Call inside WhatsApp (synced WhatsApp call shortcut unavailable for this contact).",
+                            false
+                        );
+                    }
+                }
+
+                Intent launch = pm.getLaunchIntentForPackage(installedPkg);
+                if (launch != null && tryStartActivity(context, launch)) {
+                    return buildWhatsAppResult(
+                        true,
+                        "OK",
+                        action,
+                        "chat_fallback",
+                        "Opened WhatsApp — select " + (!recipient.isEmpty() ? recipient : "contact") + " and tap Call.",
+                        false
+                    );
+                }
+
+                return buildWhatsAppResult(
+                    false,
+                    "EXECUTION_ERROR",
+                    action,
+                    "error",
+                    "Could not open WhatsApp call or chat fallback.",
+                    true
+                );
+            }
+
+            case "draft_message": {
+                if (installedPkg == null) {
+                    return buildWhatsAppResult(
+                        false,
+                        "APP_NOT_INSTALLED",
+                        action,
+                        "error",
                         "WhatsApp (or WhatsApp Business) is not installed.",
                         true
                     );
@@ -720,60 +857,327 @@ public final class AppActionExecutor {
 
                 String message = params != null ? params.optString("message", "").trim() : "";
                 String recipient = params != null ? params.optString("recipient", "").trim() : "";
+                String rawPhone = params != null ? params.optString("phone", "").trim() : "";
+                String digits = normalizeWaDigits(rawPhone);
+                boolean wantsAutoSend = params != null && params.optBoolean("autoSend", false);
                 String draftLabel = recipient.isEmpty()
                     ? "pre-filled WhatsApp composer"
-                    : "WhatsApp draft for " + recipient + " (select contact & tap Send manually)";
+                    : "WhatsApp draft for " + recipient;
 
-                // Prefer ACTION_SEND text/plain directly to WhatsApp so it ALWAYS pre-fills without auto-sending
-                Intent sendIntent = new Intent(Intent.ACTION_SEND);
-                sendIntent.setType("text/plain");
-                sendIntent.setPackage(installedPkg);
-                if (!message.isEmpty()) {
-                    sendIntent.putExtra(Intent.EXTRA_TEXT, message);
+                boolean opened = false;
+                if (digits.length() >= 8) {
+                    String url = message.isEmpty()
+                        ? "https://api.whatsapp.com/send?phone=" + digits
+                        : "https://api.whatsapp.com/send?phone=" + digits + "&text=" + Uri.encode(message);
+                    Intent directView = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    directView.setPackage(installedPkg);
+                    opened = tryStartActivity(context, directView);
                 }
-                if (tryStartActivity(context, sendIntent)) {
-                    return buildResult(
+
+                if (!opened) {
+                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                    sendIntent.setType("text/plain");
+                    sendIntent.setPackage(installedPkg);
+                    if (!message.isEmpty()) {
+                        sendIntent.putExtra(Intent.EXTRA_TEXT, message);
+                    }
+                    opened = tryStartActivity(context, sendIntent);
+                }
+
+                if (!opened) {
+                    String encodedText = Uri.encode(message);
+                    Uri waUri = Uri.parse(
+                        message.isEmpty()
+                            ? "https://api.whatsapp.com/send"
+                            : "https://api.whatsapp.com/send?text=" + encodedText
+                    );
+                    Intent viewIntent = new Intent(Intent.ACTION_VIEW, waUri);
+                    viewIntent.setPackage(installedPkg);
+                    opened = tryStartActivity(context, viewIntent);
+                }
+
+                if (!opened) {
+                    return buildWhatsAppResult(
+                        false,
+                        "EXECUTION_ERROR",
+                        action,
+                        "error",
+                        "Could not open WhatsApp message composer.",
+                        true
+                    );
+                }
+
+                boolean canAutoSend = wantsAutoSend
+                    && JarvisAccessibilityService.isAccessibilityEnabledInSettings(context)
+                    && JarvisAccessibilityService.isServiceConnected();
+                if (canAutoSend && !message.isEmpty()) {
+                    JarvisAccessibilityService.armWhatsAppAutoSend();
+                    return buildWhatsAppResult(
                         true,
                         "OK",
-                        "Opened " + draftLabel + ". Auto-send is disabled by safety policy.",
+                        action,
+                        "accessibility_sent",
+                        "Opened " + draftLabel + " & armed Accessibility auto-send (blocked on sensitive fields).",
                         false
                     );
                 }
 
-                // Fallback to official wa.me / api.whatsapp.com deep link (still opens composer only)
-                String encodedText = Uri.encode(message);
-                Uri waUri = Uri.parse(
-                    message.isEmpty()
-                        ? "https://api.whatsapp.com/send"
-                        : "https://api.whatsapp.com/send?text=" + encodedText
+                return buildWhatsAppResult(
+                    true,
+                    "OK",
+                    action,
+                    "native_draft",
+                    "Opened " + draftLabel + " — tap Send inside WhatsApp.",
+                    false
                 );
-                Intent viewIntent = new Intent(Intent.ACTION_VIEW, waUri);
-                viewIntent.setPackage(installedPkg);
-                if (tryStartActivity(context, viewIntent)) {
-                    return buildResult(
+            }
+
+            case "share_media": {
+                if (installedPkg == null) {
+                    return buildWhatsAppResult(
+                        false,
+                        "APP_NOT_INSTALLED",
+                        action,
+                        "error",
+                        "WhatsApp (or WhatsApp Business) is not installed.",
+                        true
+                    );
+                }
+
+                String caption = params != null ? params.optString("caption", "").trim() : "";
+                String recipient = params != null ? params.optString("recipient", "").trim() : "";
+                JSONArray mediaArray = params != null ? params.optJSONArray("mediaItems") : null;
+                ArrayList<Uri> uris = new ArrayList<>();
+                boolean hasVideo = false;
+                boolean hasImage = false;
+
+                if (mediaArray != null) {
+                    for (int i = 0; i < mediaArray.length() && i < 10; i++) {
+                        JSONObject itemObj = mediaArray.optJSONObject(i);
+                        if (itemObj == null) continue;
+                        String rawUrl = itemObj.optString("url", "").trim();
+                        String kind = itemObj.optString("kind", "photo").trim().toLowerCase(Locale.US);
+                        if ("video".equals(kind) || rawUrl.startsWith("data:video/") || rawUrl.endsWith(".mp4")) {
+                            hasVideo = true;
+                        } else {
+                            hasImage = true;
+                        }
+                        Uri resolved = materializeMediaUri(context, rawUrl, i, kind);
+                        if (resolved != null) {
+                            uris.add(resolved);
+                        }
+                    }
+                }
+
+                if (uris.isEmpty()) {
+                    return buildWhatsAppResult(
+                        false,
+                        "EXECUTION_ERROR",
+                        action,
+                        "error",
+                        "No device photo or video file was available to share with WhatsApp.",
+                        true
+                    );
+                }
+
+                String mime = (hasVideo && hasImage)
+                    ? "*/*"
+                    : (hasVideo ? "video/*" : "image/*");
+
+                Intent shareIntent;
+                if (uris.size() == 1) {
+                    shareIntent = new Intent(Intent.ACTION_SEND);
+                    shareIntent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                } else {
+                    shareIntent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    shareIntent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                }
+                shareIntent.setType(mime);
+                shareIntent.setPackage(installedPkg);
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (!caption.isEmpty()) {
+                    shareIntent.putExtra(Intent.EXTRA_TEXT, caption);
+                }
+
+                if (tryStartActivity(context, shareIntent)) {
+                    String targetLabel = !recipient.isEmpty() ? " to " + recipient : "";
+                    return buildWhatsAppResult(
                         true,
                         "OK",
-                        "Opened " + draftLabel + " via deep link. Auto-send is disabled by safety policy.",
+                        action,
+                        "native_media_share",
+                        "Shared " + uris.size() + " media item(s)" + targetLabel + " to WhatsApp — confirm send inside WhatsApp.",
                         false
                     );
                 }
 
-                return buildResult(
+                return buildWhatsAppResult(
                     false,
                     "EXECUTION_ERROR",
-                    "Could not open WhatsApp message composer.",
+                    action,
+                    "error",
+                    "WhatsApp could not open media share sheet.",
                     true
                 );
             }
+
             default:
-                // Never implement delete-chat or silent background send
-                return buildResult(
+                return buildWhatsAppResult(
                     false,
                     "UNSUPPORTED_ACTION",
-                    "WhatsApp action \"" + action + "\" is not allowlisted (only open & draft_message are permitted).",
+                    action,
+                    "error",
+                    "WhatsApp action \"" + action + "\" is not allowlisted.",
                     true
                 );
         }
+    }
+
+    private static String normalizeWaDigits(String rawPhone) {
+        if (rawPhone == null) return "";
+        String digits = rawPhone.replaceAll("[^0-9]", "");
+        if (digits.length() == 10) {
+            return "91" + digits;
+        }
+        if (digits.length() == 11 && digits.startsWith("0")) {
+            return "91" + digits.substring(1);
+        }
+        return digits;
+    }
+
+    private static long findWhatsAppCallDataId(
+        Context context,
+        String mimeType,
+        String normalizedDigits,
+        String recipientName
+    ) {
+        String[] projection = new String[] {
+            ContactsContract.Data._ID,
+            ContactsContract.Data.DISPLAY_NAME,
+            ContactsContract.Data.DATA1,
+            ContactsContract.Data.DATA3
+        };
+        String selection = ContactsContract.Data.MIMETYPE + " = ?";
+        String[] selectionArgs = new String[] { mimeType };
+        String cleanName = recipientName != null ? recipientName.trim().toLowerCase(Locale.US) : "";
+        String tailDigits = normalizedDigits.length() >= 8
+            ? normalizedDigits.substring(Math.max(0, normalizedDigits.length() - 10))
+            : "";
+
+        try (Cursor cursor = context.getContentResolver().query(
+            ContactsContract.Data.CONTENT_URI,
+            projection,
+            selection,
+            selectionArgs,
+            null
+        )) {
+            if (cursor == null) return -1L;
+            int idIdx = cursor.getColumnIndex(ContactsContract.Data._ID);
+            int nameIdx = cursor.getColumnIndex(ContactsContract.Data.DISPLAY_NAME);
+            int d1Idx = cursor.getColumnIndex(ContactsContract.Data.DATA1);
+            int d3Idx = cursor.getColumnIndex(ContactsContract.Data.DATA3);
+
+            long nameFallbackId = -1L;
+            while (cursor.moveToNext()) {
+                long rowId = idIdx >= 0 ? cursor.getLong(idIdx) : -1L;
+                if (rowId <= 0) continue;
+
+                String display = nameIdx >= 0 && cursor.getString(nameIdx) != null
+                    ? cursor.getString(nameIdx).trim().toLowerCase(Locale.US)
+                    : "";
+                String d1 = d1Idx >= 0 && cursor.getString(d1Idx) != null
+                    ? cursor.getString(d1Idx).replaceAll("[^0-9]", "")
+                    : "";
+                String d3 = d3Idx >= 0 && cursor.getString(d3Idx) != null
+                    ? cursor.getString(d3Idx).replaceAll("[^0-9]", "")
+                    : "";
+
+                if (!tailDigits.isEmpty()) {
+                    if (d1.endsWith(tailDigits) || d3.endsWith(tailDigits)) {
+                        return rowId;
+                    }
+                }
+                if (!cleanName.isEmpty() && !display.isEmpty()) {
+                    if (display.equals(cleanName)) {
+                        return rowId;
+                    }
+                    if (nameFallbackId < 0 && display.contains(cleanName)) {
+                        nameFallbackId = rowId;
+                    }
+                }
+            }
+            return nameFallbackId;
+        } catch (SecurityException ignored) {
+            return -1L;
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    private static Uri materializeMediaUri(
+        Context context,
+        String rawUrl,
+        int index,
+        String kind
+    ) {
+        if (rawUrl == null || rawUrl.isEmpty()) return null;
+        try {
+            if (rawUrl.startsWith("content://")) {
+                return Uri.parse(rawUrl);
+            }
+            if (rawUrl.startsWith("data:")) {
+                int commaIdx = rawUrl.indexOf(',');
+                if (commaIdx <= 0) return null;
+                String header = rawUrl.substring(5, commaIdx).toLowerCase(Locale.US);
+                if (!header.contains(";base64")) return null;
+                String mimePart = header.split(";")[0];
+                String ext = ".jpg";
+                if (mimePart.contains("png")) ext = ".png";
+                else if (mimePart.contains("webp")) ext = ".webp";
+                else if (mimePart.contains("mp4") || "video".equals(kind)) ext = ".mp4";
+
+                byte[] bytes = Base64.decode(rawUrl.substring(commaIdx + 1), Base64.DEFAULT);
+                File dir = new File(context.getCacheDir(), "wa_share");
+                if (!dir.exists()) {
+                    dir.mkdirs();
+                }
+                File outFile = new File(dir, "jarvis_wa_" + System.currentTimeMillis() + "_" + index + ext);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                return FileProvider.getUriForFile(
+                    context,
+                    context.getPackageName() + ".fileprovider",
+                    outFile
+                );
+            }
+
+            String filePath = null;
+            if (rawUrl.startsWith("file://")) {
+                filePath = Uri.parse(rawUrl).getPath();
+            } else if (rawUrl.startsWith("/_capacitor_file_/")) {
+                filePath = rawUrl.substring("/_capacitor_file_".length());
+            } else if (rawUrl.startsWith("_capacitor_file_/")) {
+                filePath = rawUrl.substring("_capacitor_file_".length());
+            } else if (rawUrl.startsWith("/") && new File(rawUrl).exists()) {
+                filePath = rawUrl;
+            }
+
+            if (filePath != null && !filePath.isEmpty()) {
+                File f = new File(filePath);
+                if (f.exists() && f.isFile()) {
+                    return FileProvider.getUriForFile(
+                        context,
+                        context.getPackageName() + ".fileprovider",
+                        f
+                    );
+                }
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+        return null;
     }
 
     private static String resolveWhatsAppPackage(PackageManager pm) {
@@ -798,6 +1202,28 @@ public final class AppActionExecutor {
             return false;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    private static String buildWhatsAppResult(
+        boolean ok,
+        String status,
+        String action,
+        String mode,
+        String message,
+        boolean fallbackNeeded
+    ) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", ok);
+            obj.put("status", status);
+            obj.put("action", action);
+            obj.put("mode", mode);
+            obj.put("message", message);
+            obj.put("fallbackNeeded", fallbackNeeded);
+            return obj.toString();
+        } catch (Throwable ignored) {
+            return "{\"ok\":false,\"status\":\"EXECUTION_ERROR\",\"action\":\"" + action + "\",\"mode\":\"error\",\"message\":\"JSON serialization error\",\"fallbackNeeded\":true}";
         }
     }
 

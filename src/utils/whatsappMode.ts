@@ -114,6 +114,8 @@ export interface WaNotificationItem {
   timeLabel: string;
   unread: boolean;
   isGroup?: boolean;
+  notificationKey?: string;
+  hasQuickReply?: boolean;
 }
 
 export const SMART_QUICK_REPLIES = [
@@ -1048,6 +1050,51 @@ export function addPersistentWaContact(
   const next = [created, ...existing];
   savePersistentWaContacts(next, storage);
   return { contacts: next, created };
+}
+
+export function mergeSyncedWaContacts(
+  existing: readonly JarvisContact[],
+  synced: readonly JarvisContact[],
+  storage?: WaStorageLike,
+): { contacts: JarvisContact[]; addedCount: number; updatedCount: number } {
+  const byDigits = new Map<string, JarvisContact>();
+  const ordered: JarvisContact[] = [];
+
+  for (const c of existing) {
+    const digits = normalizeIndianPhone(c.phone).digits || c.phone.replace(/[^\d]/g, '');
+    if (digits) byDigits.set(digits, c);
+    ordered.push(c);
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  for (const incoming of synced) {
+    const norm = normalizeIndianPhone(incoming.phone);
+    const digits = norm.digits || incoming.phone.replace(/[^\d]/g, '');
+    if (!digits) continue;
+    const match = byDigits.get(digits);
+    if (match) {
+      if (match.name === match.phone && incoming.name && incoming.name !== match.name) {
+        const idx = ordered.findIndex((item) => item.id === match.id);
+        if (idx >= 0) {
+          ordered[idx] = { ...match, name: incoming.name, whatsappAvailable: true };
+          updatedCount += 1;
+        }
+      }
+      continue;
+    }
+    const normalizedContact: JarvisContact = {
+      ...incoming,
+      phone: norm.isPhone ? norm.e164 : incoming.phone,
+      whatsappAvailable: incoming.whatsappAvailable ?? true,
+    };
+    byDigits.set(digits, normalizedContact);
+    ordered.push(normalizedContact);
+    addedCount += 1;
+  }
+
+  savePersistentWaContacts(ordered, storage);
+  return { contacts: ordered, addedCount, updatedCount };
 }
 
 export function deletePersistentWaContact(

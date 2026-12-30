@@ -38,6 +38,8 @@ interface JarvisNativeInterface {
   openNotificationAccessSettings?: () => boolean;
   getIncomingNotifications?: () => string;
   markIncomingNotificationRead?: (id: string) => void;
+  replyToWhatsAppNotification?: (notificationKey: string, replyText: string) => string;
+  syncWhatsAppContacts?: () => string;
   setExcludedChats?: (sendersJson: string, idsJson: string) => void;
   getExcludedChatSenders?: () => string;
   getExcludedChatIds?: () => string;
@@ -775,6 +777,44 @@ export function markIncomingNativeNotificationRead(id: string): void {
     } catch {
       // Ignore
     }
+  }
+}
+
+export function replyToNativeWhatsAppNotification(
+  notificationKey: string,
+  replyText: string,
+): string | null {
+  if (typeof window === 'undefined' || !window.JarvisNative?.replyToWhatsAppNotification) {
+    return null;
+  }
+  try {
+    const res = window.JarvisNative.replyToWhatsAppNotification(notificationKey, replyText);
+    return typeof res === 'string' ? res : null;
+  } catch {
+    return JSON.stringify({
+      ok: false,
+      action: 'remote_input_reply',
+      mode: 'error',
+      message: 'Failed to invoke native notification quick reply.',
+    });
+  }
+}
+
+export function syncNativeWhatsAppContacts(): string | null {
+  if (typeof window === 'undefined' || !window.JarvisNative?.syncWhatsAppContacts) {
+    return null;
+  }
+  try {
+    const res = window.JarvisNative.syncWhatsAppContacts();
+    return typeof res === 'string' ? res : null;
+  } catch {
+    return JSON.stringify({
+      ok: false,
+      action: 'sync_contacts',
+      mode: 'error',
+      message: 'Failed to invoke native ContactsContract sync.',
+      contacts: [],
+    });
   }
 }
 

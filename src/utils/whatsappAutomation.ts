@@ -65,20 +65,23 @@ export interface WaDispatchRequest {
   readonly caption?: string;
   readonly mediaRef?: string;
   readonly openOnly?: boolean;
+  readonly autoSend?: boolean;
 }
 
 export interface WaDispatchResult {
   readonly ok: boolean;
   readonly status: WaDispatchStatus;
+  readonly mode?: string;
   readonly message: string;
   readonly url?: string;
-  readonly autoSent: false;
+  readonly autoSent: boolean;
 }
 
 export interface WaDispatchDeps {
   readonly isNativeAvailable?: () => boolean;
   readonly executeNative?: (payloadJson: string) => string | null;
   readonly openExternal?: (url: string) => boolean;
+  readonly isAccessibilityEnabled?: () => boolean;
 }
 
 export interface PendingWhatsAppItem {
@@ -132,6 +135,9 @@ export interface RawIncomingWaNotification {
   readonly preview?: string;
   readonly conversationTitle?: string;
   readonly chatId?: string;
+  readonly chatKey?: string;
+  readonly notificationKey?: string;
+  readonly hasQuickReply?: boolean;
   readonly phone?: string;
   readonly timestamp?: number;
   readonly isGroup?: boolean;
@@ -356,11 +362,14 @@ export function dispatchWhatsAppDraft(
 
   if (isNative()) {
     const action = req.openOnly ? 'open' : 'draft_message';
-    const params: Record<string, string> = {};
+    const allowAutoSend = Boolean(req.autoSend && deps.isAccessibilityEnabled?.());
+    const params: Record<string, string | boolean> = {};
     if (!req.openOnly) {
       if (body) params.message = body;
       if (recipientLabel) params.recipient = recipientLabel;
+      if (req.recipientPhone?.trim()) params.phone = req.recipientPhone.trim();
       if (req.mediaRef) params.mediaRef = req.mediaRef;
+      if (allowAutoSend) params.autoSend = true;
     }
     const payload = JSON.stringify({
       appId: 'com.whatsapp',
@@ -375,23 +384,27 @@ export function dispatchWhatsAppDraft(
           ok?: boolean;
           message?: string;
           status?: string;
+          mode?: string;
         };
         if (parsed.ok) {
+          const isAccessibilitySent = parsed.mode === 'accessibility_sent';
           return {
             ok: true,
             status: req.openOnly ? 'draft_opened' : 'pending_user_send',
+            mode: parsed.mode || (req.openOnly ? 'native_draft' : 'native_draft'),
             message:
               parsed.message?.trim() ||
               (req.openOnly
                 ? 'Opened WhatsApp.'
                 : `Opened WhatsApp draft for ${recipientLabel || 'recipient'} — tap Send manually.`),
             url: fallbackUrl,
-            autoSent: false,
+            autoSent: isAccessibilitySent,
           };
         }
         return {
           ok: false,
           status: 'failed',
+          mode: parsed.mode || 'error',
           message: parsed.message?.trim() || 'Native WhatsApp draft intent failed.',
           url: fallbackUrl,
           autoSent: false,
@@ -709,7 +722,8 @@ export function normalizeIncomingWaNotification(
     return null;
   }
 
-  const chatId = raw.chatId || raw.conversationTitle || '';
+  const chatId = raw.chatId || raw.chatKey || raw.conversationTitle || '';
+  const notifKey = (raw.notificationKey || raw.chatKey || '').trim() || undefined;
   // Respect Phase 01 Privacy Shield strictly
   if (isChatExcluded({ sender, chatId }, excludedChats)) {
     return null;
@@ -728,6 +742,8 @@ export function normalizeIncomingWaNotification(
     timeLabel: formatTimeLabel(new Date(ts)),
     unread: true,
     isGroup: Boolean(raw.isGroup || (raw.conversationTitle && raw.conversationTitle !== sender)),
+    ...(notifKey ? { notificationKey: notifKey } : {}),
+    ...(raw.hasQuickReply !== undefined ? { hasQuickReply: Boolean(raw.hasQuickReply) } : {}),
   };
 }
 

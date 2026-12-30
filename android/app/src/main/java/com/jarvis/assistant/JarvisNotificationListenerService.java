@@ -1,15 +1,22 @@
 package com.jarvis.assistant;
 
 import android.app.Notification;
+import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -22,6 +29,29 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
     private static final int MAX_ITEMS = 25;
     private static final int MAX_EXCLUDED_ENTRIES = 100;
 
+    private static final class QuickReplyTarget {
+        final String notificationKey;
+        final String sender;
+        final String packageName;
+        final PendingIntent actionIntent;
+        final RemoteInput[] remoteInputs;
+
+        QuickReplyTarget(
+            String notificationKey,
+            String sender,
+            String packageName,
+            PendingIntent actionIntent,
+            RemoteInput[] remoteInputs
+        ) {
+            this.notificationKey = notificationKey;
+            this.sender = sender;
+            this.packageName = packageName;
+            this.actionIntent = actionIntent;
+            this.remoteInputs = remoteInputs;
+        }
+    }
+
+    private static final Map<String, QuickReplyTarget> quickReplyTargets = new ConcurrentHashMap<>();
     private static volatile ListenerCallback activeCallback;
     private static volatile CallCallback activeCallCallback;
 
@@ -135,6 +165,10 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
                 if (isExcludedChat(context, sender, id) || (!chatKey.isEmpty() && isExcludedChat(context, sender, chatKey))) {
                     continue;
                 }
+                if (!chatKey.isEmpty()) {
+                    obj.put("notificationKey", chatKey);
+                    obj.put("hasQuickReply", quickReplyTargets.containsKey(chatKey));
+                }
                 filtered.put(obj);
             }
             return filtered.toString();
@@ -160,6 +194,153 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
         }
     }
 
+    public static boolean isNotificationListenerEnabled(Context context) {
+        if (context == null) return false;
+        try {
+            String flat = Settings.Secure.getString(
+                context.getContentResolver(),
+                "enabled_notification_listeners"
+            );
+            return flat != null && flat.contains(
+                context.getPackageName() + "/" + JarvisNotificationListenerService.class.getName()
+            );
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Phase 13 — Executes a real inline RemoteInput reply against an active WhatsApp notification.
+     * Strictly respects Phase 01 Privacy Shield and returns an honest structured mode result.
+     */
+    public static String replyToWhatsAppNotification(
+        Context context,
+        String notificationKey,
+        String replyText
+    ) {
+        if (context == null) {
+            return buildReplyResult(false, "error", "Android context unavailable.");
+        }
+        String cleanReply = replyText != null ? replyText.trim() : "";
+        if (cleanReply.isEmpty()) {
+            return buildReplyResult(false, "error", "Reply text cannot be empty.");
+        }
+        if (!isNotificationListenerEnabled(context)) {
+            return buildReplyResult(
+                false,
+                "permission_required",
+                "Notification Access is not enabled for JARVIS. Opening fallback chat draft instead."
+            );
+        }
+        String key = notificationKey != null ? notificationKey.trim() : "";
+        if (key.isEmpty()) {
+            return buildReplyResult(
+                false,
+                "chat_fallback",
+                "Notification key unavailable for inline quick reply — open WhatsApp chat draft."
+            );
+        }
+        QuickReplyTarget target = quickReplyTargets.get(key);
+        if (target == null || target.actionIntent == null || target.remoteInputs == null || target.remoteInputs.length == 0) {
+            return buildReplyResult(
+                false,
+                "chat_fallback",
+                "WhatsApp notification quick-reply expired or unavailable — open WhatsApp chat draft."
+            );
+        }
+        if (isExcludedChat(context, target.sender, key)) {
+            return buildReplyResult(
+                false,
+                "error",
+                "Blocked by Phase 01 Privacy Shield for this contact."
+            );
+        }
+
+        try {
+            Intent localIntent = new Intent();
+            localIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Bundle resultsBundle = new Bundle();
+            for (RemoteInput ri : target.remoteInputs) {
+                if (ri != null && ri.getResultKey() != null) {
+                    resultsBundle.putCharSequence(ri.getResultKey(), cleanReply);
+                }
+            }
+            RemoteInput.addResultsToIntent(target.remoteInputs, localIntent, resultsBundle);
+            target.actionIntent.send(context, 0, localIntent);
+            quickReplyTargets.remove(key);
+            return buildReplyResult(
+                true,
+                "native_remote_input_reply",
+                "Sent reply directly to " + target.sender + " via WhatsApp notification."
+            );
+        } catch (PendingIntent.CanceledException ce) {
+            quickReplyTargets.remove(key);
+            return buildReplyResult(
+                false,
+                "chat_fallback",
+                "Notification quick-reply expired — opening WhatsApp chat draft instead."
+            );
+        } catch (Throwable t) {
+            return buildReplyResult(
+                false,
+                "chat_fallback",
+                "Inline notification reply unavailable (" + (t.getMessage() != null ? t.getMessage() : "error") + ") — opening chat draft."
+            );
+        }
+    }
+
+    private static String buildReplyResult(boolean ok, String mode, String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", ok);
+            obj.put("action", "remote_input_reply");
+            obj.put("mode", mode);
+            obj.put("message", message);
+            obj.put("fallbackNeeded", !ok);
+            return obj.toString();
+        } catch (Exception ignored) {
+            return "{\"ok\":false,\"action\":\"remote_input_reply\",\"mode\":\"error\",\"message\":\"Serialization error\"}";
+        }
+    }
+
+    private static QuickReplyTarget extractQuickReplyTarget(
+        StatusBarNotification sbn,
+        Notification notification,
+        String sender
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT_WATCH) {
+            return null;
+        }
+        String key = sbn.getKey();
+        if (key == null || key.isEmpty() || notification.actions == null) {
+            return null;
+        }
+        for (Notification.Action action : notification.actions) {
+            if (action == null || action.actionIntent == null) continue;
+            RemoteInput[] remoteInputs = action.getRemoteInputs();
+            if (remoteInputs == null || remoteInputs.length == 0) continue;
+            for (RemoteInput ri : remoteInputs) {
+                if (ri != null && ri.getAllowFreeFormInput()) {
+                    return new QuickReplyTarget(
+                        key,
+                        sender,
+                        sbn.getPackageName(),
+                        action.actionIntent,
+                        remoteInputs
+                    );
+                }
+            }
+            return new QuickReplyTarget(
+                key,
+                sender,
+                sbn.getPackageName(),
+                action.actionIntent,
+                remoteInputs
+            );
+        }
+        return null;
+    }
+
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
@@ -178,6 +359,13 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         handleStatusBarNotification(sbn, true);
+    }
+
+    @Override
+    public void onNotificationRemoved(StatusBarNotification sbn) {
+        if (sbn != null && sbn.getKey() != null) {
+            quickReplyTargets.remove(sbn.getKey());
+        }
     }
 
     private void handleStatusBarNotification(StatusBarNotification sbn, boolean notifyLive) {
@@ -242,19 +430,35 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
         // Privacy Shield: drop excluded OTP/bank/private chats before storing or dispatching
         if (isExcludedChat(getApplicationContext(), sender, chatKey)
             || isExcludedChat(getApplicationContext(), sender, id)) {
+            if (!chatKey.isEmpty()) {
+                quickReplyTargets.remove(chatKey);
+            }
             return;
+        }
+
+        QuickReplyTarget replyTarget = extractQuickReplyTarget(sbn, notification, sender);
+        if (!chatKey.isEmpty()) {
+            if (replyTarget != null) {
+                quickReplyTargets.put(chatKey, replyTarget);
+            } else {
+                quickReplyTargets.remove(chatKey);
+            }
         }
 
         try {
             JSONObject item = new JSONObject();
             item.put("id", id);
             item.put("app", "WhatsApp");
+            item.put("packageName", pkg);
             item.put("sender", sender);
             item.put("preview", preview);
             item.put("timeLabel", timeLabel);
+            item.put("timestamp", postTime);
             item.put("unread", true);
+            item.put("hasQuickReply", replyTarget != null);
             if (!chatKey.isEmpty()) {
                 item.put("chatKey", chatKey);
+                item.put("notificationKey", chatKey);
             }
 
             saveItem(getApplicationContext(), item);

@@ -1214,6 +1214,15 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String replyToWhatsAppNotification(String notificationKey, String replyText) {
+            return JarvisNotificationListenerService.replyToWhatsAppNotification(
+                getApplicationContext(),
+                notificationKey,
+                replyText
+            );
+        }
+
+        @JavascriptInterface
         public void setExcludedChats(String sendersJson, String idsJson) {
             JarvisNotificationListenerService.setExcludedChats(getApplicationContext(), sendersJson, idsJson);
         }
@@ -1689,6 +1698,113 @@ public class MainActivity extends BridgeActivity {
                 // Return partial/empty array
             }
             return results.toString();
+        }
+
+        @JavascriptInterface
+        public String syncWhatsAppContacts() {
+            JSONObject out = new JSONObject();
+            JSONArray contactsArr = new JSONArray();
+            try {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_CONTACTS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    pendingContactPickerAfterPermission = false;
+                    runOnUiThread(() -> contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS));
+                    out.put("ok", false);
+                    out.put("action", "sync_contacts");
+                    out.put("mode", "permission_required");
+                    out.put("message", "Contacts permission requested. Allow Contacts access and tap Sync again.");
+                    out.put("contacts", contactsArr);
+                    return out.toString();
+                }
+
+                // First collect contactIds known to have WhatsApp rows in ContactsContract.Data
+                java.util.Set<String> waContactIds = new java.util.HashSet<>();
+                try (Cursor waCursor = getContentResolver().query(
+                    ContactsContract.Data.CONTENT_URI,
+                    new String[] { ContactsContract.Data.CONTACT_ID, ContactsContract.Data.MIMETYPE },
+                    ContactsContract.Data.MIMETYPE + " LIKE ?",
+                    new String[] { "vnd.android.cursor.item/vnd.com.whatsapp%" },
+                    null
+                )) {
+                    if (waCursor != null) {
+                        int cIdIdx = waCursor.getColumnIndex(ContactsContract.Data.CONTACT_ID);
+                        while (waCursor.moveToNext()) {
+                            String cid = cIdIdx >= 0 ? waCursor.getString(cIdIdx) : "";
+                            if (cid != null && !cid.isEmpty()) {
+                                waContactIds.add(cid);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Fallback to general Phone contacts if WA MIME lookup fails
+                }
+
+                String[] projection = new String[] {
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.TYPE,
+                    ContactsContract.CommonDataKinds.Phone.LABEL
+                };
+                Map<String, JSONObject> seen = new LinkedHashMap<>();
+                try (Cursor cursor = getContentResolver().query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                )) {
+                    if (cursor != null) {
+                        int idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID);
+                        int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                        int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                        int typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE);
+                        int labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL);
+
+                        while (cursor.moveToNext() && seen.size() < 200) {
+                            String contactId = idIdx >= 0 ? cursor.getString(idIdx) : "";
+                            String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
+                            String rawNum = numIdx >= 0 ? cursor.getString(numIdx) : "";
+                            String formatted = normalizePhoneInternational(rawNum);
+                            if (name == null || name.trim().isEmpty() || formatted.isEmpty()) continue;
+
+                            String dedupKey = formatted.replaceAll("[^0-9]", "");
+                            if (dedupKey.isEmpty() || seen.containsKey(dedupKey)) continue;
+
+                            int type = typeIdx >= 0 ? cursor.getInt(typeIdx) : ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE;
+                            String customLabel = labelIdx >= 0 ? cursor.getString(labelIdx) : null;
+                            String label = resolvePhoneLabel(type, customLabel);
+
+                            JSONObject item = new JSONObject();
+                            item.put("id", "device-" + dedupKey);
+                            item.put("name", name.trim());
+                            item.put("phone", formatted);
+                            item.put("label", label);
+                            item.put("whatsappAvailable", waContactIds.isEmpty() || waContactIds.contains(contactId));
+                            seen.put(dedupKey, item);
+                        }
+                    }
+                }
+
+                for (JSONObject item : seen.values()) {
+                    contactsArr.put(item);
+                }
+                out.put("ok", true);
+                out.put("action", "sync_contacts");
+                out.put("mode", "native_sync");
+                out.put("message", "Synced " + contactsArr.length() + " phone contact(s).");
+                out.put("contacts", contactsArr);
+                return out.toString();
+            } catch (Exception e) {
+                try {
+                    out.put("ok", false);
+                    out.put("action", "sync_contacts");
+                    out.put("mode", "error");
+                    out.put("message", "Failed to sync phone contacts: " + (e.getMessage() != null ? e.getMessage() : "unknown"));
+                    out.put("contacts", contactsArr);
+                } catch (Exception ignored) {}
+                return out.toString();
+            }
         }
 
         @JavascriptInterface

@@ -187,6 +187,11 @@ export interface JarvisNotification {
   preview: string;
   timeLabel: string;
   unread: boolean;
+  notificationKey?: string;
+  hasQuickReply?: boolean;
+  chatKey?: string;
+  timestamp?: number;
+  isGroup?: boolean;
 }
 
 export interface ChatMessage {
