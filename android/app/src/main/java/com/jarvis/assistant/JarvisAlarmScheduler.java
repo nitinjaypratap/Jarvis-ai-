@@ -203,4 +203,254 @@ public final class JarvisAlarmScheduler {
             // Ignore prefs error
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Phase 03: Friend Mode One-Shot Exact Alarms & Durable Preferences
+    // -----------------------------------------------------------------------
+
+    public static final String ACTION_FRIEND_MODE_GREETING_TRIGGER =
+        "com.jarvis.assistant.ACTION_FRIEND_MODE_GREETING_TRIGGER";
+    private static final String FRIEND_MODE_PREFS = "jarvis_friend_mode_prefs";
+    private static final String KEY_FRIEND_MODE_STATE = "jarvis_wa_friend_mode_v1";
+    private static final String KEY_FRIEND_MODE_GREETINGS = "jarvis_wa_friend_mode_greetings_v1";
+    private static final String KEY_ONESHOT_ALARMS = "friend_mode_oneshot_alarms_json";
+
+    public interface GreetingDueListener {
+        void onGreetingDue(JSONObject payloadJson);
+    }
+
+    private static volatile GreetingDueListener greetingDueListener;
+
+    public static void setGreetingDueListener(GreetingDueListener listener) {
+        greetingDueListener = listener;
+    }
+
+    public static void notifyGreetingDue(JSONObject payloadJson) {
+        GreetingDueListener listener = greetingDueListener;
+        if (listener != null && payloadJson != null) {
+            listener.onGreetingDue(payloadJson);
+        }
+    }
+
+    public static void saveFriendModeState(Context context, String json) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(FRIEND_MODE_PREFS, Context.MODE_PRIVATE);
+            if (json == null || json.isEmpty()) {
+                prefs.edit().remove(KEY_FRIEND_MODE_STATE).apply();
+            } else {
+                prefs.edit().putString(KEY_FRIEND_MODE_STATE, json).apply();
+            }
+        } catch (Exception ignored) {
+            // Ignore prefs failure
+        }
+    }
+
+    public static String loadFriendModeState(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(FRIEND_MODE_PREFS, Context.MODE_PRIVATE);
+            return prefs.getString(KEY_FRIEND_MODE_STATE, null);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static void saveFriendModeGreetings(Context context, String json) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(FRIEND_MODE_PREFS, Context.MODE_PRIVATE);
+            if (json == null || json.isEmpty()) {
+                prefs.edit().remove(KEY_FRIEND_MODE_GREETINGS).apply();
+            } else {
+                prefs.edit().putString(KEY_FRIEND_MODE_GREETINGS, json).apply();
+            }
+        } catch (Exception ignored) {
+            // Ignore prefs failure
+        }
+    }
+
+    public static String loadFriendModeGreetings(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(FRIEND_MODE_PREFS, Context.MODE_PRIVATE);
+            return prefs.getString(KEY_FRIEND_MODE_GREETINGS, null);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static JSONObject scheduleOneShotExactMillis(
+        Context context,
+        String id,
+        String label,
+        long triggerAtMs,
+        String payloadJson
+    ) {
+        JSONObject result = new JSONObject();
+        try {
+            if (id == null || id.trim().isEmpty()) {
+                result.put("ok", false);
+                result.put("scheduled", false);
+                result.put("reason", "One-shot alarm ID cannot be empty.");
+                return result;
+            }
+            if (triggerAtMs <= System.currentTimeMillis()) {
+                result.put("ok", false);
+                result.put("scheduled", false);
+                result.put("reason", "Trigger timestamp is in the past.");
+                return result;
+            }
+            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                result.put("ok", false);
+                result.put("scheduled", false);
+                result.put("reason", "Android AlarmManager is unavailable.");
+                return result;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+                result.put("ok", false);
+                result.put("scheduled", false);
+                result.put("reason", "Exact alarm permission is denied. Enable Alarms & Reminders in Android Settings.");
+                return result;
+            }
+
+            Intent intent = new Intent(context, JarvisAlarmReceiver.class);
+            intent.setAction(ACTION_FRIEND_MODE_GREETING_TRIGGER);
+            intent.putExtra("alarmId", id);
+            intent.putExtra("alarmLabel", label != null ? label : "JARVIS New Year 2027 Check");
+            intent.putExtra("triggerAtMs", triggerAtMs);
+            intent.putExtra("payloadJson", payloadJson != null ? payloadJson : "{}");
+
+            int reqCode = Math.abs(("fm_" + id).hashCode());
+            PendingIntent pi = PendingIntent.getBroadcast(
+                context,
+                reqCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            }
+
+            saveOneShotAlarmToPrefs(context, id, label, triggerAtMs, payloadJson);
+            result.put("ok", true);
+            result.put("scheduled", true);
+            result.put("reason", "Exact one-shot Android alarm scheduled.");
+        } catch (Exception e) {
+            try {
+                result.put("ok", false);
+                result.put("scheduled", false);
+                result.put("reason", e.getMessage() != null ? e.getMessage() : "Failed to schedule exact alarm.");
+            } catch (Exception ignored) {
+                // Ignore JSON error
+            }
+        }
+        return result;
+    }
+
+    public static JSONObject cancelOneShotAlarm(Context context, String id) {
+        JSONObject result = new JSONObject();
+        try {
+            if (id == null || id.trim().isEmpty()) {
+                result.put("ok", false);
+                result.put("reason", "Alarm ID cannot be empty.");
+                return result;
+            }
+            removeOneShotAlarmFromPrefs(context, id);
+            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                Intent intent = new Intent(context, JarvisAlarmReceiver.class);
+                intent.setAction(ACTION_FRIEND_MODE_GREETING_TRIGGER);
+                int reqCode = Math.abs(("fm_" + id).hashCode());
+                PendingIntent pi = PendingIntent.getBroadcast(
+                    context,
+                    reqCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+                am.cancel(pi);
+                pi.cancel();
+            }
+            result.put("ok", true);
+            result.put("reason", "One-shot alarm cancelled.");
+        } catch (Exception e) {
+            try {
+                result.put("ok", false);
+                result.put("reason", e.getMessage() != null ? e.getMessage() : "Failed to cancel one-shot alarm.");
+            } catch (Exception ignored) {
+                // Ignore JSON error
+            }
+        }
+        return result;
+    }
+
+    public static void rescheduleOneShotGreetingsFromPrefs(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(FRIEND_MODE_PREFS, Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString(KEY_ONESHOT_ALARMS, "[]"));
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                long triggerAtMs = obj.optLong("triggerAtMs", 0L);
+                if (triggerAtMs <= now) continue;
+                scheduleOneShotExactMillis(
+                    context,
+                    obj.optString("id", ""),
+                    obj.optString("label", "JARVIS New Year 2027 Check"),
+                    triggerAtMs,
+                    obj.optString("payloadJson", "{}")
+                );
+            }
+        } catch (Exception ignored) {
+            // Ignore malformed prefs
+        }
+    }
+
+    public static synchronized void removeOneShotAlarmFromPrefs(Context context, String id) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(FRIEND_MODE_PREFS, Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString(KEY_ONESHOT_ALARMS, "[]"));
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item != null && !id.equals(item.optString("id"))) {
+                    next.put(item);
+                }
+            }
+            prefs.edit().putString(KEY_ONESHOT_ALARMS, next.toString()).apply();
+        } catch (Exception ignored) {
+            // Ignore prefs error
+        }
+    }
+
+    private static synchronized void saveOneShotAlarmToPrefs(
+        Context context,
+        String id,
+        String label,
+        long triggerAtMs,
+        String payloadJson
+    ) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(FRIEND_MODE_PREFS, Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString(KEY_ONESHOT_ALARMS, "[]"));
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item != null && !id.equals(item.optString("id"))) {
+                    next.put(item);
+                }
+            }
+            JSONObject obj = new JSONObject();
+            obj.put("id", id);
+            obj.put("label", label != null ? label : "JARVIS New Year 2027 Check");
+            obj.put("triggerAtMs", triggerAtMs);
+            obj.put("payloadJson", payloadJson != null ? payloadJson : "{}");
+            next.put(obj);
+            prefs.edit().putString(KEY_ONESHOT_ALARMS, next.toString()).apply();
+        } catch (Exception ignored) {
+            // Ignore prefs error
+        }
+    }
 }
+

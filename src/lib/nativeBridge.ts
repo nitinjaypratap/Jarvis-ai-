@@ -123,6 +123,19 @@ interface JarvisNativeInterface {
   getQuantumAvailableSensors?: () => string;
   startQuantumSensorStream?: (optionsJson: string) => string;
   stopQuantumSensorStream?: () => string;
+  getGalleryPermissionStatus?: () => string;
+  requestGalleryPermissions?: () => boolean;
+  openNativePhotoPicker?: (maxItems: number, mediaFilter: string) => boolean;
+  queryDeviceGallery?: (requestId: string, optionsJson: string) => boolean;
+  loadGalleryThumbnail?: (requestId: string, contentUri: string, sizePx: number) => boolean;
+  readGalleryImageDataUrl?: (requestId: string, contentUri: string, maxEdgePx: number) => boolean;
+  isDeviceLocked?: () => boolean;
+  saveFriendModeState?: (json: string) => void;
+  loadFriendModeState?: () => string | null;
+  saveFriendModeGreetings?: (json: string) => void;
+  loadFriendModeGreetings?: () => string | null;
+  scheduleFriendModeOneShotAlarm?: (id: string, label: string, triggerAtMs: number, payloadJson: string) => string;
+  cancelFriendModeOneShotAlarm?: (id: string) => string;
 }
 
 declare global {
@@ -642,6 +655,130 @@ export function openNativeExactAlarmSettings(): boolean {
     }
   }
   return false;
+}
+
+export function isNativeDeviceLocked(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.isDeviceLocked === 'function') {
+    try {
+      return Boolean(window.JarvisNative.isDeviceLocked());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function canScheduleExactAlarmsNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.canScheduleExactAlarms === 'function') {
+    try {
+      return Boolean(window.JarvisNative.canScheduleExactAlarms());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function saveFriendModeStateNative(json: string): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.saveFriendModeState === 'function') {
+    try {
+      window.JarvisNative.saveFriendModeState(json);
+    } catch {
+      // Ignore native bridge error
+    }
+  }
+}
+
+export function loadFriendModeStateNative(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (window.JarvisNative && typeof window.JarvisNative.loadFriendModeState === 'function') {
+    try {
+      const value = window.JarvisNative.loadFriendModeState();
+      return typeof value === 'string' && value.length > 0 ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function saveFriendModeGreetingsNative(json: string): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.saveFriendModeGreetings === 'function') {
+    try {
+      window.JarvisNative.saveFriendModeGreetings(json);
+    } catch {
+      // Ignore native bridge error
+    }
+  }
+}
+
+export function loadFriendModeGreetingsNative(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (window.JarvisNative && typeof window.JarvisNative.loadFriendModeGreetings === 'function') {
+    try {
+      const value = window.JarvisNative.loadFriendModeGreetings();
+      return typeof value === 'string' && value.length > 0 ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function scheduleFriendModeNativeOneShotAlarm(
+  id: string,
+  label: string,
+  triggerAtMs: number,
+  payloadJson: string,
+): { ok: boolean; scheduled: boolean; reason: string } {
+  if (typeof window === 'undefined') {
+    return { ok: false, scheduled: false, reason: 'Native Android bridge unavailable in browser preview.' };
+  }
+  if (window.JarvisNative && typeof window.JarvisNative.scheduleFriendModeOneShotAlarm === 'function') {
+    try {
+      const raw = window.JarvisNative.scheduleFriendModeOneShotAlarm(id, label, triggerAtMs, payloadJson);
+      const parsed = JSON.parse(raw) as { ok?: boolean; scheduled?: boolean; reason?: string };
+      return {
+        ok: Boolean(parsed.ok),
+        scheduled: Boolean(parsed.scheduled),
+        reason: parsed.reason || (parsed.scheduled ? 'Exact Android alarm scheduled.' : 'Alarm was not scheduled.'),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        scheduled: false,
+        reason: err instanceof Error ? err.message : 'Failed to invoke Android exact alarm bridge.',
+      };
+    }
+  }
+  return {
+    ok: false,
+    scheduled: false,
+    reason: 'Android exact one-shot alarm bridge is unavailable in this runtime (web preview).',
+  };
+}
+
+export function cancelFriendModeNativeOneShotAlarm(id: string): { ok: boolean; reason: string } {
+  if (typeof window === 'undefined') {
+    return { ok: false, reason: 'Native Android bridge unavailable in browser preview.' };
+  }
+  if (window.JarvisNative && typeof window.JarvisNative.cancelFriendModeOneShotAlarm === 'function') {
+    try {
+      const raw = window.JarvisNative.cancelFriendModeOneShotAlarm(id);
+      const parsed = JSON.parse(raw) as { ok?: boolean; reason?: string };
+      return { ok: Boolean(parsed.ok), reason: parsed.reason || 'Alarm cancelled.' };
+    } catch (err) {
+      return {
+        ok: false,
+        reason: err instanceof Error ? err.message : 'Failed to cancel Android one-shot alarm.',
+      };
+    }
+  }
+  return { ok: false, reason: 'Android exact one-shot alarm bridge is unavailable in this runtime.' };
 }
 
 export function pickNativeContact(): boolean {

@@ -34,6 +34,7 @@ import { defaultSkillLibraryStore } from '../appAware/skills/skillStore';
 import { SkillLibraryDrawer } from '../appAware/ui/SkillLibraryDrawer';
 import { WhatsAppWorkspacePanel } from './appCentre/WhatsAppWorkspacePanel';
 import { YouTubeWorkspacePanel } from './appCentre/YouTubeWorkspacePanel';
+import { JarvisGalleryWorkspace } from './gallery/JarvisGalleryWorkspace';
 import type { ChronosTabId } from '../chronos/types';
 
 interface AppCentreViewProps {
@@ -306,12 +307,13 @@ export function AppCentreView({
 
     const isWhatsApp = selectedApp.id === 'whatsapp';
     const isYouTube = selectedApp.id === 'youtube';
+    const isPhotos = selectedApp.id === 'photos';
 
     return (
       <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-4">
         {/* Dedicated App Header */}
-        <section className="glass-panel rounded-xl p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-3 w-full max-w-full min-w-0 overflow-x-hidden">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+        <section className="glass-panel rounded-xl p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full max-w-full min-w-0 overflow-x-hidden">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
             <button
               type="button"
               onClick={() => setSelectedAppId(null)}
@@ -329,18 +331,24 @@ export function AppCentreView({
                   {selectedApp.name}
                 </h1>
                 <span className="px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-sky-200 bg-sky-500/20 border border-sky-400/40 rounded-md shrink-0">
-                  {isMiniApp ? 'HUD Mini-App' : isWhatsApp || isYouTube ? 'Workspace' : 'Selected App'}
+                  {isMiniApp
+                    ? 'HUD Mini-App'
+                    : isWhatsApp || isYouTube || isPhotos
+                      ? 'Workspace'
+                      : 'Selected App'}
                 </span>
               </div>
               <p className="text-xs text-slate-400 truncate">
                 {isMiniApp
                   ? `Running native in-app ${selectedApp.name} widget inside App Centre.`
-                  : `Scoped controls & Skill Cards for ${selectedApp.name}.`}
+                  : isPhotos
+                    ? 'Real Android Gallery with Ask JARVIS AI Vision & WhatsApp Share.'
+                    : `Scoped controls & Skill Cards for ${selectedApp.name}.`}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 w-full sm:w-auto">
             <button
               type="button"
               data-testid="app-centre-settings-btn"
@@ -423,8 +431,8 @@ export function AppCentreView({
           </section>
         )}
 
-        {/* Per-App Chat History + Command Bar (for external apps other than WhatsApp/YouTube) */}
-        {!isMiniApp && !isWhatsApp && !isYouTube && (
+        {/* Per-App Chat History + Command Bar (for external apps other than WhatsApp/YouTube/Photos) */}
+        {!isMiniApp && !isWhatsApp && !isYouTube && !isPhotos && (
           <section className="glass-panel rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-3 border-b border-slate-800/80 flex items-center justify-between">
               <h2 className="text-xs font-semibold text-slate-200">
@@ -574,6 +582,16 @@ export function AppCentreView({
             skillStore={defaultSkillLibraryStore}
             skillsVersion={skillsVersion}
             onSpeakFeedback={onSpeakFeedback}
+          />
+        )}
+
+        {/* Phase 03.6 Real Android Gallery + Ask JARVIS AI Workspace */}
+        {isPhotos && (
+          <JarvisGalleryWorkspace
+            contacts={contacts}
+            threads={threads}
+            onSpeakFeedback={onSpeakFeedback}
+            onOpenWhatsAppDirect={onOpenWhatsAppDirect}
           />
         )}
 

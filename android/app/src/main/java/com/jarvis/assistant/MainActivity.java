@@ -3,6 +3,7 @@ package com.jarvis.assistant;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.KeyguardManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -80,6 +81,10 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> mediaProjectionLauncher;
     private ActivityResultLauncher<Intent> screenClipProjectionLauncher;
     private ActivityResultLauncher<Intent> cameraCaptureLauncher;
+    private ActivityResultLauncher<Intent> photoPickerLauncher;
+    private ActivityResultLauncher<String[]> mediaPermissionsLauncher;
+    private final java.util.concurrent.ExecutorService galleryExecutor =
+        java.util.concurrent.Executors.newFixedThreadPool(3);
     private int pendingClipMaxSec = 60;
     private ActivityResultLauncher<String> recordAudioPermissionLauncher;
     private ActivityResultLauncher<String> contactsPermissionLauncher;
@@ -348,6 +353,35 @@ public class MainActivity extends BridgeActivity {
             }
         );
 
+        photoPickerLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+                    JSONObject cancelled = new JSONObject();
+                    try {
+                        cancelled.put("ok", false);
+                        cancelled.put("cancelled", true);
+                        cancelled.put("items", new JSONArray());
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-gallery-picked", cancelled);
+                    return;
+                }
+                final Intent pickedData = result.getData();
+                galleryExecutor.execute(() -> {
+                    JSONObject payload = GalleryBridgeHelper.extractPickedMediaJson(MainActivity.this, pickedData);
+                    dispatchLocalLlmEvent("jarvis-gallery-picked", payload);
+                });
+            }
+        );
+
+        mediaPermissionsLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(),
+            ignored -> {
+                JSONObject status = GalleryBridgeHelper.getPermissionStatusJson(MainActivity.this);
+                dispatchLocalLlmEvent("jarvis-gallery-permission", status);
+            }
+        );
+
         super.onCreate(savedInstanceState);
 
         View contentView = findViewById(android.R.id.content);
@@ -456,6 +490,12 @@ public class MainActivity extends BridgeActivity {
         JarvisAccessibilityService.setWhatsAppNavListener(navJson -> {
             if (getBridge() == null || getBridge().getWebView() == null || navJson == null) return;
             final String script = "window.dispatchEvent(new CustomEvent('jarvis-whatsapp-nav-result', { detail: " + navJson.toString() + " }));";
+            runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+        });
+
+        JarvisAlarmScheduler.setGreetingDueListener(eventJson -> {
+            if (getBridge() == null || getBridge().getWebView() == null || eventJson == null) return;
+            final String script = "window.dispatchEvent(new CustomEvent('jarvis-friend-mode-greeting-due', { detail: " + eventJson.toString() + " }));";
             runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
         });
 
@@ -924,12 +964,15 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        galleryExecutor.shutdownNow();
+        GalleryBridgeHelper.clearThumbnailCache();
         if (quantumHardware != null) {
             quantumHardware.release();
             quantumHardware = null;
         }
         JarvisNotificationListenerService.setCallback(null);
         JarvisNotificationListenerService.setCallCallback(null);
+        JarvisAlarmScheduler.setGreetingDueListener(null);
         ScreenCoachService.setScreenClipListener(null);
         ScreenCoachState.getInstance().removeListener(screenCoachListener);
         micManager.releaseAll();
@@ -1013,6 +1056,54 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {
                 return false;
             }
+        }
+
+        @JavascriptInterface
+        public boolean isDeviceLocked() {
+            try {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                return km != null && km.isKeyguardLocked();
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void saveFriendModeState(String json) {
+            JarvisAlarmScheduler.saveFriendModeState(getApplicationContext(), json);
+        }
+
+        @JavascriptInterface
+        public String loadFriendModeState() {
+            return JarvisAlarmScheduler.loadFriendModeState(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void saveFriendModeGreetings(String json) {
+            JarvisAlarmScheduler.saveFriendModeGreetings(getApplicationContext(), json);
+        }
+
+        @JavascriptInterface
+        public String loadFriendModeGreetings() {
+            return JarvisAlarmScheduler.loadFriendModeGreetings(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String scheduleFriendModeOneShotAlarm(String id, String label, double triggerAtMs, String payloadJson) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                && notificationsPermissionLauncher != null) {
+                runOnUiThread(() -> notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS));
+            }
+            return JarvisAlarmScheduler
+                .scheduleOneShotExactMillis(getApplicationContext(), id, label, (long) triggerAtMs, payloadJson)
+                .toString();
+        }
+
+        @JavascriptInterface
+        public String cancelFriendModeOneShotAlarm(String id) {
+            return JarvisAlarmScheduler.cancelOneShotAlarm(getApplicationContext(), id).toString();
         }
 
         @JavascriptInterface
@@ -2647,6 +2738,83 @@ public class MainActivity extends BridgeActivity {
                 return "{\"ok\":true,\"streaming\":false}";
             }
             return quantumHardware.stopSensorStreamJson();
+        }
+
+        // =================================================================
+        // PHASE 03.6 — REAL ANDROID GALLERY (MediaStore + Photo Picker)
+        // =================================================================
+
+        @JavascriptInterface
+        public String getGalleryPermissionStatus() {
+            return GalleryBridgeHelper.getPermissionStatusJson(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public boolean requestGalleryPermissions() {
+            runOnUiThread(() -> {
+                try {
+                    mediaPermissionsLauncher.launch(GalleryBridgeHelper.getRequiredMediaPermissions());
+                } catch (Exception ignored) {
+                    dispatchLocalLlmEvent(
+                        "jarvis-gallery-permission",
+                        GalleryBridgeHelper.getPermissionStatusJson(MainActivity.this)
+                    );
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean openNativePhotoPicker(int maxItems, String mediaFilter) {
+            runOnUiThread(() -> {
+                try {
+                    Intent pickerIntent = GalleryBridgeHelper.buildPhotoPickerIntent(maxItems, mediaFilter);
+                    photoPickerLauncher.launch(pickerIntent);
+                } catch (Exception e) {
+                    JSONObject err = new JSONObject();
+                    try {
+                        err.put("ok", false);
+                        err.put("cancelled", false);
+                        err.put("error", "Unable to open Android Photo Picker.");
+                        err.put("items", new JSONArray());
+                    } catch (Exception ignored) {}
+                    dispatchLocalLlmEvent("jarvis-gallery-picked", err);
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean queryDeviceGallery(String requestId, String optionsJson) {
+            final String reqId = requestId != null ? requestId : "";
+            galleryExecutor.execute(() -> {
+                JSONObject res = GalleryBridgeHelper.queryMediaStoreJson(MainActivity.this, optionsJson);
+                try { res.put("requestId", reqId); } catch (Exception ignored) {}
+                dispatchLocalLlmEvent("jarvis-gallery-query-result", res);
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean loadGalleryThumbnail(String requestId, String contentUri, int sizePx) {
+            final String reqId = requestId != null ? requestId : "";
+            galleryExecutor.execute(() -> {
+                JSONObject res = GalleryBridgeHelper.loadThumbnailJson(MainActivity.this, contentUri, sizePx);
+                try { res.put("requestId", reqId); } catch (Exception ignored) {}
+                dispatchLocalLlmEvent("jarvis-gallery-thumbnail", res);
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean readGalleryImageDataUrl(String requestId, String contentUri, int maxEdgePx) {
+            final String reqId = requestId != null ? requestId : "";
+            galleryExecutor.execute(() -> {
+                JSONObject res = GalleryBridgeHelper.readImageDataUrlJson(MainActivity.this, contentUri, maxEdgePx);
+                try { res.put("requestId", reqId); } catch (Exception ignored) {}
+                dispatchLocalLlmEvent("jarvis-gallery-image-data", res);
+            });
+            return true;
         }
     }
 

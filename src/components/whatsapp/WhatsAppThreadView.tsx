@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   BarChart2,
+  Bot,
   Camera,
   Check,
   CheckCheck,
@@ -94,6 +95,7 @@ export interface ForwardTargetThread {
 interface WhatsAppThreadViewProps {
   thread: WaThreadRecord;
   isExcludedFromMemory?: boolean;
+  friendModeEnabled?: boolean;
   isJarvisPreparing?: boolean;
   hudAccentMode?: boolean;
   sfxMuted?: boolean;
@@ -483,6 +485,7 @@ function PollMessageCard({
 export function WhatsAppThreadView({
   thread,
   isExcludedFromMemory = false,
+  friendModeEnabled = false,
   isJarvisPreparing = false,
   hudAccentMode = false,
   sfxMuted = false,
@@ -903,6 +906,16 @@ export function WhatsAppThreadView({
                     className="w-3.5 h-3.5 text-[#00a884] shrink-0"
                     aria-label="Excluded from JARVIS Memory"
                   />
+                )}
+                {friendModeEnabled && !isExcludedFromMemory && (
+                  <span
+                    data-testid="wa-thread-friend-mode-badge"
+                    title="JARVIS AI Friend Mode enabled for this chat"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#22d3ee]/15 border border-[#22d3ee]/40 text-[#22d3ee] text-[9px] font-bold shrink-0"
+                  >
+                    <Bot className="w-2.5 h-2.5" aria-hidden="true" />
+                    AI
+                  </span>
                 )}
               </div>
               <p
