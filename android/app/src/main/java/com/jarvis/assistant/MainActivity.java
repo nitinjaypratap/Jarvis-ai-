@@ -1107,6 +1107,88 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public double getNewYear2027MillisAsiaKolkata() {
+            return (double) JarvisAlarmScheduler.computeNewYear2027MillisAsiaKolkata();
+        }
+
+        @JavascriptInterface
+        public void setFriendModeEmergencyStop(boolean active, String reason) {
+            JarvisAlarmScheduler.setFriendModeEmergencyStop(getApplicationContext(), active, reason);
+        }
+
+        @JavascriptInterface
+        public boolean isFriendModeEmergencyStopActive() {
+            return JarvisAlarmScheduler.isFriendModeEmergencyStopActive(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void saveFriendModeRuntimeSnapshot(String json) {
+            JarvisAlarmScheduler.saveFriendModeRuntimeSnapshot(getApplicationContext(), json);
+        }
+
+        @JavascriptInterface
+        public String loadFriendModeRuntimeSnapshot() {
+            return JarvisAlarmScheduler.loadFriendModeRuntimeSnapshot(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String getPendingGreetingRequests() {
+            return JarvisAlarmScheduler.getPendingGreetingRequestsJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void markPendingGreetingRequestStatus(String requestId, String status) {
+            JarvisAlarmScheduler.markPendingGreetingRequestStatus(getApplicationContext(), requestId, status);
+        }
+
+        @JavascriptInterface
+        public String getPendingIncomingEvents() {
+            return JarvisAlarmScheduler.getPendingIncomingEventsJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void markPendingIncomingEventStatus(String eventId, String status, String reason) {
+            JarvisAlarmScheduler.markPendingIncomingEventStatus(getApplicationContext(), eventId, status, reason);
+        }
+
+        @JavascriptInterface
+        public boolean hasActiveQuickReply(String notificationKey) {
+            return JarvisNotificationListenerService.hasActiveQuickReplyTarget(getApplicationContext(), notificationKey);
+        }
+
+        @JavascriptInterface
+        public String getFriendModeCapabilities() {
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject();
+                boolean waInstalled = false;
+                try {
+                    getPackageManager().getPackageInfo("com.whatsapp", 0);
+                    waInstalled = true;
+                } catch (Exception ignored) {
+                    try {
+                        getPackageManager().getPackageInfo("com.whatsapp.w4b", 0);
+                        waInstalled = true;
+                    } catch (Exception ignored2) {
+                        waInstalled = false;
+                    }
+                }
+                obj.put("whatsappInstalled", waInstalled);
+                obj.put("notificationAccessEnabled",
+                    JarvisNotificationListenerService.isNotificationListenerEnabled(getApplicationContext()));
+                obj.put("accessibilityEnabled",
+                    JarvisAccessibilityService.isAccessibilityEnabledInSettings(MainActivity.this));
+                obj.put("deviceLocked", isDeviceLocked());
+                obj.put("exactAlarmPermitted",
+                    JarvisAlarmScheduler.canScheduleExact(getApplicationContext()));
+                obj.put("emergencyStopActive",
+                    JarvisAlarmScheduler.isFriendModeEmergencyStopActive(getApplicationContext()));
+                return obj.toString();
+            } catch (Exception ignored) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
         public boolean isAccessibilityAutoSendEnabled() {
             return JarvisAccessibilityService.isAccessibilityEnabledInSettings(MainActivity.this);
         }

@@ -56,6 +56,7 @@ import {
   getAccessibilityServiceStatus,
   getIncomingNativeNotifications,
   isAccessibilityAutoSendEnabled,
+  isFriendModeEmergencyStopActiveNative,
   isNativeAndroid,
   openAccessibilitySettings,
   openAndroidAppInfoSettings,
@@ -204,18 +205,31 @@ import {
   SelectedChatRegistry,
 } from '../../utils/whatsappFriendMode';
 import {
+  acknowledgePendingGreetingRequest,
+  acknowledgePendingIncomingEvent,
   createNativeAlarmSchedulerAdapter,
   createNativeFriendModeStorageAdapter,
   createNativeGreetingStorageAdapter,
   deriveFriendModeRuntimeStatus,
   getNewYearAlarmMetadata,
+  loadDurableRuntimeSnapshot,
+  loadPendingGreetingRequests,
+  loadPendingIncomingEvents,
   OwnerApprovalQueue,
   processIncomingNotificationPipeline,
   resolveStableIncomingEvent,
+  saveDurableRuntimeSnapshot,
 } from '../../utils/whatsappFriendModeAI';
+import {
+  collectLiveAndroidCapabilities,
+  executeScheduledGreetingBatch,
+  generatePersonalizedGreetingDraft,
+} from '../../utils/whatsappFriendModeGreetingExecutor';
 import type {
+  AndroidDispatchCapabilities,
   FriendModeLanguagePreference,
   FriendModePersonality,
+  GreetingRecipientExecutionResult,
   NewYearGreetingSchedule,
   OwnerApprovalItem,
   SelectedChatConfig,
@@ -489,16 +503,31 @@ export function WhatsAppModeWorkspace({
   isOnlineRef.current = isOnline;
   const notificationsSectionRef = useRef<HTMLElement | null>(null);
 
-  // Friend Mode Phase 03 runtime instances (strictly OFF & unarmed by default)
+  // Friend Mode Phase 03/04 runtime instances (strictly OFF & unarmed by default)
   const friendRegistryRef = useRef<SelectedChatRegistry | null>(null);
   if (!friendRegistryRef.current) {
     friendRegistryRef.current = new SelectedChatRegistry({
       storage: createNativeFriendModeStorageAdapter(),
     });
+    if (
+      isFriendModeEmergencyStopActiveNative() &&
+      !friendRegistryRef.current.getSettings().emergencyStopActive
+    ) {
+      friendRegistryRef.current.triggerEmergencyStop('Persisted native Emergency Stop.');
+    }
   }
   const friendRateLimiterRef = useRef<FriendModeRateLimiter | null>(null);
+  const friendIdempotencyKeysRef = useRef<Set<string>>(new Set());
   if (!friendRateLimiterRef.current) {
     friendRateLimiterRef.current = new FriendModeRateLimiter();
+    const durableSnap = loadDurableRuntimeSnapshot();
+    friendRateLimiterRef.current.restoreSnapshot({
+      rateLimitRecords: durableSnap.rateLimitRecords,
+      duplicateRecords: durableSnap.duplicateRecords,
+    });
+    for (const k of durableSnap.completedGreetingKeys) {
+      if (k) friendIdempotencyKeysRef.current.add(k);
+    }
   }
   const friendContextRef = useRef<ConversationContextManager | null>(null);
   if (!friendContextRef.current) {
@@ -517,7 +546,6 @@ export function WhatsAppModeWorkspace({
     });
     friendGreetingSchedulerRef.current.recoverStaleDeliveringStates();
   }
-  const friendIdempotencyKeysRef = useRef<Set<string>>(new Set());
 
   const [friendModeState, setFriendModeState] = useState<SelectedChatRegistryState>(() =>
     friendRegistryRef.current!.getState(),
@@ -528,12 +556,27 @@ export function WhatsAppModeWorkspace({
   const [friendGreetingSchedule, setFriendGreetingSchedule] = useState<NewYearGreetingSchedule>(() =>
     friendGreetingSchedulerRef.current!.getSchedule(),
   );
+  const [friendGreetingExecResults, setFriendGreetingExecResults] = useState<
+    readonly GreetingRecipientExecutionResult[]
+  >([]);
+  const [friendAndroidCapabilities, setFriendAndroidCapabilities] =
+    useState<AndroidDispatchCapabilities>(() => collectLiveAndroidCapabilities());
   const [friendModeBanner, setFriendModeBanner] = useState<string | null>(null);
+
+  const persistFriendModeRuntime = () => {
+    const rlSnap = friendRateLimiterRef.current?.exportSnapshot();
+    saveDurableRuntimeSnapshot({
+      rateLimitRecords: rlSnap?.rateLimitRecords ?? [],
+      duplicateRecords: rlSnap?.duplicateRecords ?? [],
+      completedGreetingKeys: [...friendIdempotencyKeysRef.current],
+    });
+  };
 
   const syncFriendModeSnapshot = () => {
     setFriendModeState(friendRegistryRef.current!.getState());
     setFriendApprovals([...friendApprovalsRef.current!.list()]);
     setFriendGreetingSchedule(friendGreetingSchedulerRef.current!.getSchedule());
+    setFriendAndroidCapabilities(collectLiveAndroidCapabilities());
   };
   const directRecipientRef = useRef<HTMLInputElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
@@ -761,6 +804,7 @@ export function WhatsAppModeWorkspace({
                 allowPathBFallback: false,
               },
             }).then(() => {
+              persistFriendModeRuntime();
               syncFriendModeSnapshot();
             });
           }
@@ -819,16 +863,138 @@ export function WhatsAppModeWorkspace({
       setVoiceConfirmHint(parsed.message);
     };
 
+    const runPendingGreetingRequests = (source: 'android_alarm' | 'process_recovery') => {
+      const fmRegistry = friendRegistryRef.current;
+      const fmScheduler = friendGreetingSchedulerRef.current;
+      if (!fmRegistry || !fmScheduler) return;
+      const pendingRequests = loadPendingGreetingRequests().filter((r) => r.status === 'pending');
+      if (pendingRequests.length === 0) return;
+
+      const latestShield = loadExcludedChats();
+      for (const req of pendingRequests) {
+        const batch = executeScheduledGreetingBatch(
+          {
+            scheduleId: req.scheduleId,
+            alarmId: req.alarmId,
+            targetTimestampMs: req.triggerAtMs,
+            timeZone: req.timeZone,
+            triggeredAtMs: Date.now(),
+            source,
+          },
+          {
+            registry: fmRegistry,
+            scheduler: fmScheduler,
+            excludedChats: latestShield,
+            storageAdapter: createNativeGreetingStorageAdapter(),
+            allowPathBAccessibility: false,
+            completedIdempotencyKeys: friendIdempotencyKeysRef.current,
+          },
+        );
+        acknowledgePendingGreetingRequest(
+          req.requestId,
+          batch.overallStatus === 'CANCELLED' ? 'cancelled' : 'done',
+        );
+        setFriendGreetingExecResults(batch.results);
+        setFriendModeBanner(batch.message);
+        persistFriendModeRuntime();
+        syncFriendModeSnapshot();
+      }
+    };
+
+    const drainPendingNativeQueues = () => {
+      const fmRegistry = friendRegistryRef.current;
+      if (!fmRegistry) return;
+
+      if (
+        isFriendModeEmergencyStopActiveNative() &&
+        !fmRegistry.getSettings().emergencyStopActive
+      ) {
+        fmRegistry.triggerEmergencyStop('Persisted native Emergency Stop.');
+      }
+
+      runPendingGreetingRequests('process_recovery');
+
+      const pendingEvents = loadPendingIncomingEvents().filter((e) => e.status === 'persisted');
+      if (pendingEvents.length === 0) return;
+
+      const latestShield = loadExcludedChats();
+      const fmSettings = fmRegistry.getSettings();
+      for (const ev of pendingEvents) {
+        if (fmSettings.emergencyStopActive) {
+          acknowledgePendingIncomingEvent(ev.eventId, 'cancelled', 'Emergency Stop active.');
+          continue;
+        }
+        if (!fmSettings.masterEnabled || fmSettings.paused) {
+          acknowledgePendingIncomingEvent(
+            ev.eventId,
+            'ignored',
+            fmSettings.paused ? 'Friend Mode paused.' : 'Friend Mode global switch is OFF.',
+          );
+          continue;
+        }
+        const resolved = resolveStableIncomingEvent(
+          {
+            id: ev.eventId,
+            packageName: ev.packageName,
+            sender: ev.sender,
+            preview: ev.preview,
+            notificationKey: ev.notificationKey,
+            chatKey: ev.chatKey,
+            timestamp: ev.timestampMs,
+            hasQuickReply: ev.hasQuickReply,
+          },
+          threadsRef.current,
+          fmRegistry.getSelectedChats(),
+        );
+        if (!resolved.ok) {
+          acknowledgePendingIncomingEvent(ev.eventId, 'ignored', resolved.reason);
+          continue;
+        }
+        void processIncomingNotificationPipeline(resolved.event, {
+          registry: fmRegistry,
+          excludedChats: latestShield,
+          rateLimiter: friendRateLimiterRef.current!,
+          contextManager: friendContextRef.current!,
+          approvalQueue: friendApprovalsRef.current!,
+          dispatchDeps: {
+            seenIdempotencyKeys: friendIdempotencyKeysRef.current,
+            allowPathBFallback: false,
+          },
+        })
+          .then((res) => {
+            acknowledgePendingIncomingEvent(
+              ev.eventId,
+              res.deliveryState === 'cancelled'
+                ? 'cancelled'
+                : res.deliveryState === 'dispatched' || res.deliveryState === 'awaiting_approval'
+                  ? 'processed'
+                  : 'ignored',
+              res.message,
+            );
+            persistFriendModeRuntime();
+            syncFriendModeSnapshot();
+          })
+          .catch(() => {
+            acknowledgePendingIncomingEvent(ev.eventId, 'failed', 'Pipeline error.');
+          });
+      }
+    };
+
     const onFriendModeGreetingDue = () => {
       friendGreetingSchedulerRef.current?.recoverStaleDeliveringStates();
-      setFriendModeBanner(
-        'New Year 2027 greeting alarm triggered — open Friend Mode to review & dispatch.',
-      );
+      runPendingGreetingRequests('android_alarm');
+      drainPendingNativeQueues();
       syncFriendModeSnapshot();
+    };
+
+    const refreshFriendModeCapabilities = () => {
+      setFriendAndroidCapabilities(collectLiveAndroidCapabilities());
+      drainPendingNativeQueues();
     };
 
     syncFromNative();
     refreshAccessibilityStatus();
+    drainPendingNativeQueues();
     window.addEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
     window.addEventListener('jarvis-whatsapp-send-result', onReliableSendResult);
     window.addEventListener('jarvis-whatsapp-nav-result', onNavResult);
@@ -836,8 +1002,10 @@ export function WhatsAppModeWorkspace({
     window.addEventListener('jarvis-friend-mode-greeting-due', onFriendModeGreetingDue);
     window.addEventListener('focus', syncFromNative);
     window.addEventListener('focus', refreshAccessibilityStatus);
+    window.addEventListener('focus', refreshFriendModeCapabilities);
     document.addEventListener('visibilitychange', syncFromNative);
     document.addEventListener('visibilitychange', refreshAccessibilityStatus);
+    document.addEventListener('visibilitychange', refreshFriendModeCapabilities);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
@@ -848,8 +1016,10 @@ export function WhatsAppModeWorkspace({
       window.removeEventListener('jarvis-friend-mode-greeting-due', onFriendModeGreetingDue);
       window.removeEventListener('focus', syncFromNative);
       window.removeEventListener('focus', refreshAccessibilityStatus);
+      window.removeEventListener('focus', refreshFriendModeCapabilities);
       document.removeEventListener('visibilitychange', syncFromNative);
       document.removeEventListener('visibilitychange', refreshAccessibilityStatus);
+      document.removeEventListener('visibilitychange', refreshFriendModeCapabilities);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -3941,6 +4111,8 @@ export function WhatsAppModeWorkspace({
                     greetingSchedule={friendGreetingSchedule}
                     exactAlarmPermitted={friendAlarmAdapterRef.current.isExactAlarmPermitted()}
                     isNativeRuntime={isNativeAndroid()}
+                    androidCapabilities={friendAndroidCapabilities}
+                    greetingExecutionResults={friendGreetingExecResults}
                     threads={threads}
                     contacts={localContacts}
                     excludedChats={excludedChats}
@@ -4018,6 +4190,10 @@ export function WhatsAppModeWorkspace({
                       friendApprovalsRef.current!.dismiss(id);
                       syncFriendModeSnapshot();
                     }}
+                    onClearPendingApprovals={() => {
+                      friendApprovalsRef.current!.clearPending();
+                      syncFriendModeSnapshot();
+                    }}
                     onUpsertGreeting={(chat: SelectedChatConfig, message: string, confirmed: boolean) => {
                       friendGreetingSchedulerRef.current!.upsertEntry({
                         chat,
@@ -4028,6 +4204,17 @@ export function WhatsAppModeWorkspace({
                     }}
                     onCancelGreeting={(chatId) => {
                       friendGreetingSchedulerRef.current!.cancelGreeting(chatId);
+                      syncFriendModeSnapshot();
+                    }}
+                    onRemoveGreetingRecipient={(chatId) => {
+                      friendGreetingSchedulerRef.current!.removeEntry(chatId);
+                      syncFriendModeSnapshot();
+                    }}
+                    onCancelAllGreetings={() => {
+                      const meta = getNewYearAlarmMetadata();
+                      friendAlarmAdapterRef.current.cancelAlarm(meta.alarmId);
+                      friendGreetingSchedulerRef.current!.cancelAllGreetings();
+                      setFriendGreetingExecResults([]);
                       syncFriendModeSnapshot();
                     }}
                     onConfirmGreetingSchedule={() => {
@@ -4070,6 +4257,35 @@ export function WhatsAppModeWorkspace({
                       };
                       createNativeGreetingStorageAdapter().saveSchedule(updated);
                       setFriendGreetingSchedule(updated);
+                    }}
+                    onGenerateAiGreetingDraft={(chat, language, style) =>
+                      generatePersonalizedGreetingDraft({ chat, language, style })
+                    }
+                    onRunGreetingNowManual={() => {
+                      const sched = friendGreetingSchedulerRef.current!.getSchedule();
+                      const meta = getNewYearAlarmMetadata();
+                      const batch = executeScheduledGreetingBatch(
+                        {
+                          scheduleId: sched.scheduleId,
+                          alarmId: meta.alarmId,
+                          targetTimestampMs: sched.targetTimestampMs,
+                          timeZone: sched.timeZone,
+                          triggeredAtMs: Date.now(),
+                          source: 'manual_user_trigger',
+                        },
+                        {
+                          registry: friendRegistryRef.current!,
+                          scheduler: friendGreetingSchedulerRef.current!,
+                          excludedChats,
+                          storageAdapter: createNativeGreetingStorageAdapter(),
+                          allowPathBAccessibility: false,
+                          completedIdempotencyKeys: friendIdempotencyKeysRef.current,
+                        },
+                      );
+                      setFriendGreetingExecResults(batch.results);
+                      setFriendModeBanner(batch.message);
+                      persistFriendModeRuntime();
+                      syncFriendModeSnapshot();
                     }}
                   />
                 )}

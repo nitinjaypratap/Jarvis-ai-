@@ -518,3 +518,122 @@ export interface FriendModeRuntimePipelineResult {
   readonly message: string;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 04 — Capability-Aware Greeting Execution, Recovery & Readiness
+// ---------------------------------------------------------------------------
+
+export type GreetingExecutionStatus =
+  | 'READY'
+  | 'REMOTE_INPUT_AVAILABLE'
+  | 'ACCESSIBILITY_AVAILABLE'
+  | 'WAITING_FOR_UNLOCK'
+  | 'WAITING_FOR_NOTIFICATION_ACTION'
+  | 'WAITING_FOR_USER'
+  | 'SCHEDULED'
+  | 'EXECUTING'
+  | 'SEND_ATTEMPTED'
+  | 'DELIVERY_UNVERIFIED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'SKIPPED'
+  | 'COMPLETED_WITH_EVIDENCE';
+
+export interface AndroidDispatchCapabilities {
+  readonly isNativeAndroid: boolean;
+  readonly whatsappInstalled: boolean;
+  readonly notificationAccessEnabled: boolean;
+  readonly accessibilityEnabled: boolean;
+  readonly deviceLocked: boolean;
+  readonly exactAlarmPermitted: boolean;
+  readonly activeNotificationKeyAvailable: boolean;
+  readonly activeNotificationKey?: string;
+}
+
+export interface GreetingExecutionEvent {
+  readonly scheduleId: string;
+  readonly alarmId: string;
+  readonly targetTimestampMs: number;
+  readonly timeZone: string;
+  readonly triggeredAtMs: number;
+  readonly source: 'android_alarm' | 'process_recovery' | 'manual_user_trigger';
+}
+
+export interface GreetingRecipientExecutionResult {
+  readonly chatId: string;
+  readonly displayName: string;
+  readonly status: GreetingExecutionStatus;
+  readonly pathUsed: 'remote_input' | 'accessibility_send' | 'manual_whatsapp_handoff' | 'none';
+  readonly idempotencyKey: string;
+  readonly attemptCount: number;
+  readonly message: string;
+  readonly fallbackUrl?: string;
+  readonly executedAtMs: number;
+  readonly deliveredWithEvidence: boolean;
+}
+
+export interface GreetingExecutionBatchResult {
+  readonly ok: boolean;
+  readonly scheduleId: string;
+  readonly overallStatus: GreetingExecutionStatus;
+  readonly results: readonly GreetingRecipientExecutionResult[];
+  readonly pendingCount: number;
+  readonly attemptedCount: number;
+  readonly skippedCount: number;
+  readonly failedCount: number;
+  readonly message: string;
+  readonly requiresUserAction: boolean;
+}
+
+export interface PendingBackgroundNotificationEvent {
+  readonly eventId: string;
+  readonly packageName: string;
+  readonly sender: string;
+  readonly preview: string;
+  readonly notificationKey?: string;
+  readonly chatKey?: string;
+  readonly timestampMs: number;
+  readonly hasQuickReply: boolean;
+  readonly status: 'persisted' | 'processed' | 'ignored' | 'cancelled' | 'failed';
+  readonly statusReason?: string;
+}
+
+export interface PendingGreetingExecutionRequest {
+  readonly requestId: string;
+  readonly scheduleId: string;
+  readonly alarmId: string;
+  readonly triggerAtMs: number;
+  readonly firedAtMs: number;
+  readonly timeZone: string;
+  readonly status: 'pending' | 'processing' | 'done' | 'cancelled';
+}
+
+export type FriendModeResponseCategory = 'IMPORTANT' | 'NORMAL' | 'FUN' | 'UNKNOWN';
+
+export type ProfanityPrecedenceLayer =
+  | 'emergency_stop'
+  | 'global_friend_mode_off'
+  | 'chat_disabled'
+  | 'privacy_shield'
+  | 'safety_restriction'
+  | 'individual_override_on'
+  | 'individual_override_off'
+  | 'group_override_on'
+  | 'group_override_off'
+  | 'global_profanity_on'
+  | 'global_profanity_off';
+
+export interface ProfanityPrecedenceResult {
+  readonly casualProfanityAllowed: boolean;
+  readonly decidedBy: ProfanityPrecedenceLayer;
+  readonly hardSafetyBlocked: boolean;
+  readonly violations: readonly string[];
+  readonly reason: string;
+}
+
+export interface DurableFriendModeSnapshot {
+  readonly rateLimitRecords: readonly FriendModeRateLimitRecord[];
+  readonly duplicateRecords: readonly FriendModeDuplicateRecord[];
+  readonly completedGreetingKeys: readonly string[];
+}
+
+

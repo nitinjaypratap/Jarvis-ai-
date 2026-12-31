@@ -210,6 +210,22 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
     }
 
     /**
+     * Checks whether a live, unexpired RemoteInput handle exists for the given
+     * notification key without exposing or persisting PendingIntent objects.
+     */
+    public static boolean hasActiveQuickReplyTarget(Context context, String notificationKey) {
+        if (context == null || notificationKey == null) return false;
+        String key = notificationKey.trim();
+        if (key.isEmpty()) return false;
+        if (!isNotificationListenerEnabled(context)) return false;
+        QuickReplyTarget target = quickReplyTargets.get(key);
+        return target != null
+            && target.actionIntent != null
+            && target.remoteInputs != null
+            && target.remoteInputs.length > 0;
+    }
+
+    /**
      * Phase 13 — Executes a real inline RemoteInput reply against an active WhatsApp notification.
      * Strictly respects Phase 01 Privacy Shield and returns an honest structured mode result.
      */
@@ -462,6 +478,11 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
             }
 
             saveItem(getApplicationContext(), item);
+            // Persist minimal durable pending event for Friend Mode if Emergency Stop is NOT active
+            // so events arriving while WebView is suspended or killed are never silently lost.
+            if (notifyLive && !JarvisAlarmScheduler.isFriendModeEmergencyStopActive(getApplicationContext())) {
+                JarvisAlarmScheduler.enqueuePendingIncomingEvent(getApplicationContext(), item);
+            }
             if (notifyLive && activeCallback != null) {
                 activeCallback.onWhatsAppNotification(item);
             }

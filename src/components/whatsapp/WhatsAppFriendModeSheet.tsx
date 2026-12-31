@@ -21,12 +21,15 @@ import {
 } from 'lucide-react';
 import type { JarvisContact } from '../../types/jarvis';
 import type {
+  AndroidDispatchCapabilities,
   ChatPermissionOverride,
   FriendModeActivityLog,
   FriendModeLanguagePreference,
   FriendModePersonality,
   FriendModeReplyBehavior,
   FriendModeRuntimeStatus,
+  GreetingExecutionStatus,
+  GreetingRecipientExecutionResult,
   NewYearGreetingSchedule,
   OwnerApprovalItem,
   SelectedChatConfig,
@@ -43,6 +46,7 @@ import {
 } from '../../utils/whatsappDiscovery';
 import {
   createDefaultGreetingMessage,
+  evaluateProfanityPrecedence,
   NEW_YEAR_2027_ISO,
   NEW_YEAR_2027_TIMEZONE,
 } from '../../utils/whatsappFriendMode';
@@ -58,6 +62,8 @@ export interface WhatsAppFriendModeSheetProps {
   readonly greetingSchedule: NewYearGreetingSchedule;
   readonly exactAlarmPermitted: boolean;
   readonly isNativeRuntime: boolean;
+  readonly androidCapabilities: AndroidDispatchCapabilities;
+  readonly greetingExecutionResults?: readonly GreetingRecipientExecutionResult[];
   readonly threads: readonly WaThreadRecord[];
   readonly contacts: readonly JarvisContact[];
   readonly excludedChats: ExcludedChatsConfig;
@@ -99,11 +105,20 @@ export interface WhatsAppFriendModeSheetProps {
   readonly onApproveItem: (id: string, editedReply?: string) => void;
   readonly onEditApproval: (id: string, nextText: string) => void;
   readonly onDismissApproval: (id: string) => void;
+  readonly onClearPendingApprovals: () => void;
   readonly onUpsertGreeting: (chat: SelectedChatConfig, message: string, confirmed: boolean) => void;
   readonly onCancelGreeting: (chatId: string) => void;
+  readonly onRemoveGreetingRecipient: (chatId: string) => void;
+  readonly onCancelAllGreetings: () => void;
   readonly onConfirmGreetingSchedule: () => { ok: boolean; reason?: string };
   readonly onScheduleGreetingAlarm: () => { ok: boolean; scheduled: boolean; reason: string };
   readonly onCancelGreetingAlarm: () => void;
+  readonly onGenerateAiGreetingDraft: (
+    chat: SelectedChatConfig,
+    language: 'hindi' | 'hinglish' | 'english',
+    style: 'friendly' | 'personal' | 'funny',
+  ) => Promise<{ ok: boolean; text: string; generatedByAi: boolean; message: string }>;
+  readonly onRunGreetingNowManual: () => void;
 }
 
 const STATUS_META: Record<
@@ -145,14 +160,40 @@ function formatTimeShort(tsMs: number): string {
   }
 }
 
+function getExecutionStatusBadge(status: GreetingExecutionStatus): string {
+  switch (status) {
+    case 'COMPLETED_WITH_EVIDENCE':
+    case 'REMOTE_INPUT_AVAILABLE':
+    case 'ACCESSIBILITY_AVAILABLE':
+    case 'READY':
+      return 'bg-[#00a884]/15 text-[#25d366] border-[#00a884]/40';
+    case 'DELIVERY_UNVERIFIED':
+    case 'SEND_ATTEMPTED':
+    case 'WAITING_FOR_UNLOCK':
+    case 'WAITING_FOR_NOTIFICATION_ACTION':
+    case 'WAITING_FOR_USER':
+    case 'SCHEDULED':
+    case 'EXECUTING':
+      return 'bg-amber-500/15 text-amber-300 border-amber-500/40';
+    case 'FAILED':
+    case 'CANCELLED':
+      return 'bg-red-500/15 text-red-300 border-red-500/40';
+    case 'SKIPPED':
+    default:
+      return 'bg-[#202c33] text-[#8696a0] border-[#2a3942]';
+  }
+}
+
 export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
   const [activeTab, setActiveTab] = useState<FriendModeTab>('overview');
   const [chatQuery, setChatQuery] = useState('');
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
-  const [greetingLang, setGreetingLang] = useState<FriendModeLanguagePreference>('hinglish');
+  const [greetingLang, setGreetingLang] = useState<'hindi' | 'hinglish' | 'english'>('hinglish');
+  const [greetingStyle, setGreetingStyle] = useState<'friendly' | 'personal' | 'funny'>('friendly');
   const [greetingPersonalized, setGreetingPersonalized] = useState(true);
   const [greetingDrafts, setGreetingDrafts] = useState<Record<string, string>>({});
+  const [aiDraftBusyChatId, setAiDraftBusyChatId] = useState<string | null>(null);
 
   const settings = props.state.settings;
   const selectedContactsCount = useMemo(
@@ -163,6 +204,10 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
     () => props.state.selectedChats.filter((c) => c.kind === 'group').length,
     [props.state.selectedChats],
   );
+  const enabledChatsCount = useMemo(
+    () => props.state.selectedChats.filter((c) => c.enabled).length,
+    [props.state.selectedChats],
+  );
   const pendingApprovals = useMemo(
     () => props.approvals.filter((a) => a.status === 'pending'),
     [props.approvals],
@@ -171,6 +216,13 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
     () => props.greetingSchedule.entries.filter((e) => e.state === 'scheduled').length,
     [props.greetingSchedule.entries],
   );
+  const executionResultsByChatId = useMemo(() => {
+    const map = new Map<string, GreetingRecipientExecutionResult>();
+    for (const r of props.greetingExecutionResults ?? []) {
+      map.set(r.chatId.toLowerCase(), r);
+    }
+    return map;
+  }, [props.greetingExecutionResults]);
 
   // Discover real contacts & groups using Phase 03.2 whatsappDiscovery.ts
   const discoveryCandidates = useMemo(() => {
@@ -502,23 +554,89 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
               </label>
             </div>
 
-            <div className="rounded-lg bg-[#202c33] p-3 space-y-1.5 text-[11px] text-[#8696a0]">
-              <h3 className="text-xs font-semibold text-[#e9edef]">Runtime Capabilities &amp; Limits</h3>
-              <p>
-                • Runtime:{' '}
-                <strong className="text-[#e9edef]">
-                  {props.isNativeRuntime ? 'Android Native WebView' : 'Browser Preview (Native bridges unavailable)'}
-                </strong>
-              </p>
-              <p>
-                • Exact Alarms:{' '}
-                <strong className={props.exactAlarmPermitted ? 'text-[#25d366]' : 'text-amber-300'}>
-                  {props.exactAlarmPermitted ? 'Permitted' : 'Not permitted / Web preview'}
-                </strong>
-              </p>
-              <p>• Reply Priority: Path A (Android RemoteInput) → Path B only when screen unlocked.</p>
-              <p>• High-stakes messages (medical, bereavement, money, legal, distress) always defer to Owner Approval.</p>
-              <p>• Delivery Honesty: Android RemoteInput acceptance is reported as <em>Dispatched (unverified)</em>.</p>
+            <div data-testid="fm-android-readiness-panel" className="rounded-lg bg-[#202c33] p-3 space-y-2 text-[11px] text-[#8696a0]">
+              <h3 className="text-xs font-semibold text-[#e9edef]">Android &amp; Background Readiness</h3>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
+                <span>
+                  Runtime:{' '}
+                  <strong className="text-[#e9edef]">
+                    {props.androidCapabilities.isNativeAndroid ? 'Android APK' : 'Web Preview'}
+                  </strong>
+                </span>
+                <span>
+                  WhatsApp:{' '}
+                  <strong className={props.androidCapabilities.whatsappInstalled ? 'text-[#25d366]' : 'text-amber-300'}>
+                    {props.androidCapabilities.whatsappInstalled ? 'Installed' : 'Not detected'}
+                  </strong>
+                </span>
+                <span>
+                  Notif Access:{' '}
+                  <strong className={props.androidCapabilities.notificationAccessEnabled ? 'text-[#25d366]' : 'text-amber-300'}>
+                    {props.androidCapabilities.notificationAccessEnabled ? 'Enabled' : 'Disabled'}
+                  </strong>
+                </span>
+                <span>
+                  Accessibility:{' '}
+                  <strong className={props.androidCapabilities.accessibilityEnabled ? 'text-[#25d366]' : 'text-amber-300'}>
+                    {props.androidCapabilities.accessibilityEnabled ? 'Enabled' : 'Disabled'}
+                  </strong>
+                </span>
+                <span>
+                  Screen Lock:{' '}
+                  <strong className={props.androidCapabilities.deviceLocked ? 'text-amber-300' : 'text-[#25d366]'}>
+                    {props.androidCapabilities.deviceLocked ? 'Locked' : 'Unlocked'}
+                  </strong>
+                </span>
+                <span>
+                  Exact Alarm:{' '}
+                  <strong className={props.exactAlarmPermitted ? 'text-[#25d366]' : 'text-amber-300'}>
+                    {props.exactAlarmPermitted ? 'Permitted' : 'Not permitted'}
+                  </strong>
+                </span>
+                <span>
+                  Enabled Chats:{' '}
+                  <strong className="text-[#e9edef]">{enabledChatsCount} / {props.state.selectedChats.length}</strong>
+                </span>
+                <span>
+                  Next Greeting:{' '}
+                  <strong className={props.greetingSchedule.armed ? 'text-[#22d3ee]' : 'text-[#8696a0]'}>
+                    {props.greetingSchedule.armed && scheduledGreetingsCount > 0
+                      ? `2027-01-01 00:00 IST (${scheduledGreetingsCount})`
+                      : 'Unarmed'}
+                  </strong>
+                </span>
+              </div>
+              <div className="pt-1 space-y-1 text-[10px]">
+                <p>• Reply Priority: Path A (Android RemoteInput) → Path B only when unlocked &amp; explicitly allowed.</p>
+                <p>• High-stakes messages (medical, bereavement, money, legal, distress) always defer to Owner Approval.</p>
+                <p>• Delivery Honesty: RemoteInput acceptance is reported as <em>DELIVERY_UNVERIFIED</em>.</p>
+              </div>
+              <div className="flex flex-wrap gap-2 pt-1.5">
+                <button
+                  type="button"
+                  data-testid="fm-overview-clear-approvals-btn"
+                  disabled={pendingApprovals.length === 0}
+                  onClick={() => {
+                    props.onClearPendingApprovals();
+                    setFeedback({ kind: 'ok', text: 'Cleared all pending approval items.' });
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0b141a] border border-[#2a3942] text-[#e9edef] text-[10px] font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  Clear Pending Approvals ({pendingApprovals.length})
+                </button>
+                <button
+                  type="button"
+                  data-testid="fm-overview-cancel-ny-btn"
+                  disabled={!props.greetingSchedule.armed && props.greetingSchedule.entries.length === 0}
+                  onClick={() => {
+                    props.onCancelAllGreetings();
+                    setFeedback({ kind: 'ok', text: 'Cancelled New Year 2027 schedule and disarmed alarm.' });
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0b141a] border border-red-500/40 text-red-300 text-[10px] font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  Cancel New Year Schedule
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -591,7 +709,24 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                   No contacts or groups selected yet. Friend Mode never replies to unselected chats.
                 </div>
               ) : (
-                props.state.selectedChats.map((chat) => (
+                props.state.selectedChats.map((chat) => {
+                  const profanityEval = evaluateProfanityPrecedence({
+                    emergencyStopActive: settings.emergencyStopActive,
+                    globalFriendModeEnabled: settings.masterEnabled,
+                    chatEnabled: chat.enabled,
+                    privacyShieldBlocked: false,
+                    chatKind: chat.kind,
+                    chatOverride: chat.profanityOverride,
+                    globalVulgarLanguageAllowed: settings.vulgarLanguageAllowed,
+                  });
+                  const greetingEntry = props.greetingSchedule.entries.find(
+                    (e) => e.chatId.toLowerCase() === chat.chatId.toLowerCase(),
+                  );
+                  const profanityLabel =
+                    chat.profanityOverride === 'inherit'
+                      ? `Inherited ${settings.vulgarLanguageAllowed ? 'ON' : 'OFF'}`
+                      : `Override ${chat.profanityOverride.toUpperCase()}`;
+                  return (
                   <div
                     key={chat.chatId}
                     data-testid={`fm-selected-chat-${chat.chatId}`}
@@ -599,13 +734,28 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-semibold text-[#e9edef] truncate">
                             {chat.displayName}
                           </span>
                           <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-[#0b141a] text-[#22d3ee]">
                             {chat.kind}
                           </span>
+                          <span
+                            data-testid={`fm-profanity-badge-${chat.chatId}`}
+                            className={`text-[9px] px-1.5 py-0.5 rounded border ${
+                              profanityEval.casualProfanityAllowed
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                : 'bg-[#0b141a] border-[#2a3942] text-[#8696a0]'
+                            }`}
+                          >
+                            Slang: {profanityLabel}
+                          </span>
+                          {greetingEntry && greetingEntry.state !== 'cancelled' && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#00a884]/15 border border-[#00a884]/40 text-[#25d366]">
+                              NY2027: {greetingEntry.state === 'scheduled' ? 'Scheduled' : greetingEntry.state}
+                            </span>
+                          )}
                         </div>
                         <span className="text-[10px] text-[#8696a0] block truncate">
                           {chat.phone ? `${chat.phone} · ` : ''}ID: {chat.chatId}
@@ -726,7 +876,8 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                       </label>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -734,6 +885,24 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
 
         {activeTab === 'approvals' && (
           <div data-testid="fm-panel-approvals" className="space-y-2.5">
+            {pendingApprovals.length > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[#8696a0] uppercase font-semibold">
+                  {pendingApprovals.length} pending approval{pendingApprovals.length === 1 ? '' : 's'}
+                </span>
+                <button
+                  type="button"
+                  data-testid="fm-clear-all-approvals-btn"
+                  onClick={() => {
+                    props.onClearPendingApprovals();
+                    setFeedback({ kind: 'ok', text: 'Cleared all pending approval items.' });
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-[#0b141a] border border-red-500/40 text-red-300 text-[10px] font-semibold cursor-pointer"
+                >
+                  Clear All Pending
+                </button>
+              </div>
+            )}
             {pendingApprovals.length === 0 ? (
               <div className="rounded-lg bg-[#202c33] p-4 text-center text-xs text-[#8696a0]">
                 No pending approvals. Serious, sensitive, or ambiguous messages will appear here before sending.
@@ -847,17 +1016,63 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                 </div>
               )}
 
+              <div className="rounded-lg bg-[#0b141a] border border-[#2a3942] px-2.5 py-2 text-[10px] text-[#8696a0] space-y-1">
+                <p className="text-[#e9edef] font-semibold">Android Dispatch Readiness</p>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>
+                    WhatsApp:{' '}
+                    <strong className={props.androidCapabilities.whatsappInstalled ? 'text-[#25d366]' : 'text-amber-300'}>
+                      {props.androidCapabilities.whatsappInstalled ? 'OK' : 'Missing/Web'}
+                    </strong>
+                  </span>
+                  <span>
+                    RemoteInput:{' '}
+                    <strong className={props.androidCapabilities.notificationAccessEnabled ? 'text-[#22d3ee]' : 'text-amber-300'}>
+                      {props.androidCapabilities.notificationAccessEnabled ? 'Requires active chat notif' : 'Off'}
+                    </strong>
+                  </span>
+                  <span>
+                    Screen:{' '}
+                    <strong className={props.androidCapabilities.deviceLocked ? 'text-amber-300' : 'text-[#25d366]'}>
+                      {props.androidCapabilities.deviceLocked ? 'Locked' : 'Unlocked'}
+                    </strong>
+                  </span>
+                  <span>
+                    Accessibility:{' '}
+                    <strong className={props.androidCapabilities.accessibilityEnabled ? 'text-[#25d366]' : 'text-[#8696a0]'}>
+                      {props.androidCapabilities.accessibilityEnabled ? 'Enabled' : 'Off'}
+                    </strong>
+                  </span>
+                </div>
+                <p className="leading-snug">
+                  Android cannot create a silent midnight RemoteInput handle without an active WhatsApp notification. Unsendable recipients stay queued honestly as <em>WAITING_FOR_NOTIFICATION_ACTION</em> or <em>WAITING_FOR_UNLOCK</em>.
+                </p>
+              </div>
+
               <div className="flex flex-wrap items-center gap-3 text-[11px]">
                 <label className="flex items-center gap-1.5">
                   <span className="text-[#8696a0]">Language:</span>
                   <select
                     value={greetingLang}
-                    onChange={(e) => setGreetingLang(e.target.value as FriendModeLanguagePreference)}
+                    onChange={(e) => setGreetingLang(e.target.value as 'hindi' | 'hinglish' | 'english')}
                     className="rounded bg-[#0b141a] border border-[#2a3942] px-2 py-1 text-[#e9edef]"
                   >
                     <option value="hinglish">Hinglish</option>
                     <option value="hindi">Hindi</option>
                     <option value="english">English</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span className="text-[#8696a0]">Style:</span>
+                  <select
+                    data-testid="fm-ny-style-select"
+                    value={greetingStyle}
+                    onChange={(e) => setGreetingStyle(e.target.value as 'friendly' | 'personal' | 'funny')}
+                    className="rounded bg-[#0b141a] border border-[#2a3942] px-2 py-1 text-[#e9edef]"
+                  >
+                    <option value="friendly">Friendly</option>
+                    <option value="personal">Personal</option>
+                    <option value="funny">Funny</option>
                   </select>
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
@@ -867,7 +1082,7 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                     onChange={(e) => setGreetingPersonalized(e.target.checked)}
                     className="accent-[#22d3ee]"
                   />
-                  <span className="text-[#e9edef]">Personalize with name</span>
+                  <span className="text-[#e9edef]">Personalize</span>
                 </label>
               </div>
             </div>
@@ -888,6 +1103,7 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                     const existingEntry = props.greetingSchedule.entries.find(
                       (e) => e.chatId.toLowerCase() === chat.chatId.toLowerCase(),
                     );
+                    const execResult = executionResultsByChatId.get(chat.chatId.toLowerCase());
                     const defaultMsg = createDefaultGreetingMessage({
                       displayName: chat.displayName,
                       kind: chat.kind,
@@ -899,22 +1115,60 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                     return (
                       <div key={chat.chatId} className="rounded-lg bg-[#202c33] p-2.5 space-y-2 border border-[#2a3942]">
                         <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <span className="text-xs font-semibold text-[#e9edef]">{chat.displayName}</span>
-                            <span className="ml-2 text-[9px] uppercase px-1.5 py-0.5 rounded bg-[#0b141a] text-[#8696a0]">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="text-xs font-semibold text-[#e9edef] truncate">{chat.displayName}</span>
+                            <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-[#0b141a] text-[#8696a0]">
                               {existingEntry?.state ?? 'idle'}
                             </span>
+                            {execResult && (
+                              <span
+                                data-testid={`fm-ny-exec-status-${chat.chatId}`}
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${getExecutionStatusBadge(execResult.status)}`}
+                              >
+                                {execResult.status.replace(/_/g, ' ')}
+                              </span>
+                            )}
                           </div>
-                          {existingEntry && existingEntry.state !== 'cancelled' && existingEntry.state !== 'delivered' && (
-                            <button
-                              type="button"
-                              onClick={() => props.onCancelGreeting(chat.chatId)}
-                              className="text-[10px] text-red-300 hover:underline cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          )}
+                          <div className="flex items-center gap-2 shrink-0">
+                            {existingEntry && existingEntry.state !== 'cancelled' && existingEntry.state !== 'delivered' && (
+                              <button
+                                type="button"
+                                onClick={() => props.onCancelGreeting(chat.chatId)}
+                                className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            )}
+                            {existingEntry && (
+                              <button
+                                type="button"
+                                data-testid={`fm-ny-remove-${chat.chatId}`}
+                                onClick={() => {
+                                  props.onRemoveGreetingRecipient(chat.chatId);
+                                  setFeedback({ kind: 'ok', text: `Removed "${chat.displayName}" from greeting list.` });
+                                }}
+                                className="text-[10px] text-red-300 hover:underline cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
                         </div>
+                        {execResult && (
+                          <div className="rounded bg-[#0b141a] px-2 py-1.5 text-[10px] text-[#8696a0] space-y-1">
+                            <p>{execResult.message}</p>
+                            {execResult.fallbackUrl && (
+                              <a
+                                href={execResult.fallbackUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[#22d3ee] underline font-semibold inline-block"
+                              >
+                                Continue in WhatsApp →
+                              </a>
+                            )}
+                          </div>
+                        )}
                         <textarea
                           rows={2}
                           value={msgVal}
@@ -923,19 +1177,43 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                           }
                           className="w-full rounded bg-[#0b141a] border border-[#2a3942] px-2 py-1.5 text-[11px] text-[#e9edef]"
                         />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            props.onUpsertGreeting(chat, msgVal, true);
-                            setFeedback({
-                              kind: 'ok',
-                              text: `Confirmed greeting draft for "${chat.displayName}".`,
-                            });
-                          }}
-                          className="px-2.5 py-1 rounded bg-[#0b141a] border border-[#22d3ee]/40 text-[#22d3ee] text-[10px] font-semibold cursor-pointer"
-                        >
-                          {existingEntry?.recipientConfirmed ? 'Update Confirmed Draft' : 'Confirm Recipient & Draft'}
-                        </button>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              props.onUpsertGreeting(chat, msgVal, true);
+                              setFeedback({
+                                kind: 'ok',
+                                text: `Confirmed greeting draft for "${chat.displayName}".`,
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#0b141a] border border-[#22d3ee]/40 text-[#22d3ee] text-[10px] font-semibold cursor-pointer"
+                          >
+                            {existingEntry?.recipientConfirmed ? 'Update Confirmed Draft' : 'Confirm Recipient & Draft'}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`fm-ny-ai-draft-${chat.chatId}`}
+                            disabled={aiDraftBusyChatId === chat.chatId}
+                            onClick={async () => {
+                              setAiDraftBusyChatId(chat.chatId);
+                              try {
+                                const res = await props.onGenerateAiGreetingDraft(chat, greetingLang, greetingStyle);
+                                setGreetingDrafts((prev) => ({ ...prev, [chat.chatId]: res.text }));
+                                setFeedback({
+                                  kind: res.ok ? 'ok' : 'err',
+                                  text: res.message,
+                                });
+                              } finally {
+                                setAiDraftBusyChatId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#0b141a] border border-[#2a3942] text-[#e9edef] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                          >
+                            <Sparkles className="w-3 h-3 text-[#22d3ee]" aria-hidden="true" />
+                            {aiDraftBusyChatId === chat.chatId ? 'Drafting...' : 'AI Draft'}
+                          </button>
+                        </div>
                       </div>
                     );
                   })
@@ -957,7 +1235,7 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                     });
                   }
                 }}
-                className="flex-1 py-2 px-3 rounded-lg bg-[#00a884] text-[#0b141a] text-xs font-bold cursor-pointer"
+                className="flex-1 min-w-[140px] py-2 px-3 rounded-lg bg-[#00a884] text-[#0b141a] text-xs font-bold cursor-pointer"
               >
                 Confirm Preview &amp; Arm
               </button>
@@ -975,6 +1253,20 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
               >
                 Schedule Android Alarm
               </button>
+              <button
+                type="button"
+                data-testid="fm-ny-run-manual-btn"
+                onClick={() => {
+                  props.onRunGreetingNowManual();
+                  setFeedback({
+                    kind: 'ok',
+                    text: 'Evaluated live Android dispatch capabilities for pending greeting recipients.',
+                  });
+                }}
+                className="py-2 px-3 rounded-lg bg-[#0b141a] border border-[#2a3942] text-[#e9edef] text-xs font-semibold cursor-pointer"
+              >
+                Run / Continue in WhatsApp
+              </button>
               {props.greetingSchedule.nativeAlarmScheduled && (
                 <button
                   type="button"
@@ -985,6 +1277,19 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                   className="py-2 px-3 rounded-lg bg-[#0b141a] border border-red-500/40 text-red-300 text-xs font-semibold cursor-pointer"
                 >
                   Cancel Alarm
+                </button>
+              )}
+              {(props.greetingSchedule.armed || props.greetingSchedule.entries.length > 0) && (
+                <button
+                  type="button"
+                  data-testid="fm-ny-cancel-all-btn"
+                  onClick={() => {
+                    props.onCancelAllGreetings();
+                    setFeedback({ kind: 'ok', text: 'Cancelled all scheduled greetings and disarmed alarm.' });
+                  }}
+                  className="py-2 px-3 rounded-lg bg-[#0b141a] border border-red-500/40 text-red-300 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel All Scheduled
                 </button>
               )}
             </div>

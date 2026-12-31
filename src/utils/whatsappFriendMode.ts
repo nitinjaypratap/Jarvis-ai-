@@ -37,6 +37,7 @@ import type {
   FriendModeRateLimitConfig,
   FriendModeRateLimitRecord,
   FriendModeReplyBehavior,
+  FriendModeResponseCategory,
   FriendModeStorageAdapter,
   GreetingDeliveryState,
   GreetingDispatchOutcome,
@@ -49,6 +50,8 @@ import type {
   ProfanityPolicyResult,
   ProfanityPolicySource,
   ProfanityPolicyViolation,
+  ProfanityPrecedenceLayer,
+  ProfanityPrecedenceResult,
   SelectedChatConfig,
   SelectedChatRegistryState,
   SeriousMessageEvaluation,
@@ -59,6 +62,7 @@ import {
   type ExcludedChatsConfig,
 } from './jarvisV2Engine';
 import { normalizeContactKey } from './whatsappAutoPilot';
+import { setFriendModeEmergencyStopNative } from '../lib/nativeBridge';
 
 export const FRIEND_MODE_STORAGE_KEY = 'jarvis_wa_friend_mode_v1';
 export const FRIEND_MODE_SCHEMA_VERSION = 1;
@@ -691,6 +695,7 @@ export class SelectedChatRegistry {
         detail: `${reason} ${result.note}`,
       }),
     );
+    setFriendModeEmergencyStopNative(true, reason);
     this.notifyCancellation(result);
     return result;
   }
@@ -717,6 +722,7 @@ export class SelectedChatRegistry {
         detail: 'Emergency Stop cleared. Master switch remains OFF until explicitly enabled.',
       }),
     );
+    setFriendModeEmergencyStopNative(false, '');
     return nextSettings;
   }
 
@@ -1712,6 +1718,33 @@ export class FriendModeRateLimiter {
     this.replyRecords = [];
     this.duplicateRecords = [];
   }
+
+  exportSnapshot(nowMs: number = Date.now()): {
+    rateLimitRecords: readonly FriendModeRateLimitRecord[];
+    duplicateRecords: readonly FriendModeDuplicateRecord[];
+  } {
+    this.prune(nowMs);
+    return {
+      rateLimitRecords: [...this.replyRecords],
+      duplicateRecords: [...this.duplicateRecords],
+    };
+  }
+
+  restoreSnapshot(
+    snapshot: {
+      rateLimitRecords?: readonly FriendModeRateLimitRecord[];
+      duplicateRecords?: readonly FriendModeDuplicateRecord[];
+    },
+    nowMs: number = Date.now(),
+  ): void {
+    if (Array.isArray(snapshot.rateLimitRecords)) {
+      this.replyRecords = snapshot.rateLimitRecords.slice(-500);
+    }
+    if (Array.isArray(snapshot.duplicateRecords)) {
+      this.duplicateRecords = snapshot.duplicateRecords.slice(-500);
+    }
+    this.prune(nowMs);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2169,6 +2202,50 @@ export class NewYearGreetingScheduler {
     return this.transitionState({ chatId, nextState: 'cancelled' });
   }
 
+  removeEntry(chatId: string): RegistryMutationResult<string> {
+    const idCheck = validateStableChatId(chatId);
+    if (!idCheck.valid) return { ok: false, reason: idCheck.reason };
+    const key = idCheck.normalizedId.toLowerCase();
+    const existing = this.schedule.entries.find((e) => e.chatId.toLowerCase() === key);
+    if (!existing) return { ok: false, reason: 'Greeting entry not found.' };
+    if (existing.state === 'delivered' || existing.state === 'delivering') {
+      return { ok: false, reason: `Cannot remove greeting while state is "${existing.state}".` };
+    }
+    const nextEntries = this.schedule.entries.filter((e) => e.chatId.toLowerCase() !== key);
+    this.save({
+      ...this.schedule,
+      entries: nextEntries,
+      armed: nextEntries.some((e) => e.state === 'scheduled'),
+      updatedAtIso: new Date(this.now()).toISOString(),
+    });
+    return { ok: true, data: existing.chatId };
+  }
+
+  cancelAllGreetings(): NewYearGreetingSchedule {
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const nextEntries = this.schedule.entries.map((entry) =>
+      entry.state === 'delivered' || entry.state === 'cancelled'
+        ? entry
+        : {
+            ...entry,
+            state: 'cancelled' as const,
+            cancelledAtMs: nowMs,
+            dispatchStatus: 'dispatch_cancelled' as const,
+            updatedAtIso: nowIso,
+          },
+    );
+    const next: NewYearGreetingSchedule = {
+      ...this.schedule,
+      armed: false,
+      nativeAlarmScheduled: false,
+      entries: nextEntries,
+      updatedAtIso: nowIso,
+    };
+    this.save(next);
+    return next;
+  }
+
   /**
    * Prepares an Android exact alarm payload descriptor without scheduling it
    * in Phase 02 (returns whether the optional adapter is wired & permitted).
@@ -2592,4 +2669,117 @@ export function createDefaultGreetingMessage(params: {
     ? `Happy New Year 2027 ${safeName}! Ye saal tumhare liye khushiyan, health aur bahut saari success lekar aaye.`
     : 'Happy New Year 2027! Ye saal tumhare liye khushiyan, health aur bahut saari success lekar aaye.';
 }
+
+// ---------------------------------------------------------------------------
+// 10. Phase 04 Strict 7-Level Profanity Precedence & Response Categorizer
+// ---------------------------------------------------------------------------
+
+/**
+ * Enforces exact Phase 04 precedence:
+ *  1. Emergency Stop
+ *  2. Global Friend Mode OFF
+ *  3. Individual chat disabled
+ *  4. Privacy Shield
+ *  5. Non-negotiable safety restrictions
+ *  6. Individual / Group profanity override
+ *  7. Global profanity setting
+ */
+export function evaluateProfanityPrecedence(params: {
+  emergencyStopActive: boolean;
+  globalFriendModeEnabled: boolean;
+  chatEnabled: boolean;
+  privacyShieldBlocked: boolean;
+  chatKind: FriendModeChatKind;
+  chatOverride: ChatPermissionOverride;
+  globalVulgarLanguageAllowed: boolean;
+  candidateReplyText?: string;
+}): ProfanityPrecedenceResult {
+  if (params.emergencyStopActive) {
+    return {
+      casualProfanityAllowed: false,
+      decidedBy: 'emergency_stop',
+      hardSafetyBlocked: true,
+      violations: [],
+      reason: 'Blocked by Emergency Stop (highest priority).',
+    };
+  }
+  if (!params.globalFriendModeEnabled) {
+    return {
+      casualProfanityAllowed: false,
+      decidedBy: 'global_friend_mode_off',
+      hardSafetyBlocked: true,
+      violations: [],
+      reason: 'Blocked because global Friend Mode is OFF.',
+    };
+  }
+  if (!params.chatEnabled) {
+    return {
+      casualProfanityAllowed: false,
+      decidedBy: 'chat_disabled',
+      hardSafetyBlocked: true,
+      violations: [],
+      reason: 'Blocked because this chat is individually disabled.',
+    };
+  }
+  if (params.privacyShieldBlocked) {
+    return {
+      casualProfanityAllowed: false,
+      decidedBy: 'privacy_shield',
+      hardSafetyBlocked: true,
+      violations: [],
+      reason: 'Blocked unconditionally by Privacy Shield.',
+    };
+  }
+
+  const base = evaluateProfanityPolicy({
+    globalVulgarLanguageAllowed: params.globalVulgarLanguageAllowed,
+    chatOverride: params.chatOverride,
+    candidateReplyText: params.candidateReplyText,
+  });
+
+  if (base.hardSafetyBlocked) {
+    return {
+      casualProfanityAllowed: false,
+      decidedBy: 'safety_restriction',
+      hardSafetyBlocked: true,
+      violations: [...base.violations],
+      reason: base.reason,
+    };
+  }
+
+  let decidedBy: ProfanityPrecedenceLayer = params.globalVulgarLanguageAllowed
+    ? 'global_profanity_on'
+    : 'global_profanity_off';
+  if (params.chatOverride === 'on') {
+    decidedBy = params.chatKind === 'group' ? 'group_override_on' : 'individual_override_on';
+  } else if (params.chatOverride === 'off') {
+    decidedBy = params.chatKind === 'group' ? 'group_override_off' : 'individual_override_off';
+  }
+
+  return {
+    casualProfanityAllowed: base.casualProfanityAllowed,
+    decidedBy,
+    hardSafetyBlocked: false,
+    violations: [],
+    reason: base.reason,
+  };
+}
+
+const FUN_MESSAGE_PATTERN =
+  /(\bjoke\b|\bfunny\b|\broast\b|\bmeme\b|\bparty\b|\bchill\b|\bhasna\b|\bmazaak\b|\bmazak\b|\bhaha+\b|\bhehe+\b|\blol\b|\blmao\b|😂|🤣|😜|🎉|\bplan\s+kya\s+hai\b|\btrip\b)/i;
+
+/**
+ * Classifies incoming text into Phase 04's 4 explicit categories:
+ * IMPORTANT | NORMAL | FUN | UNKNOWN
+ */
+export function classifyFriendModeCategory(messageText: string): FriendModeResponseCategory {
+  const clean = (messageText || '').trim();
+  if (!clean) return 'UNKNOWN';
+  const evalRes = detectImportantMessage(clean);
+  if (evalRes.category === 'ambiguous') return 'UNKNOWN';
+  if (evalRes.requiresOwnerApproval) return 'IMPORTANT';
+  if (FUN_MESSAGE_PATTERN.test(clean)) return 'FUN';
+  return 'NORMAL';
+}
+
 

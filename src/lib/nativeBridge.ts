@@ -136,6 +136,17 @@ interface JarvisNativeInterface {
   loadFriendModeGreetings?: () => string | null;
   scheduleFriendModeOneShotAlarm?: (id: string, label: string, triggerAtMs: number, payloadJson: string) => string;
   cancelFriendModeOneShotAlarm?: (id: string) => string;
+  getNewYear2027MillisAsiaKolkata?: () => number;
+  setFriendModeEmergencyStop?: (active: boolean, reason: string) => void;
+  isFriendModeEmergencyStopActive?: () => boolean;
+  saveFriendModeRuntimeSnapshot?: (json: string) => void;
+  loadFriendModeRuntimeSnapshot?: () => string | null;
+  getPendingGreetingRequests?: () => string;
+  markPendingGreetingRequestStatus?: (requestId: string, status: string) => void;
+  getPendingIncomingEvents?: () => string;
+  markPendingIncomingEventStatus?: (eventId: string, status: string, reason: string) => void;
+  hasActiveQuickReply?: (notificationKey: string) => boolean;
+  getFriendModeCapabilities?: () => string;
 }
 
 declare global {
@@ -779,6 +790,141 @@ export function cancelFriendModeNativeOneShotAlarm(id: string): { ok: boolean; r
     }
   }
   return { ok: false, reason: 'Android exact one-shot alarm bridge is unavailable in this runtime.' };
+}
+
+export interface NativeFriendModeCapabilitySnapshot {
+  readonly whatsappInstalled: boolean;
+  readonly notificationAccessEnabled: boolean;
+  readonly accessibilityEnabled: boolean;
+  readonly deviceLocked: boolean;
+  readonly exactAlarmPermitted: boolean;
+  readonly emergencyStopActive: boolean;
+}
+
+export function getFriendModeCapabilitiesNative(): NativeFriendModeCapabilitySnapshot | null {
+  if (typeof window === 'undefined') return null;
+  if (window.JarvisNative && typeof window.JarvisNative.getFriendModeCapabilities === 'function') {
+    try {
+      const raw = window.JarvisNative.getFriendModeCapabilities();
+      const parsed = JSON.parse(raw) as Partial<NativeFriendModeCapabilitySnapshot>;
+      return {
+        whatsappInstalled: Boolean(parsed.whatsappInstalled),
+        notificationAccessEnabled: Boolean(parsed.notificationAccessEnabled),
+        accessibilityEnabled: Boolean(parsed.accessibilityEnabled),
+        deviceLocked: Boolean(parsed.deviceLocked),
+        exactAlarmPermitted: Boolean(parsed.exactAlarmPermitted),
+        emergencyStopActive: Boolean(parsed.emergencyStopActive),
+      };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function hasActiveQuickReplyNative(notificationKey: string): boolean {
+  if (typeof window === 'undefined' || !notificationKey.trim()) return false;
+  if (window.JarvisNative && typeof window.JarvisNative.hasActiveQuickReply === 'function') {
+    try {
+      return Boolean(window.JarvisNative.hasActiveQuickReply(notificationKey.trim()));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function setFriendModeEmergencyStopNative(active: boolean, reason: string = ''): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.setFriendModeEmergencyStop === 'function') {
+    try {
+      window.JarvisNative.setFriendModeEmergencyStop(active, reason);
+    } catch {
+      // Ignore native bridge error
+    }
+  }
+}
+
+export function isFriendModeEmergencyStopActiveNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.JarvisNative && typeof window.JarvisNative.isFriendModeEmergencyStopActive === 'function') {
+    try {
+      return Boolean(window.JarvisNative.isFriendModeEmergencyStopActive());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function saveFriendModeRuntimeSnapshotNative(json: string): void {
+  if (typeof window === 'undefined') return;
+  if (window.JarvisNative && typeof window.JarvisNative.saveFriendModeRuntimeSnapshot === 'function') {
+    try {
+      window.JarvisNative.saveFriendModeRuntimeSnapshot(json);
+    } catch {
+      // Ignore native bridge error
+    }
+  }
+}
+
+export function loadFriendModeRuntimeSnapshotNative(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (window.JarvisNative && typeof window.JarvisNative.loadFriendModeRuntimeSnapshot === 'function') {
+    try {
+      const raw = window.JarvisNative.loadFriendModeRuntimeSnapshot();
+      return typeof raw === 'string' && raw.length > 0 ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function getPendingGreetingRequestsNative(): string {
+  if (typeof window === 'undefined') return '[]';
+  if (window.JarvisNative && typeof window.JarvisNative.getPendingGreetingRequests === 'function') {
+    try {
+      return window.JarvisNative.getPendingGreetingRequests() || '[]';
+    } catch {
+      return '[]';
+    }
+  }
+  return '[]';
+}
+
+export function markPendingGreetingRequestStatusNative(requestId: string, status: string): void {
+  if (typeof window === 'undefined' || !requestId) return;
+  if (window.JarvisNative && typeof window.JarvisNative.markPendingGreetingRequestStatus === 'function') {
+    try {
+      window.JarvisNative.markPendingGreetingRequestStatus(requestId, status);
+    } catch {
+      // Ignore native bridge error
+    }
+  }
+}
+
+export function getPendingIncomingEventsNative(): string {
+  if (typeof window === 'undefined') return '[]';
+  if (window.JarvisNative && typeof window.JarvisNative.getPendingIncomingEvents === 'function') {
+    try {
+      return window.JarvisNative.getPendingIncomingEvents() || '[]';
+    } catch {
+      return '[]';
+    }
+  }
+  return '[]';
+}
+
+export function markPendingIncomingEventStatusNative(eventId: string, status: string, reason: string = ''): void {
+  if (typeof window === 'undefined' || !eventId) return;
+  if (window.JarvisNative && typeof window.JarvisNative.markPendingIncomingEventStatus === 'function') {
+    try {
+      window.JarvisNative.markPendingIncomingEventStatus(eventId, status, reason);
+    } catch {
+      // Ignore native bridge error
+    }
+  }
 }
 
 export function pickNativeContact(): boolean {

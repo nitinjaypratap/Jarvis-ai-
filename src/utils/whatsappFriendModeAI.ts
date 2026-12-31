@@ -15,16 +15,23 @@ import { streamPersonalAiResponse, type PersonalAiStreamCallbacks, type Personal
 import {
   cancelFriendModeNativeOneShotAlarm,
   canScheduleExactAlarmsNative,
+  getPendingGreetingRequestsNative,
+  getPendingIncomingEventsNative,
   isNativeDeviceLocked,
   loadFriendModeGreetingsNative,
+  loadFriendModeRuntimeSnapshotNative,
   loadFriendModeStateNative,
+  markPendingGreetingRequestStatusNative,
+  markPendingIncomingEventStatusNative,
   saveFriendModeGreetingsNative,
+  saveFriendModeRuntimeSnapshotNative,
   saveFriendModeStateNative,
   scheduleFriendModeNativeOneShotAlarm,
 } from '../lib/nativeBridge';
 import type { AiLanguage, AiProviderId } from '../types/ai';
 import type {
   AndroidAlarmSchedulerAdapter,
+  DurableFriendModeSnapshot,
   ExecutionGenerationToken,
   FriendModeAiErrorCode,
   FriendModeAiGenerationResult,
@@ -41,6 +48,8 @@ import type {
   IncomingFriendModeEvent,
   NewYearGreetingSchedule,
   OwnerApprovalItem,
+  PendingBackgroundNotificationEvent,
+  PendingGreetingExecutionRequest,
   SelectedChatConfig,
   SeriousMessageEvaluation,
 } from '../types/whatsappFriendMode';
@@ -992,6 +1001,22 @@ export class OwnerApprovalQueue {
     return updated;
   }
 
+  clearPending(note: string = 'Cleared by owner.'): number {
+    let count = 0;
+    this.items = this.items.map((item) => {
+      if (item.status !== 'pending') return item;
+      count++;
+      return {
+        ...item,
+        status: 'dismissed' as const,
+        resolutionNote: note,
+        deliveryState: 'cancelled' as const,
+      };
+    });
+    if (count > 0) this.save();
+    return count;
+  }
+
   approveAndDispatch(params: {
     id: string;
     editedReply?: string;
@@ -1417,3 +1442,90 @@ export function getNewYearAlarmMetadata(): {
     timeZone: NEW_YEAR_2027_TIMEZONE,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 11. Phase 04 Durable Runtime Snapshot & Pending Native Queue Recovery
+// ---------------------------------------------------------------------------
+
+export const FRIEND_MODE_RUNTIME_SNAPSHOT_KEY = 'jarvis_wa_friend_mode_runtime_v1';
+
+export function saveDurableRuntimeSnapshot(snapshot: DurableFriendModeSnapshot): void {
+  const json = JSON.stringify({
+    rateLimitRecords: snapshot.rateLimitRecords.slice(-500),
+    duplicateRecords: snapshot.duplicateRecords.slice(-500),
+    completedGreetingKeys: snapshot.completedGreetingKeys.slice(-200),
+  });
+  saveFriendModeRuntimeSnapshotNative(json);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(FRIEND_MODE_RUNTIME_SNAPSHOT_KEY, json);
+    } catch {
+      // Ignore quota errors
+    }
+  }
+}
+
+export function loadDurableRuntimeSnapshot(): DurableFriendModeSnapshot {
+  const raw =
+    loadFriendModeRuntimeSnapshotNative() ??
+    (typeof window !== 'undefined' && window.localStorage
+      ? window.localStorage.getItem(FRIEND_MODE_RUNTIME_SNAPSHOT_KEY)
+      : null);
+  if (!raw) {
+    return { rateLimitRecords: [], duplicateRecords: [], completedGreetingKeys: [] };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<DurableFriendModeSnapshot>;
+    return {
+      rateLimitRecords: Array.isArray(parsed.rateLimitRecords) ? parsed.rateLimitRecords : [],
+      duplicateRecords: Array.isArray(parsed.duplicateRecords) ? parsed.duplicateRecords : [],
+      completedGreetingKeys: Array.isArray(parsed.completedGreetingKeys) ? parsed.completedGreetingKeys : [],
+    };
+  } catch {
+    return { rateLimitRecords: [], duplicateRecords: [], completedGreetingKeys: [] };
+  }
+}
+
+export function loadPendingGreetingRequests(): PendingGreetingExecutionRequest[] {
+  try {
+    const raw = getPendingGreetingRequestsNative();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is PendingGreetingExecutionRequest =>
+        Boolean(x && typeof x === 'object' && typeof (x as PendingGreetingExecutionRequest).requestId === 'string'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function acknowledgePendingGreetingRequest(
+  requestId: string,
+  status: PendingGreetingExecutionRequest['status'],
+): void {
+  markPendingGreetingRequestStatusNative(requestId, status);
+}
+
+export function loadPendingIncomingEvents(): PendingBackgroundNotificationEvent[] {
+  try {
+    const raw = getPendingIncomingEventsNative();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is PendingBackgroundNotificationEvent =>
+        Boolean(x && typeof x === 'object' && typeof (x as PendingBackgroundNotificationEvent).eventId === 'string'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function acknowledgePendingIncomingEvent(
+  eventId: string,
+  status: PendingBackgroundNotificationEvent['status'],
+  reason?: string,
+): void {
+  markPendingIncomingEventStatusNative(eventId, status, reason || '');
+}
+
