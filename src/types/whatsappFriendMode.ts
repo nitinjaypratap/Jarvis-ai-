@@ -104,8 +104,6 @@ export interface SelectedChatConfig {
   readonly notificationKey?: string;
   /** Individual chat automation toggle. Defaults strictly to false (OFF). */
   readonly enabled: boolean;
-  /** Optional, explicit opt-in for low-frequency fun participation in a group. Defaults OFF. */
-  readonly funModeEnabled?: boolean;
   /** Per-chat profanity permission override. Defaults to 'inherit'. */
   readonly profanityOverride: ChatPermissionOverride;
   /** Optional custom nickname/tone hint for Phase 03 AI prompting. */
@@ -318,7 +316,6 @@ export type FriendModeEvaluationOutcome =
   | 'blocked_emergency_stop'
   | 'blocked_unselected_chat'
   | 'blocked_chat_disabled'
-  | 'blocked_fun_mode_filter'
   | 'blocked_privacy_shield'
   | 'blocked_duplicate'
   | 'requires_owner_approval'

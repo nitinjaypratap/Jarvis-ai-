@@ -162,11 +162,6 @@ export function buildFriendModeSystemPrompt(params: {
   if (params.chatConfig.relationshipLabel) {
     lines.push(`Relationship context: ${params.chatConfig.relationshipLabel}.`);
   }
-  if (params.chatConfig.kind === 'group' && params.chatConfig.funModeEnabled === true) {
-    lines.push(
-      'Group Fun Mode is explicitly enabled: join only when the incoming message is clearly playful, keep the joke friendly and brief, and do not dominate the group conversation.',
-    );
-  }
   if (params.ownerDisplayName?.trim()) {
     lines.push(`Owner display name: ${params.ownerDisplayName.trim()}.`);
   }
@@ -671,31 +666,12 @@ export function resolveStableIncomingEvent(
       (chatKey && c.chatId.toLowerCase() === chatKey.toLowerCase()),
   );
 
-  // A stable thread ID is authoritative. Android notification keys are not
-  // stable chat IDs, so fall back to a sender label only when it is unique.
-  const matchedThreadById = chatKey
-    ? threads.find((t) => t.id.toLowerCase() === chatKey.toLowerCase())
-    : undefined;
-  if (
-    matchedRegistered &&
-    matchedThreadById &&
-    matchedRegistered.chatId.toLowerCase() !== matchedThreadById.id.toLowerCase()
-  ) {
-    return {
-      ok: false,
-      reason: 'Notification identity conflicts with the selected WhatsApp conversation.',
-    };
-  }
-  const senderMatches = !matchedThreadById && senderName
-    ? threads.filter((t) => t.contactName.trim().toLowerCase() === senderName.toLowerCase())
-    : [];
-  if (senderMatches.length > 1 && !matchedRegistered) {
-    return {
-      ok: false,
-      reason: `Incoming sender "${senderName}" matches multiple WhatsApp conversations; an explicit stable chat ID is required.`,
-    };
-  }
-  const matchedThread = matchedThreadById || senderMatches[0];
+  // Also check existing WhatsApp Hub thread records
+  const matchedThread = threads.find(
+    (t) =>
+      (chatKey && t.id.toLowerCase() === chatKey.toLowerCase()) ||
+      (senderName && t.contactName.toLowerCase() === senderName.toLowerCase() && !t.id.includes(' ')),
+  );
 
   const rawStableId =
     matchedRegistered?.chatId ||
