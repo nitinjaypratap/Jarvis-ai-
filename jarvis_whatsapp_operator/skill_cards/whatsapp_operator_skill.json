@@ -1,0 +1,32 @@
+{
+  "skillId": "jarvis-whatsapp-operator-v1",
+  "title": "JARVIS WhatsApp Operator (Phases A–E)",
+  "operator": "Boss King Nitinjay Pratap",
+  "version": "1.0.0",
+  "antiBanMode": "OFFICIAL_APP_INTENT_AND_ACCESSIBILITY_ONLY",
+  "stateMachine": ["DRAFT", "DISPATCHED", "DELIVERY_UNVERIFIED", "CONFIRMED"],
+  "pipes": {
+    "pipe1_phone": {
+      "regex": "^\\+?[0-9]{10,15}$",
+      "action": "https://api.whatsapp.com/send?phone={digits}&text={encoded}"
+    },
+    "pipe2_name_group": {
+      "action": "com.whatsapp search + SmartFuzzyMatcher",
+      "thresholds": {
+        "confidentSingle": 80,
+        "ambiguousChoice": 65,
+        "notFound": 50,
+        "clearLeadMargin": 15
+      }
+    }
+  },
+  "geminiRest": {
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+    "allowedModels": ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"],
+    "keyStorage": "EncryptedSharedPreferences(AES256_GCM)",
+    "maxImageDimension": 1080,
+    "jpegQuality": 75,
+    "maxRetriesOn429": 3
+  },
+  "logcatTags": ["JARVIS_PHASE_A", "JARVIS_PHASE_B", "JARVIS_PHASE_C", "JARVIS_PHASE_D", "JARVIS_PHASE_E"]
+}

@@ -2,7 +2,7 @@ name: Build JARVIS Pure APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main", "master", "phase-05-android-validation" ]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,12 @@ jobs:
       - name: Install Web & Capacitor Dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Run TypeScript Check
+        run: npm run lint
+
+      - name: Run Operator Unit Tests
+        run: node --test jarvis_whatsapp_operator/tests/operatorCore.test.mjs
+
       - name: Build JARVIS Web Bundle
         run: npm run build
 
@@ -54,13 +60,41 @@ jobs:
             yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
           fi
 
+      - name: Validate Gradle Wrapper
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --version --no-daemon
+
+      - name: Process Debug Manifest & Resources
+        working-directory: android
+        run: ./gradlew :app:processDebugMainManifest :app:processDebugResources --no-daemon --stacktrace
+
+      - name: Compile Kotlin & Java Sources
+        working-directory: android
+        run: ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac --no-daemon --stacktrace
+
+      - name: Run Android Lint (Debug)
+        working-directory: android
+        continue-on-error: true
+        run: ./gradlew :app:lintDebug --no-daemon
+
       - name: Build Pure APK
         id: build-apk
         working-directory: android
         run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/JARVIS.apk
+
+      - name: Upload Android Lint Report
+        uses: actions/upload-artifact@v6
+        if: always()
+        continue-on-error: true
+        with:
+          name: JARVIS-Android-Lint
+          path: android/app/build/reports/lint-results-debug.html
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload JARVIS Pure APK Artifact
         uses: actions/upload-artifact@v6
@@ -68,7 +102,7 @@ jobs:
         with:
           name: JARVIS-Pure-APK
           path: android/app/build/outputs/apk/debug/JARVIS.apk
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
       - name: Publish Direct APK to GitHub Release

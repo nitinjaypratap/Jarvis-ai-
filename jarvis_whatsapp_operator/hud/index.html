@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>JARVIS — Ghost Reactor WhatsApp Operator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-deep: #03070D;
+      --bg-panel: rgba(8, 16, 29, 0.82);
+      --bg-card: rgba(12, 23, 42, 0.78);
+      --cyan: #00E5FF;
+      --cyan-soft: rgba(0, 229, 255, 0.16);
+      --gold: #FFD700;
+      --gold-soft: rgba(255, 215, 0, 0.16);
+      --orange: #FF9800;
+      --orange-soft: rgba(255, 152, 0, 0.18);
+      --gray: #94A3B8;
+      --red: #FF5252;
+      --text: #E6F6FF;
+      --border: rgba(0, 229, 255, 0.28);
+      --font-display: 'Orbitron', system-ui, sans-serif;
+      --font-ui: 'Rajdhani', system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100dvh;
+      width: 100%;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 80% 10%, rgba(0, 229, 255, 0.11), transparent 40%),
+        radial-gradient(circle at 12% 88%, rgba(255, 215, 0, 0.08), transparent 42%),
+        var(--bg-deep);
+      color: var(--text);
+      font-family: var(--font-ui);
+    }
+
+    .hud-shell {
+      display: grid;
+      grid-template-rows: auto 1fr auto auto;
+      height: 100dvh;
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+      overflow: hidden;
+      position: relative;
+      border-left: 1px solid rgba(0, 229, 255, 0.08);
+      border-right: 1px solid rgba(0, 229, 255, 0.08);
+    }
+
+    /* TOP STATUS BAR (PHASE D) */
+    .top-bar {
+      padding: 10px 12px 8px;
+      background: linear-gradient(180deg, rgba(3, 7, 13, 0.96), rgba(8, 16, 29, 0.85));
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      z-index: 10;
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-size: 14px;
+      letter-spacing: 0.12em;
+      color: var(--cyan);
+      font-weight: 700;
+    }
+    .reactor-mini {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid var(--cyan);
+      border-top-color: var(--gold);
+      box-shadow: 0 0 10px rgba(0, 229, 255, 0.6);
+      animation: spinRing 3.2s linear infinite;
+      flex-shrink: 0;
+    }
+    .operator-tag {
+      font-size: 11px;
+      color: var(--gold);
+      letter-spacing: 0.08em;
+      font-weight: 600;
+    }
+    .gear-btn {
+      background: rgba(0, 229, 255, 0.08);
+      border: 1px solid var(--border);
+      color: var(--cyan);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .status-pill {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: rgba(8, 16, 29, 0.9);
+      border: 1px solid var(--cyan);
+      box-shadow: 0 0 14px rgba(0, 229, 255, 0.2);
+      font-family: var(--font-display);
+      font-size: 10.5px;
+      letter-spacing: 0.09em;
+      transition: border-color 200ms ease, color 200ms ease, box-shadow 200ms ease;
+    }
+    .status-pill.scan-active::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, rgba(0, 229, 255, 0.45), transparent);
+      animation: scanSweep 480ms linear 1;
+      pointer-events: none;
+    }
+    .status-pill[data-state="DISPATCHED"] { border-color: var(--gold); color: var(--gold); box-shadow: 0 0 14px rgba(255, 215, 0, 0.28); }
+    .status-pill[data-state="DELIVERY_UNVERIFIED"] { border-color: var(--orange); color: var(--orange); box-shadow: 0 0 14px rgba(255, 152, 0, 0.28); }
+    .status-pill[data-state="CONFIRMED"] { border-color: var(--cyan); color: var(--cyan); }
+    .status-pill[data-state="ERROR"],
+    .status-pill[data-state="NOT_FOUND"],
+    .status-pill[data-state="ABORTED"] { border-color: var(--red); color: var(--red); }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      margin-right: 6px;
+      display: inline-block;
+      animation: pulseRing 1.8s ease-in-out infinite;
+    }
+    .status-left { display: flex; align-items: center; }
+
+    /* SCROLLABLE INTERNAL PANES ONLY */
+    .pane-host {
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    .tab-pane {
+      display: none;
+      flex-direction: column;
+      height: 100%;
+      overflow-y: auto;
+      padding: 10px 12px;
+      gap: 9px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(0, 229, 255, 0.3) transparent;
+    }
+    .tab-pane.active { display: flex; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      backdrop-filter: blur(10px);
+      animation: bubbleIn 220ms ease;
+    }
+    .card-title {
+      font-family: var(--font-display);
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: var(--cyan);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* CONTACT CHIPS WITH UNREAD BADGES (PHASE B) */
+    .chips-row {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      flex-shrink: 0;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 229, 255, 0.28);
+      background: rgba(8, 16, 29, 0.85);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.selected { border-color: var(--cyan); background: var(--cyan-soft); color: var(--cyan); }
+    .unread-badge {
+      background: var(--gold);
+      color: #03070D;
+      font-weight: 700;
+      font-size: 10px;
+      padding: 0 5px;
+      border-radius: 999px;
+      min-width: 16px;
+      text-align: center;
+    }
+
+    .search-filter {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid rgba(0, 229, 255, 0.24);
+      background: rgba(3, 7, 13, 0.72);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-filter:focus { border-color: var(--cyan); }
+
+    /* MESSAGE CARDS & STATE MACHINE PILLS */
+    .msg-card {
+      background: var(--bg-card);
+      border: 1px solid rgba(0, 229, 255, 0.2);
+      border-left: 3px solid var(--cyan);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      animation: bubbleIn 200ms ease;
+    }
+    .msg-card.src-YOU { border-left-color: var(--gold); }
+    .msg-card.src-RECEIVED { border-left-color: var(--cyan); }
+    .msg-card.src-JARVIS { border-left-color: var(--orange); }
+
+    .msg-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+    }
+    .msg-source {
+      font-family: var(--font-display);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(0, 229, 255, 0.14);
+      color: var(--cyan);
+    }
+    .msg-source.YOU { background: var(--gold-soft); color: var(--gold); }
+    .msg-source.JARVIS { background: var(--orange-soft); color: var(--orange); }
+
+    .state-pill {
+      font-family: var(--font-display);
+      font-size: 9px;
+      letter-spacing: 0.06em;
+      padding: 2px 6px;
+      border-radius: 999px;
+      border: 1px solid currentColor;
+      font-weight: 700;
+    }
+    .state-DRAFT { color: var(--gray); background: rgba(148, 163, 184, 0.14); }
+    .state-DISPATCHED { color: var(--gold); background: var(--gold-soft); }
+    .state-DELIVERY_UNVERIFIED { color: var(--orange); background: var(--orange-soft); }
+    .state-CONFIRMED { color: var(--cyan); background: var(--cyan-soft); }
+
+    .msg-recipient { font-weight: 700; font-size: 13px; color: #FFFFFF; }
+    .msg-body { font-size: 14px; line-height: 1.32; color: #D9F2FF; white-space: pre-wrap; word-break: break-word; }
+    .msg-time { font-size: 10.5px; color: var(--gray); margin-left: auto; }
+    .msg-thumb {
+      max-width: 100%;
+      max-height: 150px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      object-fit: cover;
+      margin-top: 3px;
+    }
+    .ai-summary {
+      font-size: 12.5px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: rgba(0, 229, 255, 0.08);
+      border: 1px solid rgba(0, 229, 255, 0.22);
+      color: #CFFAFE;
+    }
+    .card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .btn {
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(0, 229, 255, 0.1);
+      color: var(--cyan);
+      cursor: pointer;
+    }
+    .btn-gold { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); }
+    .btn-red { border-color: var(--red); background: rgba(255, 82, 82, 0.14); color: var(--red); }
+
+    /* ALWAYS-VISIBLE BOTTOM COMMAND BAR */
+    .command-bar {
+      padding: 8px 10px;
+      background: rgba(8, 16, 29, 0.94);
+      border-top: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      align-items: center;
+      z-index: 10;
+    }
+    .cmd-inputs { display: flex; flex-direction: column; gap: 5px; }
+    .cmd-input {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(0, 229, 255, 0.3);
+      background: rgba(3, 7, 13, 0.85);
+      color: #FFFFFF;
+      font-family: var(--font-ui);
+      font-size: 14px;
+      outline: none;
+    }
+    .cmd-input:focus { border-color: var(--cyan); box-shadow: 0 0 8px rgba(0, 229, 255, 0.25); }
+    .send-col { display: flex; flex-direction: column; gap: 5px; height: 100%; }
+    .send-btn {
+      flex: 1;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--cyan);
+      background: linear-gradient(135deg, rgba(0, 229, 255, 0.28), rgba(0, 140, 180, 0.25));
+      color: #FFFFFF;
+      font-family: var(--font-display);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+    }
+    .pipe-badge {
+      font-size: 9.5px;
+      text-align: center;
+      color: var(--gold);
+      font-family: var(--font-display);
+      letter-spacing: 0.05em;
+    }
+
+    /* BOTTOM NAV + VOICE ORB */
+    .bottom-nav {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto 1fr 1fr;
+      align-items: center;
+      background: rgba(3, 7, 13, 0.98);
+      border-top: 1px solid rgba(0, 229, 255, 0.2);
+      padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+      z-index: 10;
+    }
+    .nav-btn {
+      background: none;
+      border: none;
+      color: var(--gray);
+      font-family: var(--font-display);
+      font-size: 9.5px;
+      letter-spacing: 0.07em;
+      padding: 5px 2px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+    .nav-btn.active { color: var(--cyan); text-shadow: 0 0 8px rgba(0, 229, 255, 0.55); }
+    .voice-orb {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 2px solid var(--cyan);
+      background: radial-gradient(circle, rgba(0, 229, 255, 0.45), rgba(3, 7, 13, 0.95));
+      box-shadow: 0 0 18px rgba(0, 229, 255, 0.42);
+      color: #FFF;
+      font-size: 16px;
+      cursor: pointer;
+      margin: -10px 6px 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .voice-orb.listening { border-color: var(--gold); box-shadow: 0 0 22px rgba(255, 215, 0, 0.7); }
+
+    /* HOLOGRAPHIC MODALS (AMBIGUITY + SETTINGS) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 12, 0.78);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .holo-modal {
+      width: 100%;
+      max-width: 420px;
+      background: rgba(8, 16, 29, 0.95);
+      border: 1.5px solid var(--cyan);
+      box-shadow: 0 0 28px rgba(0, 229, 255, 0.3);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .target-option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(0, 229, 255, 0.08);
+      color: #FFF;
+      font-family: var(--font-ui);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: left;
+    }
+    .target-option:hover { border-color: var(--gold); background: var(--gold-soft); }
+    .opt-meta { display: flex; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 10px; color: var(--gold); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .stat-row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .stat-ok { color: var(--cyan); font-weight: 700; }
+    .stat-warn { color: var(--gold); font-weight: 700; }
+    .consent-banner {
+      background: var(--gold-soft);
+      border: 1px solid var(--gold);
+      border-radius: 8px;
+      padding: 7px;
+      font-size: 12px;
+      color: #FFF8DC;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .empty-hint { color: var(--gray); font-size: 13px; text-align: center; padding: 18px 8px; }
+
+    @keyframes spinRing { to { transform: rotate(360deg); } }
+    @keyframes scanSweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+    @keyframes pulseRing { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+    @keyframes bubbleIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .reactor-mini, .status-dot, .status-pill.scan-active::after, .card, .msg-card {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="hud-shell">
+    <!-- TOP BAR: BRAND + PHASE D STATUS PILL -->
+    <header class="top-bar">
+      <div class="brand-row">
+        <div class="brand">
+          <div class="reactor-mini" aria-hidden="true"></div>
+          <span>JARVIS</span>
+          <span class="operator-tag">BOSS KING NITINJAY PRATAP</span>
+        </div>
+        <button class="gear-btn" id="openSettingsBtn" type="button">⚙ SYS</button>
+      </div>
+      <div class="status-pill" id="statusPill" data-state="STANDING_BY" role="status" aria-live="polite">
+        <span class="status-left"><span class="status-dot"></span><span id="statusText">JARVIS STANDING BY</span></span>
+        <span id="statusMeta">GUEST MODE</span>
+      </div>
+    </header>
+
+    <!-- INTERNAL SCROLLABLE PANES -->
+    <main class="pane-host">
+      <!-- HOME / DEV TEST HARNESS -->
+      <section class="tab-pane" id="pane-home">
+        <div class="card">
+          <div class="card-title"><span>OPERATOR READINESS</span><span id="bridgeBadge">CHECKING…</span></div>
+          <div class="stat-row"><span>Accessibility (Pipe 2)</span><span id="statA11y" class="stat-warn">—</span></div>
+          <div class="stat-row"><span>Notification Observer (Phase B)</span><span id="statNotif" class="stat-warn">—</span></div>
+          <div class="stat-row"><span>Ghost Overlay (Phase D)</span><span id="statOverlay" class="stat-warn">—</span></div>
+          <div class="stat-row"><span>Gemini Encrypted Key (Phase C)</span><span id="statKey" class="stat-warn">—</span></div>
+          <div class="card-actions" style="margin-top:8px">
+            <button class="btn" type="button" onclick="openNativeSetting('a11y')">Enable A11y</button>
+            <button class="btn" type="button" onclick="openNativeSetting('notif')">Enable Notif</button>
+            <button class="btn" type="button" onclick="openNativeSetting('overlay')">Enable Overlay</button>
+            <button class="btn btn-gold" type="button" onclick="refreshReadiness()">Refresh</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>PHASE E — DEV TEST HARNESS</span><span>NO PC</span></div>
+          <div class="grid-2">
+            <button class="btn" type="button" onclick="devTestPhone()">Run Phase A (Number)</button>
+            <button class="btn" type="button" onclick="devTestName()">Run Phase A (Name)</button>
+            <button class="btn btn-gold" type="button" onclick="devTestIncoming()">Trigger Test Incoming</button>
+            <button class="btn" type="button" onclick="devTestSnapshot()">Snapshot Analyze</button>
+            <button class="btn" type="button" onclick="devTestAmbiguity()">Preview Ambiguity Modal</button>
+            <button class="btn" type="button" onclick="devReadActiveChat()">Read Active Chat</button>
+          </div>
+          <div class="ai-summary" style="margin-top:8px">
+            <strong>On-Device Logcat (FREE, No PC):</strong> Install <em>Logcat Reader</em> or <em>MatLog</em> and filter tags:
+            <code>JARVIS_PHASE_A</code>, <code>JARVIS_PHASE_B</code>, <code>JARVIS_PHASE_C</code>, <code>JARVIS_PHASE_D</code>.
+          </div>
+        </div>
+      </section>
+
+      <!-- WHATSAPP STREAM (PRIMARY ACTIVE VIEW) -->
+      <section class="tab-pane active" id="pane-whatsapp">
+        <div class="chips-row" id="contactChips"></div>
+        <input class="search-filter" id="streamSearch" type="search" placeholder="Filter messages by contact, group, or text…" />
+        <div id="messageStream" style="display:flex;flex-direction:column;gap:8px;padding-bottom:6px"></div>
+      </section>
+
+      <!-- CHRONOS PLACEHOLDER-FREE CLOCK & IST CHECK -->
+      <section class="tab-pane" id="pane-chronos">
+        <div class="card">
+          <div class="card-title"><span>CHRONOS — LIVE IST CLOCK</span><span>ASIA/KOLKATA</span></div>
+          <div id="chronosTime" style="font-family:var(--font-display);font-size:28px;color:var(--cyan);letter-spacing:0.08em">--:--:--</div>
+          <div id="chronosDate" style="font-size:13px;color:var(--gold)">Loading date…</div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>MESSAGING HONESTY PROTOCOL</span><span>ACTIVE</span></div>
+          <div style="font-size:13px;line-height:1.45">
+            <span class="state-pill state-DRAFT">DRAFT</span> Local only ·
+            <span class="state-pill state-DISPATCHED">DISPATCHED</span> Intent/Send tapped ·
+            <span class="state-pill state-DELIVERY_UNVERIFIED">DELIVERY_UNVERIFIED</span> Default after send ·
+            <span class="state-pill state-CONFIRMED">CONFIRMED</span> Only when WhatsApp read tick is observed.
+          </div>
+        </div>
+      </section>
+
+      <!-- CALC UTILITY (LOCAL, ZERO API) -->
+      <section class="tab-pane" id="pane-calc">
+        <div class="card">
+          <div class="card-title"><span>QUICK CALC</span><span>OFFLINE</span></div>
+          <input class="cmd-input" id="calcExpr" type="text" placeholder="e.g. (250 * 4) + 18%" />
+          <div class="card-actions" style="margin-top:8px">
+            <button class="btn btn-gold" type="button" onclick="evalSafeCalc()">Compute</button>
+            <button class="btn" type="button" onclick="document.getElementById('calcExpr').value='';document.getElementById('calcOut').textContent='0'">Clear</button>
+          </div>
+          <div id="calcOut" style="font-family:var(--font-display);font-size:22px;color:var(--cyan);margin-top:8px">0</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ALWAYS-VISIBLE BOTTOM COMMAND BAR -->
+    <form class="command-bar" id="dispatchForm">
+      <div class="cmd-inputs">
+        <input class="cmd-input" id="recipientInput" type="text" placeholder="Phone (+91…) OR contact / group name" autocomplete="off" />
+        <input class="cmd-input" id="messageInput" type="text" placeholder="Message for official WhatsApp…" autocomplete="off" />
+      </div>
+      <div class="send-col">
+        <button class="send-btn" id="sendBtn" type="submit">SEND</button>
+        <div class="pipe-badge" id="pipeIndicator">PIPE 2 · NAME</div>
+      </div>
+    </form>
+
+    <!-- BOTTOM NAVIGATION + VOICE ORB -->
+    <nav class="bottom-nav" aria-label="HUD sections">
+      <button class="nav-btn" type="button" data-tab="home"><span>⌂</span><span>HOME</span></button>
+      <button class="nav-btn active" type="button" data-tab="whatsapp"><span>✉</span><span>WHATSAPP</span></button>
+      <button class="voice-orb" id="voiceOrbBtn" type="button" title="Audio state lock toggle">◎</button>
+      <button class="nav-btn" type="button" data-tab="chronos"><span>◷</span><span>CHRONOS</span></button>
+      <button class="nav-btn" type="button" data-tab="calc"><span>⊞</span><span>CALC</span></button>
+    </nav>
+  </div>
+
+  <!-- PHASE A AMBIGUITY MODAL (NEVER AUTO-SEND) -->
+  <div class="modal-backdrop" id="ambiguityModal" role="dialog" aria-modal="true" aria-labelledby="ambigTitle">
+    <div class="holo-modal">
+      <div class="card-title" style="font-size:13px;color:var(--gold);margin:0">
+        <span id="ambigTitle">MULTIPLE MATCHES — CONFIRM TARGET</span>
+        <span>SAFE HALT</span>
+      </div>
+      <div id="ambigSubtitle" style="font-size:13px;color:#D9F2FF">Select the exact chat, Boss. No message has been sent yet.</div>
+      <div id="ambigOptions" style="display:flex;flex-direction:column;gap:7px"></div>
+      <button class="btn btn-red" id="ambigCancelBtn" type="button">ABORT DISPATCH</button>
+    </div>
+  </div>
+
+  <!-- ENCRYPTED API KEY & MODEL SETTINGS MODAL -->
+  <div class="modal-backdrop" id="settingsModal" role="dialog" aria-modal="true">
+    <div class="holo-modal">
+      <div class="card-title" style="margin:0"><span>SYSTEM &amp; GEMINI KEY</span><span>ENCRYPTED</span></div>
+      <div style="font-size:12.5px;color:var(--gray)">Stored only in Android hardware-backed EncryptedSharedPreferences. Never hardcoded. Guest mode stays active (zero WebView OAuth).</div>
+      <input class="cmd-input" id="apiKeyInput" type="password" placeholder="Paste Google AI Studio API Key" />
+      <select class="cmd-input" id="modelSelect">
+        <option value="gemini-2.0-flash">gemini-2.0-flash (Default)</option>
+        <option value="gemini-1.5-flash">gemini-1.5-flash</option>
+        <option value="gemini-1.5-pro">gemini-1.5-pro</option>
+      </select>
+      <div class="card-actions">
+        <button class="btn btn-gold" id="saveSettingsBtn" type="button">Save Key &amp; Model</button>
+        <button class="btn" id="startOverlayBtn" type="button">Start Ghost Overlay</button>
+        <button class="btn btn-red" id="closeSettingsBtn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* ======================================================================
+     * PHASE D — AudioSynth (Web Audio API, ZERO assets, mic state lock 200ms)
+     * ====================================================================== */
+    const AudioSynth = (() => {
+      let ctx = null;
+      let audioState = 'IDLE'; // IDLE | WAKE_WORD | LISTENING | SPEAKING
+      let releaseTimer = null;
+
+      function ensureCtx() {
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) ctx = new AC();
+        }
+        if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+        return ctx;
+      }
+
+      function canPlay() {
+        return audioState === 'IDLE' || audioState === 'SPEAKING';
+      }
+
+      function setAudioState(next) {
+        clearTimeout(releaseTimer);
+        if (next === 'IDLE') {
+          releaseTimer = setTimeout(() => { audioState = 'IDLE'; }, 200);
+        } else {
+          audioState = next;
+        }
+      }
+
+      function playTypingTick() {
+        if (!canPlay()) return;
+        const c = ensureCtx(); if (!c) return;
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = 'triangle'; o.frequency.value = 400;
+        g.gain.setValueAtTime(0.03, c.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.03);
+        o.connect(g); g.connect(c.destination);
+        o.start(); o.stop(c.currentTime + 0.035);
+      }
+
+      function playMatchChime() {
+        if (!canPlay()) return;
+        const c = ensureCtx(); if (!c) return;
+        const now = c.currentTime;
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(880, now);
+        o.frequency.setValueAtTime(1320, now + 0.06);
+        g.gain.setValueAtTime(0.05, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+        o.connect(g); g.connect(c.destination);
+        o.start(now); o.stop(now + 0.13);
+      }
+
+      function playDispatchWhoosh() {
+        if (!canPlay()) return;
+        const c = ensureCtx(); if (!c) return;
+        const len = Math.floor(c.sampleRate * 0.25);
+        const buf = c.createBuffer(1, len, c.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        const src = c.createBufferSource();
+        src.buffer = buf;
+        const filter = c.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(200, c.currentTime);
+        filter.frequency.exponentialRampToValueAtTime(60, c.currentTime + 0.25);
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.07, c.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.25);
+        src.connect(filter); filter.connect(g); g.connect(c.destination);
+        src.start();
+      }
+
+      function playIncomingPing() {
+        if (!canPlay()) return;
+        const c = ensureCtx(); if (!c) return;
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = 'sine'; o.frequency.value = 660;
+        g.gain.setValueAtTime(0.045, c.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.08);
+        o.connect(g); g.connect(c.destination);
+        o.start(); o.stop(c.currentTime + 0.09);
+      }
+
+      return { playTypingTick, playMatchChime, playDispatchWhoosh, playIncomingPing, setAudioState, getState: () => audioState };
+    })();
+
+    /* ======================================================================
+     * PHASE A — JS Router Mirror + Message State Machine + Persistence
+     * ====================================================================== */
+    const PHONE_REGEX = /^\+?[0-9]{10,15}$/;
+    const STATE_STORAGE_KEY = 'jarvis_operator_messages_v1';
+    const hasNative = () => typeof window.JarvisNative !== 'undefined' && window.JarvisNative !== null;
+
+    function isPhoneNumber(input) {
+      const cleaned = String(input || '').trim().replace(/[\s\-()]+/g, '');
+      return PHONE_REGEX.test(cleaned);
+    }
+
+    function extractDigits(input) {
+      return String(input || '').trim().replace(/[\s\-()]+/g, '').replace(/^\+/, '');
+    }
+
+    function normalizeFuzzy(s) {
+      return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    let messages = [];
+    let unreadCounts = {};
+    let activeContactFilter = '';
+    let latestDraftId = null;
+
+    function loadPersistedMessages() {
+      try {
+        const raw = hasNative() && window.JarvisNative.loadMessageLog
+          ? window.JarvisNative.loadMessageLog()
+          : localStorage.getItem(STATE_STORAGE_KEY);
+        const parsed = JSON.parse(raw || '[]');
+        if (Array.isArray(parsed)) messages = parsed;
+      } catch (_) {
+        messages = [];
+      }
+    }
+
+    function persistMessages() {
+      const json = JSON.stringify(messages.slice(0, 120));
+      try { localStorage.setItem(STATE_STORAGE_KEY, json); } catch (_) {}
+      try {
+        if (hasNative() && window.JarvisNative.saveMessageLog) {
+          window.JarvisNative.saveMessageLog(json);
+        }
+      } catch (_) {}
+    }
+
+    function setStatusPill(state, text, meta) {
+      const pill = document.getElementById('statusPill');
+      const txt = document.getElementById('statusText');
+      const metaEl = document.getElementById('statusMeta');
+      pill.dataset.state = state;
+      txt.textContent = text;
+      if (meta !== undefined) metaEl.textContent = meta;
+      pill.classList.remove('scan-active');
+      void pill.offsetWidth;
+      pill.classList.add('scan-active');
+    }
+
+    function addMessageCard(entry) {
+      messages.unshift({
+        id: entry.id || ('msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+        source: entry.source || 'YOU',
+        state: entry.state || 'DRAFT',
+        recipient: entry.recipient || 'Unknown',
+        sender: entry.sender || entry.recipient || 'Unknown',
+        isGroup: !!entry.isGroup,
+        text: entry.text || '',
+        timestamp: entry.timestamp || Date.now(),
+        isTruncated: !!entry.isTruncated,
+        mediaType: entry.mediaType || 'NONE',
+        hasThumbnail: !!entry.hasThumbnail,
+        thumbnailBase64: entry.thumbnailBase64 || '',
+        aiSummary: entry.aiSummary || '',
+        sourceLabel: entry.sourceLabel || ''
+      });
+      persistMessages();
+      renderChips();
+      renderMessages();
+      return messages[0].id;
+    }
+
+    function updateMessageStateByIdOrRecipient(id, recipient, newState) {
+      let target = id ? messages.find(m => m.id === id) : null;
+      if (!target && recipient) {
+        target = messages.find(m => m.source !== 'RECEIVED' && normalizeFuzzy(m.recipient) === normalizeFuzzy(recipient));
+      }
+      if (target) {
+        target.state = newState;
+        persistMessages();
+        renderMessages();
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+
+    function formatTime(ts) {
+      try {
+        return new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function renderChips() {
+      const host = document.getElementById('contactChips');
+      const contacts = Array.from(new Set(messages.map(m => m.recipient))).slice(0, 12);
+      const chips = [`<button type="button" class="chip ${activeContactFilter === '' ? 'selected' : ''}" onclick="selectContactFilter('')">All (${messages.length})</button>`];
+      for (const c of contacts) {
+        const badge = unreadCounts[c] ? `<span class="unread-badge">${unreadCounts[c]}</span>` : '';
+        const cls = activeContactFilter === c ? 'chip selected' : 'chip';
+        chips.push(`<button type="button" class="${cls}" onclick="selectContactFilter(${JSON.stringify(c)})">${escapeHtml(c)}${badge}</button>`);
+      }
+      host.innerHTML = chips.join('');
+    }
+
+    function selectContactFilter(name) {
+      activeContactFilter = name;
+      if (name && unreadCounts[name]) delete unreadCounts[name];
+      renderChips();
+      renderMessages();
+    }
+
+    function renderMessages() {
+      const host = document.getElementById('messageStream');
+      const q = normalizeFuzzy(document.getElementById('streamSearch').value);
+      const filtered = messages.filter(m => {
+        if (activeContactFilter && m.recipient !== activeContactFilter) return false;
+        if (!q) return true;
+        return normalizeFuzzy(`${m.recipient} ${m.sender} ${m.text} ${m.aiSummary}`).includes(q);
+      });
+
+      if (filtered.length === 0) {
+        host.innerHTML = `<div class="empty-hint">Standing by, Boss King Nitinjay Pratap.<br/>Send via phone or name below — real WhatsApp activity appears here.</div>`;
+        return;
+      }
+
+      host.innerHTML = filtered.map(m => {
+        const srcClass = m.source === 'YOU' ? 'YOU' : (m.source === 'RECEIVED' ? 'RECEIVED' : 'JARVIS');
+        const srcText = m.source === 'YOU' ? 'YOU' : (m.source === 'RECEIVED' ? 'RECEIVED' : 'JARVIS AI');
+        const stateClass = `state-${m.state}`;
+        const mediaIcon = m.mediaType === 'PHOTO' ? '📷 ' : m.mediaType === 'VIDEO' ? '🎥 ' : m.mediaType === 'VOICE_NOTE' ? '🎤 ' : m.mediaType === 'DOCUMENT' ? '📄 ' : '';
+        const thumbHtml = m.hasThumbnail && m.thumbnailBase64
+          ? `<img class="msg-thumb" src="data:image/jpeg;base64,${m.thumbnailBase64}" alt="WhatsApp thumbnail" />`
+          : '';
+        const groupPrefix = m.isGroup && m.sender && m.sender !== m.recipient ? `${escapeHtml(m.sender)} • ` : '';
+        const summaryHtml = m.aiSummary
+          ? `<div class="ai-summary">${m.sourceLabel ? `<strong>${escapeHtml(m.sourceLabel)}:</strong> ` : ''}${escapeHtml(m.aiSummary)}</div>`
+          : '';
+
+        let actions = '';
+        if (m.isTruncated || (m.mediaType !== 'NONE' && !m.hasThumbnail)) {
+          actions += `<button class="btn" type="button" onclick="openWhatsAppChat(${JSON.stringify(m.recipient)})">Open in WhatsApp</button>`;
+        }
+        if (m.mediaType === 'PHOTO' || m.mediaType === 'VIDEO' || m.mediaType === 'DOCUMENT') {
+          if (m.hasThumbnail && m.thumbnailBase64) {
+            actions += `<button class="btn btn-gold" type="button" onclick="analyzeMessageThumb('${m.id}')">Analyze Thumb</button>`;
+          } else {
+            actions += `<button class="btn btn-gold" type="button" onclick="analyzeOnScreen(${JSON.stringify(m.sender || m.recipient)})">Analyze On Screen</button>`;
+          }
+        }
+        let voiceConsent = '';
+        if (m.mediaType === 'VOICE_NOTE') {
+          voiceConsent = `<div class="consent-banner">
+            <span>Play the voice note and tap TRANSCRIBE — JARVIS listens via on-device SpeechRecognizer while it plays (no auto-mic).</span>
+            <button class="btn btn-gold" type="button" onclick="startVoiceNoteTranscribe('${m.id}')">TRANSCRIBE</button>
+          </div>`;
+        }
+
+        return `<article class="msg-card src-${srcClass}">
+          <div class="msg-meta">
+            <span class="msg-source ${srcClass}">${srcText}</span>
+            <span class="msg-recipient">${mediaIcon}${escapeHtml(m.recipient)}</span>
+            <span class="state-pill ${stateClass}">${escapeHtml(m.state)}</span>
+            <span class="msg-time">${formatTime(m.timestamp)}</span>
+          </div>
+          <div class="msg-body">${groupPrefix}${escapeHtml(m.text)}</div>
+          ${thumbHtml}
+          ${summaryHtml}
+          ${voiceConsent}
+          ${actions ? `<div class="card-actions">${actions}</div>` : ''}
+        </article>`;
+      }).join('');
+    }
+
+    /* ======================================================================
+     * DISPATCH ROUTER (PIPE 1 PHONE / PIPE 2 NAME & GROUP)
+     * ====================================================================== */
+    function handleDispatch(recipient, msg) {
+      const r = String(recipient || '').trim();
+      const m = String(msg || '').trim();
+      if (!r || !m) {
+        setStatusPill('ERROR', 'RECIPIENT & MESSAGE REQUIRED');
+        return;
+      }
+
+      latestDraftId = addMessageCard({ source: 'YOU', state: 'DRAFT', recipient: r, text: m });
+
+      if (isPhoneNumber(r)) {
+        const digits = extractDigits(r);
+        setStatusPill('DISPATCHED', 'PIPE 1 — LAUNCHING WHATSAPP', '+' + digits);
+        AudioSynth.playDispatchWhoosh();
+        if (hasNative()) {
+          window.JarvisNative.dispatchByPhone(r, m);
+        } else {
+          // Safe web preview fallback (never fakes WhatsApp delivery)
+          updateMessageStateByIdOrRecipient(latestDraftId, r, 'DISPATCHED');
+          setTimeout(() => updateMessageStateByIdOrRecipient(latestDraftId, r, 'DELIVERY_UNVERIFIED'), 500);
+          setStatusPill('DELIVERY_UNVERIFIED', 'PREVIEW ONLY (NO ANDROID BRIDGE)', 'PHONE PIPE');
+        }
+      } else {
+        setStatusPill('RESOLVING', `RESOLVING CONTACT…`, r);
+        AudioSynth.playMatchChime();
+        if (hasNative()) {
+          window.JarvisNative.resolveAndDispatchByName(r, m);
+        } else {
+          setStatusPill('DELIVERY_UNVERIFIED', 'NEEDS ANDROID ACCESSIBILITY SERVICE', 'NAME PIPE');
+        }
+      }
+    }
+
+    /* ======================================================================
+     * PHASE A — AMBIGUITY MODAL
+     * ====================================================================== */
+    function showAmbiguityModal(query, options) {
+      const modal = document.getElementById('ambiguityModal');
+      document.getElementById('ambigSubtitle').textContent =
+        `Multiple similar chats matched "${query}". Nothing sent yet — tap the exact recipient, Boss:`;
+      const container = document.getElementById('ambigOptions');
+      container.innerHTML = (options || []).map(opt => `
+        <button type="button" class="target-option" onclick="selectAmbiguousTarget(${Number(opt.nodeIndex)})">
+          <span>${escapeHtml(opt.name)}</span>
+          <span class="opt-meta"><span>${Number(opt.score)}%</span><span>SELECT ›</span></span>
+        </button>
+      `).join('');
+      modal.classList.add('open');
+      AudioSynth.playMatchChime();
+    }
+
+    function selectAmbiguousTarget(nodeIndex) {
+      document.getElementById('ambiguityModal').classList.remove('open');
+      setStatusPill('RECIPIENT_VERIFIED', 'RECIPIENT VERIFIED', 'CONFIRMED BY BOSS');
+      if (hasNative()) window.JarvisNative.confirmAmbiguousTarget(nodeIndex);
+    }
+
+    function abortDispatch() {
+      document.getElementById('ambiguityModal').classList.remove('open');
+      setStatusPill('ABORTED', 'DISPATCH ABORTED', 'NOTHING SENT');
+      if (hasNative()) window.JarvisNative.abortDispatch();
+    }
+
+    /* ======================================================================
+     * PHASE B & C HOOKS (CALLED BY ANDROID BROADCAST RECEIVER)
+     * ====================================================================== */
+    window.onIncomingWhatsApp = function(conversation, sender, text, isGroup, ts, extras) {
+      const ex = extras || {};
+      addMessageCard({
+        source: 'RECEIVED',
+        state: 'CONFIRMED',
+        recipient: conversation || sender || 'WhatsApp',
+        sender: sender || conversation || 'Unknown',
+        isGroup: !!isGroup,
+        text: text || '',
+        timestamp: ts || Date.now(),
+        isTruncated: !!ex.isTruncated,
+        mediaType: ex.mediaType || 'NONE',
+        hasThumbnail: !!ex.hasThumbnail,
+        thumbnailBase64: ex.thumbnailBase64 || ''
+      });
+      if (activeContactFilter !== conversation) {
+        unreadCounts[conversation] = (unreadCounts[conversation] || 0) + 1;
+      }
+      renderChips();
+      AudioSynth.playIncomingPing();
+      setStatusPill('STANDING_BY', `INCOMING: ${conversation || sender}`, isGroup ? 'GROUP' : '1:1');
+    };
+
+    window.onJarvisEvent = function(eventName, payloadJson) {
+      let data = {};
+      try { data = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : (payloadJson || {}); } catch (_) {}
+
+      if (eventName === 'WHATSAPP_STATE') {
+        const s = String(data.status || '').toUpperCase();
+        const label = s === 'RESOLVING' && data.score >= 0
+          ? `RESOLVING CONTACT… ${data.score}%`
+          : (s.replace(/_/g, ' ') || 'JARVIS STANDING BY');
+        setStatusPill(s || 'STANDING_BY', label, data.recipient || '');
+        if (s === 'DISPATCHED') {
+          AudioSynth.playDispatchWhoosh();
+          updateMessageStateByIdOrRecipient(latestDraftId, data.recipient, 'DISPATCHED');
+        } else if (s === 'DELIVERY_UNVERIFIED') {
+          updateMessageStateByIdOrRecipient(latestDraftId, data.recipient, 'DELIVERY_UNVERIFIED');
+        } else if (s === 'CONFIRMED') {
+          updateMessageStateByIdOrRecipient(latestDraftId, data.recipient, 'CONFIRMED');
+        }
+      } else if (eventName === 'WHATSAPP_AMBIGUITY') {
+        let opts = [];
+        try { opts = JSON.parse(data.optionsJson || '[]'); } catch (_) {}
+        showAmbiguityModal(data.query || '', opts);
+      } else if (eventName === 'WHATSAPP_INCOMING') {
+        window.onIncomingWhatsApp(data.conversation, data.sender, data.text, data.isGroup, data.timestamp, data);
+      } else if (eventName === 'MEDIA_ANALYSIS_RESULT') {
+        addMessageCard({
+          source: 'JARVIS AI',
+          state: 'CONFIRMED',
+          recipient: data.sender || 'Media Intelligence',
+          text: data.summary || 'Analysis finished.',
+          sourceLabel: data.model || 'gemini-2.0-flash'
+        });
+      } else if (eventName === 'ACTIVE_CHAT_RESULT') {
+        const preview = (data.messages || []).slice(0, 8).join('\n• ');
+        addMessageCard({
+          source: 'JARVIS AI',
+          state: 'CONFIRMED',
+          recipient: 'Active Chat Reader',
+          text: `${data.note || ''}\n${preview ? '• ' + preview : '(no exposed lines)'}`
+        });
+      } else if (eventName === 'VOICE_TRANSCRIBE_RESULT') {
+        if (data.ok) {
+          addMessageCard({
+            source: 'JARVIS AI',
+            state: 'CONFIRMED',
+            recipient: 'Voice Note',
+            text: data.text,
+            sourceLabel: data.source || 'TRANSCRIBED (user-assisted)'
+          });
+        } else {
+          setStatusPill('ERROR', 'TRANSCRIBE FAILED', data.error || '');
+        }
+      } else if (eventName === 'VOICE_TRANSCRIBE_STATUS') {
+        setStatusPill('RESOLVING', data.status || 'LISTENING…', 'CONSENTED');
+      }
+    };
+
+    /* ======================================================================
+     * MEDIA / SETTINGS / DEV TEST HELPERS
+     * ====================================================================== */
+    function openWhatsAppChat(target) {
+      if (hasNative()) window.JarvisNative.openWhatsAppChat(target);
+    }
+    function analyzeMessageThumb(msgId) {
+      const m = messages.find(x => x.id === msgId);
+      if (!m || !m.thumbnailBase64) return;
+      if (hasNative()) {
+        setStatusPill('RESOLVING', 'ANALYZING THUMBNAIL…', m.mediaType);
+        window.JarvisNative.analyzeImageBase64(m.sender || m.recipient, m.thumbnailBase64, m.text, m.mediaType === 'VIDEO');
+      } else {
+        setStatusPill('ERROR', 'REQUIRES ANDROID ENCRYPTED KEY', 'PREVIEW');
+      }
+    }
+    function analyzeOnScreen(sender) {
+      if (hasNative()) {
+        window.JarvisNative.triggerOnDemandSnapshotAnalyze(sender);
+        setStatusPill('RESOLVING', 'SINGLE 1080PX SNAPSHOT…', 'ON-DEMAND');
+      } else {
+        setStatusPill('ERROR', 'SNAPSHOT REQUIRES ANDROID BRIDGE', 'PREVIEW');
+      }
+    }
+    function startVoiceNoteTranscribe() {
+      if (hasNative()) {
+        window.JarvisNative.startUserConsentedVoiceNoteTranscribe('en-IN');
+      } else {
+        setStatusPill('ERROR', 'SPEECH RECOGNIZER NEEDS ANDROID', 'PREVIEW');
+      }
+    }
+    function openNativeSetting(kind) {
+      if (!hasNative()) { setStatusPill('ERROR', 'ANDROID BRIDGE UNAVAILABLE', 'PREVIEW'); return; }
+      if (kind === 'a11y') window.JarvisNative.openAccessibilitySettings();
+      if (kind === 'notif') window.JarvisNative.openNotificationListenerSettings();
+      if (kind === 'overlay') window.JarvisNative.openOverlaySettings();
+    }
+    function refreshReadiness() {
+      const b = document.getElementById('bridgeBadge');
+      if (!hasNative()) {
+        b.textContent = 'WEB PREVIEW';
+        ['statA11y','statNotif','statOverlay','statKey'].forEach(id => {
+          const el = document.getElementById(id); el.textContent = 'ANDROID ONLY'; el.className = 'stat-warn';
+        });
+        return;
+      }
+      b.textContent = 'NATIVE LIVE';
+      try {
+        const st = JSON.parse(window.JarvisNative.getState());
+        const set = (id, ok, yes, no) => {
+          const el = document.getElementById(id); el.textContent = ok ? yes : no; el.className = ok ? 'stat-ok' : 'stat-warn';
+        };
+        set('statA11y', st.accessibilityConnected, 'CONNECTED', 'ENABLE');
+        set('statNotif', st.notificationAccessGranted, 'GRANTED', 'ENABLE');
+        set('statOverlay', st.overlayPermitted, 'ALLOWED', 'ENABLE');
+        set('statKey', st.hasGeminiApiKey, 'STORED', 'MISSING');
+        if (st.selectedModel) document.getElementById('modelSelect').value = st.selectedModel;
+      } catch (_) {}
+    }
+
+    function devTestPhone() { handleDispatch('+919876543210', 'JARVIS Phase A number test — Boss King Nitinjay Pratap'); }
+    function devTestName() { handleDispatch('clas 9 b boy', 'JARVIS Phase A fuzzy group match test'); }
+    function devTestIncoming() {
+      if (hasNative()) {
+        window.JarvisNative.triggerLocalTestIncoming('Class 9th B boys group', 'Aarav', 'Boss, homework PDF bhej diya?', true);
+      } else {
+        window.onIncomingWhatsApp('Class 9th B boys group', 'Aarav', 'Boss, homework PDF bhej diya?', true, Date.now(), { mediaType: 'DOCUMENT' });
+      }
+      switchTab('whatsapp');
+    }
+    function devTestSnapshot() { analyzeOnScreen('DEV_TEST_SCREEN'); }
+    function devTestAmbiguity() {
+      showAmbiguityModal('Class 9', [
+        { name: 'Class 9th B boys group', score: 86, nodeIndex: 0 },
+        { name: 'Class 9th A official', score: 81, nodeIndex: 1 }
+      ]);
+    }
+    function devReadActiveChat() {
+      if (hasNative()) window.JarvisNative.readActiveChat(3);
+      else setStatusPill('ERROR', 'OPEN WHATSAPP ON ANDROID', 'PREVIEW');
+    }
+
+    function evalSafeCalc() {
+      const expr = document.getElementById('calcExpr').value.trim().replace(/(\d+(?:\.\d+)?)%/g, '($1/100)');
+      if (!/^[0-9+\-*/().\s]+$/.test(expr)) {
+        document.getElementById('calcOut').textContent = 'Invalid expr';
+        return;
+      }
+      try {
+        const res = Function('"use strict";return (' + expr + ')')();
+        document.getElementById('calcOut').textContent = Number.isFinite(res) ? String(res) : 'Error';
+      } catch (_) {
+        document.getElementById('calcOut').textContent = 'Error';
+      }
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + tab));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      if (tab === 'home') refreshReadiness();
+    }
+
+    /* ======================================================================
+     * WIRE UI EVENTS & CLOCK
+     * ====================================================================== */
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => { AudioSynth.playTypingTick(); switchTab(btn.dataset.tab); });
+    });
+
+    document.getElementById('recipientInput').addEventListener('input', e => {
+      const ind = document.getElementById('pipeIndicator');
+      ind.textContent = isPhoneNumber(e.target.value) ? 'PIPE 1 · PHONE' : 'PIPE 2 · NAME';
+    });
+
+    document.getElementById('messageInput').addEventListener('input', () => AudioSynth.playTypingTick());
+    document.getElementById('streamSearch').addEventListener('input', renderMessages);
+
+    document.getElementById('dispatchForm').addEventListener('submit', e => {
+      e.preventDefault();
+      const r = document.getElementById('recipientInput').value;
+      const m = document.getElementById('messageInput').value;
+      handleDispatch(r, m);
+      document.getElementById('messageInput').value = '';
+    });
+
+    document.getElementById('ambigCancelBtn').addEventListener('click', abortDispatch);
+    document.getElementById('openSettingsBtn').addEventListener('click', () => document.getElementById('settingsModal').classList.add('open'));
+    document.getElementById('closeSettingsBtn').addEventListener('click', () => document.getElementById('settingsModal').classList.remove('open'));
+    document.getElementById('saveSettingsBtn').addEventListener('click', () => {
+      const k = document.getElementById('apiKeyInput').value.trim();
+      const m = document.getElementById('modelSelect').value;
+      if (hasNative()) {
+        if (k) window.JarvisNative.setGeminiApiKey(k);
+        window.JarvisNative.setGeminiModel(m);
+        document.getElementById('apiKeyInput').value = '';
+        setStatusPill('STANDING_BY', 'SETTINGS SAVED ENCRYPTED', m);
+      } else {
+        setStatusPill('STANDING_BY', 'MODEL SET (WEB PREVIEW)', m);
+      }
+      refreshReadiness();
+      document.getElementById('settingsModal').classList.remove('open');
+    });
+    document.getElementById('startOverlayBtn').addEventListener('click', () => {
+      if (hasNative()) {
+        const ok = window.JarvisNative.startGhostOverlay();
+        setStatusPill(ok ? 'STANDING_BY' : 'ERROR', ok ? 'GHOST OVERLAY ACTIVE' : 'GRANT OVERLAY PERMISSION');
+      }
+    });
+
+    document.getElementById('voiceOrbBtn').addEventListener('click', function() {
+      const active = this.classList.toggle('listening');
+      AudioSynth.setAudioState(active ? 'LISTENING' : 'IDLE');
+      setStatusPill(active ? 'RESOLVING' : 'STANDING_BY', active ? 'MIC LOCK ACTIVE (AUDIO MUTED)' : 'JARVIS STANDING BY', active ? 'LISTENING' : 'IDLE');
+    });
+
+    function tickChronos() {
+      const now = new Date();
+      document.getElementById('chronosTime').textContent = now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
+      document.getElementById('chronosDate').textContent = now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
+    }
+
+    loadPersistedMessages();
+    renderChips();
+    renderMessages();
+    refreshReadiness();
+    tickChronos();
+    setInterval(tickChronos, 1000);
+  </script>
+</body>
+</html>

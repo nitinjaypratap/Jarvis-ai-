@@ -19,6 +19,9 @@ import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import com.jarvis.operator.phasea.MatchOutcome;
+import com.jarvis.operator.phaseb.ActiveChatReadResult;
+import com.jarvis.operator.phaseb.ActiveConversationReader;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -70,11 +73,13 @@ public class JarvisAccessibilityService extends AccessibilityService {
         boolean searchTapped;
         boolean queryTyped;
         boolean rowTapped;
+        String selectedTitle;
 
         ArmedNavRequest(String query, boolean autoOpenExact, long nowMs) {
             this.query = query != null ? query.trim() : "";
             this.autoOpenExact = autoOpenExact;
             this.deadlineMs = nowMs + WA_NAV_TIMEOUT_MS;
+            this.selectedTitle = "";
         }
     }
 
@@ -317,7 +322,19 @@ public class JarvisAccessibilityService extends AccessibilityService {
             emitWhatsAppNavResult(disabled);
             return disabled;
         }
+        if (agentEmergencyStopArmed || JarvisAlarmScheduler.isFriendModeEmergencyStopActive(instance.getApplicationContext())) {
+            JSONObject stopped = buildNavJson(
+                false,
+                "aborted",
+                query,
+                "Emergency Stop is active — WhatsApp search blocked.",
+                null
+            );
+            emitWhatsAppNavResult(stopped);
+            return stopped;
+        }
         String cleanQuery = query != null ? query.trim() : "";
+        instance.gesturesAborted = false;
         ArmedNavRequest req = new ArmedNavRequest(cleanQuery, autoOpenExact, System.currentTimeMillis());
         pendingArmedNav = req;
         instance.handler.removeCallbacks(instance.navPollRunnable);
@@ -366,9 +383,11 @@ public class JarvisAccessibilityService extends AccessibilityService {
         public void run() {
             ArmedNavRequest req = pendingArmedNav;
             if (req == null) return;
-            if (gesturesAborted) {
+            if (gesturesAborted
+                || agentEmergencyStopArmed
+                || JarvisAlarmScheduler.isFriendModeEmergencyStopActive(getApplicationContext())) {
                 pendingArmedNav = null;
-                emitWhatsAppNavResult(buildNavJson(false, "aborted", req.query, "Navigation aborted by user.", null));
+                emitWhatsAppNavResult(buildNavJson(false, "aborted", req.query, "Navigation aborted by Emergency Stop.", null));
                 return;
             }
             if (System.currentTimeMillis() > req.deadlineMs) {
@@ -401,6 +420,21 @@ public class JarvisAccessibilityService extends AccessibilityService {
             return false;
         }
 
+        // Step 0: If a row was already tapped, verify the REAL opened chat header BEFORE
+        // looking for searchInput (because the search box disappears once the chat opens).
+        // Never trust fuzzy score alone to authorize a message send.
+        if (req.rowTapped) {
+            String expectedHeader = (req.selectedTitle != null && !req.selectedTitle.isEmpty())
+                ? req.selectedTitle
+                : req.query;
+            if (WHATSAPP_ADAPTER.verifyHeaderMatchesRecipient(root, pkg, expectedHeader)) {
+                pendingArmedNav = null;
+                emitWhatsAppNavResult(buildNavJson(true, "navigated", expectedHeader, "Verified opened chat header: " + expectedHeader + ".", null));
+                return true;
+            }
+            return false;
+        }
+
         // Step 1: If search input is not yet open, tap WhatsApp's structured Search icon
         AccessibilityNodeInfo searchInput = WHATSAPP_ADAPTER.findSearchInputNode(root, pkg);
         if (searchInput == null && !req.searchTapped) {
@@ -424,20 +458,10 @@ public class JarvisAccessibilityService extends AccessibilityService {
             return false;
         }
 
-        // Step 3: Inspect visible matching conversation rows
-        List<WhatsAppAccessibilityAdapter.VisibleChatRow> rows =
-            WHATSAPP_ADAPTER.extractMatchingConversationRows(root, pkg, req.query);
-
-        if (req.rowTapped) {
-            if (WHATSAPP_ADAPTER.verifyHeaderMatchesRecipient(root, pkg, req.query)) {
-                pendingArmedNav = null;
-                emitWhatsAppNavResult(buildNavJson(true, "navigated", req.query, "Verified and opened chat with " + req.query + ".", null));
-                return true;
-            }
-            return false;
-        }
-
-        if (rows.isEmpty()) {
+        // Step 3: Inspect visible conversation rows via integrated Kotlin SmartFuzzyMatcher
+        WhatsAppAccessibilityAdapter.FuzzySearchResult fuzzy =
+            WHATSAPP_ADAPTER.extractFuzzyConversationRows(root, pkg, req.query);
+        if (fuzzy.outcome == MatchOutcome.NOT_FOUND || fuzzy.rows.isEmpty()) {
             // Wait until deadline for search results to settle
             if (System.currentTimeMillis() > req.deadlineMs - 800L) {
                 pendingArmedNav = null;
@@ -448,34 +472,75 @@ public class JarvisAccessibilityService extends AccessibilityService {
         }
 
         JSONArray arr = new JSONArray();
-        for (WhatsAppAccessibilityAdapter.VisibleChatRow row : rows) {
+        for (WhatsAppAccessibilityAdapter.VisibleChatRow row : fuzzy.rows) {
             JSONObject item = new JSONObject();
             try {
                 item.put("title", row.title);
                 if (!row.subtitle.isEmpty()) item.put("subtitle", row.subtitle);
+                if (row.score >= 0) item.put("score", row.score);
             } catch (Exception ignored) {}
             arr.put(item);
         }
 
-        if (!req.autoOpenExact || rows.size() > 1) {
+        // Hard safety rule: NEVER auto-open or auto-send when AMBIGUOUS_CHOICE or browse-only search.
+        if (!req.autoOpenExact || fuzzy.outcome != MatchOutcome.CONFIDENT_SINGLE || fuzzy.selectedRow == null) {
             pendingArmedNav = null;
             String st = req.autoOpenExact ? "multiple_matches" : "results_found";
             String msg = req.autoOpenExact
-                ? "Multiple WhatsApp chats match \"" + req.query + "\" — choose the exact person."
-                : "Found " + rows.size() + " matching WhatsApp chat(s) for \"" + req.query + "\".";
+                ? "Ambiguous match for \"" + req.query + "\" (top score " + fuzzy.topScore + "%) — choose the exact recipient."
+                : "Found " + fuzzy.rows.size() + " matching WhatsApp chat(s) for \"" + req.query + "\".";
             emitWhatsAppNavResult(buildNavJson(!req.autoOpenExact, st, req.query, msg, arr));
             return true;
         }
 
-        // Exactly one matching row -> tap it and verify header recipient on next poll!
-        WhatsAppAccessibilityAdapter.VisibleChatRow only = rows.get(0);
-        if (only.clickableNode != null && only.clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+        // Confident single fuzzy match -> tap row and verify real conversation header on next poll!
+        WhatsAppAccessibilityAdapter.VisibleChatRow best = fuzzy.selectedRow;
+        if (best.clickableNode != null && best.clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            req.selectedTitle = best.title;
             req.rowTapped = true;
             return false;
         }
         pendingArmedNav = null;
-        emitWhatsAppNavResult(buildNavJson(false, "error", req.query, "Found \"" + only.title + "\" but could not open row.", arr));
+        emitWhatsAppNavResult(buildNavJson(false, "error", req.query, "Found \"" + best.title + "\" (" + best.score + "%) but could not open row.", arr));
         return true;
+    }
+
+    /**
+     * Phase G Task 4: Reads currently exposed messages inside the active WhatsApp chat
+     * through the EXISTING JarvisAccessibilityService using integrated ActiveConversationReader.
+     * Never claims full chat history (WhatsApp virtualizes RecyclerView rows).
+     */
+    public static List<String> readActiveWhatsAppConversation() {
+        JarvisAccessibilityService instance = activeInstance;
+        if (instance == null || instance.gesturesAborted || agentEmergencyStopArmed) {
+            return new ArrayList<>();
+        }
+        return new ActiveConversationReader(instance).readVisibleMessages();
+    }
+
+    /**
+     * Phase G Task 4: Bounded scroll-and-collect helper routed through the EXISTING
+     * JarvisAccessibilityService and preserving Emergency Stop cancellation.
+     */
+    public static void scrollAndReadActiveWhatsAppConversation(
+        int maxPages,
+        final java.util.function.Consumer<ActiveChatReadResult> callback
+    ) {
+        JarvisAccessibilityService instance = activeInstance;
+        if (callback == null) return;
+        if (instance == null) {
+            callback.accept(new ActiveChatReadResult(new ArrayList<>(), 0, "Accessibility Service is OFF."));
+            return;
+        }
+        if (instance.gesturesAborted || agentEmergencyStopArmed
+            || JarvisAlarmScheduler.isFriendModeEmergencyStopActive(instance.getApplicationContext())) {
+            callback.accept(new ActiveChatReadResult(new ArrayList<>(), 0, "Emergency Stop is active — active-chat read cancelled."));
+            return;
+        }
+        new ActiveConversationReader(instance).scrollAndCollect(maxPages, result -> {
+            callback.accept(result);
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     public static long getLastUiEventMs() {

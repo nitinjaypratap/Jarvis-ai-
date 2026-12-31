@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="jarvis_operator_a11y_label">JARVIS WhatsApp Operator</string>
+    <string name="jarvis_operator_a11y_desc">Allows JARVIS to search official WhatsApp chats, fuzzy-match contacts or groups, read visible chat messages, and assist Boss King Nitinjay Pratap without connecting to WhatsApp servers.</string>
+    <string name="jarvis_operator_notif_label">JARVIS WhatsApp Observer</string>
+</resources>

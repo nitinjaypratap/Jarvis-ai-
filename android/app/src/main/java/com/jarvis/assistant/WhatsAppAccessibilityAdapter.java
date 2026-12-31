@@ -3,9 +3,19 @@ package com.jarvis.assistant;
 import android.graphics.Rect;
 import android.os.Build;
 import android.view.accessibility.AccessibilityNodeInfo;
+import com.jarvis.operator.phasea.FuzzyResolution;
+import com.jarvis.operator.phasea.MatchOutcome;
+import com.jarvis.operator.phasea.RecipientCandidate;
+import com.jarvis.operator.phasea.ScoredCandidate;
+import com.jarvis.operator.phasea.SmartFuzzyMatcher;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Hardened WhatsApp adapter supporting both standard WhatsApp (com.whatsapp)
@@ -405,11 +415,37 @@ public class WhatsAppAccessibilityAdapter implements AppAccessibilityAdapter {
         public final String title;
         public final String subtitle;
         public final AccessibilityNodeInfo clickableNode;
+        public final int score;
 
         public VisibleChatRow(String title, String subtitle, AccessibilityNodeInfo clickableNode) {
+            this(title, subtitle, clickableNode, -1);
+        }
+
+        public VisibleChatRow(String title, String subtitle, AccessibilityNodeInfo clickableNode, int score) {
             this.title = title != null ? title.trim() : "";
             this.subtitle = subtitle != null ? subtitle.trim() : "";
             this.clickableNode = clickableNode;
+            this.score = score;
+        }
+    }
+
+    /** Phase G result wrapping SmartFuzzyMatcher outcome + resolved clickable rows. */
+    public static final class FuzzySearchResult {
+        public final MatchOutcome outcome;
+        public final int topScore;
+        public final VisibleChatRow selectedRow;
+        public final List<VisibleChatRow> rows;
+
+        public FuzzySearchResult(
+            MatchOutcome outcome,
+            int topScore,
+            VisibleChatRow selectedRow,
+            List<VisibleChatRow> rows
+        ) {
+            this.outcome = outcome != null ? outcome : MatchOutcome.NOT_FOUND;
+            this.topScore = topScore;
+            this.selectedRow = selectedRow;
+            this.rows = rows != null ? rows : new ArrayList<>();
         }
     }
 
@@ -566,6 +602,115 @@ public class WhatsAppAccessibilityAdapter implements AppAccessibilityAdapter {
         String header = extractHeaderTitle(root, packageName);
         if (header.isEmpty()) return false;
         return matchesRecipient(header, cleanExpected);
+    }
+
+    /**
+     * Phase G: Collects visible non-sensitive WhatsApp conversation rows and runs
+     * SmartFuzzyMatcher.resolveCandidates() for exact, case-insensitive, partial,
+     * word-reordered, and minor typo-tolerant matching.
+     *
+     * Safety guarantee:
+     * - NEVER populates selectedRow unless outcome == MatchOutcome.CONFIDENT_SINGLE.
+     * - Actual chat header verification is still required before sending any message.
+     */
+    public FuzzySearchResult extractFuzzyConversationRows(
+        AccessibilityNodeInfo root,
+        String packageName,
+        String rawQuery
+    ) {
+        if (root == null || !supportsPackage(packageName)) {
+            return new FuzzySearchResult(MatchOutcome.NOT_FOUND, 0, null, new ArrayList<>());
+        }
+        String cleanQuery = rawQuery != null ? rawQuery.trim() : "";
+        if (cleanQuery.isEmpty()) {
+            return new FuzzySearchResult(MatchOutcome.NOT_FOUND, 0, null, new ArrayList<>());
+        }
+
+        List<RecipientCandidate> candidates = new ArrayList<>();
+        Map<Integer, VisibleChatRow> rowByIndex = new HashMap<>();
+        Set<String> seen = new HashSet<>();
+        int idx = 0;
+
+        String[] titleIds = new String[] {
+            packageName + ":id/conversations_row_contact_name",
+            packageName + ":id/contactpicker_row_name"
+        };
+        for (String id : titleIds) {
+            try {
+                List<AccessibilityNodeInfo> titleNodes = root.findAccessibilityNodeInfosByViewId(id);
+                if (titleNodes == null) continue;
+                for (AccessibilityNodeInfo titleNode : titleNodes) {
+                    if (!isVisibleNode(titleNode) || JarvisAccessibilityService.isSensitiveInputNode(titleNode)) {
+                        continue;
+                    }
+                    String title = readNodeText(titleNode).trim();
+                    if (title.isEmpty()) continue;
+                    String key = title.toLowerCase(Locale.US);
+                    if (!seen.add(key)) continue;
+                    AccessibilityNodeInfo clickable = resolveClickableTarget(titleNode);
+                    candidates.add(new RecipientCandidate(title, idx));
+                    rowByIndex.put(idx, new VisibleChatRow(title, "", clickable, 0));
+                    idx++;
+                    if (idx >= 24) break;
+                }
+            } catch (Exception ignored) {
+                // Fall through to next viewId or BFS fallback
+            }
+            if (idx >= 24) break;
+        }
+
+        // Structured fallback when WhatsApp changes conversation row view IDs
+        if (candidates.isEmpty()) {
+            ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+            queue.add(root);
+            int visited = 0;
+            while (!queue.isEmpty() && visited < MAX_SCAN_NODES && idx < 20) {
+                AccessibilityNodeInfo node = queue.poll();
+                if (node == null) continue;
+                visited++;
+                if (!isVisibleNode(node) || JarvisAccessibilityService.isSensitiveInputNode(node)) continue;
+                CharSequence cls = node.getClassName();
+                if (cls != null && "android.widget.TextView".equals(cls.toString())) {
+                    String title = readNodeText(node).trim();
+                    if (title.length() >= 2 && !isIgnoredHeaderNoise(title)
+                        && !title.equalsIgnoreCase(cleanQuery)
+                        && !title.equalsIgnoreCase("Chats")
+                        && !title.equalsIgnoreCase("Updates")
+                        && !title.equalsIgnoreCase("Communities")
+                        && !title.equalsIgnoreCase("Calls")
+                        && !title.equalsIgnoreCase("Search")) {
+                        String key = title.toLowerCase(Locale.US);
+                        if (seen.add(key)) {
+                            AccessibilityNodeInfo clickable = resolveClickableTarget(node);
+                            candidates.add(new RecipientCandidate(title, idx));
+                            rowByIndex.put(idx, new VisibleChatRow(title, "", clickable, 0));
+                            idx++;
+                        }
+                    }
+                }
+                enqueueChildren(queue, node);
+            }
+        }
+
+        FuzzyResolution resolution = SmartFuzzyMatcher.resolveCandidates(cleanQuery, candidates);
+        List<VisibleChatRow> scoredRows = new ArrayList<>();
+        for (ScoredCandidate sc : resolution.getOptions()) {
+            VisibleChatRow base = rowByIndex.get(sc.getNodeIndex());
+            if (base != null) {
+                scoredRows.add(new VisibleChatRow(base.title, base.subtitle, base.clickableNode, sc.getScore()));
+            }
+        }
+
+        VisibleChatRow selected = null;
+        if (resolution.getOutcome() == MatchOutcome.CONFIDENT_SINGLE && resolution.getSelected() != null) {
+            ScoredCandidate win = resolution.getSelected();
+            VisibleChatRow base = rowByIndex.get(win.getNodeIndex());
+            if (base != null) {
+                selected = new VisibleChatRow(base.title, base.subtitle, base.clickableNode, win.getScore());
+            }
+        }
+
+        return new FuzzySearchResult(resolution.getOutcome(), resolution.getTopScore(), selected, scoredRows);
     }
 }
 

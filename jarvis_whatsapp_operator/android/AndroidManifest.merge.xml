@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ADD-ONLY AndroidManifest.xml MERGE SNIPPET for JARVIS WhatsApp Operator (Phases A–E).
+  CRITICAL PRESERVATION RULE:
+  Do NOT delete or modify existing MediaProjection, Accessibility, ScreenCast, or Overlay entries.
+  Merge these blocks alongside your existing manifest entries.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Required permissions -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- API 30+ package visibility to safely launch official WhatsApp -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <queries>
+        <package android:name="com.whatsapp" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" android:host="api.whatsapp.com" />
+        </intent>
+    </queries>
+
+    <application>
+
+        <!-- PHASE E: Hardware-accelerated single-file Stark HUD WebView host (Guest Mode, no OAuth) -->
+        <activity
+            android:name="com.jarvis.operator.phasee.JarvisOperatorHudActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.AppCompat.NoActionBar" />
+
+        <!-- PHASE A/B/E: Dedicated ADD-ONLY AccessibilityService (preserves existing JarvisAccessibilityService.java) -->
+        <service
+            android:name="com.jarvis.operator.phasee.JarvisOperatorAccessibilityService"
+            android:label="@string/jarvis_operator_a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- PHASE B: Real WhatsApp Notification Observer (zero fake simulation) -->
+        <service
+            android:name="com.jarvis.operator.phaseb.JarvisNotificationListener"
+            android:label="@string/jarvis_operator_notif_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- PHASE D: Non-touchable Arc-Reactor Ghost Overlay window (preserves existing overlay code) -->
+        <service
+            android:name="com.jarvis.operator.phased.GhostOverlayService"
+            android:exported="false" />
+
+    </application>
+</manifest>
