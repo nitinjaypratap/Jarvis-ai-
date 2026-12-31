@@ -222,12 +222,15 @@ export interface ContactProfile {
 
 export interface JarvisContact {
   id: string;
+  platformContactId?: string;
   name: string;
   phone: string;
+  phones?: ContactPhoneEntry[];
   label?: string;
   email?: string;
   photoUri?: string;
   whatsappAvailable: boolean;
+  whatsappAvailability?: 'available' | 'unavailable' | 'unknown';
   telegramHandle?: string;
   favorite: boolean;
   lastContacted?: string;
@@ -236,6 +239,7 @@ export interface JarvisContact {
 }
 
 export interface ContactMatch {
+  platformContactId?: string;
   name: string;
   phone: string;
   label?: string;
@@ -243,6 +247,7 @@ export interface ContactMatch {
   email?: string;
   photoUri?: string;
   whatsappAvailable?: boolean;
+  whatsappAvailability?: 'available' | 'unavailable' | 'unknown';
   telegramHandle?: string;
 }
 

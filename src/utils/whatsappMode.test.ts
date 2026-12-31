@@ -12,7 +12,10 @@ import {
   formatDuration,
   generateWaveformBars,
   getInitials,
+  loadWaThreads,
   parseJarvisWaCommand,
+  resolveDirectRecipientInput,
+  WA_THREADS_STORAGE_KEY,
 } from './whatsappMode';
 
 const ROOT = process.cwd();
@@ -141,17 +144,60 @@ test('appendMessageAndBumpThread updates preview, clears unread on outgoing, and
   assert.equal(withVoice[0].unreadCount, 0);
 });
 
-test('ensureThreadForContact reuses existing threads and creates new ones cleanly', () => {
+test('ensureThreadForContact reuses existing conversations without creating contacts as chats', () => {
   const threads = buildSeedWhatsAppThreads(1_735_000_000_000);
   const reused = ensureThreadForContact(threads, 'Rohit Verma', '+919876501234');
   assert.equal(reused.threadId, 'wa-rohit');
   assert.equal(reused.threads.length, threads.length);
 
   const created = ensureThreadForContact(threads, 'Ananya Rao', '+919900112233');
-  assert.equal(created.threads.length, threads.length + 1);
-  assert.equal(created.threads[0].id, created.threadId);
-  assert.equal(created.threads[0].contactName, 'Ananya Rao');
-  assert.equal(created.threads[0].initials, 'AR');
+  assert.equal(created.threads.length, threads.length);
+  assert.equal(created.threadId, '');
+});
+
+test('loadWaThreads defaults empty and migrates known sample and synthesized recipient records', () => {
+  const storage = {
+    value: JSON.stringify([
+      ...buildSeedWhatsAppThreads(1_735_000_000_000),
+      { ...buildSeedWhatsAppThreads(1_735_000_000_000)[0], id: 'wa-1700000000000-a1b2' },
+      { ...buildSeedWhatsAppThreads(1_735_000_000_000)[0], id: 'verified-conversation-1' },
+    ]),
+    getItem(key: string) {
+      return key === WA_THREADS_STORAGE_KEY ? this.value : null;
+    },
+    setItem(key: string, value: string) {
+      if (key === WA_THREADS_STORAGE_KEY) this.value = value;
+    },
+    removeItem() {},
+  };
+  const migrated = loadWaThreads(undefined, storage);
+  assert.deepEqual(migrated.map((thread) => thread.id), ['verified-conversation-1']);
+  assert.deepEqual(loadWaThreads(undefined, {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  }), []);
+});
+
+test('typed phone, saved contact, or group label never becomes a conversation without a match', () => {
+  const contacts = [
+    {
+      id: 'device-contact-4',
+      platformContactId: '4',
+      name: 'Asha',
+      phone: '+919999000000',
+      phones: [
+        { number: '+919999000000', label: 'Mobile' },
+        { number: '+919999000001', label: 'Work' },
+      ],
+      whatsappAvailable: false,
+      favorite: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+  assert.equal(resolveDirectRecipientInput('+919999000000', [], contacts)?.kind, 'phone');
+  assert.equal(resolveDirectRecipientInput('Asha', [], contacts)?.kind, 'unsaved_name');
+  assert.equal(resolveDirectRecipientInput('Class 9th B boys group', [], contacts)?.kind, 'unsaved_name');
 });
 
 test('formatting helpers and required smart quick replies behave deterministically', () => {

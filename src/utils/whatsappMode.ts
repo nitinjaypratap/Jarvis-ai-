@@ -960,35 +960,16 @@ export function ensureThreadForContact(
   phone: string,
   contactId?: string,
 ): { threads: WaThreadRecord[]; threadId: string } {
-  const normName = contactName.trim().toLowerCase();
   const normDigits = phone.replace(/[^\d]/g, '');
   const existing = threads.find((t) => {
     if (contactId && t.contactId === contactId) return true;
     if (normDigits && t.phone.replace(/[^\d]/g, '') === normDigits) return true;
-    if (normName && t.contactName.toLowerCase() === normName) return true;
     return false;
   });
   if (existing) {
     return { threads: [...threads], threadId: existing.id };
   }
-  const cleanName = contactName.trim() || phone.trim() || 'WhatsApp Contact';
-  const id = `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const created: WaThreadRecord = {
-    id,
-    contactId,
-    contactName: cleanName,
-    phone: phone.trim(),
-    kind: 'direct',
-    initials: getInitials(cleanName),
-    avatarBg: pickAvatarBg(cleanName),
-    onlineStatus: 'tap to call or message',
-    lastMessage: 'Start a WhatsApp conversation',
-    timeLabel: 'Now',
-    timestampMs: Date.now(),
-    unreadCount: 0,
-    messages: [],
-  };
-  return { threads: [created, ...threads], threadId: id };
+  return { threads: [...threads], threadId: '' };
 }
 
 export type ParsedJarvisWaCommand =
@@ -1244,21 +1225,33 @@ export function loadWaThreads(
   storage?: WaStorageLike,
 ): WaThreadRecord[] {
   const store = resolveStore(storage);
-  if (!store) return fallback ?? buildSeedWhatsAppThreads();
+  if (!store) return fallback ?? [];
   try {
     const raw = store.getItem(WA_THREADS_STORAGE_KEY);
     if (raw === null) {
       if (isWaDemoContactsCleared(store)) return [];
-      return fallback ?? buildSeedWhatsAppThreads();
+      return fallback ?? [];
     }
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) {
-      return isWaDemoContactsCleared(store) ? [] : (fallback ?? buildSeedWhatsAppThreads());
+      return isWaDemoContactsCleared(store) ? [] : (fallback ?? []);
     }
-    // Preserve empty array [] so deleted threads/demo contacts never reappear on reload
-    return parsed as WaThreadRecord[];
+    // Remove legacy samples and timestamp-generated recipient placeholders on migration.
+    const threads = (parsed as WaThreadRecord[]).filter(
+      (thread) =>
+        !SEED_DEMO_THREAD_IDS.has(thread.id) &&
+        !/^wa-\d{10,}-[a-z0-9]{1,8}$/i.test(thread.id),
+    );
+    if (threads.length !== parsed.length) {
+      try {
+        store.setItem(WA_THREADS_STORAGE_KEY, JSON.stringify(threads));
+      } catch {
+        // Keep the filtered in-memory view if migration storage is unavailable.
+      }
+    }
+    return threads;
   } catch {
-    return isWaDemoContactsCleared(store) ? [] : (fallback ?? buildSeedWhatsAppThreads());
+    return isWaDemoContactsCleared(store) ? [] : (fallback ?? []);
   }
 }
 
@@ -1355,10 +1348,9 @@ export function resolveDirectRecipientInput(
   }
 
   const q = trimmed.toLowerCase();
-  const threadMatch =
-    threads.find((t) => t.contactName.toLowerCase() === q) ||
-    threads.find((t) => t.contactName.toLowerCase().includes(q));
-  if (threadMatch) {
+  const threadMatches = threads.filter((t) => t.contactName.toLowerCase() === q);
+  if (threadMatches.length === 1) {
+    const threadMatch = threadMatches[0];
     return {
       kind: 'saved',
       threadId: threadMatch.id,
@@ -1367,17 +1359,25 @@ export function resolveDirectRecipientInput(
       phone: threadMatch.phone,
     };
   }
+  if (threadMatches.length > 1) {
+    return { kind: 'unsaved_name', contactName: trimmed, phone: '' };
+  }
 
-  const contactMatch =
-    contacts.find((c) => c.name.toLowerCase() === q) ||
-    contacts.find((c) => c.name.toLowerCase().includes(q));
-  if (contactMatch) {
+  const contactMatches = contacts.filter((c) => c.name.toLowerCase() === q);
+  if (contactMatches.length === 1) {
+    const contactMatch = contactMatches[0];
+    if (contactMatch.phones && contactMatch.phones.length > 1) {
+      return { kind: 'unsaved_name', contactName: trimmed, phone: '' };
+    }
     return {
       kind: 'saved',
       contactId: contactMatch.id,
       contactName: contactMatch.name,
       phone: contactMatch.phone,
     };
+  }
+  if (contactMatches.length > 1) {
+    return { kind: 'unsaved_name', contactName: trimmed, phone: '' };
   }
 
   return {
@@ -1400,7 +1400,13 @@ export function loadPersistentWaContacts(
       return [...seedContacts];
     }
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as JarvisContact[]) : [...seedContacts];
+    return Array.isArray(parsed)
+      ? (parsed as JarvisContact[]).filter(
+          (contact) =>
+            !SEED_DEMO_CONTACT_IDS.has(contact.id) &&
+            !/^wa-contact-\d{10,}-[a-z0-9]{1,8}$/i.test(contact.id),
+        )
+      : [...seedContacts];
   } catch {
     return isWaDemoContactsCleared(store) ? [] : [...seedContacts];
   }
@@ -1419,27 +1425,6 @@ export function savePersistentWaContacts(
   }
 }
 
-export function addPersistentWaContact(
-  existing: readonly JarvisContact[],
-  input: { name: string; phone: string; label?: string },
-  storage?: WaStorageLike,
-): { contacts: JarvisContact[]; created: JarvisContact } {
-  const phoneInfo = normalizeIndianPhone(input.phone);
-  const formattedPhone = phoneInfo.isPhone ? phoneInfo.e164 : input.phone.trim();
-  const created: JarvisContact = {
-    id: `wa-contact-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    name: input.name.trim() || formattedPhone || 'WhatsApp Contact',
-    phone: formattedPhone,
-    label: input.label?.trim() || 'WhatsApp',
-    whatsappAvailable: true,
-    favorite: false,
-    createdAt: new Date().toISOString(),
-  };
-  const next = [created, ...existing];
-  savePersistentWaContacts(next, storage);
-  return { contacts: next, created };
-}
-
 export function mergeSyncedWaContacts(
   existing: readonly JarvisContact[],
   synced: readonly JarvisContact[],
@@ -1449,34 +1434,61 @@ export function mergeSyncedWaContacts(
   const ordered: JarvisContact[] = [];
 
   for (const c of existing) {
-    const digits = normalizeIndianPhone(c.phone).digits || c.phone.replace(/[^\d]/g, '');
-    if (digits) byDigits.set(digits, c);
+    for (const phone of c.phones?.length ? c.phones.map((entry) => entry.number) : [c.phone]) {
+      const digits = normalizeIndianPhone(phone).digits || phone.replace(/[^\d]/g, '');
+      if (digits) byDigits.set(digits, c);
+    }
     ordered.push(c);
   }
 
   let addedCount = 0;
   let updatedCount = 0;
   for (const incoming of synced) {
-    const norm = normalizeIndianPhone(incoming.phone);
-    const digits = norm.digits || incoming.phone.replace(/[^\d]/g, '');
-    if (!digits) continue;
-    const match = byDigits.get(digits);
+    const incomingPhones = incoming.phones?.length
+      ? incoming.phones
+      : [{ number: incoming.phone, label: incoming.label }];
+    const matched = incomingPhones
+      .map((phone) => {
+        const digits = normalizeIndianPhone(phone.number).digits || phone.number.replace(/[^\d]/g, '');
+        return digits ? byDigits.get(digits) : undefined;
+      })
+      .find((contact): contact is JarvisContact => Boolean(contact));
+    const match = matched;
     if (match) {
-      if (match.name === match.phone && incoming.name && incoming.name !== match.name) {
-        const idx = ordered.findIndex((item) => item.id === match.id);
-        if (idx >= 0) {
-          ordered[idx] = { ...match, name: incoming.name, whatsappAvailable: true };
-          updatedCount += 1;
+      const allPhones = [...(match.phones?.length ? match.phones : [{ number: match.phone }])];
+      for (const phone of incomingPhones) {
+        const digits = normalizeIndianPhone(phone.number).digits || phone.number.replace(/[^\d]/g, '');
+        if (digits && !allPhones.some((entry) =>
+          (normalizeIndianPhone(entry.number).digits || entry.number.replace(/[^\d]/g, '')) === digits,
+        )) allPhones.push(phone);
+      }
+      const idx = ordered.findIndex((item) => item.id === match.id);
+      if (idx >= 0) {
+        const updated: JarvisContact = {
+          ...match,
+          name: match.name === match.phone ? incoming.name : match.name,
+          phones: allPhones,
+          whatsappAvailable: incoming.whatsappAvailable,
+          whatsappAvailability: incoming.whatsappAvailability,
+        };
+        ordered[idx] = updated;
+        for (const phone of allPhones) {
+          const digits = normalizeIndianPhone(phone.number).digits || phone.number.replace(/[^\d]/g, '');
+          if (digits) byDigits.set(digits, updated);
         }
       }
+      updatedCount += 1;
       continue;
     }
+    const normalizedPhone = normalizeIndianPhone(incoming.phone);
     const normalizedContact: JarvisContact = {
       ...incoming,
-      phone: norm.isPhone ? norm.e164 : incoming.phone,
-      whatsappAvailable: incoming.whatsappAvailable ?? true,
+      phone: normalizedPhone.isPhone ? normalizedPhone.e164 : incoming.phone,
     };
-    byDigits.set(digits, normalizedContact);
+    for (const phone of incomingPhones) {
+      const digits = normalizeIndianPhone(phone.number).digits || phone.number.replace(/[^\d]/g, '');
+      if (digits) byDigits.set(digits, normalizedContact);
+    }
     ordered.push(normalizedContact);
     addedCount += 1;
   }
@@ -1540,20 +1552,18 @@ export function clearDemoWaContactsAndThreads(
 }
 
 export function loadWaNotifications(): WaNotificationItem[] {
-  if (typeof window === 'undefined') return buildSeedWaNotifications();
+  if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(WA_NOTIFS_STORAGE_KEY);
-    if (raw === null) {
-      return isWaDemoContactsCleared() ? [] : buildSeedWaNotifications();
-    }
+    if (raw === null) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed)
-      ? (parsed as WaNotificationItem[])
-      : isWaDemoContactsCleared()
-        ? []
-        : buildSeedWaNotifications();
+      ? (parsed as WaNotificationItem[]).filter(
+          (notification) => !SEED_DEMO_NOTIF_IDS.has(notification.id),
+        )
+      : [];
   } catch {
-    return isWaDemoContactsCleared() ? [] : buildSeedWaNotifications();
+    return [];
   }
 }
 

@@ -367,6 +367,31 @@ describe('Phase 13 — Real Native WhatsApp Execution', () => {
     assert.equal(webOutcome.mode, 'unavailable');
   });
 
+  it('keeps large Android contact syncs complete and groups multiple phone numbers by provider contact ID', () => {
+    const raw = Array.from({ length: 1_200 }, (_, index) => ({
+      id: `device-${index}`,
+      platformContactId: `android-${index}`,
+      name: `Contact ${index}`,
+      phone: `+1555000${String(index).padStart(4, '0')}`,
+      whatsappAvailable: false,
+      whatsappAvailability: 'unavailable',
+    }));
+    raw.push({
+      id: 'device-0-second',
+      platformContactId: 'android-0',
+      name: 'Contact 0',
+      phone: '+15559999999',
+      whatsappAvailable: false,
+      whatsappAvailability: 'unavailable',
+    });
+
+    const contacts = normalizeSyncedPhoneContacts(raw);
+    assert.equal(contacts.length, 1_200);
+    assert.equal(contacts[0].phones?.length, 2);
+    assert.equal(contacts[0].id, 'device-contact-android-0');
+    assert.equal(contacts[0].whatsappAvailable, false);
+  });
+
   it('confirms zero fake call ringing timer or simulated elapsed call clock in WhatsAppCallModal & Workspace', () => {
     const callModalSrc = fs.readFileSync(
       path.resolve('src/components/whatsapp/WhatsAppCallModal.tsx'),
