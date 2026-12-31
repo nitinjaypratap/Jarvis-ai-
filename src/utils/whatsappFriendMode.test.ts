@@ -24,6 +24,7 @@ import {
   evaluateProfanityPolicy,
   getNewYear2027TargetTimestampMs,
   loadFriendModeState,
+  shouldSampleGroupFunReply,
   validateStableChatId,
 } from './whatsappFriendMode';
 
@@ -879,6 +880,52 @@ describe('Phase 02 — WhatsApp AI Friend Mode Core Engine', () => {
       assert.equal(res.messageEvaluation?.suppressHumor, true);
       assert.equal(res.dispatchStatus, 'not_dispatched');
     });
+  });
+
+  it('Group Fun Mode only joins sampled playful messages and keeps the default off', () => {
+    const registry = new SelectedChatRegistry({ storage: createMemoryStorage() });
+    registry.enableGlobal();
+    const added = registry.addChat({
+      chatId: 'wa-group-friends',
+      kind: 'group',
+      displayName: 'Friends',
+      enabled: true,
+    });
+    assert.equal(added.data?.funModeEnabled, false);
+    registry.updateChat('wa-group-friends', { funModeEnabled: true });
+    const limiter = new FriendModeRateLimiter();
+    const deps = { registry, excludedChats: EMPTY_EXCLUDED, rateLimiter: limiter };
+
+    const ordinary = evaluateIncomingForFriendMode(
+      {
+        chatId: 'wa-group-friends',
+        kind: 'group',
+        senderName: 'A friend',
+        messageText: 'Kal milte hain station par.',
+        messageId: 'ordinary-1',
+      },
+      { ...deps, nowMs: 100_000 },
+    );
+    assert.equal(ordinary.outcome, 'blocked_fun_mode_filter');
+
+    let funEvent = {
+      chatId: 'wa-group-friends',
+      kind: 'group' as const,
+      senderName: 'A friend',
+      messageText: 'Hahaha that joke was funny lol',
+      messageId: 'fun-0',
+    };
+    for (let i = 0; i < 100 && !shouldSampleGroupFunReply(funEvent); i++) {
+      funEvent = { ...funEvent, messageId: `fun-${i + 1}` };
+    }
+    assert.equal(shouldSampleGroupFunReply(funEvent), true);
+    const playful = evaluateIncomingForFriendMode(funEvent, {
+      ...deps,
+      nowMs: 120_000,
+    });
+    assert.equal(playful.eligible, true);
+    assert.equal(shouldSampleGroupFunReply(funEvent, 0), false);
+    assert.equal(shouldSampleGroupFunReply(funEvent, 100), true);
   });
 
   // Bonus: Hardware Back/Volume Emergency Stop Bridge integration contract

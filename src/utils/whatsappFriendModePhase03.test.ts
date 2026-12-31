@@ -134,6 +134,7 @@ describe('Friend Mode Phase 03 — Category A: UI & State Contracts', () => {
       kind: 'group',
       displayName: 'College Squad',
       enabled: true,
+      funModeEnabled: true,
       personality: 'funny',
       languagePreference: 'hinglish',
       replyBehavior: 'always_owner_approval',
@@ -146,6 +147,7 @@ describe('Friend Mode Phase 03 — Category A: UI & State Contracts', () => {
     assert.equal(chat.languagePreference, 'hinglish');
     assert.equal(chat.replyBehavior, 'always_owner_approval');
     assert.equal(chat.customRateLimitPerHour, 3);
+    assert.equal(chat.funModeEnabled, true);
   });
 
   it('keeps WhatsAppFriendModeSheet and WhatsAppModeWorkspace wired safely with no forbidden browser popups', () => {
@@ -159,6 +161,7 @@ describe('Friend Mode Phase 03 — Category A: UI & State Contracts', () => {
     );
     assert.ok(sheetSrc.includes('JARVIS AI FRIEND MODE'));
     assert.ok(sheetSrc.includes('EMERGENCY STOP'));
+    assert.ok(sheetSrc.includes('Group Fun Mode'));
     assert.ok(sheetSrc.includes('fm-tab-') && sheetSrc.includes("id: 'newyear'"));
     assert.equal(/window\.alert|dangerouslySetInnerHTML/.test(sheetSrc), false);
     assert.equal(/window\.alert|dangerouslySetInnerHTML/.test(threadSrc), false);
@@ -399,6 +402,34 @@ describe('Friend Mode Phase 03 — Category C: Incoming Notification Resolution'
     );
     assert.equal(res.ok, true);
     if (res.ok) assert.equal(res.event.kind, 'group');
+  });
+
+  it('rejects duplicate sender names unless a stable chat ID disambiguates the thread', () => {
+    const duplicateThreads = [
+      ...SAMPLE_THREADS,
+      { ...SAMPLE_THREADS[0], id: 'wa-rohit-work', phone: '+919876543211' },
+    ];
+
+    const ambiguous = resolveStableIncomingEvent(
+      { packageName: 'com.whatsapp', sender: 'Rohit', preview: 'Are you free?' },
+      duplicateThreads,
+      [],
+    );
+    assert.equal(ambiguous.ok, false);
+    if (!ambiguous.ok) assert.match(ambiguous.reason, /multiple WhatsApp conversations/i);
+
+    const identified = resolveStableIncomingEvent(
+      {
+        packageName: 'com.whatsapp',
+        sender: 'Rohit',
+        preview: 'Are you free?',
+        chatKey: 'wa-rohit-work',
+      },
+      duplicateThreads,
+      [],
+    );
+    assert.equal(identified.ok, true);
+    if (identified.ok) assert.equal(identified.event.chatId, 'wa-rohit-work');
   });
 });
 
