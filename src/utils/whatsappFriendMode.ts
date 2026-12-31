@@ -313,6 +313,7 @@ function sanitizeChatConfig(raw: unknown, nowIso: string): SelectedChatConfig | 
         ? obj.notificationKey.trim().slice(0, 240)
         : undefined,
     enabled: obj.enabled === true,
+    funModeEnabled: kind === 'group' && obj.funModeEnabled === true,
     profanityOverride: normalizePermissionOverride(obj.profanityOverride),
     relationshipLabel:
       typeof obj.relationshipLabel === 'string' && obj.relationshipLabel.trim()
@@ -506,6 +507,8 @@ export interface AddSelectedChatInput {
   readonly notificationKey?: string;
   /** Defaults strictly to false (OFF) unless explicitly set to true. */
   readonly enabled?: boolean;
+  /** Group Fun Mode is always off unless the owner explicitly opts in. */
+  readonly funModeEnabled?: boolean;
   /** Defaults strictly to 'inherit'. */
   readonly profanityOverride?: ChatPermissionOverride;
   readonly relationshipLabel?: string;
@@ -959,6 +962,7 @@ export class SelectedChatRegistry {
         ? input.notificationKey.trim().slice(0, 240)
         : undefined,
       enabled: input.enabled === true,
+      funModeEnabled: kind === 'group' && input.funModeEnabled === true,
       profanityOverride: normalizePermissionOverride(input.profanityOverride),
       relationshipLabel: input.relationshipLabel?.trim()
         ? input.relationshipLabel.trim().slice(0, 60)
@@ -994,6 +998,7 @@ export class SelectedChatRegistry {
         | 'phone'
         | 'notificationKey'
         | 'enabled'
+        | 'funModeEnabled'
         | 'profanityOverride'
         | 'relationshipLabel'
         | 'personality'
@@ -1027,6 +1032,10 @@ export class SelectedChatRegistry {
           ? (patch.notificationKey.trim() || undefined)
           : current.notificationKey,
       enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+      funModeEnabled:
+        current.kind === 'group' && typeof patch.funModeEnabled === 'boolean'
+          ? patch.funModeEnabled
+          : current.funModeEnabled === true,
       profanityOverride:
         patch.profanityOverride !== undefined
           ? normalizePermissionOverride(patch.profanityOverride)
@@ -2546,6 +2555,35 @@ export function evaluateIncomingForFriendMode(
     };
   }
 
+  if (
+    chatConfig.kind === 'group' &&
+    chatConfig.funModeEnabled === true &&
+    (classifyFriendModeCategory(event.messageText) !== 'FUN' || !shouldSampleGroupFunReply(event))
+  ) {
+    const logEntry = createLogEntry({
+      nowMs,
+      action: 'evaluation_blocked',
+      chatId,
+      displayName: chatConfig.displayName,
+      outcome: 'blocked_fun_mode_filter',
+      dispatchStatus: 'not_dispatched',
+      executionGeneration: settings.executionGeneration,
+      detail: 'Group Fun Mode skipped this message to keep participation relevant and low-frequency.',
+    });
+    deps.registry.appendActivityLog(logEntry);
+    return {
+      outcome: 'blocked_fun_mode_filter',
+      eligible: false,
+      reason: 'Group Fun Mode only joins relevant fun messages and samples participation to avoid flooding.',
+      chatId,
+      chatConfig,
+      messageEvaluation,
+      dispatchStatus: 'not_dispatched',
+      evaluatedAtMs: nowMs,
+      logEntry,
+    };
+  }
+
   // Step 9: Check rate limits & loop guard
   const rateLimit = deps.rateLimiter.checkReplyAllowed(chatId, nowMs, chatConfig.customRateLimitPerHour);
   if (!rateLimit.allowed) {
@@ -2780,6 +2818,23 @@ export function classifyFriendModeCategory(messageText: string): FriendModeRespo
   if (evalRes.requiresOwnerApproval) return 'IMPORTANT';
   if (FUN_MESSAGE_PATTERN.test(clean)) return 'FUN';
   return 'NORMAL';
+}
+
+export function shouldSampleGroupFunReply(
+  event: IncomingFriendModeEvent,
+  replyProbabilityPercent: number = 35,
+): boolean {
+  if (event.kind !== 'group') return true;
+  const probability = clampInt(replyProbabilityPercent, 0, 100, 35);
+  if (probability === 0) return false;
+  if (probability === 100) return true;
+
+  const identity = `${event.chatId}\u0000${event.messageId || event.messageText.trim().toLowerCase()}`;
+  let hash = 2166136261;
+  for (let i = 0; i < identity.length; i++) {
+    hash = Math.imul(hash ^ identity.charCodeAt(i), 16777619);
+  }
+  return (hash >>> 0) % 100 < probability;
 }
 
 

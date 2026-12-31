@@ -162,6 +162,11 @@ export function buildFriendModeSystemPrompt(params: {
   if (params.chatConfig.relationshipLabel) {
     lines.push(`Relationship context: ${params.chatConfig.relationshipLabel}.`);
   }
+  if (params.chatConfig.kind === 'group' && params.chatConfig.funModeEnabled === true) {
+    lines.push(
+      'Group Fun Mode is explicitly enabled: join only when the incoming message is clearly playful, keep the joke friendly and brief, and do not dominate the group conversation.',
+    );
+  }
   if (params.ownerDisplayName?.trim()) {
     lines.push(`Owner display name: ${params.ownerDisplayName.trim()}.`);
   }

@@ -93,6 +93,7 @@ export interface WhatsAppFriendModeSheetProps {
       Pick<
         SelectedChatConfig,
         | 'enabled'
+        | 'funModeEnabled'
         | 'profanityOverride'
         | 'personality'
         | 'languagePreference'
@@ -859,21 +860,38 @@ export function WhatsAppFriendModeSheet(props: WhatsAppFriendModeSheetProps) {
                     </div>
 
                     {chat.kind === 'group' && (
-                      <label className="flex items-center justify-between gap-2 text-[10px] text-[#8696a0] pt-1">
-                        <span>Group hourly reply limit (1–20)</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={20}
-                          value={chat.customRateLimitPerHour ?? settings.rateLimits.maxRepliesPerWindow}
-                          onChange={(e) =>
-                            props.onUpdateChat(chat.chatId, {
-                              customRateLimitPerHour: Math.max(1, Math.min(20, Number(e.target.value) || 5)),
-                            })
-                          }
-                          className="w-16 rounded bg-[#0b141a] border border-[#2a3942] px-1.5 py-0.5 text-[#e9edef] text-right"
-                        />
-                      </label>
+                      <>
+                        <label className="flex items-center justify-between gap-2 text-[10px] text-[#8696a0] pt-1">
+                          <span>
+                            Group Fun Mode
+                            <span className="block text-[9px]">Only playful messages; sampled replies prevent flooding.</span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            aria-label={`Enable Fun Mode for ${chat.displayName}`}
+                            checked={chat.funModeEnabled === true}
+                            onChange={(e) =>
+                              props.onUpdateChat(chat.chatId, { funModeEnabled: e.target.checked })
+                            }
+                            className="accent-[#22d3ee] w-4 h-4 shrink-0"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 text-[10px] text-[#8696a0] pt-1">
+                          <span>Group hourly reply limit (1–20)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={chat.customRateLimitPerHour ?? settings.rateLimits.maxRepliesPerWindow}
+                            onChange={(e) =>
+                              props.onUpdateChat(chat.chatId, {
+                                customRateLimitPerHour: Math.max(1, Math.min(20, Number(e.target.value) || 5)),
+                              })
+                            }
+                            className="w-16 rounded bg-[#0b141a] border border-[#2a3942] px-1.5 py-0.5 text-[#e9edef] text-right"
+                          />
+                        </label>
+                      </>
                     )}
                   </div>
                   );
