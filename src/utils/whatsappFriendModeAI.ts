@@ -666,12 +666,31 @@ export function resolveStableIncomingEvent(
       (chatKey && c.chatId.toLowerCase() === chatKey.toLowerCase()),
   );
 
-  // Also check existing WhatsApp Hub thread records
-  const matchedThread = threads.find(
-    (t) =>
-      (chatKey && t.id.toLowerCase() === chatKey.toLowerCase()) ||
-      (senderName && t.contactName.toLowerCase() === senderName.toLowerCase() && !t.id.includes(' ')),
-  );
+  // A stable thread ID is authoritative. Android notification keys are not
+  // stable chat IDs, so fall back to a sender label only when it is unique.
+  const matchedThreadById = chatKey
+    ? threads.find((t) => t.id.toLowerCase() === chatKey.toLowerCase())
+    : undefined;
+  if (
+    matchedRegistered &&
+    matchedThreadById &&
+    matchedRegistered.chatId.toLowerCase() !== matchedThreadById.id.toLowerCase()
+  ) {
+    return {
+      ok: false,
+      reason: 'Notification identity conflicts with the selected WhatsApp conversation.',
+    };
+  }
+  const senderMatches = !matchedThreadById && senderName
+    ? threads.filter((t) => t.contactName.trim().toLowerCase() === senderName.toLowerCase())
+    : [];
+  if (senderMatches.length > 1 && !matchedRegistered) {
+    return {
+      ok: false,
+      reason: `Incoming sender "${senderName}" matches multiple WhatsApp conversations; an explicit stable chat ID is required.`,
+    };
+  }
+  const matchedThread = matchedThreadById || senderMatches[0];
 
   const rawStableId =
     matchedRegistered?.chatId ||

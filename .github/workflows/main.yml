@@ -3,6 +3,8 @@ name: Build JARVIS Pure APK
 on:
   push:
     branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 permissions:
@@ -72,7 +74,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish Direct APK to GitHub Release
-        if: steps.build-apk.outcome == 'success'
+        if: github.event_name != 'pull_request' && steps.build-apk.outcome == 'success'
         uses: softprops/action-gh-release@v2
         continue-on-error: true
         with:
