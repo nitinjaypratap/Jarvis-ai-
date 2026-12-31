@@ -1102,6 +1102,313 @@ Each task must have: title (short clean task name), time (extracted time like "5
     }
   });
 
+  // Phase 03.5 — Real Multimodal Vision, OCR & Document Intelligence (server-side proxy only)
+  const VISION_MODEL_NAME = 'gemini-helium';
+  const VISION_ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+  const VISION_MAX_BASE64_CHARS = 6_000_000;
+
+  const VISION_ANALYSIS_SCHEMA = {
+    type: 'object',
+    properties: {
+      description: {
+        type: 'string',
+        description: 'Concise factual visual description based strictly on pixels visible in the image.',
+      },
+      objects: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Visible objects/items detected in the image (short lowercase nouns).',
+      },
+      scene: {
+        type: 'string',
+        description: 'Short scene label (e.g., outdoor street, office desk, screenshot, document scan).',
+      },
+      dominantColors: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Primary visible colors in lowercase English (e.g., red, black, cyan, white).',
+      },
+      isDocument: {
+        type: 'boolean',
+        description: 'True if the image primarily depicts a document, receipt, invoice, note, form, or text screenshot.',
+      },
+      documentType: {
+        type: 'string',
+        enum: ['none', 'receipt', 'invoice', 'notes', 'screenshot', 'form', 'id_document', 'letter', 'other'],
+      },
+      extractedText: {
+        type: 'string',
+        description: 'All clearly readable visible text preserving natural reading order. Empty string if no text is readable. Never fabricate unreadable text.',
+      },
+      detectedLanguages: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Languages visibly present in extracted text (e.g., en, hi, hinglish).',
+      },
+      documentSummary: {
+        type: 'string',
+        description: 'Short factual summary when the image is a document or text screenshot.',
+      },
+      importantInfo: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Key facts/lines extracted from the document or image.',
+      },
+      dates: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Visible dates found in text.',
+      },
+      amounts: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Visible currency amounts or totals found in text.',
+      },
+      answer: {
+        type: 'string',
+        description: 'Direct concise answer to the user question in the user language (English, Hindi, or Hinglish).',
+      },
+      confidence: {
+        type: 'string',
+        enum: ['high', 'medium', 'low'],
+      },
+      ocrConfidence: {
+        type: 'string',
+        enum: ['high', 'medium', 'low', 'none'],
+      },
+      lowConfidenceNotes: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Honest notes about blurry, cropped, rotated, or unreadable regions.',
+      },
+    },
+    required: [
+      'description',
+      'objects',
+      'scene',
+      'dominantColors',
+      'isDocument',
+      'documentType',
+      'extractedText',
+      'detectedLanguages',
+      'documentSummary',
+      'importantInfo',
+      'dates',
+      'amounts',
+      'answer',
+      'confidence',
+      'ocrConfidence',
+      'lowConfidenceNotes',
+    ],
+  };
+
+  app.get('/api/jarvis/vision/capabilities', (_req, res) => {
+    const configured = Boolean(getGeminiClient());
+    res.json({
+      cloudVisionAvailable: configured,
+      cloudOcrAvailable: configured,
+      cloudProvider: configured ? 'gemini' : null,
+      cloudModel: configured ? VISION_MODEL_NAME : null,
+      cloudRequiresConsent: true,
+      onDeviceVisionAvailable: false,
+      onDeviceOcrAvailable: false,
+      faceRecognitionSupported: false,
+      allowedMimeTypes: Array.from(VISION_ALLOWED_MIMES),
+      maxBase64Chars: VISION_MAX_BASE64_CHARS,
+      note: configured
+        ? 'Cloud vision & OCR ready via server-side Gemini (requires explicit user consent per image; store=false).'
+        : 'Cloud vision is unavailable until GEMINI_API_KEY is configured in Settings > Secrets.',
+    });
+  });
+
+  app.post('/api/jarvis/vision/analyze', async (req, res) => {
+    const body = req.body as {
+      imageDataUrl?: string;
+      task?: string;
+      question?: string;
+      cloudConsentGranted?: boolean;
+      followUpHistory?: Array<{ role?: string; text?: string }>;
+    };
+
+    if (body?.cloudConsentGranted !== true) {
+      res.status(403).json({
+        code: 'consent_required',
+        error: 'Explicit user consent is required before sending an image for cloud AI vision analysis.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        code: 'provider_unavailable',
+        error: 'Cloud vision provider is not configured. Check GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const rawUrl = typeof body?.imageDataUrl === 'string' ? body.imageDataUrl.trim() : '';
+    const match = rawUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) {
+      res.status(400).json({
+        code: 'invalid_image',
+        error: 'Please provide a valid base64 image payload (JPEG, PNG, WebP, or GIF).',
+      });
+      return;
+    }
+
+    const rawMime = match[1].toLowerCase();
+    const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    if (!VISION_ALLOWED_MIMES.has(mimeType)) {
+      res.status(415).json({
+        code: 'unsupported_format',
+        error: `Unsupported image format "${mimeType}". Allowed: JPEG, PNG, WebP, GIF.`,
+      });
+      return;
+    }
+
+    const base64Data = match[2];
+    if (base64Data.length < 16 || base64Data.length > VISION_MAX_BASE64_CHARS) {
+      res.status(base64Data.length > VISION_MAX_BASE64_CHARS ? 413 : 400).json({
+        code: base64Data.length > VISION_MAX_BASE64_CHARS ? 'image_too_large' : 'invalid_image',
+        error:
+          base64Data.length > VISION_MAX_BASE64_CHARS
+            ? 'Image is too large for analysis. Please resize or pick a smaller photo.'
+            : 'Image payload appears empty or corrupted.',
+      });
+      return;
+    }
+
+    const allowedTasks = new Set([
+      'analyze',
+      'describe',
+      'objects',
+      'ocr',
+      'document',
+      'question',
+    ]);
+    const task = allowedTasks.has(String(body?.task)) ? String(body.task) : 'analyze';
+    const question =
+      typeof body?.question === 'string' && body.question.trim()
+        ? body.question.trim().slice(0, 600)
+        : task === 'ocr'
+          ? 'Extract all clearly readable text from this image in reading order.'
+          : task === 'document'
+            ? 'Identify whether this is a document, classify it, extract visible text, summarize it, and list key dates/amounts/facts.'
+            : task === 'objects'
+              ? 'List and count the clearly visible objects in this image.'
+              : 'Describe what is actually visible in this image and summarize key details.';
+
+    const priorTurns = Array.isArray(body?.followUpHistory)
+      ? body.followUpHistory
+          .slice(-6)
+          .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string')
+          .map((t) => `${String(t.role).toUpperCase()}: ${String(t.text).trim().slice(0, 400)}`)
+          .join('\n')
+      : '';
+
+    const systemInstruction = [
+      'You are JARVIS Vision & OCR Intelligence.',
+      'Analyze ONLY the actual pixels visible in the supplied image.',
+      'NEVER fabricate, guess, or infer hidden text, objects, faces, or identities.',
+      'Do NOT identify or name real people from faces; describe appearance generically only if asked.',
+      'Preserve reading order for OCR (support both Hindi Devanagari and English where visible).',
+      'If text or regions are blurry, cropped, rotated, or unreadable, report them honestly in lowConfidenceNotes and set ocrConfidence/confidence accordingly.',
+      'Reply clearly in the same language as the user question (English, Hindi, or Hinglish).',
+    ].join(' ');
+
+    const userPrompt = [
+      `Task: ${task}`,
+      priorTurns ? `Previous Q&A about this same image:\n${priorTurns}` : '',
+      `Question: ${question}`,
+      'Return structured JSON matching the schema strictly.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: VISION_MODEL_NAME,
+        system_instruction: systemInstruction,
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: base64Data,
+          },
+          {
+            type: 'text',
+            text: userPrompt,
+          },
+        ],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: VISION_ANALYSIS_SCHEMA,
+        },
+      });
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        res.status(502).json({
+          code: 'empty_response',
+          error: 'Vision provider returned an empty response.',
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const toStrList = (val: unknown, max = 20): string[] =>
+        Array.isArray(val)
+          ? val
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 120))
+              .slice(0, max)
+          : [];
+
+      res.json({
+        description: String(parsed.description ?? '').trim(),
+        objects: toStrList(parsed.objects, 24),
+        scene: String(parsed.scene ?? '').trim(),
+        dominantColors: toStrList(parsed.dominantColors, 10).map((c) => c.toLowerCase()),
+        isDocument: Boolean(parsed.isDocument),
+        documentType: String(parsed.documentType ?? 'none'),
+        extractedText: String(parsed.extractedText ?? '').trim().slice(0, 12_000),
+        detectedLanguages: toStrList(parsed.detectedLanguages, 8),
+        documentSummary: String(parsed.documentSummary ?? '').trim(),
+        importantInfo: toStrList(parsed.importantInfo, 12),
+        dates: toStrList(parsed.dates, 10),
+        amounts: toStrList(parsed.amounts, 10),
+        answer: String(parsed.answer ?? parsed.description ?? '').trim(),
+        confidence:
+          parsed.confidence === 'high' || parsed.confidence === 'medium' || parsed.confidence === 'low'
+            ? parsed.confidence
+            : 'medium',
+        ocrConfidence:
+          parsed.ocrConfidence === 'high' ||
+          parsed.ocrConfidence === 'medium' ||
+          parsed.ocrConfidence === 'low' ||
+          parsed.ocrConfidence === 'none'
+            ? parsed.ocrConfidence
+            : 'none',
+        lowConfidenceNotes: toStrList(parsed.lowConfidenceNotes, 8),
+        processingMode: 'cloud',
+        provider: 'gemini',
+        model: VISION_MODEL_NAME,
+        timestampMs: Date.now(),
+      });
+    } catch (error: unknown) {
+      const parsed = extractReadableGeminiError(error);
+      // Do NOT log image data, extracted text, or sensitive contents
+      console.error(`JARVIS vision error (${parsed.status}): ${parsed.message}`);
+      res.status(parsed.status).json({
+        code: parsed.status === 429 ? 'rate_limited' : 'provider_error',
+        error: parsed.message,
+      });
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, Send, X } from 'lucide-react';
 import { removePreviewItemAt, reorderPreviewItems } from '../../utils/whatsappMedia';
+import { getMediaShareCapabilities } from '../../utils/whatsappMediaShare';
 import type { WaMediaItem, WaThreadRecord } from '../../utils/whatsappMode';
 import { DualModeMicButton } from './DualModeMicButton';
 
@@ -10,6 +11,8 @@ interface MediaSendPreviewModalProps {
   items: readonly WaMediaItem[];
   threads: readonly WaThreadRecord[];
   initialThreadId: string | null;
+  initialCaption?: string;
+  onReplaceMedia?: (index: number) => void;
   onClose: () => void;
   onSend: (payload: {
     threadId: string;
@@ -21,15 +24,18 @@ interface MediaSendPreviewModalProps {
 }
 
 /**
- * Phase 07 — Unified WhatsApp Send Preview Screen.
+ * Phase 07 / 03.3 — Unified WhatsApp Send Preview Screen.
  * Supports single/multi-item carousel with remove & reorder controls, editable recipient,
- * Typing + DualModeMicButton caption (350ms threshold), HD & View Once toggles, and 1-tap Send.
+ * Typing + DualModeMicButton caption (350ms threshold), HD & View Once toggles (honest notice),
+ * optional replace action, and 1-tap Send confirmation.
  */
 export function MediaSendPreviewModal({
   open,
   items,
   threads,
   initialThreadId,
+  initialCaption = '',
+  onReplaceMedia,
   onClose,
   onSend,
 }: MediaSendPreviewModalProps) {
@@ -38,21 +44,22 @@ export function MediaSendPreviewModal({
   const [recipientThreadId, setRecipientThreadId] = useState(
     initialThreadId || threads[0]?.id || '',
   );
-  const [caption, setCaption] = useState('');
+  const [caption, setCaption] = useState(initialCaption);
   const [isHd, setIsHd] = useState(false);
   const [viewOnce, setViewOnce] = useState(false);
   const captionRef = useRef<HTMLInputElement | null>(null);
+  const capabilities = getMediaShareCapabilities();
 
   useEffect(() => {
     if (open) {
       setDraftItems([...items]);
       setActiveIdx(0);
-      setCaption('');
+      setCaption(initialCaption);
       setIsHd(false);
       setViewOnce(false);
       setRecipientThreadId(initialThreadId || threads[0]?.id || '');
     }
-  }, [open, items, initialThreadId, threads]);
+  }, [open, items, initialThreadId, initialCaption, threads]);
 
   if (!open || draftItems.length === 0) return null;
 
@@ -111,6 +118,17 @@ export function MediaSendPreviewModal({
         </span>
 
         <div className="flex items-center gap-2">
+          {onReplaceMedia && (
+            <button
+              type="button"
+              data-testid="wa-preview-replace-btn"
+              onClick={() => onReplaceMedia(safeIdx)}
+              aria-label="Replace selected media"
+              className="px-2.5 py-1 rounded-md text-xs font-medium border bg-[#202c33] text-[#e9edef] border-[#2a3942] hover:bg-[#2a3942] cursor-pointer transition-colors"
+            >
+              Replace
+            </button>
+          )}
           <button
             type="button"
             data-testid="wa-preview-hd-toggle"
@@ -246,6 +264,14 @@ export function MediaSendPreviewModal({
 
       {/* Bottom Recipient + Caption + Send Controls */}
       <footer className="bg-[#111b21] border-t border-[#2a3942] px-3 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5 shrink-0">
+        {(isHd || viewOnce) && (
+          <p
+            data-testid="wa-preview-honesty-note"
+            className="max-w-2xl mx-auto text-[11px] leading-snug text-[#22d3ee]/90 bg-[#0b141a] border border-[#22d3ee]/25 rounded-lg px-2.5 py-1.5"
+          >
+            {capabilities.note}
+          </p>
+        )}
         <div className="flex items-center gap-2 max-w-2xl mx-auto">
           <label htmlFor="wa-preview-recipient" className="text-xs text-[#8696a0] shrink-0">
             To

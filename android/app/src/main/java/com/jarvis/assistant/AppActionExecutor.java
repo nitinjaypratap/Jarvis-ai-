@@ -3,9 +3,11 @@ package com.jarvis.assistant;
 import android.Manifest;
 import android.app.NotificationManager;
 import android.app.SearchManager;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -21,7 +23,9 @@ import androidx.core.content.FileProvider;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -43,6 +47,17 @@ public final class AppActionExecutor {
     private static final String PKG_YOUTUBE = "com.google.android.youtube";
     private static final String PKG_WHATSAPP = "com.whatsapp";
     private static final String PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b";
+    private static final long MEDIA_IDEMPOTENCY_TTL_MS = 120_000L;
+    private static final int MEDIA_MAX_IDEMPOTENCY_ENTRIES = 32;
+    private static final int MEDIA_MAX_BASE64_CHARS = 16 * 1024 * 1024;
+    private static final Object MEDIA_IDEMPOTENCY_LOCK = new Object();
+    private static final LinkedHashMap<String, Long> MEDIA_IDEMPOTENCY_CACHE =
+        new LinkedHashMap<String, Long>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                return size() > MEDIA_MAX_IDEMPOTENCY_ENTRIES;
+            }
+        };
 
     private AppActionExecutor() {
         // Utility class
@@ -736,6 +751,92 @@ public final class AppActionExecutor {
                 );
             }
 
+            case "search_chats": {
+                if (installedPkg == null) {
+                    return buildWhatsAppResult(
+                        false,
+                        "APP_NOT_INSTALLED",
+                        action,
+                        "error",
+                        "WhatsApp (or WhatsApp Business) is not installed.",
+                        true
+                    );
+                }
+                String query = params != null ? params.optString("query", "").trim() : "";
+                Intent launch = pm.getLaunchIntentForPackage(installedPkg);
+                if (launch == null || !tryStartActivity(context, launch)) {
+                    return buildWhatsAppResult(
+                        false,
+                        "EXECUTION_ERROR",
+                        action,
+                        "error",
+                        "Could not open WhatsApp to search conversations.",
+                        true
+                    );
+                }
+                JSONObject navRes = JarvisAccessibilityService.startWhatsAppChatSearch(query);
+                boolean navOk = navRes != null && navRes.optBoolean("ok", false);
+                String navStatus = navRes != null ? navRes.optString("status", "search_opened") : "accessibility_disabled";
+                String navMsg = navRes != null
+                    ? navRes.optString("message", "Opened WhatsApp search.")
+                    : "Opened WhatsApp — enable Accessibility to auto-fill chat search.";
+                return buildWhatsAppResult(navOk || "accessibility_disabled".equals(navStatus), navStatus, action, navStatus, navMsg, false);
+            }
+
+            case "open_chat": {
+                if (installedPkg == null) {
+                    return buildWhatsAppResult(
+                        false,
+                        "APP_NOT_INSTALLED",
+                        action,
+                        "error",
+                        "WhatsApp (or WhatsApp Business) is not installed.",
+                        true
+                    );
+                }
+                String recipient = params != null ? params.optString("recipient", "").trim() : "";
+                String rawPhone = params != null ? params.optString("phone", "").trim() : "";
+                boolean isGroup = params != null && params.optBoolean("isGroup", false);
+                String digits = normalizeWaDigits(rawPhone);
+
+                // Direct phone conversation navigation uses official WhatsApp send link (no message pre-fill)
+                if (!isGroup && digits.length() >= 8) {
+                    Uri chatUri = Uri.parse("https://api.whatsapp.com/send?phone=" + digits);
+                    Intent chatIntent = new Intent(Intent.ACTION_VIEW, chatUri);
+                    chatIntent.setPackage(installedPkg);
+                    if (tryStartActivity(context, chatIntent) || tryStartActivity(context, new Intent(Intent.ACTION_VIEW, chatUri))) {
+                        return buildWhatsAppResult(
+                            true,
+                            "OK",
+                            action,
+                            "native_draft",
+                            "Opened WhatsApp conversation for " + (!recipient.isEmpty() ? recipient : ("+" + digits)) + ".",
+                            false
+                        );
+                    }
+                }
+
+                // Group or name-only navigation uses legitimate Accessibility search & recipient verification
+                Intent launch = pm.getLaunchIntentForPackage(installedPkg);
+                if (launch == null || !tryStartActivity(context, launch)) {
+                    return buildWhatsAppResult(
+                        false,
+                        "EXECUTION_ERROR",
+                        action,
+                        "error",
+                        "Could not open WhatsApp.",
+                        true
+                    );
+                }
+                JSONObject navRes = JarvisAccessibilityService.startWhatsAppChatNavigation(recipient);
+                boolean navOk = navRes != null && navRes.optBoolean("ok", false);
+                String navStatus = navRes != null ? navRes.optString("status", "search_opened") : "accessibility_disabled";
+                String navMsg = navRes != null
+                    ? navRes.optString("message", "Opening WhatsApp chat for " + recipient + ".")
+                    : "Opened WhatsApp — select " + recipient + ".";
+                return buildWhatsAppResult(navOk || "accessibility_disabled".equals(navStatus), navStatus, action, navStatus, navMsg, false);
+            }
+
             case "voice_call":
             case "video_call": {
                 boolean isVideo = "video_call".equals(action);
@@ -970,12 +1071,34 @@ public final class AppActionExecutor {
                     );
                 }
 
+                String preferredPkg = params != null ? params.optString("targetPackage", "").trim() : "";
+                String targetPkg = installedPkg;
+                if ((PKG_WHATSAPP.equals(preferredPkg) || PKG_WHATSAPP_BUSINESS.equals(preferredPkg))
+                    && pm.getLaunchIntentForPackage(preferredPkg) != null) {
+                    targetPkg = preferredPkg;
+                }
+
+                String idempotencyKey = params != null ? params.optString("idempotencyKey", "").trim() : "";
+                long nowMs = System.currentTimeMillis();
+                if (!idempotencyKey.isEmpty() && isDuplicateMediaKey(idempotencyKey, nowMs)) {
+                    return buildWhatsAppResult(
+                        false,
+                        "duplicate_blocked",
+                        action,
+                        "duplicate_blocked",
+                        "Duplicate media share blocked safely — confirm WhatsApp before retrying.",
+                        false
+                    );
+                }
+
                 String caption = params != null ? params.optString("caption", "").trim() : "";
                 String recipient = params != null ? params.optString("recipient", "").trim() : "";
+                String requestedMime = params != null ? params.optString("mimeType", "").trim() : "";
                 JSONArray mediaArray = params != null ? params.optJSONArray("mediaItems") : null;
                 ArrayList<Uri> uris = new ArrayList<>();
                 boolean hasVideo = false;
                 boolean hasImage = false;
+                boolean hadExpiredContentUri = false;
 
                 if (mediaArray != null) {
                     for (int i = 0; i < mediaArray.length() && i < 10; i++) {
@@ -990,25 +1113,40 @@ public final class AppActionExecutor {
                         }
                         Uri resolved = materializeMediaUri(context, rawUrl, i, kind);
                         if (resolved != null) {
+                            if ("content".equalsIgnoreCase(resolved.getScheme())
+                                && !isContentUriReadable(context, resolved)) {
+                                hadExpiredContentUri = true;
+                                continue;
+                            }
                             uris.add(resolved);
                         }
                     }
                 }
 
                 if (uris.isEmpty()) {
+                    if (hadExpiredContentUri) {
+                        return buildWhatsAppResult(
+                            false,
+                            "EXPIRED_URI",
+                            action,
+                            "error",
+                            "Selected media URI expired or lost read permission — pick the file again.",
+                            true
+                        );
+                    }
                     return buildWhatsAppResult(
                         false,
                         "EXECUTION_ERROR",
                         action,
                         "error",
-                        "No device photo or video file was available to share with WhatsApp.",
+                        "No valid device photo or video file was available to share with WhatsApp.",
                         true
                     );
                 }
 
-                String mime = (hasVideo && hasImage)
-                    ? "*/*"
-                    : (hasVideo ? "video/*" : "image/*");
+                String mime = !requestedMime.isEmpty() && requestedMime.contains("/")
+                    ? requestedMime
+                    : ((hasVideo && hasImage) ? "*/*" : (hasVideo ? "video/*" : "image/*"));
 
                 Intent shareIntent;
                 if (uris.size() == 1) {
@@ -1018,21 +1156,31 @@ public final class AppActionExecutor {
                     shareIntent = new Intent(Intent.ACTION_SEND_MULTIPLE);
                     shareIntent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
                 }
+                // Explicit ClipData ensures Android 11+ temporary URI read grants apply to every attachment
+                ClipData clipData = ClipData.newUri(context.getContentResolver(), "JARVIS WhatsApp Media", uris.get(0));
+                for (int i = 1; i < uris.size(); i++) {
+                    clipData.addItem(new ClipData.Item(uris.get(i)));
+                }
+                shareIntent.setClipData(clipData);
                 shareIntent.setType(mime);
-                shareIntent.setPackage(installedPkg);
+                shareIntent.setPackage(targetPkg);
                 shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 if (!caption.isEmpty()) {
                     shareIntent.putExtra(Intent.EXTRA_TEXT, caption);
                 }
 
                 if (tryStartActivity(context, shareIntent)) {
-                    String targetLabel = !recipient.isEmpty() ? " to " + recipient : "";
+                    if (!idempotencyKey.isEmpty()) {
+                        recordMediaKey(idempotencyKey, nowMs);
+                    }
+                    String targetLabel = !recipient.isEmpty() ? " for " + recipient : "";
+                    String appLabel = PKG_WHATSAPP_BUSINESS.equals(targetPkg) ? "WhatsApp Business" : "WhatsApp";
                     return buildWhatsAppResult(
                         true,
                         "OK",
                         action,
                         "native_media_share",
-                        "Shared " + uris.size() + " media item(s)" + targetLabel + " to WhatsApp — confirm send inside WhatsApp.",
+                        "Opened " + appLabel + " share sheet (" + uris.size() + " item(s))" + targetLabel + " — confirm send inside " + appLabel + ".",
                         false
                     );
                 }
@@ -1140,26 +1288,56 @@ public final class AppActionExecutor {
         }
     }
 
+    private static boolean isDuplicateMediaKey(String key, long nowMs) {
+        synchronized (MEDIA_IDEMPOTENCY_LOCK) {
+            Long seenAt = MEDIA_IDEMPOTENCY_CACHE.get(key);
+            if (seenAt == null) return false;
+            if (nowMs - seenAt <= MEDIA_IDEMPOTENCY_TTL_MS) return true;
+            MEDIA_IDEMPOTENCY_CACHE.remove(key);
+            return false;
+        }
+    }
+
+    private static void recordMediaKey(String key, long nowMs) {
+        synchronized (MEDIA_IDEMPOTENCY_LOCK) {
+            MEDIA_IDEMPOTENCY_CACHE.put(key, nowMs);
+        }
+    }
+
+    private static boolean isContentUriReadable(Context context, Uri uri) {
+        if (context == null || uri == null) return false;
+        try (AssetFileDescriptor afd = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            return afd != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static Uri materializeMediaUri(
         Context context,
         String rawUrl,
         int index,
         String kind
     ) {
-        if (rawUrl == null || rawUrl.isEmpty()) return null;
+        if (rawUrl == null || rawUrl.isEmpty() || rawUrl.contains("..") || rawUrl.indexOf('\0') >= 0) {
+            return null;
+        }
         try {
             if (rawUrl.startsWith("content://")) {
                 return Uri.parse(rawUrl);
             }
             if (rawUrl.startsWith("data:")) {
                 int commaIdx = rawUrl.indexOf(',');
-                if (commaIdx <= 0) return null;
+                if (commaIdx <= 0 || rawUrl.length() > MEDIA_MAX_BASE64_CHARS) return null;
                 String header = rawUrl.substring(5, commaIdx).toLowerCase(Locale.US);
                 if (!header.contains(";base64")) return null;
                 String mimePart = header.split(";")[0];
+                if (!mimePart.startsWith("image/") && !mimePart.startsWith("video/")) return null;
                 String ext = ".jpg";
                 if (mimePart.contains("png")) ext = ".png";
                 else if (mimePart.contains("webp")) ext = ".webp";
+                else if (mimePart.contains("gif")) ext = ".gif";
+                else if (mimePart.contains("webm")) ext = ".webm";
                 else if (mimePart.contains("mp4") || "video".equals(kind)) ext = ".mp4";
 
                 byte[] bytes = Base64.decode(rawUrl.substring(commaIdx + 1), Base64.DEFAULT);
@@ -1190,7 +1368,7 @@ public final class AppActionExecutor {
                 filePath = rawUrl;
             }
 
-            if (filePath != null && !filePath.isEmpty()) {
+            if (filePath != null && !filePath.isEmpty() && !filePath.contains("..")) {
                 File f = new File(filePath);
                 if (f.exists() && f.isFile()) {
                     return FileProvider.getUriForFile(

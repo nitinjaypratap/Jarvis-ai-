@@ -59,6 +59,25 @@ public class JarvisAccessibilityService extends AccessibilityService {
         void onWhatsAppSendResult(JSONObject resultJson);
     }
 
+    public interface WhatsAppNavListener {
+        void onWhatsAppNavResult(JSONObject navJson);
+    }
+
+    private static final class ArmedNavRequest {
+        final String query;
+        final boolean autoOpenExact;
+        final long deadlineMs;
+        boolean searchTapped;
+        boolean queryTyped;
+        boolean rowTapped;
+
+        ArmedNavRequest(String query, boolean autoOpenExact, long nowMs) {
+            this.query = query != null ? query.trim() : "";
+            this.autoOpenExact = autoOpenExact;
+            this.deadlineMs = nowMs + WA_NAV_TIMEOUT_MS;
+        }
+    }
+
     private static final class ArmedSendRequest {
         final String expectedRecipient;
         final String expectedMessage;
@@ -146,6 +165,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
     }
 
     private static final long WA_SEND_TIMEOUT_MS = 5_000L;
+    private static final long WA_NAV_TIMEOUT_MS = 6_000L;
     private static final long WA_POLL_INTERVAL_MS = 300L;
     private static final long WA_VERIFY_DELAY_MS = 550L;
     private static final long IDEMPOTENCY_TTL_MS = 120_000L;
@@ -153,10 +173,12 @@ public class JarvisAccessibilityService extends AccessibilityService {
 
     private static volatile JarvisAccessibilityService activeInstance = null;
     private static volatile ArmedSendRequest pendingArmedSend = null;
+    private static volatile ArmedNavRequest pendingArmedNav = null;
     private static volatile boolean agentEmergencyStopArmed = false;
     private static volatile EmergencyStopListener emergencyStopListener = null;
     private static volatile UiChangeListener uiChangeListener = null;
     private static volatile WhatsAppSendListener whatsAppSendListener = null;
+    private static volatile WhatsAppNavListener whatsAppNavListener = null;
     private static volatile long lastUiEventMs = 0L;
     private static volatile String lastObservedPackage = "";
     private static final Object IDEMPOTENCY_LOCK = new Object();
@@ -168,7 +190,7 @@ public class JarvisAccessibilityService extends AccessibilityService {
             }
         };
 
-    private static final AppAccessibilityAdapter WHATSAPP_ADAPTER = new WhatsAppAccessibilityAdapter();
+    private static final WhatsAppAccessibilityAdapter WHATSAPP_ADAPTER = new WhatsAppAccessibilityAdapter();
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
     static {
@@ -266,6 +288,194 @@ public class JarvisAccessibilityService extends AccessibilityService {
 
     public static void setWhatsAppSendListener(WhatsAppSendListener listener) {
         whatsAppSendListener = listener;
+    }
+
+    public static void setWhatsAppNavListener(WhatsAppNavListener listener) {
+        whatsAppNavListener = listener;
+    }
+
+    /** Phase 03.2: Starts legitimate Accessibility chat search (never accesses private DBs). */
+    public static JSONObject startWhatsAppChatSearch(String query) {
+        return startArmedWhatsAppNav(query, false);
+    }
+
+    /** Phase 03.2: Starts recipient-verified Accessibility chat navigation. */
+    public static JSONObject startWhatsAppChatNavigation(String recipientQuery) {
+        return startArmedWhatsAppNav(recipientQuery, true);
+    }
+
+    private static JSONObject startArmedWhatsAppNav(String query, boolean autoOpenExact) {
+        JarvisAccessibilityService instance = activeInstance;
+        if (instance == null) {
+            JSONObject disabled = buildNavJson(
+                false,
+                AppAccessibilityAdapter.STATUS_ACCESSIBILITY_DISABLED,
+                query,
+                "System Accessibility Service is OFF — enable it to auto-search inside WhatsApp.",
+                null
+            );
+            emitWhatsAppNavResult(disabled);
+            return disabled;
+        }
+        String cleanQuery = query != null ? query.trim() : "";
+        ArmedNavRequest req = new ArmedNavRequest(cleanQuery, autoOpenExact, System.currentTimeMillis());
+        pendingArmedNav = req;
+        instance.handler.removeCallbacks(instance.navPollRunnable);
+        instance.handler.postDelayed(instance.navPollRunnable, 420L);
+        return buildNavJson(
+            true,
+            "loading",
+            cleanQuery,
+            autoOpenExact
+                ? "Opening WhatsApp search to verify and open \"" + cleanQuery + "\"."
+                : "Opening WhatsApp chat search for \"" + cleanQuery + "\".",
+            null
+        );
+    }
+
+    private static void emitWhatsAppNavResult(JSONObject json) {
+        WhatsAppNavListener listener = whatsAppNavListener;
+        if (listener != null && json != null) {
+            listener.onWhatsAppNavResult(json);
+        }
+    }
+
+    private static JSONObject buildNavJson(
+        boolean ok,
+        String status,
+        String query,
+        String message,
+        JSONArray results
+    ) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("ok", ok);
+            obj.put("status", status != null ? status : "error");
+            if (query != null && !query.isEmpty()) obj.put("query", query);
+            obj.put("message", message != null ? message : "");
+            if (results != null) obj.put("results", results);
+            obj.put("timestampMs", System.currentTimeMillis());
+        } catch (Exception ignored) {
+            // Keep minimal JSON
+        }
+        return obj;
+    }
+
+    private final Runnable navPollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            ArmedNavRequest req = pendingArmedNav;
+            if (req == null) return;
+            if (gesturesAborted) {
+                pendingArmedNav = null;
+                emitWhatsAppNavResult(buildNavJson(false, "aborted", req.query, "Navigation aborted by user.", null));
+                return;
+            }
+            if (System.currentTimeMillis() > req.deadlineMs) {
+                pendingArmedNav = null;
+                emitWhatsAppNavResult(buildNavJson(false, "timeout", req.query, "Timed out waiting for WhatsApp search screen.", null));
+                return;
+            }
+            if (stepWhatsAppNav(req)) {
+                return;
+            }
+            handler.postDelayed(this, WA_POLL_INTERVAL_MS);
+        }
+    };
+
+    private boolean stepWhatsAppNav(ArmedNavRequest req) {
+        AccessibilityNodeInfo root = safeGetRoot();
+        if (root == null) return false;
+        String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+        if (!WHATSAPP_ADAPTER.supportsPackage(pkg)) return false;
+
+        // Unconditional sensitive-field safety block
+        if (hasSensitiveInputInSubtree(root)) {
+            pendingArmedNav = null;
+            emitWhatsAppNavResult(buildNavJson(false, "aborted", req.query, "Stopped safely — sensitive input field detected.", null));
+            return true;
+        }
+
+        // Loading indicator detection — wait honestly within timeout
+        if (WHATSAPP_ADAPTER.isLoadingIndicatorVisible(root)) {
+            return false;
+        }
+
+        // Step 1: If search input is not yet open, tap WhatsApp's structured Search icon
+        AccessibilityNodeInfo searchInput = WHATSAPP_ADAPTER.findSearchInputNode(root, pkg);
+        if (searchInput == null && !req.searchTapped) {
+            AccessibilityNodeInfo searchBtn = WHATSAPP_ADAPTER.findSearchButtonNode(root, pkg);
+            if (searchBtn != null && searchBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                req.searchTapped = true;
+            }
+            return false;
+        }
+        if (searchInput == null) {
+            return false;
+        }
+
+        // Step 2: Type search query using ACTION_SET_TEXT (sensitive-field guarded)
+        if (!req.queryTyped && !req.query.isEmpty()) {
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, req.query);
+            if (searchInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                req.queryTyped = true;
+            }
+            return false;
+        }
+
+        // Step 3: Inspect visible matching conversation rows
+        List<WhatsAppAccessibilityAdapter.VisibleChatRow> rows =
+            WHATSAPP_ADAPTER.extractMatchingConversationRows(root, pkg, req.query);
+
+        if (req.rowTapped) {
+            if (WHATSAPP_ADAPTER.verifyHeaderMatchesRecipient(root, pkg, req.query)) {
+                pendingArmedNav = null;
+                emitWhatsAppNavResult(buildNavJson(true, "navigated", req.query, "Verified and opened chat with " + req.query + ".", null));
+                return true;
+            }
+            return false;
+        }
+
+        if (rows.isEmpty()) {
+            // Wait until deadline for search results to settle
+            if (System.currentTimeMillis() > req.deadlineMs - 800L) {
+                pendingArmedNav = null;
+                emitWhatsAppNavResult(buildNavJson(false, "empty_results", req.query, "No WhatsApp chats matched \"" + req.query + "\".", new JSONArray()));
+                return true;
+            }
+            return false;
+        }
+
+        JSONArray arr = new JSONArray();
+        for (WhatsAppAccessibilityAdapter.VisibleChatRow row : rows) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("title", row.title);
+                if (!row.subtitle.isEmpty()) item.put("subtitle", row.subtitle);
+            } catch (Exception ignored) {}
+            arr.put(item);
+        }
+
+        if (!req.autoOpenExact || rows.size() > 1) {
+            pendingArmedNav = null;
+            String st = req.autoOpenExact ? "multiple_matches" : "results_found";
+            String msg = req.autoOpenExact
+                ? "Multiple WhatsApp chats match \"" + req.query + "\" — choose the exact person."
+                : "Found " + rows.size() + " matching WhatsApp chat(s) for \"" + req.query + "\".";
+            emitWhatsAppNavResult(buildNavJson(!req.autoOpenExact, st, req.query, msg, arr));
+            return true;
+        }
+
+        // Exactly one matching row -> tap it and verify header recipient on next poll!
+        WhatsAppAccessibilityAdapter.VisibleChatRow only = rows.get(0);
+        if (only.clickableNode != null && only.clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            req.rowTapped = true;
+            return false;
+        }
+        pendingArmedNav = null;
+        emitWhatsAppNavResult(buildNavJson(false, "error", req.query, "Found \"" + only.title + "\" but could not open row.", arr));
+        return true;
     }
 
     public static long getLastUiEventMs() {
@@ -388,6 +598,8 @@ public class JarvisAccessibilityService extends AccessibilityService {
         gesturesAborted = true;
         ArmedSendRequest req = pendingArmedSend;
         pendingArmedSend = null;
+        ArmedNavRequest navReq = pendingArmedNav;
+        pendingArmedNav = null;
         handler.removeCallbacksAndMessages(null);
         if (req != null && !req.clickDispatched) {
             emitWhatsAppSendResult(new AppAccessibilityAdapter.SendResult(
@@ -396,6 +608,15 @@ public class JarvisAccessibilityService extends AccessibilityService {
                 reason != null ? reason : "Aborted by user.",
                 req.idempotencyKey,
                 req.expectedRecipient
+            ));
+        }
+        if (navReq != null) {
+            emitWhatsAppNavResult(buildNavJson(
+                false,
+                AppAccessibilityAdapter.STATUS_ABORTED,
+                navReq.query,
+                reason != null ? reason : "Navigation aborted by user.",
+                null
             ));
         }
         EmergencyStopListener listener = emergencyStopListener;

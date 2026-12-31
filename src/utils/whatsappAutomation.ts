@@ -159,6 +159,12 @@ export type WaAutomationCommandIntent =
       readonly raw: string;
     }
   | {
+      readonly kind: 'SEARCH_CHAT';
+      readonly contactQuery: string;
+      readonly filter: 'all' | 'group' | 'direct';
+      readonly raw: string;
+    }
+  | {
       readonly kind: 'UNREAD_SUMMARY';
       readonly raw: string;
     }
@@ -265,8 +271,10 @@ export function resolveWhatsAppRecipient(
   const deduped = new Map<string, WaRecipientCandidate>();
 
   const register = (cand: WaRecipientCandidate) => {
-    const phoneKey = normalizeDigits(cand.phone);
-    const key = phoneKey ? `p:${phoneKey}` : `n:${cand.name.trim().toLowerCase()}`;
+    const rawDigits = normalizeDigits(cand.phone);
+    const phoneKey = rawDigits.length >= 10 ? rawDigits.slice(-10) : rawDigits;
+    // Never silently merge two phone-less contacts with the same name
+    const key = phoneKey ? `p:${phoneKey}` : `n:${cand.name.trim().toLowerCase()}:${cand.threadId || cand.id}`;
     const existing = deduped.get(key);
     if (!existing) {
       deduped.set(key, cand);
@@ -840,8 +848,46 @@ export function parseWhatsAppAutomationCommand(
     return { kind: 'CONTACT_CONTEXT', contactQuery: ctxEn[1].trim(), raw };
   }
 
-  // 5. Open chat: "Maa ki chat kholo" / "open chat with Rohit"
-  const openHi = raw.match(/(.+?)\s+(?:ki\s+|ka\s+)?chat\s+(?:kholo|open\s+karo)/i);
+  // 5a. Smart chat search: "Search for Dev Team group." / "Find Rohit's conversation." / "Find chat for +91..."
+  const searchGroupMatch = raw.match(
+    /^(?:search|find|look\s+for)\s+(?:for\s+)?(?:the\s+)?(.+?)\s+group[.!?]*$/i,
+  );
+  if (searchGroupMatch?.[1]) {
+    const q = searchGroupMatch[1].replace(/['’]s\b/gi, '').replace(/\bwhatsapp\b/gi, '').trim();
+    return {
+      kind: 'SEARCH_CHAT',
+      contactQuery: q,
+      filter: 'group',
+      raw,
+    };
+  }
+  const searchChatMatch = raw.match(
+    /^(?:search|find)\s+(?:for\s+)?(?:the\s+)?(?:whatsapp\s+)?(?:(?:correct|existing|latest)\s+)?(?:chat|conversation|convo)\s+(?:for|with|using)\s+(.+?)[.!?]*$/i,
+  );
+  if (searchChatMatch?.[1]) {
+    const q = searchChatMatch[1].replace(/^(?:phone\s+number\s+|number\s+)/i, '').trim();
+    return {
+      kind: 'SEARCH_CHAT',
+      contactQuery: q,
+      filter: /\bgroup\b/i.test(lower) ? 'group' : 'all',
+      raw,
+    };
+  }
+  const findPossessiveMatch = raw.match(
+    /^(?:search|find)\s+(?:for\s+)?(.+?)['’]s\s+(?:whatsapp\s+)?(?:latest\s+|recent\s+)?(?:chat|conversation|convo)[.!?]*$/i,
+  );
+  if (findPossessiveMatch?.[1]) {
+    const q = findPossessiveMatch[1].trim();
+    return {
+      kind: 'OPEN_CHAT',
+      contactQuery: q,
+      resolution: resolveWhatsAppRecipient(q, contacts, threads),
+      raw,
+    };
+  }
+
+  // 5b. Open chat: "Maa ki chat kholo" / "Open Papa's WhatsApp chat." / "Open Ananya's latest chat." / "open chat with Rohit"
+  const openHi = raw.match(/(.+?)\s+(?:ki\s+|ka\s+)?chat\s+(?:kholo|open\s+karo)[.!?]*$/i);
   if (openHi?.[1]) {
     const q = openHi[1].trim();
     return {
@@ -851,15 +897,21 @@ export function parseWhatsAppAutomationCommand(
       raw,
     };
   }
-  const openEn = raw.match(/^(?:open|show)\s+(?:chat\s+with\s+)?(.+?)(?:\s+chat)?$/i);
-  if (openEn?.[1] && /\bchat\b/i.test(lower)) {
-    const q = openEn[1].replace(/\bchat\b/gi, '').trim();
-    return {
-      kind: 'OPEN_CHAT',
-      contactQuery: q,
-      resolution: resolveWhatsAppRecipient(q, contacts, threads),
-      raw,
-    };
+  const openEn = raw.match(/^(?:open|show)\s+(?:chat\s+with\s+)?(.+?)(?:\s+chat|\s+conversation)?[.!?]*$/i);
+  if (openEn?.[1] && /\b(?:chat|conversation)\b/i.test(lower)) {
+    const q = openEn[1]
+      .replace(/['’]s\b/gi, '')
+      .replace(/\b(?:whatsapp|latest|recent|chat|conversation)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (q) {
+      return {
+        kind: 'OPEN_CHAT',
+        contactQuery: q,
+        resolution: resolveWhatsAppRecipient(q, contacts, threads),
+        raw,
+      };
+    }
   }
 
   // 6. Send Hinglish: "Rohit ko bhejo main 10 minute mein aa raha hoon"

@@ -85,6 +85,11 @@ import {
   type WaRecipientCandidate,
 } from '../../utils/whatsappAutomation';
 import {
+  discoverWhatsAppContacts,
+  parseWaNavEventDetail,
+  searchWhatsAppConversations,
+} from '../../utils/whatsappDiscovery';
+import {
   SEED_DEMO_CONTACT_IDS,
   SMART_QUICK_REPLIES,
   WA_HUD_ACCENT_KEY,
@@ -165,6 +170,16 @@ import {
 } from '../../utils/waSoundEffects';
 import { buildMediaMessagePayload } from '../../utils/whatsappMedia';
 import {
+  getMediaShareCapabilities,
+  parseMediaShareEventDetail,
+  parseWhatsAppMediaCommand,
+} from '../../utils/whatsappMediaShare';
+import {
+  loadMediaIndex,
+  parseSmartMediaQuery,
+  prepareMediaSearchForWhatsAppShare,
+} from '../../utils/whatsappMediaIntelligence';
+import {
   evaluateDualSendToggleReadiness,
   executeNativeWhatsAppContactSync,
   executeWhatsAppMediaShare,
@@ -200,6 +215,8 @@ interface DisambiguationPrompt {
   contactQuery: string;
   actionKind: 'SEND_MESSAGE' | 'OPEN_CHAT' | 'SEND_LAST_PHOTO';
   messageBody?: string;
+  mediaItems?: WaMediaItem[];
+  mediaCaption?: string;
   candidates: WaRecipientCandidate[];
 }
 
@@ -377,9 +394,11 @@ export function WhatsAppModeWorkspace({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraHudMode>('standard');
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [albumSearchQuery, setAlbumSearchQuery] = useState('');
   const [previewItems, setPreviewItems] = useState<WaMediaItem[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewTargetThreadId, setPreviewTargetThreadId] = useState<string | null>(null);
+  const [previewInitialCaption, setPreviewInitialCaption] = useState('');
   const [accessibilityAutoSendOptIn, setAccessibilityAutoSendOptIn] = useState<boolean>(() => {
     try {
       return localStorage.getItem('jarvis_wa_accessibility_autosend') === 'true';
@@ -687,10 +706,24 @@ export function WhatsAppModeWorkspace({
       setVoiceConfirmHint(null);
     };
 
+    const onNavResult = (ev: Event) => {
+      const parsed = parseWaNavEventDetail((ev as CustomEvent<unknown>).detail);
+      if (!parsed) return;
+      setVoiceConfirmHint(parsed.message);
+    };
+
+    const onMediaResult = (ev: Event) => {
+      const parsed = parseMediaShareEventDetail((ev as CustomEvent<unknown>).detail);
+      if (!parsed) return;
+      setVoiceConfirmHint(parsed.message);
+    };
+
     syncFromNative();
     refreshAccessibilityStatus();
     window.addEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
     window.addEventListener('jarvis-whatsapp-send-result', onReliableSendResult);
+    window.addEventListener('jarvis-whatsapp-nav-result', onNavResult);
+    window.addEventListener('jarvis-whatsapp-media-result', onMediaResult);
     window.addEventListener('focus', syncFromNative);
     window.addEventListener('focus', refreshAccessibilityStatus);
     document.addEventListener('visibilitychange', syncFromNative);
@@ -700,6 +733,8 @@ export function WhatsAppModeWorkspace({
     return () => {
       window.removeEventListener('jarvis-whatsapp-notification', onNativeWaNotif);
       window.removeEventListener('jarvis-whatsapp-send-result', onReliableSendResult);
+      window.removeEventListener('jarvis-whatsapp-nav-result', onNavResult);
+      window.removeEventListener('jarvis-whatsapp-media-result', onMediaResult);
       window.removeEventListener('focus', syncFromNative);
       window.removeEventListener('focus', refreshAccessibilityStatus);
       document.removeEventListener('visibilitychange', syncFromNative);
@@ -982,6 +1017,7 @@ export function WhatsAppModeWorkspace({
     });
     setPreviewOpen(false);
     setPreviewItems([]);
+    setPreviewInitialCaption('');
     openThread(payload.threadId);
   };
 
@@ -989,6 +1025,7 @@ export function WhatsAppModeWorkspace({
     setMediaGallery((prev) => [item, ...prev]);
     setCameraOpen(false);
     setPreviewItems([item]);
+    setPreviewInitialCaption('');
     setPreviewTargetThreadId(selectedThreadId || composerRecipientId || threads[0]?.id || null);
     setPreviewOpen(true);
   };
@@ -996,6 +1033,7 @@ export function WhatsAppModeWorkspace({
   const handleOpenAlbumPreview = (selected: WaMediaItem[]) => {
     setAlbumOpen(false);
     setPreviewItems(selected);
+    setPreviewInitialCaption('');
     setPreviewTargetThreadId(selectedThreadId || composerRecipientId || threads[0]?.id || null);
     setPreviewOpen(true);
   };
@@ -1115,12 +1153,20 @@ export function WhatsAppModeWorkspace({
     }
 
     if (prompt.actionKind === 'SEND_LAST_PHOTO') {
-      const latest = mediaGallery[0];
-      if (latest) {
-        setPreviewItems([latest]);
+      const staged =
+        prompt.mediaItems && prompt.mediaItems.length > 0
+          ? prompt.mediaItems
+          : mediaGallery[0]
+            ? [mediaGallery[0]]
+            : [];
+      if (staged.length > 0) {
+        setPreviewItems(staged);
+        setPreviewInitialCaption(prompt.mediaCaption || '');
         setPreviewTargetThreadId(ensured.threadId);
         setPreviewOpen(true);
-        setVoiceConfirmHint(`Photo ready for ${candidate.name} — tap Send to confirm.`);
+        const msg = `Media ready for ${candidate.name} — tap Send to confirm.`;
+        setVoiceConfirmHint(msg);
+        onSpeakFeedback?.(msg);
       } else {
         setVoiceConfirmHint('No saved photo yet — open Camera or Album first.');
       }
@@ -1143,6 +1189,241 @@ export function WhatsAppModeWorkspace({
     setDisambiguation(null);
     setIntelligenceCard(null);
     setMobileQuickSendExpanded(true);
+
+    // Phase 03.3: Natural-language media commands (never auto-send silently; always route via preview gate)
+    const mediaCmd = parseWhatsAppMediaCommand(rawCommand);
+    if (mediaCmd.kind === 'OPEN_CAMERA') {
+      launchCamera(mediaCmd.mode);
+      const msg =
+        mediaCmd.mediaKind === 'video'
+          ? 'Opening camera to record a video.'
+          : mediaCmd.mode === 'ar'
+            ? 'Opening AR HUD camera.'
+            : 'Opening camera for photo capture.';
+      setVoiceConfirmHint(msg);
+      onSpeakFeedback?.(msg);
+      return;
+    }
+    if (mediaCmd.kind === 'OPEN_ALBUM') {
+      setAlbumOpen(true);
+      const msg = 'Opening Smart Album & device gallery picker.';
+      setVoiceConfirmHint(msg);
+      onSpeakFeedback?.(msg);
+      return;
+    }
+    if (mediaCmd.kind === 'ATTACH_CAPTION') {
+      const staged = previewItems.length > 0 ? previewItems : mediaGallery[0] ? [mediaGallery[0]] : [];
+      if (staged.length === 0) {
+        const msg = 'No media selected yet — open Camera or Album first.';
+        setVoiceConfirmHint(msg);
+        onSpeakFeedback?.(msg);
+        return;
+      }
+      setPreviewItems(staged);
+      setPreviewInitialCaption(mediaCmd.caption);
+      setPreviewTargetThreadId(
+        previewTargetThreadId || selectedThreadId || composerRecipientId || threads[0]?.id || null,
+      );
+      setPreviewOpen(true);
+      const msg = `Caption attached in preview: "${mediaCmd.caption}". Confirm recipient and tap Send.`;
+      setVoiceConfirmHint(msg);
+      onSpeakFeedback?.(msg);
+      return;
+    }
+    if (mediaCmd.kind === 'SHARE_MEDIA') {
+      const mediaItem =
+        mediaCmd.mediaRef === 'current_video'
+          ? mediaGallery.find((m) => m.kind === 'video')
+          : mediaCmd.mediaRef === 'last_photo'
+            ? mediaGallery.find((m) => m.kind === 'photo') || mediaGallery[0]
+            : previewItems[0] || mediaGallery[0];
+      if (!mediaItem) {
+        const msg =
+          mediaCmd.mediaRef === 'current_video'
+            ? 'No saved video yet — record a video or select one from Gallery.'
+            : 'No saved photo yet — open Camera or Album first.';
+        setVoiceConfirmHint(msg);
+        onSpeakFeedback?.(msg);
+        return;
+      }
+
+      const rawQuery = mediaCmd.recipientQuery.trim();
+      let discovery = discoverWhatsAppContacts(rawQuery, localContacts, threads, {
+        excludedChats: liveShield,
+      });
+      if (discovery.status === 'not_found' && mediaCmd.isGroupHint) {
+        const stripped = rawQuery.replace(/\s+group$/i, '').trim();
+        if (stripped) {
+          discovery = discoverWhatsAppContacts(stripped, localContacts, threads, {
+            excludedChats: liveShield,
+          });
+        }
+      }
+
+      if (discovery.status === 'permission_denied') {
+        setActiveNavTab('chats');
+        setMobileThreadOpen(false);
+        setVoiceConfirmHint(discovery.message);
+        onSpeakFeedback?.(discovery.message);
+        return;
+      }
+      if (discovery.status === 'duplicate_names' || discovery.status === 'multiple_matches') {
+        setDisambiguation({
+          contactQuery: rawQuery,
+          actionKind: 'SEND_LAST_PHOTO',
+          mediaItems: [mediaItem],
+          mediaCaption: mediaCmd.caption,
+          candidates: discovery.matches.map((m) => ({
+            id: m.id,
+            name: m.name,
+            phone: m.phone,
+            threadId: m.threadId,
+            source:
+              m.source === 'thread'
+                ? 'thread'
+                : m.source === 'direct_phone'
+                  ? 'direct_phone'
+                  : 'contact',
+          })),
+        });
+        setActiveNavTab('chats');
+        setMobileThreadOpen(false);
+        const names = discovery.matches
+          .map((c) => `${c.name}${c.phone ? ` (${c.phone})` : ''}`)
+          .slice(0, 3)
+          .join(' or ');
+        setVoiceConfirmHint(discovery.message);
+        onSpeakFeedback?.(`Multiple matches found for ${rawQuery}: ${names}. Choose one.`);
+        return;
+      }
+      if (discovery.status === 'not_found' || discovery.matches.length === 0) {
+        const msg = `No WhatsApp contact or group found for "${rawQuery}".`;
+        setVoiceConfirmHint(msg);
+        onSpeakFeedback?.(msg);
+        return;
+      }
+
+      const targetMatch = discovery.matches[0];
+      if (
+        isChatExcluded(
+          { sender: targetMatch.name, chatId: targetMatch.threadId || targetMatch.id },
+          liveShield,
+        )
+      ) {
+        const msg = `Blocked by Privacy Shield for "${targetMatch.name}" — media not staged.`;
+        setVoiceConfirmHint(msg);
+        onSpeakFeedback?.(msg);
+        return;
+      }
+
+      let targetThreadId = targetMatch.threadId;
+      if (!targetThreadId) {
+        const ensured = ensureThreadForContact(threads, targetMatch.name, targetMatch.phone);
+        setThreads(ensured.threads);
+        targetThreadId = ensured.threadId;
+      }
+      setPreviewItems([mediaItem]);
+      setPreviewInitialCaption(mediaCmd.caption || '');
+      setPreviewTargetThreadId(targetThreadId);
+      setPreviewOpen(true);
+      const hint = `Preview ready for ${targetMatch.name} — tap Send to confirm. ${getMediaShareCapabilities().note}`;
+      setVoiceConfirmHint(hint);
+      onSpeakFeedback?.(`Preview ready for ${targetMatch.name}. Confirm Send to share.`);
+      return;
+    }
+
+    // Phase 03.4: Smart Media Search & Intelligence commands (strictly separates finding from sharing)
+    const smartMediaCmd = parseSmartMediaQuery(rawCommand);
+    if (smartMediaCmd.kind === 'SEARCH_MEDIA') {
+      setAlbumSearchQuery(rawCommand.trim());
+      setAlbumOpen(true);
+      const msg = `Opening Smart Media Search for "${rawCommand.trim()}".`;
+      setVoiceConfirmHint(msg);
+      onSpeakFeedback?.(msg);
+      return;
+    }
+    if (
+      smartMediaCmd.kind === 'DESCRIBE_IMAGE' ||
+      smartMediaCmd.kind === 'CHECK_DOCUMENT' ||
+      smartMediaCmd.kind === 'EXTRACT_TEXT'
+    ) {
+      setAlbumOpen(true);
+      const msg =
+        'Open Smart Media Search and tap the sparkle button on any photo to ask JARVIS honestly (metadata-only when pixel vision/OCR is unavailable).';
+      setVoiceConfirmHint(msg);
+      onSpeakFeedback?.(msg);
+      return;
+    }
+    if (smartMediaCmd.kind === 'SEARCH_AND_PREPARE_SHARE') {
+      void prepareMediaSearchForWhatsAppShare(
+        {
+          rawCommand,
+          items: mediaGallery,
+          contacts: localContacts,
+          threads,
+          userConfirmed: false,
+        },
+        loadMediaIndex(),
+        { excludedChats: liveShield },
+      ).then((res) => {
+        if (res.status === 'ambiguous_media' || res.status === 'empty') {
+          setAlbumSearchQuery(smartMediaCmd.searchCriteria.raw);
+          setAlbumOpen(true);
+          setVoiceConfirmHint(res.message);
+          onSpeakFeedback?.(res.message);
+          return;
+        }
+        if (res.status === 'recipient_ambiguous' && res.discovery && res.selectedMedia) {
+          setDisambiguation({
+            contactQuery: smartMediaCmd.recipientQuery,
+            actionKind: 'SEND_LAST_PHOTO',
+            mediaItems: [res.selectedMedia],
+            mediaCaption: res.caption,
+            candidates: res.discovery.matches.map((m) => ({
+              id: m.id,
+              name: m.name,
+              phone: m.phone,
+              threadId: m.threadId,
+              source:
+                m.source === 'thread'
+                  ? 'thread'
+                  : m.source === 'direct_phone'
+                    ? 'direct_phone'
+                    : 'contact',
+            })),
+          });
+          setActiveNavTab('chats');
+          setMobileThreadOpen(false);
+          setVoiceConfirmHint(res.message);
+          onSpeakFeedback?.(res.message);
+          return;
+        }
+        if (res.status === 'preview_required' && res.selectedMedia && res.verifiedRecipient) {
+          let targetThreadId = res.verifiedRecipient.threadId;
+          if (!targetThreadId) {
+            const ensured = ensureThreadForContact(
+              threadsRef.current,
+              res.verifiedRecipient.name,
+              res.verifiedRecipient.phone,
+            );
+            setThreads(ensured.threads);
+            targetThreadId = ensured.threadId;
+          }
+          setPreviewItems([res.selectedMedia]);
+          setPreviewInitialCaption(res.caption || '');
+          setPreviewTargetThreadId(targetThreadId);
+          setPreviewOpen(true);
+          setVoiceConfirmHint(res.message);
+          onSpeakFeedback?.(
+            `Preview ready for ${res.verifiedRecipient.name}. Confirm Send to share.`,
+          );
+          return;
+        }
+        setVoiceConfirmHint(res.message);
+        onSpeakFeedback?.(res.message);
+      });
+      return;
+    }
 
     const autoIntent = parseWhatsAppAutomationCommand(rawCommand, localContacts, threads);
 
@@ -1173,6 +1454,59 @@ export function WhatsAppModeWorkspace({
       setMobileThreadOpen(false);
       onSpeakFeedback?.(intel.summaryText);
       return;
+    }
+
+    if (autoIntent.kind === 'SEARCH_CHAT') {
+      const searchRes = searchWhatsAppConversations(autoIntent.contactQuery, threads, {
+        filter: autoIntent.filter,
+        excludedChats: liveShield,
+      });
+      setActiveNavTab('chats');
+      setMobileThreadOpen(false);
+      setChatSearch(autoIntent.contactQuery);
+      if (autoIntent.filter === 'group') {
+        setChatFilter('groups');
+      } else {
+        setChatFilter('all');
+      }
+      if (searchRes.conversations.length === 1 && searchRes.conversations[0].threadId) {
+        setSelectedThreadId(searchRes.conversations[0].threadId);
+      }
+      setVoiceConfirmHint(searchRes.message);
+      onSpeakFeedback?.(searchRes.message);
+      return;
+    }
+
+    if (autoIntent.kind === 'OPEN_CHAT') {
+      const discovery = discoverWhatsAppContacts(autoIntent.contactQuery, localContacts, threads, {
+        excludedChats: liveShield,
+      });
+      if (discovery.status === 'permission_denied') {
+        setActiveNavTab('chats');
+        setMobileThreadOpen(false);
+        setVoiceConfirmHint(discovery.message);
+        onSpeakFeedback?.(discovery.message);
+        return;
+      }
+      if (discovery.status === 'duplicate_names' || discovery.status === 'multiple_matches') {
+        setDisambiguation({
+          contactQuery: autoIntent.contactQuery,
+          actionKind: 'OPEN_CHAT',
+          candidates: discovery.matches.map((m) => ({
+            id: m.id,
+            name: m.name,
+            phone: m.phone,
+            threadId: m.threadId,
+            source: m.source === 'thread' ? 'thread' : m.source === 'direct_phone' ? 'direct_phone' : 'contact',
+          })),
+        });
+        setActiveNavTab('chats');
+        setMobileThreadOpen(false);
+        const names = discovery.matches.map((c) => `${c.name}${c.phone ? ` (${c.phone})` : ''}`).slice(0, 3).join(' or ');
+        setVoiceConfirmHint(discovery.message);
+        onSpeakFeedback?.(`Multiple matches found for ${autoIntent.contactQuery}: ${names}. Choose one.`);
+        return;
+      }
     }
 
     if (
@@ -4206,7 +4540,13 @@ export function WhatsAppModeWorkspace({
       <SmartAlbumSheet
         open={albumOpen}
         items={mediaGallery}
-        onClose={() => setAlbumOpen(false)}
+        excludedChats={excludedChats}
+        initialSearchQuery={albumSearchQuery}
+        onInitialSearchConsumed={() => setAlbumSearchQuery('')}
+        onClose={() => {
+          setAlbumOpen(false);
+          setAlbumSearchQuery('');
+        }}
         onAddDeviceMedia={(added) => setMediaGallery((prev) => [...added, ...prev])}
         onProceedToPreview={handleOpenAlbumPreview}
       />
@@ -4216,9 +4556,15 @@ export function WhatsAppModeWorkspace({
         items={previewItems}
         threads={threads}
         initialThreadId={previewTargetThreadId}
+        initialCaption={previewInitialCaption}
+        onReplaceMedia={() => {
+          setPreviewOpen(false);
+          setAlbumOpen(true);
+        }}
         onClose={() => {
           setPreviewOpen(false);
           setPreviewItems([]);
+          setPreviewInitialCaption('');
         }}
         onSend={handleSendMedia}
       />

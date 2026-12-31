@@ -31,7 +31,9 @@ import {
   type WaRecipientResolution,
   type WaStorageLike,
 } from './whatsappAutomation';
+import type { ExcludedChatsConfig } from './jarvisV2Engine';
 import type { WaThreadRecord } from './whatsappMode';
+import { searchWhatsAppConversations } from './whatsappDiscovery';
 import {
   cleanYouTubeSearchQuery,
   executeYouTubeCommand,
@@ -108,6 +110,7 @@ export type MultiAppStep =
       readonly action:
         | 'whatsapp.send_message'
         | 'whatsapp.open_chat'
+        | 'whatsapp.search_chat'
         | 'whatsapp.send_last_photo'
         | 'whatsapp.unread_summary'
         | 'whatsapp.prepare_send_preview';
@@ -116,6 +119,7 @@ export type MultiAppStep =
       readonly intent: WaAutomationCommandIntent;
       readonly contactQuery?: string;
       readonly messageBody?: string;
+      readonly searchFilter?: 'all' | 'group' | 'direct';
       readonly resolution?: WaRecipientResolution;
     };
 
@@ -184,6 +188,7 @@ export interface MultiAppExecutionDeps {
   readonly requireSendConfirmation?: boolean;
   readonly contacts?: readonly JarvisContact[];
   readonly threads?: readonly WaThreadRecord[];
+  readonly excludedChats?: ExcludedChatsConfig;
   readonly startFromIndex?: number;
   readonly priorSummaries?: readonly MultiAppStepSummary[];
   readonly confirmedStepIndex?: number;
@@ -576,6 +581,18 @@ function parseSingleClause(
         resolution: waIntent.resolution,
       };
     }
+    if (waIntent.kind === 'SEARCH_CHAT') {
+      return {
+        id,
+        domain: 'whatsapp',
+        action: 'whatsapp.search_chat',
+        rawClause: trimmed,
+        label: `Search ${waIntent.filter === 'group' ? 'Group' : 'Chat'}: ${waIntent.contactQuery}`,
+        intent: waIntent,
+        contactQuery: waIntent.contactQuery,
+        searchFilter: waIntent.filter,
+      };
+    }
     if (waIntent.kind === 'SEND_LAST_PHOTO') {
       return {
         id,
@@ -867,6 +884,24 @@ export function executeMultiAppWorkflow(
         message:
           summaryRes?.summaryText ||
           'WhatsApp unread intelligence unavailable outside WhatsApp workspace.',
+      });
+      continue;
+    }
+
+    if (step.action === 'whatsapp.search_chat') {
+      const searchRes = searchWhatsAppConversations(step.contactQuery || '', deps.threads ?? [], {
+        filter: step.searchFilter ?? 'all',
+        excludedChats: deps.excludedChats,
+      });
+      summaries.push({
+        stepIndex: i,
+        stepId: step.id,
+        domain: 'whatsapp',
+        action: step.action,
+        label: step.label,
+        ok: searchRes.status === 'ok',
+        statusLabel: searchRes.status === 'ok' ? 'Applied' : 'Failed',
+        message: searchRes.message,
       });
       continue;
     }

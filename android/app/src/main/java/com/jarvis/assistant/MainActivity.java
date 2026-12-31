@@ -453,6 +453,12 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
         });
 
+        JarvisAccessibilityService.setWhatsAppNavListener(navJson -> {
+            if (getBridge() == null || getBridge().getWebView() == null || navJson == null) return;
+            final String script = "window.dispatchEvent(new CustomEvent('jarvis-whatsapp-nav-result', { detail: " + navJson.toString() + " }));";
+            runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(script, null));
+        });
+
         LocalLlmManager.getInstance(this).setStatusListener(this::dispatchLocalLlmStatusEvent);
 
         arenaBackCallback = new OnBackPressedCallback(false) {

@@ -395,4 +395,177 @@ public class WhatsAppAccessibilityAdapter implements AppAccessibilityAdapter {
         }
         return false;
     }
+
+    // -------------------------------------------------------------------------
+    // Phase 03.2 — Structured Smart Chat Search & Navigation Helpers
+    // (No private DB access, no blind coordinate tapping, sensitive-field safe)
+    // -------------------------------------------------------------------------
+
+    public static final class VisibleChatRow {
+        public final String title;
+        public final String subtitle;
+        public final AccessibilityNodeInfo clickableNode;
+
+        public VisibleChatRow(String title, String subtitle, AccessibilityNodeInfo clickableNode) {
+            this.title = title != null ? title.trim() : "";
+            this.subtitle = subtitle != null ? subtitle.trim() : "";
+            this.clickableNode = clickableNode;
+        }
+    }
+
+    /** Detects a visible ProgressBar / loading indicator inside WhatsApp. */
+    public boolean isLoadingIndicatorVisible(AccessibilityNodeInfo root) {
+        if (root == null) return false;
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        int visited = 0;
+        while (!queue.isEmpty() && visited < 180) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            visited++;
+            if (!isVisibleNode(node)) continue;
+            CharSequence cls = node.getClassName();
+            if (cls != null && "android.widget.ProgressBar".equals(cls.toString())) {
+                return true;
+            }
+            enqueueChildren(queue, node);
+        }
+        return false;
+    }
+
+    /** Finds WhatsApp's structured Search button (toolbar icon / menu item). */
+    public AccessibilityNodeInfo findSearchButtonNode(AccessibilityNodeInfo root, String packageName) {
+        if (root == null || !supportsPackage(packageName)) return null;
+        String[] searchIds = new String[] {
+            packageName + ":id/menuitem_search",
+            packageName + ":id/search_button",
+            packageName + ":id/search"
+        };
+        for (String id : searchIds) {
+            try {
+                List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByViewId(id);
+                AccessibilityNodeInfo hit = firstClickableVisibleEnabled(found);
+                if (hit != null) return hit;
+            } catch (Exception ignored) {
+                // Continue to description/text fallback
+            }
+        }
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        int visited = 0;
+        while (!queue.isEmpty() && visited < MAX_SCAN_NODES) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            visited++;
+            if (!isVisibleNode(node) || JarvisAccessibilityService.isSensitiveInputNode(node)) continue;
+            CharSequence desc = node.getContentDescription();
+            if (desc != null) {
+                String d = desc.toString().trim().toLowerCase(Locale.US);
+                if (d.equals("search") || d.contains("search chat") || d.contains("खोजें")) {
+                    AccessibilityNodeInfo clickable = resolveClickableTarget(node);
+                    if (clickable != null) return clickable;
+                }
+            }
+            enqueueChildren(queue, node);
+        }
+        return null;
+    }
+
+    /** Finds the visible non-sensitive Search input EditText inside WhatsApp. */
+    public AccessibilityNodeInfo findSearchInputNode(AccessibilityNodeInfo root, String packageName) {
+        if (root == null || !supportsPackage(packageName)) return null;
+        String[] inputIds = new String[] {
+            packageName + ":id/search_input",
+            packageName + ":id/search_src_text"
+        };
+        for (String id : inputIds) {
+            try {
+                List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByViewId(id);
+                if (found != null) {
+                    for (AccessibilityNodeInfo node : found) {
+                        if (isVisibleNode(node) && !JarvisAccessibilityService.isSensitiveInputNode(node)) {
+                            return node;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // Continue to BFS fallback
+            }
+        }
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        int visited = 0;
+        while (!queue.isEmpty() && visited < MAX_SCAN_NODES) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            visited++;
+            if (!isVisibleNode(node) || JarvisAccessibilityService.isSensitiveInputNode(node)) continue;
+            CharSequence cls = node.getClassName();
+            if (cls != null && "android.widget.EditText".equals(cls.toString())) {
+                CharSequence hint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? node.getHintText() : null;
+                String hintLower = hint != null ? hint.toString().toLowerCase(Locale.US) : "";
+                if (hintLower.contains("search") || hintLower.contains("ask") || hintLower.contains("खोज")) {
+                    return node;
+                }
+            }
+            enqueueChildren(queue, node);
+        }
+        return null;
+    }
+
+    /** Extracts visible WhatsApp conversation rows matching a normalized query (bounded to 12). */
+    public java.util.List<VisibleChatRow> extractMatchingConversationRows(
+        AccessibilityNodeInfo root,
+        String packageName,
+        String rawQuery
+    ) {
+        java.util.List<VisibleChatRow> results = new java.util.ArrayList<>();
+        if (root == null || !supportsPackage(packageName)) return results;
+        String normQuery = normalizeRecipient(rawQuery);
+        String queryDigits = normQuery.replaceAll("[^0-9]", "");
+
+        String[] titleIds = new String[] {
+            packageName + ":id/conversations_row_contact_name",
+            packageName + ":id/contactpicker_row_name"
+        };
+        for (String id : titleIds) {
+            try {
+                List<AccessibilityNodeInfo> titleNodes = root.findAccessibilityNodeInfosByViewId(id);
+                if (titleNodes == null) continue;
+                for (AccessibilityNodeInfo titleNode : titleNodes) {
+                    if (!isVisibleNode(titleNode) || JarvisAccessibilityService.isSensitiveInputNode(titleNode)) {
+                        continue;
+                    }
+                    String title = readNodeText(titleNode).trim();
+                    if (title.isEmpty()) continue;
+                    String normTitle = normalizeRecipient(title);
+                    boolean matches = normQuery.isEmpty()
+                        || normTitle.equals(normQuery)
+                        || normTitle.contains(normQuery)
+                        || (queryDigits.length() >= 7 && normTitle.replaceAll("[^0-9]", "").contains(queryDigits));
+                    if (!matches) continue;
+                    AccessibilityNodeInfo clickable = resolveClickableTarget(titleNode);
+                    results.add(new VisibleChatRow(title, "", clickable));
+                    if (results.size() >= 12) return results;
+                }
+            } catch (Exception ignored) {
+                // Keep searching next row viewId
+            }
+        }
+        return results;
+    }
+
+    /** Public reusable recipient header check for Phase 03.2 navigation verification. */
+    public boolean verifyHeaderMatchesRecipient(
+        AccessibilityNodeInfo root,
+        String packageName,
+        String expectedRecipient
+    ) {
+        String cleanExpected = normalizeRecipient(expectedRecipient);
+        if (cleanExpected.isEmpty()) return true;
+        String header = extractHeaderTitle(root, packageName);
+        if (header.isEmpty()) return false;
+        return matchesRecipient(header, cleanExpected);
+    }
 }
+
