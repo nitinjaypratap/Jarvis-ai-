@@ -58,6 +58,7 @@ import {
   isAccessibilityAutoSendEnabled,
   isFriendModeEmergencyStopActiveNative,
   isNativeAndroid,
+  executeNativeAppAction,
   openAccessibilitySettings,
   openAndroidAppInfoSettings,
   openExternalUrl,
@@ -94,9 +95,7 @@ import {
   SEED_DEMO_CONTACT_IDS,
   SMART_QUICK_REPLIES,
   WA_HUD_ACCENT_KEY,
-  addPersistentWaContact,
   appendMessageAndBumpThread,
-  buildSeedWhatsAppThreads,
   buildWhatsAppDirectUrl,
   clearDemoWaContactsAndThreads,
   clearThreadMessages,
@@ -112,7 +111,6 @@ import {
   getInitials,
   getStarredMessages,
   isThreadMuted,
-  isWaDemoContactsCleared,
   loadPersistentWaContacts,
   loadWaMediaGallery,
   loadWaNotifications,
@@ -339,13 +337,11 @@ function saveCallLog(entries: CallLogEntry[]) {
  * Header -> Notifications Panel -> Quick Send & Action Bar -> Recent Chats -> 5-Item Bottom Nav.
  */
 export function WhatsAppModeWorkspace({
-  contacts,
   studyNotes = [],
   scheduledMessages,
   onSaveScheduledMessage,
   onCancelScheduledMessage,
   onSendScheduledNow,
-  onAddContact,
   onDeleteContact,
   onClearDemoContacts,
   onOpenMenu,
@@ -355,30 +351,10 @@ export function WhatsAppModeWorkspace({
   onSpeakFeedback,
   standalone = false,
 }: WhatsAppModeWorkspaceProps) {
-  const [localContacts, setLocalContacts] = useState<JarvisContact[]>(() => {
-    const initialSeeds: JarvisContact[] = isWaDemoContactsCleared()
-      ? []
-      : [
-          ...contacts,
-          ...(contacts.some((c) => c.id === 'contact-rohit')
-            ? []
-            : [
-                {
-                  id: 'contact-rohit',
-                  name: 'Rohit Verma',
-                  phone: '+919876501234',
-                  label: 'Friend',
-                  whatsappAvailable: true,
-                  favorite: true,
-                  createdAt: new Date().toISOString(),
-                },
-              ]),
-        ];
-    return loadPersistentWaContacts(initialSeeds);
-  });
-  const [threads, setThreads] = useState<WaThreadRecord[]>(() =>
-    loadWaThreads(buildSeedWhatsAppThreads()),
+  const [localContacts, setLocalContacts] = useState<JarvisContact[]>(() =>
+    loadPersistentWaContacts([]),
   );
+  const [threads, setThreads] = useState<WaThreadRecord[]>(() => loadWaThreads());
   const [notifications, setNotifications] = useState<WaNotificationItem[]>(() =>
     loadWaNotifications(),
   );
@@ -425,8 +401,6 @@ export function WhatsAppModeWorkspace({
   // Privacy Shield & Contacts inputs inside Settings tab
   const [newExcludedSender, setNewExcludedSender] = useState('');
   const [newExcludedChatId, setNewExcludedChatId] = useState('');
-  const [newContactName, setNewContactName] = useState('');
-  const [newContactPhone, setNewContactPhone] = useState('');
   const [contactsNotice, setContactsNotice] = useState<string | null>(null);
 
   // Overlays: Camera, Smart Album, Send Preview, 3s Undo Toast, Auto-Send Opt-In
@@ -1091,16 +1065,21 @@ export function WhatsAppModeWorkspace({
     replyTo?: WaMessageReplyRef,
   ) => {
     const text = rawText.trim();
-    if (!text || !threadId) return;
+    if (!text) return;
     const target = threadsRef.current.find((t) => t.id === threadId);
-    const recipientName = explicitTarget?.contactName || target?.contactName || 'WhatsApp Contact';
+    const recipientName =
+      explicitTarget?.contactName || target?.contactName || 'WhatsApp recipient';
     const recipientPhone = explicitTarget?.phone ?? target?.phone ?? '';
     const queued = pendingQueueRef.current?.enqueue({
       recipientName,
       recipientPhone,
-      threadId,
+      ...(threadId ? { threadId } : {}),
       text,
     });
+    if (!threadId) {
+      triggerWaSfx('send_tick', { mutedOverride: sfxMuted });
+      return;
+    }
     const now = new Date();
     const msgId = `msg-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`;
     if (queued?.queueId) {
@@ -2353,68 +2332,14 @@ export function WhatsAppModeWorkspace({
     setNewExcludedChatId('');
   };
 
-  const handleAddWaContactSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const cleanName = newContactName.trim();
-    const cleanPhone = newContactPhone.trim();
-    if (!cleanName && !cleanPhone) {
-      setContactsNotice('Enter a contact name and phone number.');
-      return;
-    }
-    const phoneInfo = normalizeIndianPhone(cleanPhone);
-    const { contacts: nextContacts, created } = addPersistentWaContact(localContacts, {
-      name: cleanName || (phoneInfo.isPhone ? phoneInfo.e164 : cleanPhone),
-      phone: phoneInfo.isPhone ? phoneInfo.e164 : cleanPhone,
-    });
-    setLocalContacts(nextContacts);
-    const ensured = ensureThreadForContact(
-      threadsRef.current,
-      created.name,
-      created.phone,
-      created.id,
-    );
-    setThreads(ensured.threads);
-    threadsRef.current = ensured.threads;
-    setComposerRecipientId(ensured.threadId);
-    onAddContact?.({
-      name: created.name,
-      phone: created.phone,
-      label: created.label,
-      whatsappAvailable: true,
-    });
-    setNewContactName('');
-    setNewContactPhone('');
-    setContactsNotice(`Added ${created.name} (${created.phone || 'no number'})`);
-  };
-
   const handleDeleteWaContact = (contact: JarvisContact) => {
     const nextContacts = deletePersistentWaContact(localContacts, contact.id);
     setLocalContacts(nextContacts);
-    const cleanDigits = contact.phone.replace(/[^\d]/g, '');
-    const filteredThreads = threadsRef.current.filter((t) => {
-      if (t.contactId === contact.id) return false;
-      if (cleanDigits && t.phone.replace(/[^\d]/g, '') === cleanDigits) return false;
-      return true;
-    });
-    setThreads(filteredThreads);
-    threadsRef.current = filteredThreads;
-    setNotifications((prev) =>
-      prev.filter(
-        (n) =>
-          n.contactId !== contact.id &&
-          n.sender.toLowerCase() !== contact.name.toLowerCase() &&
-          (!cleanDigits || n.phone.replace(/[^\d]/g, '') !== cleanDigits),
-      ),
-    );
-    if (selectedThreadId && !filteredThreads.some((t) => t.id === selectedThreadId)) {
-      setSelectedThreadId(null);
-      setMobileThreadOpen(false);
-    }
-    if (composerRecipientId && !filteredThreads.some((t) => t.id === composerRecipientId)) {
-      setComposerRecipientId(filteredThreads[0]?.id || '');
-    }
+    // Address-book entries and WhatsApp conversations are independent records.
     onDeleteContact?.(contact.id);
-    setContactsNotice(`Deleted ${contact.name}.`);
+    setContactsNotice(
+      `Removed ${contact.name} from JARVIS contacts; WhatsApp conversations were preserved.`,
+    );
   };
 
   const handleSyncPhoneContacts = () => {
@@ -2425,15 +2350,11 @@ export function WhatsAppModeWorkspace({
     }
     const merged = mergeSyncedWaContacts(localContacts, synced.contacts);
     setLocalContacts(merged.contacts);
-    let nextThreads = [...threadsRef.current];
-    for (const c of synced.contacts.slice(0, 30)) {
-      const ensured = ensureThreadForContact(nextThreads, c.name, c.phone, c.id);
-      nextThreads = ensured.threads;
-    }
-    setThreads(nextThreads);
-    threadsRef.current = nextThreads;
+    const discoveredCount = synced.discoveredCount ?? synced.contacts.length;
+    const unavailableCount = synced.whatsappUnavailableCount ?? 0;
+    const unknownCount = synced.whatsappUnknownCount ?? 0;
     setContactsNotice(
-      `Synced ${synced.contacts.length} device contact(s) (${merged.addedCount} added, ${merged.updatedCount} updated).`,
+      `Discovered ${discoveredCount} device contact(s); synced ${synced.syncedCount ?? merged.contacts.length}. Confirmed unavailable: ${unavailableCount}; WhatsApp status unknown: ${unknownCount}. Contacts remain separate from conversations.`,
     );
   };
 
@@ -2468,54 +2389,36 @@ export function WhatsAppModeWorkspace({
   } | null => {
     if (directResolution) {
       if (directResolution.kind === 'phone') {
-        const ensured = ensureThreadForContact(
-          threadsRef.current,
-          directResolution.phone,
-          directResolution.phone,
+        const existing = threadsRef.current.find(
+          (thread) => thread.phone.replace(/[^\d]/g, '') === directResolution.phone.replace(/[^\d]/g, ''),
         );
-        setThreads(ensured.threads);
-        threadsRef.current = ensured.threads;
-        setComposerRecipientId(ensured.threadId);
         return {
-          threadId: ensured.threadId,
+          threadId: existing?.id || '',
           contactName: directResolution.phone,
           phone: directResolution.phone,
-          hint: `Queued direct WhatsApp to ${directResolution.phone} (3s Undo)`,
+          hint: existing
+            ? undefined
+            : `Conversation not verified for ${directResolution.phone}. Sending opens a WhatsApp draft; no chat record is created.`,
         };
       }
       if (directResolution.kind === 'saved') {
-        let targetId = directResolution.threadId;
-        if (!targetId) {
-          const ensured = ensureThreadForContact(
-            threadsRef.current,
-            directResolution.contactName,
-            directResolution.phone,
-            directResolution.contactId,
-          );
-          setThreads(ensured.threads);
-          threadsRef.current = ensured.threads;
-          targetId = ensured.threadId;
-        }
-        setComposerRecipientId(targetId);
+        const targetId = directResolution.threadId || '';
         return {
           threadId: targetId,
           contactName: directResolution.contactName,
           phone: directResolution.phone,
+          ...(!targetId
+            ? {
+                hint: `Conversation not verified for ${directResolution.contactName}. Find/open it in WhatsApp before using chat-specific features.`,
+              }
+            : {}),
         };
       }
-      const ensured = ensureThreadForContact(
-        threadsRef.current,
-        directResolution.contactName,
-        '',
-      );
-      setThreads(ensured.threads);
-      threadsRef.current = ensured.threads;
-      setComposerRecipientId(ensured.threadId);
       return {
-        threadId: ensured.threadId,
+        threadId: '',
         contactName: directResolution.contactName,
         phone: '',
-        hint: `Queued WhatsApp draft for "${directResolution.contactName}" (opens WhatsApp contact picker after 3s Undo)`,
+        hint: `No saved contact or verified conversation for "${directResolution.contactName}". Search it in WhatsApp; no chat will be created here.`,
       };
     }
 
@@ -2525,6 +2428,44 @@ export function WhatsAppModeWorkspace({
       contactName: activeRecipient.contactName,
       phone: activeRecipient.phone,
     };
+  };
+
+  const handleFindInWhatsApp = () => {
+    const query = directRecipientInput.trim();
+    if (!query) {
+      setVoiceConfirmHint('Enter a contact or group search term first.');
+      return;
+    }
+    if (!isNativeAndroid()) {
+      setVoiceConfirmHint('Find in WhatsApp requires the Android app and Accessibility permission.');
+      return;
+    }
+    const phone = normalizeIndianPhone(query);
+    const payload = JSON.stringify({
+      appId: 'com.whatsapp',
+      action: 'open_chat',
+      safetyLevel: 'SAFE',
+      params: {
+        recipient: query,
+        ...(phone.isPhone ? { phone: phone.e164 } : {}),
+        isGroup: chatFilter === 'groups',
+      },
+    });
+    const raw = executeNativeAppAction(payload);
+    if (!raw) {
+      setVoiceConfirmHint('WhatsApp navigation bridge is unavailable in this Android build.');
+      return;
+    }
+    try {
+      const result = JSON.parse(raw) as { ok?: boolean; message?: string };
+      setVoiceConfirmHint(
+        result.ok
+          ? `${result.message || 'Opened WhatsApp search.'} JARVIS has not added this as a conversation.`
+          : result.message || 'WhatsApp could not open the requested search.',
+      );
+    } catch {
+      setVoiceConfirmHint('WhatsApp returned an unreadable navigation result; no conversation was added.');
+    }
   };
 
   return (
@@ -3039,6 +2980,19 @@ export function WhatsAppModeWorkspace({
                         </div>
                       )}
                     </div>
+                    {directRecipientInput.trim() && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          data-testid="wa-find-in-whatsapp"
+                          onClick={handleFindInWhatsApp}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] text-[#25d366] hover:bg-[#202c33]"
+                        >
+                          <Search className="h-3 w-3" aria-hidden="true" />
+                          Find in WhatsApp
+                        </button>
+                      </div>
+                    )}
                     {directResolution && (
                       <p
                         data-testid="wa-direct-resolution-hint"
@@ -4425,16 +4379,16 @@ export function WhatsAppModeWorkspace({
                   </div>
                 </div>
 
-                {/* WhatsApp Contacts Management (Add / Delete Any / Clear Demo) */}
+                {/* Android Contacts Management */}
                 <div
                   data-testid="wa-contacts-settings-card"
                   className="rounded-xl bg-[#202c33] p-3.5 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold text-[#e9edef]">WhatsApp Contacts</h3>
+                      <h3 className="text-sm font-semibold text-[#e9edef]">Android Contacts</h3>
                       <p className="text-[11px] text-[#8696a0]">
-                        Sync real phone contacts (READ_CONTACTS), add custom numbers (+91 auto), or clear demos.
+                        Sync device address-book entries. A contact is not proof of a WhatsApp account or conversation.
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -4459,36 +4413,6 @@ export function WhatsAppModeWorkspace({
                     </div>
                   </div>
 
-                  {/* Add Contact Form */}
-                  <form onSubmit={handleAddWaContactSubmit} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-1.5">
-                    <input
-                      type="text"
-                      data-testid="wa-add-contact-name"
-                      value={newContactName}
-                      onChange={(e) => setNewContactName(e.target.value)}
-                      placeholder="Name (e.g., Kabir)"
-                      aria-label="New contact name"
-                      className="min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
-                    />
-                    <input
-                      type="tel"
-                      data-testid="wa-add-contact-phone"
-                      value={newContactPhone}
-                      onChange={(e) => setNewContactPhone(e.target.value)}
-                      placeholder="Phone (+91 or 10 digits)"
-                      aria-label="New contact phone"
-                      className="min-w-0 px-2.5 py-1.5 rounded-lg bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] text-xs text-[#e9edef] placeholder:text-[#8696a0] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      data-testid="wa-add-contact-submit"
-                      className="px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#25d366] text-[#0b141a] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Add Contact</span>
-                    </button>
-                  </form>
-
                   {contactsNotice && (
                     <p
                       role="status"
@@ -4501,7 +4425,7 @@ export function WhatsAppModeWorkspace({
 
                   {localContacts.length === 0 ? (
                     <p className="text-[11px] text-[#8696a0] py-1">
-                      No saved contacts. Add a contact above or enter any phone number / name directly in Quick Send.
+                      No device contacts synced. Sync Android contacts to search the real address book; chat discovery remains separate.
                     </p>
                   ) : (
                     <ul className="space-y-1.5 max-h-56 overflow-y-auto">

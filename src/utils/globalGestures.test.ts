@@ -9,7 +9,6 @@ import {
 } from './globalGestures';
 import {
   SEED_DEMO_CONTACT_IDS,
-  addPersistentWaContact,
   buildSeedWhatsAppThreads,
   buildWhatsAppDirectUrl,
   clearDemoWaContactsAndThreads,
@@ -19,6 +18,7 @@ import {
   loadWaThreads,
   normalizeIndianPhone,
   resolveDirectRecipientInput,
+  WA_USER_CONTACTS_STORAGE_KEY,
 } from './whatsappMode';
 import type { WaStorageLike } from './whatsappAutomation';
 import type { JarvisContact } from '../types/jarvis';
@@ -231,7 +231,7 @@ test('WhatsApp phone normalization, direct api.whatsapp.com/send URLs, and conta
   const unsavedRes = resolveDirectRecipientInput('Kabir', seedThreads, seedContacts);
   assert.equal(unsavedRes?.kind, 'unsaved_name');
 
-  // Persistence check: adding custom + clearing demo contacts NEVER re-seeds demo contacts on reload
+  // Persistence migration drops generated local recipient records and never re-seeds demo contacts.
   const storage = createMemoryStorage();
   const initialContacts: JarvisContact[] = [
     ...seedContacts,
@@ -245,22 +245,34 @@ test('WhatsApp phone normalization, direct api.whatsapp.com/send URLs, and conta
     },
   ];
 
-  const added = addPersistentWaContact(initialContacts, { name: 'Ananya', phone: '9988776655' }, storage);
-  assert.equal(added.created.phone, '+919988776655');
+  const legacyContact: JarvisContact = {
+    id: 'wa-contact-1700000000000-a1b2',
+    name: 'Ananya',
+    phone: '+919988776655',
+    whatsappAvailable: true,
+    favorite: false,
+    createdAt: new Date().toISOString(),
+  };
+  const contactsWithLegacyRecipient = [...initialContacts, legacyContact];
+  storage.setItem(WA_USER_CONTACTS_STORAGE_KEY, JSON.stringify(contactsWithLegacyRecipient));
 
   // Delete single demo contact
-  const afterSingleDelete = deletePersistentWaContact(added.contacts, 'contact-mom', storage);
+  const afterSingleDelete = deletePersistentWaContact(
+    contactsWithLegacyRecipient,
+    'contact-mom',
+    storage,
+  );
   assert.equal(afterSingleDelete.some((c) => c.id === 'contact-mom'), false);
 
-  // Simulated reload retains Ananya and keeps Mom deleted
+  // Reload removes typed local recipient records and keeps deleted device contacts removed.
   const reloaded1 = loadPersistentWaContacts(initialContacts, storage);
   assert.equal(reloaded1.some((c) => c.id === 'contact-mom'), false);
-  assert.equal(reloaded1.some((c) => c.name === 'Ananya'), true);
+  assert.equal(reloaded1.some((c) => c.name === 'Ananya'), false);
 
   // Clear all demo contacts & demo threads
   const cleared = clearDemoWaContactsAndThreads(reloaded1, seedThreads, storage);
   assert.equal(cleared.contacts.some((c) => SEED_DEMO_CONTACT_IDS.has(c.id)), false);
-  assert.equal(cleared.contacts.some((c) => c.name === 'Ananya'), true);
+  assert.equal(cleared.contacts.some((c) => c.name === 'Ananya'), false);
   assert.equal(cleared.threads.length, 0);
   assert.equal(isWaDemoContactsCleared(storage), true);
 
@@ -268,6 +280,6 @@ test('WhatsApp phone normalization, direct api.whatsapp.com/send URLs, and conta
   const reloadedAfterClearContacts = loadPersistentWaContacts(initialContacts, storage);
   const reloadedAfterClearThreads = loadWaThreads(seedThreads, storage);
   assert.equal(reloadedAfterClearContacts.some((c) => SEED_DEMO_CONTACT_IDS.has(c.id)), false);
-  assert.equal(reloadedAfterClearContacts.some((c) => c.name === 'Ananya'), true);
+  assert.equal(reloadedAfterClearContacts.some((c) => c.name === 'Ananya'), false);
   assert.equal(reloadedAfterClearThreads.length, 0);
 });

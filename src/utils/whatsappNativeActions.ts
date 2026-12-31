@@ -450,12 +450,15 @@ export interface SyncContactsOutcome {
   readonly mode: 'native_sync' | 'permission_required' | 'unavailable' | 'error';
   readonly message: string;
   readonly contacts: JarvisContact[];
+  readonly discoveredCount?: number;
+  readonly syncedCount?: number;
+  readonly whatsappUnavailableCount?: number;
+  readonly whatsappUnknownCount?: number;
 }
 
 export function normalizeSyncedPhoneContacts(rawContacts: unknown): JarvisContact[] {
   if (!Array.isArray(rawContacts)) return [];
-  const seenDigits = new Set<string>();
-  const out: JarvisContact[] = [];
+  const grouped = new Map<string, JarvisContact>();
 
   for (const item of rawContacts) {
     if (!item || typeof item !== 'object') continue;
@@ -466,22 +469,47 @@ export function normalizeSyncedPhoneContacts(rawContacts: unknown): JarvisContac
 
     const norm = normalizeIndianPhone(rawPhone);
     const digits = norm.isPhone ? norm.digits : rawPhone.replace(/[^\d]/g, '');
-    if (digits.length < 8 || seenDigits.has(digits)) continue;
-    seenDigits.add(digits);
+    if (digits.length < 8) continue;
+    const platformContactId =
+      typeof rec.platformContactId === 'string' ? rec.platformContactId.trim() : '';
+    const key = platformContactId || `phone-${digits}`;
+    const phone = norm.isPhone ? norm.e164 : rawPhone;
+    const label =
+      typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : 'Mobile';
+    const existing = grouped.get(key);
+    if (existing) {
+      if (!existing.phones?.some((entry) => entry.number.replace(/[^\d]/g, '') === digits)) {
+        existing.phones = [...(existing.phones ?? []), { number: phone, label }];
+      }
+      continue;
+    }
 
-    out.push({
-      id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `device-${digits}`,
+    const id = platformContactId
+      ? `device-contact-${platformContactId}`
+      : (typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `device-${digits}`);
+    const availability = rec.whatsappAvailability;
+    grouped.set(key, {
+      id,
+      ...(platformContactId ? { platformContactId } : {}),
       name: rawName,
-      phone: norm.isPhone ? norm.e164 : rawPhone,
-      label: typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : 'Mobile',
-      whatsappAvailable:
-        rec.whatsappAvailable === undefined ? true : Boolean(rec.whatsappAvailable),
+      phone,
+      phones: [{ number: phone, label }],
+      label,
+      ...(typeof rec.photoUri === 'string' && rec.photoUri.trim()
+        ? { photoUri: rec.photoUri.trim() }
+        : {}),
+      whatsappAvailable: Boolean(rec.whatsappAvailable),
+      ...(availability === 'available' ||
+      availability === 'unavailable' ||
+      availability === 'unknown'
+        ? { whatsappAvailability: availability }
+        : {}),
       favorite: false,
       createdAt: new Date().toISOString(),
     });
   }
 
-  return out;
+  return [...grouped.values()];
 }
 
 export function executeNativeWhatsAppContactSync(deps: {
@@ -509,6 +537,10 @@ export function executeNativeWhatsAppContactSync(deps: {
       mode?: string;
       message?: string;
       contacts?: unknown;
+      discoveredCount?: number;
+      syncedCount?: number;
+      whatsappUnavailableCount?: number;
+      whatsappUnknownCount?: number;
     };
     const contacts = normalizeSyncedPhoneContacts(parsed.contacts);
     if (parsed.mode === 'permission_required') {
@@ -534,6 +566,10 @@ export function executeNativeWhatsAppContactSync(deps: {
       mode: 'native_sync',
       message: parsed.message?.trim() || `Synced ${contacts.length} contact(s) from phone.`,
       contacts,
+      discoveredCount: parsed.discoveredCount,
+      syncedCount: parsed.syncedCount,
+      whatsappUnavailableCount: parsed.whatsappUnavailableCount,
+      whatsappUnknownCount: parsed.whatsappUnknownCount,
     };
   } catch {
     return {

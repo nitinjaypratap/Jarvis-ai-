@@ -90,6 +90,7 @@ export interface WaDiscoveredContact {
   readonly lastMessagePreview?: string;
   readonly timeLabel?: string;
   readonly unreadCount?: number;
+  readonly whatsappAvailability?: 'available' | 'unavailable' | 'unknown';
 }
 
 export interface WaDiscoveryResult {
@@ -476,41 +477,52 @@ export function discoverWhatsAppContacts(
   // B. Saved contacts (localStorage / synced phone contacts)
   for (const c of contacts) {
     const nameScore = isPhoneQuery ? 0 : scoreNameMatch(c.name, terms);
-    const phoneScore = phoneMatchesQuery(c.phone, query) ? 98 : 0;
-    const score = Math.max(nameScore, phoneScore);
-    if (score <= 0) continue;
+    const phones = c.phones?.length ? c.phones : [{ number: c.phone, label: c.label }];
+    for (const entry of phones) {
+      const phoneScore = phoneMatchesQuery(entry.number, query) ? 98 : 0;
+      const score = Math.max(nameScore, phoneScore);
+      if (score <= 0) continue;
 
-    registerCandidate({
-      id: c.id,
-      contactId: c.id,
-      name: c.name,
-      phone: c.phone,
-      canonicalPhoneDigits: canonicalizePhoneDigits(c.phone),
-      label: c.label,
-      source: 'saved_contact',
-      kind: 'direct',
-      whatsappAvailable: c.whatsappAvailable,
-      matchScore: score,
-    });
+      registerCandidate({
+        id: `${c.id}:${canonicalizePhoneDigits(entry.number)}`,
+        contactId: c.platformContactId || c.id,
+        name: c.name,
+        phone: entry.number,
+        canonicalPhoneDigits: canonicalizePhoneDigits(entry.number),
+        label: entry.label || c.label,
+        source: 'saved_contact',
+        kind: 'direct',
+        whatsappAvailable: c.whatsappAvailable,
+        whatsappAvailability: c.whatsappAvailability ?? 'unknown',
+        matchScore: score,
+      });
+    }
   }
 
   // C. Live Android ContactsContract results (when READ_CONTACTS granted)
   for (const nm of nativeMatches) {
     const nameScore = isPhoneQuery ? 0 : scoreNameMatch(nm.name, terms);
-    const phoneScore = phoneMatchesQuery(nm.phone, query) ? 98 : 0;
-    const score = Math.max(nameScore, phoneScore, isPhoneQuery ? 0 : 65);
-    const digits = canonicalizePhoneDigits(nm.phone);
-    registerCandidate({
-      id: `native-${digits || nm.name.trim().toLowerCase()}`,
-      name: nm.name,
-      phone: nm.phone,
-      canonicalPhoneDigits: digits,
-      label: nm.label,
-      source: 'native_device',
-      kind: 'direct',
-      whatsappAvailable: nm.whatsappAvailable ?? true,
-      matchScore: score,
-    });
+    const phones = nm.phones?.length ? nm.phones : [{ number: nm.phone, label: nm.label }];
+    for (const entry of phones) {
+      const phoneScore = phoneMatchesQuery(entry.number, query) ? 98 : 0;
+      const score = Math.max(nameScore, phoneScore, isPhoneQuery ? 0 : 65);
+      const digits = canonicalizePhoneDigits(entry.number);
+      registerCandidate({
+        id: `native-${digits || nm.name.trim().toLowerCase()}`,
+        contactId: nm.platformContactId,
+        name: nm.name,
+        phone: entry.number,
+        canonicalPhoneDigits: digits,
+        label: entry.label || nm.label,
+        source: 'native_device',
+        kind: 'direct',
+        whatsappAvailable: nm.whatsappAvailable,
+        whatsappAvailability:
+          nm.whatsappAvailability ??
+          (nm.whatsappAvailable ? 'available' : 'unknown'),
+        matchScore: score,
+      });
+    }
   }
 
   const matches = [...byIdentity.values()].sort((a, b) => {
@@ -529,7 +541,6 @@ export function discoverWhatsAppContacts(
       canonicalPhoneDigits: normalizedQuery,
       source: 'direct_phone',
       kind: 'direct',
-      whatsappAvailable: true,
       matchScore: 95,
     };
     return {

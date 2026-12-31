@@ -1855,7 +1855,7 @@ public class MainActivity extends BridgeActivity {
                         int typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE);
                         int labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL);
                         int photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI);
-                        while (cursor.moveToNext() && byContactKey.size() < 5) {
+                        while (cursor.moveToNext()) {
                             String contactId = idIdx >= 0 ? cursor.getString(idIdx) : "";
                             String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
                             String rawNum = numIdx >= 0 ? cursor.getString(numIdx) : "";
@@ -1879,13 +1879,14 @@ public class MainActivity extends BridgeActivity {
                             String key = (contactId != null && !contactId.isEmpty()) ? contactId : name.trim().toLowerCase(Locale.US);
                             if (!byContactKey.containsKey(key)) {
                                 JSONObject item = new JSONObject();
+                                item.put("platformContactId", contactId == null ? "" : contactId);
                                 item.put("name", name.trim());
                                 item.put("phone", formatted);
                                 item.put("label", label);
+                                if (photoUri != null && !photoUri.isEmpty()) item.put("photoUri", photoUri);
                                 item.put("phones", lookupAllPhonesForContact(contactId, formatted, label));
                                 String email = lookupPrimaryEmail(contactId);
                                 if (!email.isEmpty()) item.put("email", email);
-                                if (photoUri != null && !photoUri.isEmpty()) item.put("photoUri", photoUri);
                                 byContactKey.put(key, item);
                             }
                         }
@@ -1917,7 +1918,7 @@ public class MainActivity extends BridgeActivity {
                     return out.toString();
                 }
 
-                // First collect contactIds known to have WhatsApp rows in ContactsContract.Data
+                // A missing MIME row is not proof that the number is registered on WhatsApp.
                 java.util.Set<String> waContactIds = new java.util.HashSet<>();
                 try (Cursor waCursor = getContentResolver().query(
                     ContactsContract.Data.CONTENT_URI,
@@ -1936,7 +1937,7 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                 } catch (Exception ignored) {
-                    // Fallback to general Phone contacts if WA MIME lookup fails
+                    // Report status as unknown when provider account data cannot be read.
                 }
 
                 String[] projection = new String[] {
@@ -1944,7 +1945,8 @@ public class MainActivity extends BridgeActivity {
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     ContactsContract.CommonDataKinds.Phone.NUMBER,
                     ContactsContract.CommonDataKinds.Phone.TYPE,
-                    ContactsContract.CommonDataKinds.Phone.LABEL
+                    ContactsContract.CommonDataKinds.Phone.LABEL,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI
                 };
                 Map<String, JSONObject> seen = new LinkedHashMap<>();
                 try (Cursor cursor = getContentResolver().query(
@@ -1960,11 +1962,13 @@ public class MainActivity extends BridgeActivity {
                         int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
                         int typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE);
                         int labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL);
+                        int photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI);
 
-                        while (cursor.moveToNext() && seen.size() < 200) {
+                        while (cursor.moveToNext()) {
                             String contactId = idIdx >= 0 ? cursor.getString(idIdx) : "";
                             String name = nameIdx >= 0 ? cursor.getString(nameIdx) : "";
                             String rawNum = numIdx >= 0 ? cursor.getString(numIdx) : "";
+                            String photoUri = photoIdx >= 0 ? cursor.getString(photoIdx) : "";
                             String formatted = normalizePhoneInternational(rawNum);
                             if (name == null || name.trim().isEmpty() || formatted.isEmpty()) continue;
 
@@ -1976,11 +1980,18 @@ public class MainActivity extends BridgeActivity {
                             String label = resolvePhoneLabel(type, customLabel);
 
                             JSONObject item = new JSONObject();
-                            item.put("id", "device-" + dedupKey);
+                            item.put("id", "device-" + (contactId == null ? "" : contactId) + "-" + dedupKey);
+                            item.put("platformContactId", contactId == null ? "" : contactId);
                             item.put("name", name.trim());
                             item.put("phone", formatted);
                             item.put("label", label);
-                            item.put("whatsappAvailable", waContactIds.isEmpty() || waContactIds.contains(contactId));
+                            if (photoUri != null && !photoUri.isEmpty()) item.put("photoUri", photoUri);
+                            boolean hasWhatsAppData = contactId != null && waContactIds.contains(contactId);
+                            item.put("whatsappAvailable", hasWhatsAppData);
+                            item.put(
+                                "whatsappAvailability",
+                                hasWhatsAppData ? "available" : "unknown"
+                            );
                             seen.put(dedupKey, item);
                         }
                     }
@@ -1992,7 +2003,28 @@ public class MainActivity extends BridgeActivity {
                 out.put("ok", true);
                 out.put("action", "sync_contacts");
                 out.put("mode", "native_sync");
-                out.put("message", "Synced " + contactsArr.length() + " phone contact(s).");
+                java.util.Set<String> discoveredContactIds = new java.util.HashSet<>();
+                int unavailableCount = 0;
+                int unknownAvailabilityCount = 0;
+                for (int i = 0; i < contactsArr.length(); i++) {
+                    JSONObject contact = contactsArr.optJSONObject(i);
+                    if (contact == null) continue;
+                    String contactId = contact.optString("platformContactId", "");
+                    if (!contactId.isEmpty()) discoveredContactIds.add(contactId);
+                    String availability = contact.optString("whatsappAvailability", "unknown");
+                    if ("unavailable".equals(availability)) unavailableCount++;
+                    if ("unknown".equals(availability)) unknownAvailabilityCount++;
+                }
+                out.put("discoveredCount", discoveredContactIds.size());
+                out.put("syncedCount", discoveredContactIds.size());
+                out.put("phoneRecordCount", contactsArr.length());
+                out.put("whatsappUnavailableCount", unavailableCount);
+                out.put("whatsappUnknownCount", unknownAvailabilityCount);
+                out.put(
+                    "message",
+                    "Synced " + discoveredContactIds.size() + " device contact(s) across " +
+                        contactsArr.length() + " phone record(s)."
+                );
                 out.put("contacts", contactsArr);
                 return out.toString();
             } catch (Exception e) {
