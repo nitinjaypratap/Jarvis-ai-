@@ -74,7 +74,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish Direct APK to GitHub Release
-        if: github.event_name != 'pull_request' && steps.build-apk.outcome == 'success'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.build-apk.outcome == 'success'
         uses: softprops/action-gh-release@v2
         continue-on-error: true
         with:
