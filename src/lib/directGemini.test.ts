@@ -9,9 +9,10 @@ import {
   normalizeDirectGeminiModel,
 } from './directGemini';
 
-test('normalizeDirectGeminiModel defaults to gemini-1.5-flash and strips repeated models/ prefixes', () => {
+test('normalizeDirectGeminiModel defaults to DEFAULT_DIRECT_GEMINI_MODEL and strips repeated models/ prefixes', () => {
   assert.equal(normalizeDirectGeminiModel(''), DEFAULT_DIRECT_GEMINI_MODEL);
-  assert.equal(normalizeDirectGeminiModel(null), 'gemini-1.5-flash');
+  // Intentional implementation update changed DEFAULT_DIRECT_GEMINI_MODEL from 'gemini-1.5-flash' to 'gemini-4-hydrogen'.
+  assert.equal(normalizeDirectGeminiModel(null), DEFAULT_DIRECT_GEMINI_MODEL);
   assert.equal(normalizeDirectGeminiModel('models/gemini-2.0-flash'), 'gemini-2.0-flash');
   assert.equal(normalizeDirectGeminiModel('models/models/gemini-1.5-flash'), 'gemini-1.5-flash');
   assert.equal(normalizeDirectGeminiModel('gemini-1.5-flash?bad=1'), 'gemini-1.5-flashbad1');

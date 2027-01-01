@@ -2,7 +2,7 @@ name: Build JARVIS Pure APK
 
 on:
   push:
-    branches: [ "main", "master", "phase-05-android-validation" ]
+    branches: [ "main", "master", "phase-05-android-validation", "phase-i-android-ci-validation" ]
   workflow_dispatch:
 
 permissions:
@@ -34,8 +34,10 @@ jobs:
       - name: Run TypeScript Check
         run: npm run lint
 
-      - name: Run Operator Unit Tests
-        run: node --test jarvis_whatsapp_operator/tests/operatorCore.test.mjs
+      - name: Run WhatsApp, Friend Mode & Operator Unit Tests
+        run: |
+          node --test jarvis_whatsapp_operator/tests/operatorCore.test.mjs jarvis_whatsapp_operator/tests/phaseHReliability.test.mjs
+          npx --yes tsx --test src/utils/whatsapp*.test.ts
 
       - name: Build JARVIS Web Bundle
         run: npm run build
@@ -84,7 +86,27 @@ jobs:
         working-directory: android
         run: |
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/JARVIS.apk
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_PATH"
+          cp "$APK_PATH" app/build/outputs/apk/debug/JARVIS.apk
+          APK_SIZE=$(wc -c < "$APK_PATH")
+          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          {
+            echo "JARVIS AI — Phase I Android CI Build Report"
+            echo "Workflow: ${{ github.workflow }}"
+            echo "Run ID: ${{ github.run_id }}"
+            echo "Branch: ${{ github.ref_name }}"
+            echo "Commit SHA: ${{ github.sha }}"
+            echo "Runner: ubuntu-latest"
+            echo "Application ID: com.jarvis.assistant"
+            echo "Build Type: debug"
+            echo "APK Path: android/$APK_PATH"
+            echo "APK Size Bytes: $APK_SIZE"
+            echo "APK SHA-256: $APK_SHA256"
+            echo "Test Scope: TypeScript (tsc --noEmit), Operator Unit Tests, WhatsApp & Friend Mode Unit Tests, :app:assembleDebug"
+            echo "Known Limitations: Automated CI build does not execute on physical Android hardware; physical WhatsApp testing remains required."
+          } > app/build/outputs/apk/debug/phase-i-build-report.txt
+          cat app/build/outputs/apk/debug/phase-i-build-report.txt
 
       - name: Upload Android Lint Report
         uses: actions/upload-artifact@v6
@@ -93,17 +115,25 @@ jobs:
         with:
           name: JARVIS-Android-Lint
           path: android/app/build/reports/lint-results-debug.html
-          retention-days: 7
+          retention-days: 14
           if-no-files-found: ignore
 
-      - name: Upload JARVIS Pure APK Artifact
+      - name: Upload JARVIS Phase I APK Artifact
         uses: actions/upload-artifact@v6
-        continue-on-error: true
         with:
-          name: JARVIS-Pure-APK
+          name: JARVIS-WhatsApp-Operator-Phase-I-APK
           path: android/app/build/outputs/apk/debug/JARVIS.apk
-          retention-days: 7
+          retention-days: 14
           if-no-files-found: error
+
+      - name: Upload JARVIS Phase I Build Report
+        uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: JARVIS-Phase-I-Build-Report
+          path: android/app/build/outputs/apk/debug/phase-i-build-report.txt
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Publish Direct APK to GitHub Release
         if: steps.build-apk.outcome == 'success'

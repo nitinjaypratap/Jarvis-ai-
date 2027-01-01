@@ -438,14 +438,19 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
             return;
         }
 
+        CharSequence subTextCs = extras.getCharSequence(Notification.EXTRA_SUB_TEXT);
+        String groupName = subTextCs != null ? subTextCs.toString().trim() : "";
+        boolean isGroup = !groupName.isEmpty();
+
         long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
         String timeLabel = new SimpleDateFormat("h:mm a", Locale.US).format(new Date(postTime));
         String id = "wa_" + postTime + "_" + Math.abs((sender + "|" + preview).hashCode());
         String chatKey = sbn.getKey() != null ? sbn.getKey() : "";
 
-        // Privacy Shield: drop excluded OTP/bank/private chats before storing or dispatching
+        // Privacy Shield: drop excluded OTP/bank/private chats AND excluded group names before storing or dispatching
         if (isExcludedChat(getApplicationContext(), sender, chatKey)
-            || isExcludedChat(getApplicationContext(), sender, id)) {
+            || isExcludedChat(getApplicationContext(), sender, id)
+            || (!groupName.isEmpty() && isExcludedChat(getApplicationContext(), groupName, chatKey))) {
             if (!chatKey.isEmpty()) {
                 quickReplyTargets.remove(chatKey);
             }
@@ -471,6 +476,10 @@ public class JarvisNotificationListenerService extends NotificationListenerServi
             item.put("timeLabel", timeLabel);
             item.put("timestamp", postTime);
             item.put("unread", true);
+            item.put("isGroup", isGroup);
+            if (!groupName.isEmpty()) {
+                item.put("groupName", groupName);
+            }
             item.put("hasQuickReply", replyTarget != null);
             if (!chatKey.isEmpty()) {
                 item.put("chatKey", chatKey);

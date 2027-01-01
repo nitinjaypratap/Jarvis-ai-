@@ -7,15 +7,69 @@ import android.util.Log
 import java.net.URLEncoder
 
 /**
- * Messaging honesty state machine mandated for JARVIS WhatsApp Operator.
- * Never transition to CONFIRMED unless Accessibility actually observes blue ticks
- * or an explicit delivery receipt inside WhatsApp.
+ * Messaging honesty & verified dispatch state machine for JARVIS WhatsApp Operator.
+ * Preserves the original 4 core states (DRAFT, DISPATCHED, DELIVERY_UNVERIFIED, CONFIRMED)
+ * and adds explicit Phase H safety states across the complete verified pipeline.
+ *
+ * Strict rule: NEVER transition to CONFIRMED unless an actual reliable confirmation
+ * source (e.g., observed WhatsApp read receipt) supports it.
  */
 enum class MessageDeliveryState(val label: String) {
     DRAFT("DRAFT"),
+    SEARCHING("SEARCHING"),
+    CANDIDATES_FOUND("CANDIDATES_FOUND"),
+    AMBIGUOUS("AMBIGUOUS"),
+    RECIPIENT_SELECTED("RECIPIENT_SELECTED"),
+    OPENING_CHAT("OPENING_CHAT"),
+    VERIFYING_RECIPIENT("VERIFYING_RECIPIENT"),
+    READY_TO_DISPATCH("READY_TO_DISPATCH"),
     DISPATCHED("DISPATCHED"),
     DELIVERY_UNVERIFIED("DELIVERY_UNVERIFIED"),
-    CONFIRMED("CONFIRMED")
+    CONFIRMED("CONFIRMED"),
+    CANCELLED("CANCELLED"),
+    FAILED("FAILED")
+}
+
+/**
+ * Outcome of enforcing the Phase H Verified Recipient Dispatch Policy before send.
+ */
+data class DispatchGateDecision(
+    val allowed: Boolean,
+    val nextState: MessageDeliveryState,
+    val reason: String
+)
+
+/**
+ * Pure safety gate preventing wrong-recipient, ambiguous, unverified, stale-chat,
+ * or Emergency-Stop-violating WhatsApp dispatches.
+ */
+object VerifiedDispatchPolicy {
+    @JvmStatic
+    fun evaluatePreDispatch(
+        emergencyStopActive: Boolean,
+        cancelled: Boolean,
+        ambiguous: Boolean,
+        headerVerified: Boolean,
+        actualHeaderMatchesExpected: Boolean,
+        duplicateAlreadySent: Boolean,
+        composerContainsExpectedText: Boolean
+    ): DispatchGateDecision {
+        return when {
+            emergencyStopActive -> DispatchGateDecision(false, MessageDeliveryState.CANCELLED, "Emergency Stop is active — dispatch blocked.")
+            cancelled -> DispatchGateDecision(false, MessageDeliveryState.CANCELLED, "Dispatch cancelled by operator.")
+            duplicateAlreadySent -> DispatchGateDecision(false, MessageDeliveryState.FAILED, "Duplicate send prevented by idempotency guard.")
+            ambiguous -> DispatchGateDecision(false, MessageDeliveryState.AMBIGUOUS, "Recipient identity is ambiguous — owner selection required.")
+            !headerVerified -> DispatchGateDecision(false, MessageDeliveryState.VERIFYING_RECIPIENT, "Opened chat header has not been verified yet.")
+            !actualHeaderMatchesExpected -> DispatchGateDecision(false, MessageDeliveryState.FAILED, "Wrong recipient detected — opened header does not match target.")
+            !composerContainsExpectedText -> DispatchGateDecision(false, MessageDeliveryState.VERIFYING_RECIPIENT, "Composer text does not match expected message.")
+            else -> DispatchGateDecision(true, MessageDeliveryState.READY_TO_DISPATCH, "Verified recipient header and composer text match.")
+        }
+    }
+
+    @JvmStatic
+    fun resolvePostTapState(observedDeliveryEvidence: Boolean): MessageDeliveryState {
+        return if (observedDeliveryEvidence) MessageDeliveryState.CONFIRMED else MessageDeliveryState.DELIVERY_UNVERIFIED
+    }
 }
 
 /**
@@ -28,20 +82,19 @@ sealed class RouteResult {
 }
 
 /**
- * PHASE A — Component 1: Dual-Pipe Smart Recipient Router.
+ * PHASE A/H — Dual-Pipe Smart Recipient Router.
  *
  * PIPE 1 (Phone): Matches ^\+?[0-9]{10,15}$ after stripping spaces/dashes/parens.
  * Routes via official WhatsApp deep link Intent (zero regression on existing flow).
  *
- * PIPE 2 (Name/Group): Routes to WhatsAppSearchExecutor via Android AccessibilityService
- * so com.whatsapp is searched, fuzzy-matched, and safely disambiguated.
+ * PIPE 2 (Name/Group): Routes through existing JarvisAccessibilityService +
+ * WhatsAppAccessibilityAdapter + SmartFuzzyMatcher with mandatory header verification.
  */
 object JarvisRecipientRouter {
 
     const val TAG = "JARVIS_PHASE_A"
     const val WHATSAPP_PACKAGE = "com.whatsapp"
 
-    // Broadcast actions & extras shared across Phases A–E
     const val ACTION_WHATSAPP_STATE = "com.jarvis.WHATSAPP_STATE"
     const val ACTION_WHATSAPP_AMBIGUITY = "com.jarvis.WHATSAPP_AMBIGUITY"
     const val EXTRA_STATUS = "STATUS"
@@ -55,10 +108,6 @@ object JarvisRecipientRouter {
     private val PHONE_REGEX = Regex("^\\+?[0-9]{10,15}$")
     private val STRIP_CHARS_REGEX = Regex("[\\s\\-()]+")
 
-    /**
-     * Returns true if input is a valid 10–15 digit phone number after stripping
-     * whitespace, hyphens, and parentheses (optional leading '+').
-     */
     @JvmStatic
     fun isPhoneNumber(input: String?): Boolean {
         if (input.isNullOrBlank()) return false
@@ -66,26 +115,17 @@ object JarvisRecipientRouter {
         return PHONE_REGEX.matches(cleaned)
     }
 
-    /**
-     * Extracts digits only for WhatsApp's api.whatsapp.com/send?phone={digits} link.
-     */
     @JvmStatic
     fun extractPhoneDigits(input: String): String {
         return input.trim().replace(STRIP_CHARS_REGEX, "").removePrefix("+")
     }
 
-    /**
-     * Builds the official WhatsApp deep link URL without connecting to WhatsApp servers.
-     */
     @JvmStatic
     fun buildPhoneDeepLink(digits: String, message: String): String {
         val encodedText = URLEncoder.encode(message, "UTF-8")
         return "https://api.whatsapp.com/send?phone=$digits&text=$encodedText"
     }
 
-    /**
-     * Picks Pipe 1 (phone deep link) or Pipe 2 (name/group accessibility search).
-     */
     @JvmStatic
     fun route(recipientInput: String?, message: String?): RouteResult {
         val raw = recipientInput?.trim().orEmpty()
@@ -108,10 +148,6 @@ object JarvisRecipientRouter {
         }
     }
 
-    /**
-     * Executes Pipe 1 directly via Android ACTION_VIEW Intent to official com.whatsapp.
-     * Existing behavior is strictly preserved (zero regression).
-     */
     @JvmStatic
     fun launchPhonePipe(context: Context, rawPhone: String, message: String): Boolean {
         val routeResult = route(rawPhone, message)
@@ -119,7 +155,7 @@ object JarvisRecipientRouter {
             Log.w(TAG, "launchPhonePipe called with non-phone input: $rawPhone")
             emitState(
                 context = context,
-                status = "ERROR",
+                status = MessageDeliveryState.FAILED.label,
                 recipient = rawPhone,
                 message = message,
                 detail = if (routeResult is RouteResult.Invalid) routeResult.reason else "Not a valid phone number."
@@ -135,7 +171,6 @@ object JarvisRecipientRouter {
             if (intent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(intent)
             } else {
-                // Fallback without explicit package restriction if chooser/browser handles wa.me redirect
                 val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(routeResult.deepLinkUrl)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -150,7 +185,6 @@ object JarvisRecipientRouter {
                 score = 100,
                 detail = "Opened official WhatsApp chat pre-filled via deep link. Tap Send if WhatsApp asks for confirmation."
             )
-            // Honesty rule: opening the pre-filled composer does NOT prove delivery.
             emitState(
                 context = context,
                 status = MessageDeliveryState.DELIVERY_UNVERIFIED.label,
@@ -164,7 +198,7 @@ object JarvisRecipientRouter {
             Log.e(TAG, "PIPE 1 launch failed: ${e.message}", e)
             emitState(
                 context = context,
-                status = "ERROR",
+                status = MessageDeliveryState.FAILED.label,
                 recipient = routeResult.rawInput,
                 message = message,
                 detail = "Could not launch WhatsApp: ${e.message ?: "unknown error"}"
@@ -173,9 +207,6 @@ object JarvisRecipientRouter {
         }
     }
 
-    /**
-     * Sends an app-scoped state broadcast (safe against third-party spoofing on Android 13/14).
-     */
     @JvmStatic
     fun emitState(
         context: Context,
@@ -200,9 +231,6 @@ object JarvisRecipientRouter {
         Log.d(TAG, "Broadcast $ACTION_WHATSAPP_STATE status=$status recipient='$recipient' score=$score")
     }
 
-    /**
-     * Sends an app-scoped ambiguity broadcast to render the holographic selection modal in the HUD.
-     */
     @JvmStatic
     fun emitAmbiguity(
         context: Context,
@@ -212,7 +240,7 @@ object JarvisRecipientRouter {
     ) {
         val intent = Intent(ACTION_WHATSAPP_AMBIGUITY).apply {
             setPackage(context.packageName)
-            putExtra(EXTRA_STATUS, "AMBIGUOUS")
+            putExtra(EXTRA_STATUS, MessageDeliveryState.AMBIGUOUS.label)
             putExtra(EXTRA_RECIPIENT, query)
             putExtra(EXTRA_MESSAGE, message)
             putExtra(EXTRA_OPTIONS_JSON, optionsJson)

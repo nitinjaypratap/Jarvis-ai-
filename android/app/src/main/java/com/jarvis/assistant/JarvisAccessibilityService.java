@@ -427,9 +427,33 @@ public class JarvisAccessibilityService extends AccessibilityService {
             String expectedHeader = (req.selectedTitle != null && !req.selectedTitle.isEmpty())
                 ? req.selectedTitle
                 : req.query;
-            if (WHATSAPP_ADAPTER.verifyHeaderMatchesRecipient(root, pkg, expectedHeader)) {
+            String visibleHeader = WHATSAPP_ADAPTER.getVisibleHeaderTitle(root, pkg);
+            if (!visibleHeader.isEmpty()) {
+                if (WHATSAPP_ADAPTER.verifyHeaderMatchesRecipient(root, pkg, expectedHeader)) {
+                    pendingArmedNav = null;
+                    JSONObject okJson = buildNavJson(true, "navigated", expectedHeader, "Verified opened chat header: " + expectedHeader + ".", null);
+                    try {
+                        okJson.put("verificationStatus", "header_verified");
+                        okJson.put("verifiedHeader", visibleHeader);
+                        okJson.put("sourcePackage", pkg);
+                    } catch (Exception ignored) {}
+                    emitWhatsAppNavResult(okJson);
+                    return true;
+                }
                 pendingArmedNav = null;
-                emitWhatsAppNavResult(buildNavJson(true, "navigated", expectedHeader, "Verified opened chat header: " + expectedHeader + ".", null));
+                JSONObject mismatch = buildNavJson(
+                    false,
+                    AppAccessibilityAdapter.STATUS_RECIPIENT_MISMATCH,
+                    expectedHeader,
+                    "Wrong recipient detected — expected \"" + expectedHeader + "\" but opened \"" + visibleHeader + "\". Stopped safely.",
+                    null
+                );
+                try {
+                    mismatch.put("verificationStatus", "mismatch_blocked");
+                    mismatch.put("observedHeader", visibleHeader);
+                    mismatch.put("sourcePackage", pkg);
+                } catch (Exception ignored) {}
+                emitWhatsAppNavResult(mismatch);
                 return true;
             }
             return false;

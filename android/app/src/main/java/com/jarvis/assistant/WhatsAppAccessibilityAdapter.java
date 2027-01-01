@@ -273,6 +273,24 @@ public class WhatsAppAccessibilityAdapter implements AppAccessibilityAdapter {
             || lower.matches("\\d{1,2}:\\d{2}.*");
     }
 
+    private static boolean isIgnoredSearchChrome(String txt) {
+        String lower = txt.trim().toLowerCase(Locale.US);
+        return "chats".equals(lower)
+            || "updates".equals(lower)
+            || "communities".equals(lower)
+            || "calls".equals(lower)
+            || "search".equals(lower)
+            || "search…".equals(lower)
+            || "ask meta ai".equals(lower)
+            || "meta ai".equals(lower)
+            || "unread".equals(lower)
+            || "favorites".equals(lower)
+            || "favourites".equals(lower)
+            || "groups".equals(lower)
+            || "archived".equals(lower)
+            || "locked chats".equals(lower);
+    }
+
     private AccessibilityNodeInfo findNodeByLocalizedText(AccessibilityNodeInfo root) {
         ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
         queue.add(root);
@@ -591,6 +609,12 @@ public class WhatsAppAccessibilityAdapter implements AppAccessibilityAdapter {
         return results;
     }
 
+    /** Public reusable visible header reader for Phase H mismatch detection. */
+    public String getVisibleHeaderTitle(AccessibilityNodeInfo root, String packageName) {
+        if (root == null || !supportsPackage(packageName)) return "";
+        return extractHeaderTitle(root, packageName);
+    }
+
     /** Public reusable recipient header check for Phase 03.2 navigation verification. */
     public boolean verifyHeaderMatchesRecipient(
         AccessibilityNodeInfo root,
@@ -674,11 +698,7 @@ public class WhatsAppAccessibilityAdapter implements AppAccessibilityAdapter {
                     String title = readNodeText(node).trim();
                     if (title.length() >= 2 && !isIgnoredHeaderNoise(title)
                         && !title.equalsIgnoreCase(cleanQuery)
-                        && !title.equalsIgnoreCase("Chats")
-                        && !title.equalsIgnoreCase("Updates")
-                        && !title.equalsIgnoreCase("Communities")
-                        && !title.equalsIgnoreCase("Calls")
-                        && !title.equalsIgnoreCase("Search")) {
+                        && !isIgnoredSearchChrome(title)) {
                         String key = title.toLowerCase(Locale.US);
                         if (seen.add(key)) {
                             AccessibilityNodeInfo clickable = resolveClickableTarget(node);
