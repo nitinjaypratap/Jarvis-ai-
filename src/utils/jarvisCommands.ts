@@ -434,6 +434,87 @@ export function parseVoiceConfirmationCommand(rawInput: string): 'confirm' | 'ca
   return null;
 }
 
+/**
+ * Anti-misdelivery guard for locally parsed recipients. A spoken body connector
+ * ("… Rahul ko bolo ki …") can otherwise be swallowed into the recipient slot and
+ * the message delivered to the wrong chat, so anything that looks like a phrase
+ * rather than a name is refused and delegated to the cloud model instead.
+ */
+const RECIPIENT_STOPWORDS = new Set([
+  'to',
+  'the',
+  'a',
+  'an',
+  'this',
+  'that',
+  'my',
+  'your',
+  'his',
+  'her',
+  'now',
+  'please',
+  'message',
+  'messages',
+  'msg',
+  'text',
+  'whatsapp',
+  'telegram',
+  'email',
+  'sms',
+  'and',
+  'with',
+  'for',
+  'about',
+  'from',
+  'again',
+  'later',
+  'today',
+  'tomorrow',
+  'ko',
+  'ki',
+  'ka',
+  'ke',
+  'se',
+  'me',
+  'mein',
+  'paro',
+  'bolo',
+  'bol',
+  'bhejo',
+  'bhej',
+  'bhejna',
+  'karo',
+  'kar',
+  'do',
+  'de',
+  'dijiye',
+  'main',
+  'tum',
+  'aap',
+  'ye',
+  'wo',
+  'woh',
+  'sab',
+  'kuch',
+  'baat',
+  'reply',
+  'say',
+  'saying',
+  'that',
+]);
+
+export function isPlausibleRecipient(raw: string): boolean {
+  const clean = String(raw ?? '').trim();
+  if (clean.length < 2 || clean.length > 40) return false;
+  const tokens = clean
+    .toLowerCase()
+    .replace(/[^a-z0-9+\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0 || tokens.length > 3) return false;
+  return !tokens.some((token) => RECIPIENT_STOPWORDS.has(token));
+}
+
 export function getContactInitials(name: string): string {
   const clean = name.trim();
   if (!clean) return '?';
@@ -765,6 +846,38 @@ export function parseLocalCommand(
     };
   }
 
+  // Natural statements of fact are stored without needing "remember that …":
+  //   "my birthday is 5 august"  /  "mera birthday 5 august hai"
+  // Action verbs and question words are rejected so this can never hijack a
+  // task/alarm/device command.
+  const MEMORY_GUARD =
+    /\b(add|karo|kar|karna|banao|set|call|dial|message|msg|bhejo|bhej|send|open|kholo|chalao|close|delete|remove|cancel|show|read|list|suno|sunao|dikhao|play|timer|alarm|task|kaam|reminder|note|battery|wifi|hotspot|bluetooth|torch|flashlight)\b|^(?:.*\b)?(kya|kab|kaise|kitna|kitne|kaun|kyun|why|what|when|where|who|how|many|much)\b/i;
+  const implicitPrefMatch =
+    command.match(/^(?:my|mera|meri|mere)\s+([a-zA-Zऀ-ॿ]{3,20})\s+(?:is\s+(.+)|(.+?)\s+hai)$/i);
+  if (implicitPrefMatch && !MEMORY_GUARD.test(lower)) {
+    const prefKey = implicitPrefMatch[1].trim();
+    const prefValue = (implicitPrefMatch[2] ?? implicitPrefMatch[3] ?? '').trim();
+    if (prefKey && prefValue) {
+      const key = prefKey.charAt(0).toUpperCase() + prefKey.slice(1);
+      const sensitivity = containsSensitiveMemoryContent(key, prefValue);
+      return {
+        acknowledgement: 'Noted.',
+        intendedAction: `Storing "${key}" in long-term memory.`,
+        resultText: `Saved ${key}: ${prefValue}.`,
+        actionType: 'SAVE_PREFERENCE',
+        requiresConfirmation: sensitivity.sensitive,
+        confirmationPrompt: sensitivity.sensitive
+          ? `Store sensitive information "${key}"? ${sensitivity.reason || ''}`.trim()
+          : undefined,
+        payload: {
+          preferenceKey: key,
+          preferenceValue: prefValue,
+          memoryCategory: inferMemoryCategory(key, prefValue),
+        },
+      };
+    }
+  }
+
   const forgetMatch = command.match(/^forget(?:\s+this|\s+that|\s+preference|\s+memory)?[\s:,-]*(.*)$/i);
   if (forgetMatch && !lower.startsWith('forget network')) {
     const target = (forgetMatch[1] ?? '').trim();
@@ -791,7 +904,12 @@ export function parseLocalCommand(
       payload: { callControlAction: 'answer' },
     };
   }
-  if (/^(?:mute)$/i.test(lower) || /(mute call|mute mic|call mute|mic mute)/i.test(lower)) {
+  if (
+    /^(?:mute|silence)$/i.test(lower) ||
+    /\b(?:mute|silence)\s+(?:the\s+|my\s+)?(?:call|mic|microphone|phone)\b/i.test(lower) ||
+    /\b(?:call|mic)\s+(?:mute|muted|silent)\b/i.test(lower) ||
+    /\bcall\s+chup\s+(?:karo|kar)\b/i.test(lower)
+  ) {
     return {
       acknowledgement: 'Right away.',
       intendedAction: 'Muting call microphone.',
@@ -801,7 +919,12 @@ export function parseLocalCommand(
       payload: { callControlAction: 'mute' },
     };
   }
-  if (/^(?:unmute)$/i.test(lower) || /(unmute call|unmute mic|call unmute|mic unmute)/i.test(lower)) {
+  if (
+    /^(?:unmute)$/i.test(lower) ||
+    /\bunmute\s+(?:the\s+|my\s+)?(?:call|mic|microphone|phone)\b/i.test(lower) ||
+    /\b(?:call|mic)\s+unmute\b/i.test(lower) ||
+    /\bcancel\s+mute\b/i.test(lower)
+  ) {
     return {
       acknowledgement: 'Right away.',
       intendedAction: 'Unmuting call microphone.',
@@ -918,12 +1041,31 @@ export function parseLocalCommand(
   }
 
   // Messaging (WhatsApp / SMS / Telegram / Email) — ALWAYS require confirmation
-  const sendMsgMatch = command.match(
-    /^(?:whatsapp(?:\s+message)?(?:\s+to)?|message|send(?:\s+whatsapp)?(?:\s+message)?(?:\s+to)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i,
-  );
-  if (sendMsgMatch) {
-    const recipient = sendMsgMatch[1].trim();
-    const body = sendMsgMatch[2].trim();
+  const sendBodyMatch =
+    command.match(
+      /^(?:whatsapp(?:\s+message)?(?:\s+to)?|message|send(?:\s+whatsapp)?(?:\s+message)?(?:\s+to)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i,
+    ) ??
+    // Natural phrasing: "send a message to Rahul saying I am late".
+    command.match(
+      /^send\s+(?:a\s+|the\s+)?(?:whatsapp\s+|text\s+)?(?:message|msg|text)?\s+to\s+([a-zA-Z0-9 ]+?)\s+(?:saying(?:\s+that)?|that)\s+(.+)$/i,
+    ) ??
+    // Hinglish with connector: "message Rahul ki main late hoon".
+    command.match(
+      /^message\s+([a-zA-Z0-9 ]+?)\s+(?:bolo\s+ki|bol\s+ki|ki)\s+(.+)$/i,
+    ) ??
+    // Hinglish verb-final: "Rahul ko whatsapp bhejo meeting 5 minute me".
+    command.match(
+      /^(.+?)\s+ko\s+(?:whatsapp\s+|msg\s+|message\s+|sms\s+)?(?:bhejo|bhej\s+(?:do|de)|bhej)\s+(.+)$/i,
+    );
+  const resolvedSend = sendBodyMatch
+    ? {
+        recipient: sendBodyMatch[1].replace(/^whatsapp\s+(?:pe|par|on)\s+/i, '').trim(),
+        body: sendBodyMatch[2].trim(),
+      }
+    : null;
+  if (resolvedSend && isPlausibleRecipient(resolvedSend.recipient)) {
+    const recipient = resolvedSend.recipient;
+    const body = resolvedSend.body;
     return {
       acknowledgement: 'Certainly.',
       intendedAction: `Preparing WhatsApp message to ${recipient}.`,
@@ -1042,8 +1184,13 @@ export function parseLocalCommand(
     }
   }
 
-  // Device Control: Notifications
-  if (/(disable notifications|mute notifications|notifications off|dnd on)/i.test(lower)) {
+  // Device Control: Notifications / Do Not Disturb
+  if (
+    /(disable notifications|mute notifications|notifications off|dnd on|dnd mode|do not disturb|enable dnd|turn on dnd|start dnd|silence notifications|pause notifications|stop notifications)/i.test(
+      lower,
+    ) &&
+    !/(?:dnd|disturb)\s+(?:off|disable|band|stop|cancel)/i.test(lower)
+  ) {
     return {
       acknowledgement: 'Certainly.',
       intendedAction: 'Silencing non-critical notifications.',
@@ -1053,7 +1200,11 @@ export function parseLocalCommand(
       payload: { deviceControlTarget: 'notifications', deviceControlAction: 'off' },
     };
   }
-  if (/(enable notifications|unmute notifications|notifications on)/i.test(lower)) {
+  if (
+    /(enable notifications|unmute notifications|notifications on|dnd off|do not disturb off|disable dnd|turn off dnd|turn off do not disturb|allow notifications|resume notifications)/i.test(
+      lower,
+    )
+  ) {
     return {
       acknowledgement: 'Certainly.',
       intendedAction: 'Re-enabling incoming notifications.',
@@ -1401,7 +1552,33 @@ export function parseLocalCommand(
     }
   }
 
-  if (/(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks|today'?s agenda|show agenda)/i.test(lower)) {
+  // Hinglish task phrasing: "mera ek task add karo office jaana hai",
+  // "office jaana ka reminder de do", "mujhe paani peena yaad dilao".
+  const hinglishTaskMatch =
+    command.match(
+      /^(?:mera|meri|mere|mujhe)?\s*(?:ek|ak)?\s*(?:task|kaam|kam|reminder|yaadni)\s+(?:add|daal|dalo|daalo|banao|dale)\s+(?:karo|do|de|dijiye)\s+(.+)$/i,
+    ) ??
+    command.match(
+      /^(.+?)\s+(?:ka|ki|ke)\s+(?:task|kaam|reminder)\s+(?:add\s+)?(?:karo|do|banao)$/i,
+    ) ??
+    command.match(/^mujhe\s+(.+?)\s+yaad\s+(?:dilao|dila\s*do|karao|karva\s*do)$/i);
+  if (hinglishTaskMatch && hinglishTaskMatch[1].trim()) {
+    const taskText = hinglishTaskMatch[1].trim();
+    return {
+      acknowledgement: 'Certainly.',
+      intendedAction: `Adding "${taskText}" to your productivity list.`,
+      resultText: 'Task saved and prioritized.',
+      actionType: 'ADD_TASK',
+      requiresConfirmation: false,
+      payload: { taskText },
+    };
+  }
+
+  if (
+    /(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks|today'?s agenda|show agenda|task list|list (?:of )?tasks|mere task kya)/i.test(
+      lower,
+    )
+  ) {
     const pending = ctx.tasks.filter((t) => !t.completed);
     if (pending.length === 0) {
       return {
@@ -1472,6 +1649,54 @@ export function parseLocalCommand(
 
   // Alarm (English + Hinglish "alarm laga do", "kal subah 7 baje alarm laga do")
   if (lower.includes('alarm')) {
+    // List alarms: "show my alarms", "what alarms do I have", "alarm list dekho".
+    if (
+      /(show|list|read|what are|which|dekh|batao|check|mere|my)\s*(my)?\s*(active)?\s*alarms?/i.test(
+        lower,
+      ) &&
+      !/(delete|remove|cancel|turn off|off|band|silence|snooze)/i.test(lower)
+    ) {
+      const active = ctx.alarms.filter((a) => a.enabled);
+      const summary = active.length
+        ? active
+            .slice(0, 5)
+            .map((a, i) => `${i + 1}. ${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
+            .join(' ')
+        : 'No active alarms are scheduled.';
+      return {
+        acknowledgement: 'Here is your briefing.',
+        intendedAction: 'Reading scheduled alarms.',
+        resultText:
+          active.length === 0
+            ? 'No active alarms are scheduled.'
+            : `You have ${active.length} active ${active.length === 1 ? 'alarm' : 'alarms'}. ${summary}`,
+        actionType: 'READ_ALARMS',
+        requiresConfirmation: false,
+      };
+    }
+
+    // Delete/cancel: "delete the gym alarm", "cancel my 6 am alarm", "alarm band karo".
+    if (/(delete|remove|cancel|turn off|disable|band|hatao|delete\s+kar)/i.test(lower)) {
+      const parsedTarget = parseAlarmTime(command);
+      const labelGuess = command
+        .replace(/(delete|remove|cancel|turn off|disable|band|hatao|alarm|kar(?:o|do)?|meri|mera|the|my|please)/gi, '')
+        .replace(/[^a-zA-Z0-9 ]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return {
+        acknowledgement: 'Right away.',
+        intendedAction: 'Removing the requested alarm.',
+        resultText: 'Alarm cancelled.',
+        actionType: 'REMOVE_ALARM',
+        requiresConfirmation: false,
+        payload: {
+          alarmLabelQuery: labelGuess || undefined,
+          alarmHour: parsedTarget?.hour,
+          alarmMinute: parsedTarget?.minute,
+        },
+      };
+    }
+
     const parsed = parseAlarmTime(command);
     if (!parsed) {
       return {
@@ -1523,7 +1748,11 @@ export function parseLocalCommand(
   }
 
   // Notifications
-  if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|read unread notifications|read latest messages|notifications)/i.test(lower)) {
+  if (
+    /(read notifications|any notifications|check notifications|show notifications|read my notifications|read unread notifications|read latest messages|notifications|any new messages|new messages|unread messages|latest messages|check (?:my )?messages|whatsapp messages|koi naya message|naye messages)/i.test(
+      lower,
+    )
+  ) {
     const unread = ctx.notifications.filter((n) => n.unread);
     if (unread.length === 0) {
       return {

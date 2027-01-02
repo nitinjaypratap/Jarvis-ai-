@@ -3048,6 +3048,56 @@ export function AppContent() {
               );
             }
             break;
+          case 'READ_ALARMS': {
+            const active = workspace.alarms.filter((a) => a.enabled);
+            spoken = active.length
+              ? `Certainly. You have ${active.length} active ${
+                  active.length === 1 ? 'alarm' : 'alarms'
+                }: ${active
+                  .map((a) => `${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
+                  .join(', ')}.`
+              : 'Certainly. No active alarms are scheduled.';
+            logActivity('Alarms read', `${active.length} active`, 'system');
+            break;
+          }
+          case 'REMOVE_ALARM': {
+            const labelQuery = (p?.alarmLabelQuery ?? '').trim().toLowerCase();
+            const byLabel = labelQuery
+              ? workspace.alarms.filter((a) => a.label.toLowerCase().includes(labelQuery))
+              : [];
+            const byTime =
+              typeof p?.alarmHour === 'number' && typeof p?.alarmMinute === 'number'
+                ? workspace.alarms.filter(
+                    (a) => a.hour === p.alarmHour && a.minute === p.alarmMinute,
+                  )
+                : [];
+            const candidates = byLabel.length ? byLabel : byTime;
+            if (candidates.length === 1) {
+              handleDeleteAlarm(candidates[0].id);
+              spoken = `Certainly. Removed ${candidates[0].label} at ${formatAlarmTime(
+                candidates[0].hour,
+                candidates[0].minute,
+              )}.`;
+              logActivity('Alarm removed', candidates[0].label, 'system');
+            } else if (candidates.length === 0 && workspace.alarms.length === 1) {
+              const only = workspace.alarms[0];
+              handleDeleteAlarm(only.id);
+              spoken = `Certainly. Removed ${only.label} at ${formatAlarmTime(
+                only.hour,
+                only.minute,
+              )}.`;
+              logActivity('Alarm removed', only.label, 'system');
+            } else if (workspace.alarms.length === 0) {
+              spoken = 'Certainly. There are no alarms to remove.';
+            } else {
+              // Never guess which alarm to delete — report honestly instead.
+              spoken = `Which alarm should I remove? You have ${candidates.length} matches: ${candidates
+                .map((a) => `${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
+                .join(', ')}.`;
+              logActivity('Alarm removal ambiguous', labelQuery || 'time match', 'system');
+            }
+            break;
+          }
           case 'SET_TIMER':
             if (typeof p?.timerSeconds === 'number' && p.timerSeconds > 0) {
               handleAddTimer(
@@ -3323,6 +3373,7 @@ export function AppContent() {
       handleCallControl,
       handleCreateWorkflow,
       handleDeletePreference,
+      handleDeleteAlarm,
       handleSetVolumePercent,
       handleStartCodingMode,
       handleStartStudyMode,
@@ -3336,6 +3387,7 @@ export function AppContent() {
       refreshHardwareSnapshot,
       resolveContactMatches,
       speakText,
+      workspace.alarms,
       workspace.preferences,
       workspace.tasks,
     ],

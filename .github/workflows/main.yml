@@ -39,6 +39,13 @@ jobs:
           node --test jarvis_whatsapp_operator/tests/operatorCore.test.mjs jarvis_whatsapp_operator/tests/phaseHReliability.test.mjs
           npx --yes tsx --test src/utils/whatsapp*.test.ts
 
+      # Guards voice-command intent coverage, the wake-word state machine and the
+      # confirmation gate on side-effecting actions. Fails the build if spoken
+      # command support regresses below the documented baseline.
+      - name: Run Voice Command Coverage & Wake-Word Guards
+        run: |
+          npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts
+
       - name: Build JARVIS Web Bundle
         run: npm run build
 

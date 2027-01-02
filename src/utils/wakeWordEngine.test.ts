@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALWAYS_WAKE_RESTART_THROTTLE_MS,
+  COMMAND_CAPTURE_WINDOW_MS,
   RESTART_MIN_DELAY_MS,
   computeRestartDelayMs,
+  detectWakeWord,
   getWakeLoopStatusLabel,
+  isWithinCaptureWindow,
   nextWakeLoopState,
   shouldPauseForEchoGuard,
+  tokenMatchesWakeWord,
 } from './wakeWordEngine';
 
 test('wake-word state machine loops IDLE_LISTENING -> WAKE_WORD_DETECTED -> COMMAND_LISTENING -> EXECUTING -> IDLE_LISTENING', () => {
@@ -45,4 +49,45 @@ test('restart throttle enforces >= 500ms min delay and >= 2000ms for Always Wake
 
   assert.equal(shouldPauseForEchoGuard(true), true);
   assert.equal(shouldPauseForEchoGuard(false), false);
+});
+
+test('detectWakeWord finds "jarvis" anywhere and returns the spoken command', () => {
+  assert.deepEqual(detectWakeWord('Jarvis, open YouTube'), {
+    hasWakeWord: true,
+    command: 'open youtube',
+    wakeTokenIndex: 0,
+  });
+  assert.equal(detectWakeWord('hey jarris turn on the torch').hasWakeWord, true);
+  assert.equal(detectWakeWord('turn on wifi jarvis').command, 'turn on wifi');
+  assert.equal(detectWakeWord('open the notes app').hasWakeWord, false);
+  assert.equal(detectWakeWord('open the notes app').command, '');
+  assert.equal(detectWakeWord('this service is great').hasWakeWord, false);
+});
+
+test('bare wake word yields an empty command so the app enters COMMAND_LISTENING', () => {
+  assert.deepEqual(
+    { has: detectWakeWord('Jarvis').hasWakeWord, cmd: detectWakeWord('Jarvis').command },
+    { has: true, cmd: '' },
+  );
+  assert.deepEqual(
+    { has: detectWakeWord('hey Jarvis!').hasWakeWord, cmd: detectWakeWord('hey Jarvis!').command },
+    { has: true, cmd: '' },
+  );
+});
+
+test('tokenMatchesWakeWord tolerates common STT mis-hearings but not unrelated words', () => {
+  assert.equal(tokenMatchesWakeWord('jarvis'), true);
+  assert.equal(tokenMatchesWakeWord('jervis'), true);
+  assert.equal(tokenMatchesWakeWord('jarvi'), true);
+  assert.equal(tokenMatchesWakeWord('survive'), false);
+  assert.equal(tokenMatchesWakeWord('service'), false);
+  assert.equal(tokenMatchesWakeWord('gen'), false);
+});
+
+test('post-wake command capture window expires after COMMAND_CAPTURE_WINDOW_MS', () => {
+  const wakeAt = 100_000;
+  assert.equal(isWithinCaptureWindow(wakeAt + 100, wakeAt), true);
+  assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS, wakeAt), true);
+  assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS + 1, wakeAt), false);
+  assert.equal(isWithinCaptureWindow(50, 0), false);
 });

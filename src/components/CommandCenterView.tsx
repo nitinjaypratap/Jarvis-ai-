@@ -11,6 +11,7 @@ import {
   speakNativeOrWeb,
   startNativeVoiceInput,
 } from '../lib/nativeBridge';
+import { useWakeWordLoop } from '../lib/useWakeWordLoop';
 import type {
   ActiveCallSession,
   AgentCollaborationStep,
@@ -316,13 +317,40 @@ export function CommandCenterView({
     }
   }, [bossGreeting.speechGreeting, voiceOutputEnabled, homeConfig.speakGreetingOnOpen, activePersonaId]);
 
+  // Hands-free "Jarvis" wake word loop (state machine: utils/wakeWordEngine.ts)
+  const recognitionLang = homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN';
+  const wakeLoop = useWakeWordLoop({
+    lang: recognitionLang,
+    isTtsSpeaking,
+    isProcessing,
+    onWakeWord: () => {
+      try {
+        speakNativeOrWeb('Yes, Commander?', true, activePersonaId);
+      } catch {
+        // Autoplay policy may block the prompt; the orb state still shows listening.
+      }
+    },
+    onCommand: (command) => {
+      setActiveSearchQuery(command);
+      void onSendCommand(command, { fromVoice: true });
+    },
+  });
+
   // Listen for native Android SpeechRecognizer transcript events -> send directly to Cloud Gemini
+  const wakeEnabled = wakeLoop.enabled;
+  const ingestWakeTranscript = wakeLoop.ingestTranscript;
   useEffect(() => {
     const onNativeSpeech = (ev: Event) => {
       const detail = (ev as CustomEvent<{ text?: string; error?: string }>).detail;
       setIsListening(false);
       const transcript = detail?.text?.trim() ?? '';
       if (transcript) {
+        // When hands-free wake is on, the native mic session is treated as another
+        // wake-word input stream: only "Jarvis …" utterances are executed.
+        if (wakeEnabled) {
+          ingestWakeTranscript(transcript, true);
+          return;
+        }
         setActiveSearchQuery(transcript);
         void onSendCommand(transcript, { fromVoice: true });
       } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
@@ -331,7 +359,7 @@ export function CommandCenterView({
     };
     window.addEventListener('jarvis-native-speech', onNativeSpeech);
     return () => window.removeEventListener('jarvis-native-speech', onNativeSpeech);
-  }, [onSendCommand]);
+  }, [onSendCommand, wakeEnabled, ingestWakeTranscript]);
 
   useEffect(() => {
     onListeningChange?.(isListening);
@@ -936,6 +964,50 @@ export function CommandCenterView({
 
           {/* 3. Anchored Bottom Obsidian Microchip PCB Command Bar */}
           <div className="relative z-20 shrink-0 w-full pt-0.5">
+            {/* Hands-free wake-word control pill */}
+            <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={wakeLoop.enabled}
+                data-testid="wake-word-toggle"
+                onClick={() => {
+                  const next = !wakeLoop.enabled;
+                  wakeLoop.setEnabled(next);
+                  showNotice(
+                    next
+                      ? 'Hands-free wake word armed. Say "Jarvis" then your command.'
+                      : 'Hands-free wake word off. Tap the orb to speak.',
+                  );
+                }}
+                className={`group flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-semibold tracking-wide transition-colors ${
+                  wakeLoop.enabled
+                    ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-700/70 bg-slate-900/55 text-slate-400 hover:text-slate-200'
+                }`}
+                title={
+                  wakeLoop.supported
+                    ? 'Say "Jarvis" to activate hands-free voice commands'
+                    : 'Needs browser speech recognition or the Android APK mic'
+                }
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    wakeLoop.enabled ? 'animate-pulse bg-cyan-300' : 'bg-slate-600'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{wakeLoop.enabled ? 'WAKE ON' : 'WAKE OFF'}</span>
+                {wakeLoop.enabled ? (
+                  <span className="font-mono text-[10px] text-cyan-300/80">
+                    {wakeLoop.statusLabel}
+                  </span>
+                ) : null}
+              </button>
+              {wakeLoop.notice ? (
+                <span className="truncate text-[10px] text-amber-300/80">{wakeLoop.notice}</span>
+              ) : null}
+            </div>
             <NeonCommandBar
               value={input}
               onChangeValue={setInput}
@@ -946,11 +1018,11 @@ export function CommandCenterView({
               latestReplyPreview={null}
               voiceOutputEnabled={voiceOutputEnabled}
               onToggleVoiceOutput={onToggleVoiceOutput}
-              isListening={isListening}
+              isListening={isListening || wakeLoop.enabled}
               onToggleMic={handleOrbTap}
               vfxPhase={vfxPhase}
               animationsEnabled={homeConfig.animationsEnabled && !docHidden}
-              lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
+              lang={recognitionLang}
               placeholder="Ask JARVIS..."
             />
           </div>

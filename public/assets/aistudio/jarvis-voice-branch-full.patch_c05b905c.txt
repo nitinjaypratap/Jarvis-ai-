@@ -1,0 +1,1264 @@
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+index 731afe4..d7787a2 100644
+--- a/.github/workflows/main.yml
++++ b/.github/workflows/main.yml
+@@ -39,6 +39,13 @@ jobs:
+           node --test jarvis_whatsapp_operator/tests/operatorCore.test.mjs jarvis_whatsapp_operator/tests/phaseHReliability.test.mjs
+           npx --yes tsx --test src/utils/whatsapp*.test.ts
+ 
++      # Guards voice-command intent coverage, the wake-word state machine and the
++      # confirmation gate on side-effecting actions. Fails the build if spoken
++      # command support regresses below the documented baseline.
++      - name: Run Voice Command Coverage & Wake-Word Guards
++        run: |
++          npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts
++
+       - name: Build JARVIS Web Bundle
+         run: npm run build
+ 
+diff --git a/server.ts b/server.ts
+index efb9451..d923a46 100644
+--- a/server.ts
++++ b/server.ts
+@@ -63,6 +63,8 @@ const JARVIS_RESPONSE_SCHEMA = {
+         'ADD_NOTE',
+         'READ_NOTES',
+         'SET_ALARM',
++        'READ_ALARMS',
++        'REMOVE_ALARM',
+         'SET_TIMER',
+         'ADD_EVENT',
+         'OPEN_APP',
+@@ -105,6 +107,7 @@ const JARVIS_RESPONSE_SCHEMA = {
+         alarmHour: { type: 'integer' },
+         alarmMinute: { type: 'integer' },
+         alarmLabel: { type: 'string' },
++        alarmLabelQuery: { type: 'string' },
+         timerSeconds: { type: 'integer' },
+         timerLabel: { type: 'string' },
+         eventTitle: { type: 'string' },
+diff --git a/src/App.tsx b/src/App.tsx
+index 8b0f84e..d7192cc 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -3048,6 +3048,56 @@ export function AppContent() {
+               );
+             }
+             break;
++          case 'READ_ALARMS': {
++            const active = workspace.alarms.filter((a) => a.enabled);
++            spoken = active.length
++              ? `Certainly. You have ${active.length} active ${
++                  active.length === 1 ? 'alarm' : 'alarms'
++                }: ${active
++                  .map((a) => `${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
++                  .join(', ')}.`
++              : 'Certainly. No active alarms are scheduled.';
++            logActivity('Alarms read', `${active.length} active`, 'system');
++            break;
++          }
++          case 'REMOVE_ALARM': {
++            const labelQuery = (p?.alarmLabelQuery ?? '').trim().toLowerCase();
++            const byLabel = labelQuery
++              ? workspace.alarms.filter((a) => a.label.toLowerCase().includes(labelQuery))
++              : [];
++            const byTime =
++              typeof p?.alarmHour === 'number' && typeof p?.alarmMinute === 'number'
++                ? workspace.alarms.filter(
++                    (a) => a.hour === p.alarmHour && a.minute === p.alarmMinute,
++                  )
++                : [];
++            const candidates = byLabel.length ? byLabel : byTime;
++            if (candidates.length === 1) {
++              handleDeleteAlarm(candidates[0].id);
++              spoken = `Certainly. Removed ${candidates[0].label} at ${formatAlarmTime(
++                candidates[0].hour,
++                candidates[0].minute,
++              )}.`;
++              logActivity('Alarm removed', candidates[0].label, 'system');
++            } else if (candidates.length === 0 && workspace.alarms.length === 1) {
++              const only = workspace.alarms[0];
++              handleDeleteAlarm(only.id);
++              spoken = `Certainly. Removed ${only.label} at ${formatAlarmTime(
++                only.hour,
++                only.minute,
++              )}.`;
++              logActivity('Alarm removed', only.label, 'system');
++            } else if (workspace.alarms.length === 0) {
++              spoken = 'Certainly. There are no alarms to remove.';
++            } else {
++              // Never guess which alarm to delete — report honestly instead.
++              spoken = `Which alarm should I remove? You have ${candidates.length} matches: ${candidates
++                .map((a) => `${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
++                .join(', ')}.`;
++              logActivity('Alarm removal ambiguous', labelQuery || 'time match', 'system');
++            }
++            break;
++          }
+           case 'SET_TIMER':
+             if (typeof p?.timerSeconds === 'number' && p.timerSeconds > 0) {
+               handleAddTimer(
+@@ -3323,6 +3373,7 @@ export function AppContent() {
+       handleCallControl,
+       handleCreateWorkflow,
+       handleDeletePreference,
++      handleDeleteAlarm,
+       handleSetVolumePercent,
+       handleStartCodingMode,
+       handleStartStudyMode,
+@@ -3336,6 +3387,7 @@ export function AppContent() {
+       refreshHardwareSnapshot,
+       resolveContactMatches,
+       speakText,
++      workspace.alarms,
+       workspace.preferences,
+       workspace.tasks,
+     ],
+diff --git a/src/components/CommandCenterView.tsx b/src/components/CommandCenterView.tsx
+index bc431e7..5e75ac1 100644
+--- a/src/components/CommandCenterView.tsx
++++ b/src/components/CommandCenterView.tsx
+@@ -11,6 +11,7 @@ import {
+   speakNativeOrWeb,
+   startNativeVoiceInput,
+ } from '../lib/nativeBridge';
++import { useWakeWordLoop } from '../lib/useWakeWordLoop';
+ import type {
+   ActiveCallSession,
+   AgentCollaborationStep,
+@@ -316,13 +317,40 @@ export function CommandCenterView({
+     }
+   }, [bossGreeting.speechGreeting, voiceOutputEnabled, homeConfig.speakGreetingOnOpen, activePersonaId]);
+ 
++  // Hands-free "Jarvis" wake word loop (state machine: utils/wakeWordEngine.ts)
++  const recognitionLang = homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN';
++  const wakeLoop = useWakeWordLoop({
++    lang: recognitionLang,
++    isTtsSpeaking,
++    isProcessing,
++    onWakeWord: () => {
++      try {
++        speakNativeOrWeb('Yes, Commander?', true, activePersonaId);
++      } catch {
++        // Autoplay policy may block the prompt; the orb state still shows listening.
++      }
++    },
++    onCommand: (command) => {
++      setActiveSearchQuery(command);
++      void onSendCommand(command, { fromVoice: true });
++    },
++  });
++
+   // Listen for native Android SpeechRecognizer transcript events -> send directly to Cloud Gemini
++  const wakeEnabled = wakeLoop.enabled;
++  const ingestWakeTranscript = wakeLoop.ingestTranscript;
+   useEffect(() => {
+     const onNativeSpeech = (ev: Event) => {
+       const detail = (ev as CustomEvent<{ text?: string; error?: string }>).detail;
+       setIsListening(false);
+       const transcript = detail?.text?.trim() ?? '';
+       if (transcript) {
++        // When hands-free wake is on, the native mic session is treated as another
++        // wake-word input stream: only "Jarvis …" utterances are executed.
++        if (wakeEnabled) {
++          ingestWakeTranscript(transcript, true);
++          return;
++        }
+         setActiveSearchQuery(transcript);
+         void onSendCommand(transcript, { fromVoice: true });
+       } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
+@@ -331,7 +359,7 @@ export function CommandCenterView({
+     };
+     window.addEventListener('jarvis-native-speech', onNativeSpeech);
+     return () => window.removeEventListener('jarvis-native-speech', onNativeSpeech);
+-  }, [onSendCommand]);
++  }, [onSendCommand, wakeEnabled, ingestWakeTranscript]);
+ 
+   useEffect(() => {
+     onListeningChange?.(isListening);
+@@ -936,6 +964,50 @@ export function CommandCenterView({
+ 
+           {/* 3. Anchored Bottom Obsidian Microchip PCB Command Bar */}
+           <div className="relative z-20 shrink-0 w-full pt-0.5">
++            {/* Hands-free wake-word control pill */}
++            <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
++              <button
++                type="button"
++                role="switch"
++                aria-checked={wakeLoop.enabled}
++                data-testid="wake-word-toggle"
++                onClick={() => {
++                  const next = !wakeLoop.enabled;
++                  wakeLoop.setEnabled(next);
++                  showNotice(
++                    next
++                      ? 'Hands-free wake word armed. Say "Jarvis" then your command.'
++                      : 'Hands-free wake word off. Tap the orb to speak.',
++                  );
++                }}
++                className={`group flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-semibold tracking-wide transition-colors ${
++                  wakeLoop.enabled
++                    ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200'
++                    : 'border-slate-700/70 bg-slate-900/55 text-slate-400 hover:text-slate-200'
++                }`}
++                title={
++                  wakeLoop.supported
++                    ? 'Say "Jarvis" to activate hands-free voice commands'
++                    : 'Needs browser speech recognition or the Android APK mic'
++                }
++              >
++                <span
++                  className={`h-1.5 w-1.5 rounded-full ${
++                    wakeLoop.enabled ? 'animate-pulse bg-cyan-300' : 'bg-slate-600'
++                  }`}
++                  aria-hidden="true"
++                />
++                <span>{wakeLoop.enabled ? 'WAKE ON' : 'WAKE OFF'}</span>
++                {wakeLoop.enabled ? (
++                  <span className="font-mono text-[10px] text-cyan-300/80">
++                    {wakeLoop.statusLabel}
++                  </span>
++                ) : null}
++              </button>
++              {wakeLoop.notice ? (
++                <span className="truncate text-[10px] text-amber-300/80">{wakeLoop.notice}</span>
++              ) : null}
++            </div>
+             <NeonCommandBar
+               value={input}
+               onChangeValue={setInput}
+@@ -946,11 +1018,11 @@ export function CommandCenterView({
+               latestReplyPreview={null}
+               voiceOutputEnabled={voiceOutputEnabled}
+               onToggleVoiceOutput={onToggleVoiceOutput}
+-              isListening={isListening}
++              isListening={isListening || wakeLoop.enabled}
+               onToggleMic={handleOrbTap}
+               vfxPhase={vfxPhase}
+               animationsEnabled={homeConfig.animationsEnabled && !docHidden}
+-              lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
++              lang={recognitionLang}
+               placeholder="Ask JARVIS..."
+             />
+           </div>
+diff --git a/src/lib/useWakeWordLoop.ts b/src/lib/useWakeWordLoop.ts
+new file mode 100644
+index 0000000..0bbd9de
+--- /dev/null
++++ b/src/lib/useWakeWordLoop.ts
+@@ -0,0 +1,273 @@
++import { useCallback, useEffect, useRef, useState } from 'react';
++import {
++  computeRestartDelayMs,
++  detectWakeWord,
++  getWakeLoopStatusLabel,
++  isWithinCaptureWindow,
++  nextWakeLoopState,
++  shouldPauseForEchoGuard,
++  loadAlwaysWakeEnabled,
++  saveAlwaysWakeEnabled,
++  type WakeWordLoopState,
++} from '../utils/wakeWordEngine';
++
++export interface WakeWordLoopOptions {
++  /** Recognition language, e.g. 'en-IN' | 'hi-IN'. */
++  lang: string;
++  /** Fired the moment the wake word is heard with no command attached. */
++  onWakeWord?: () => void;
++  /** Fired with the stripped spoken command whenever one is captured. */
++  onCommand?: (command: string) => void;
++  /** While true, transcripts are ignored so JARVIS cannot wake itself (echo guard). */
++  isTtsSpeaking?: boolean;
++  /** While true, new captures are deferred (a command is already executing). */
++  isProcessing?: boolean;
++}
++
++export interface WakeWordLoopApi {
++  enabled: boolean;
++  state: WakeWordLoopState;
++  statusLabel: string;
++  supported: boolean;
++  notice: string | null;
++  setEnabled: (next: boolean) => void;
++  toggle: () => void;
++  /** Feed an externally-produced transcript (native Android SpeechRecognizer). */
++  ingestTranscript: (text: string, isFinal?: boolean) => void;
++}
++
++interface RecognitionInstanceLike {
++  continuous: boolean;
++  interimResults: boolean;
++  lang: string;
++  onresult: ((event: { resultIndex: number; results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null;
++  onerror: ((event: { error: string }) => void) | null;
++  onend: (() => void) | null;
++  start: () => void;
++  stop: () => void;
++  abort: () => void;
++}
++
++type RecognitionCtor = new () => RecognitionInstanceLike;
++
++function getRecognitionCtor(): RecognitionCtor | null {
++  if (typeof window === 'undefined') return null;
++  const win = window as unknown as {
++    SpeechRecognition?: RecognitionCtor;
++    webkitSpeechRecognition?: RecognitionCtor;
++  };
++  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
++}
++
++/**
++ * Hands-free "Jarvis" wake-word loop.
++ *
++ * Drives the pure state machine in src/utils/wakeWordEngine.ts with a continuous
++ * Web Speech recognition session: restarts the session under the Always-Wake
++ * throttle, suppresses self-wake while TTS speaks, and honours a bounded
++ * post-wake command window. Also accepts externally produced transcripts via
++ * ingestTranscript() so the native Android SpeechRecognizer path can share it.
++ */
++export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
++  const { lang, onWakeWord, onCommand } = options;
++  const [enabled, setEnabledState] = useState<boolean>(() => loadAlwaysWakeEnabled());
++  const [state, setState] = useState<WakeWordLoopState>('OFF');
++  const [notice, setNotice] = useState<string | null>(null);
++
++  const supported = Boolean(getRecognitionCtor());
++  const recRef = useRef<RecognitionInstanceLike | null>(null);
++  const stateRef = useRef<WakeWordLoopState>('OFF');
++  const wakeAtRef = useRef(0);
++  const lastRestartRef = useRef(0);
++  const ttsRef = useRef(Boolean(options.isTtsSpeaking));
++  const processingRef = useRef(Boolean(options.isProcessing));
++  const wakeCbRef = useRef(onWakeWord);
++  const cmdCbRef = useRef(onCommand);
++  const restartTimerRef = useRef<number | null>(null);
++
++  ttsRef.current = Boolean(options.isTtsSpeaking);
++  processingRef.current = Boolean(options.isProcessing);
++  wakeCbRef.current = onWakeWord;
++  cmdCbRef.current = onCommand;
++
++  const applyState = useCallback((event: Parameters<typeof nextWakeLoopState>[1]) => {
++    stateRef.current = nextWakeLoopState(stateRef.current, event);
++    setState(stateRef.current);
++    return stateRef.current;
++  }, []);
++
++  const handleTranscript = useCallback(
++    (raw: string) => {
++      const text = String(raw ?? '').trim();
++      if (!text) return;
++      // Echo guard: never react to our own speech.
++      if (shouldPauseForEchoGuard(ttsRef.current)) return;
++      // A command is already running — do not stack another one.
++      if (processingRef.current) return;
++
++      const now = Date.now();
++      const inWindow =
++        stateRef.current === 'COMMAND_LISTENING' && isWithinCaptureWindow(now, wakeAtRef.current);
++
++      if (inWindow) {
++        // Already addressed by "Jarvis" — this utterance IS the command.
++        const { command } = detectWakeWord(text);
++        const finalText = command || text;
++        wakeAtRef.current = 0;
++        applyState('COMMAND_CAPTURED');
++        applyState('EXECUTION_DONE');
++        cmdCbRef.current?.(finalText);
++        return;
++      }
++
++      const detection = detectWakeWord(text);
++      if (!detection.hasWakeWord) return; // idle chatter — ignore
++      if (detection.command) {
++        applyState('WAKE_DETECTED');
++        applyState('COMMAND_CAPTURED');
++        applyState('EXECUTION_DONE');
++        wakeAtRef.current = 0;
++        cmdCbRef.current?.(detection.command);
++        return;
++      }
++      // Bare wake word: acknowledge and open the capture window.
++      wakeAtRef.current = now;
++      applyState('WAKE_DETECTED');
++      applyState('PROMPT_READY');
++      wakeCbRef.current?.();
++    },
++    [applyState],
++  );
++
++  const ingestTranscript = useCallback(
++    (text: string, isFinal = true) => {
++      if (!enabled) return;
++      if (!isFinal) return; // act on final transcripts only
++      handleTranscript(text);
++    },
++    [enabled, handleTranscript],
++  );
++
++  const teardown = useCallback(() => {
++    if (restartTimerRef.current !== null) {
++      window.clearTimeout(restartTimerRef.current);
++      restartTimerRef.current = null;
++    }
++    const rec = recRef.current;
++    recRef.current = null;
++    if (rec) {
++      rec.onresult = null;
++      rec.onerror = null;
++      rec.onend = null;
++      try {
++        rec.abort();
++      } catch {
++        // Already stopped.
++      }
++    }
++  }, []);
++
++  useEffect(() => {
++    if (!enabled) {
++      teardown();
++      stateRef.current = nextWakeLoopState(stateRef.current, 'STOP');
++      setState(stateRef.current);
++      return;
++    }
++
++    const Ctor = getRecognitionCtor();
++    if (!Ctor) {
++      setState('OFF');
++      setNotice('Hands-free wake word needs browser speech recognition.');
++      return;
++    }
++
++    setNotice(null);
++    let cancelled = false;
++
++    const openSession = () => {
++      if (cancelled) return;
++      const gap = computeRestartDelayMs(lastRestartRef.current, Date.now(), true);
++      if (!gap.allowed) {
++        restartTimerRef.current = window.setTimeout(openSession, gap.delayMs);
++        return;
++      }
++      lastRestartRef.current = Date.now();
++
++      const rec = new Ctor();
++      rec.continuous = true;
++      rec.interimResults = true;
++      rec.lang = lang;
++      rec.onresult = (event) => {
++        for (let i = event.resultIndex; i < event.results.length; i += 1) {
++          const result = event.results[i];
++          if (!result?.isFinal) continue;
++          handleTranscript(result[0]?.transcript ?? '');
++        }
++      };
++      rec.onerror = (event) => {
++        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
++          setNotice('Microphone permission blocked — wake word off.');
++        }
++      };
++      rec.onend = () => {
++        if (cancelled) return;
++        recRef.current = null;
++        restartTimerRef.current = window.setTimeout(openSession, 250);
++      };
++      recRef.current = rec;
++      try {
++        rec.start();
++        stateRef.current = nextWakeLoopState(stateRef.current, 'START');
++        setState(stateRef.current);
++      } catch {
++        // start() throws when a session is already live; the retry timer recovers.
++      }
++    };
++
++    openSession();
++
++    return () => {
++      cancelled = true;
++      teardown();
++      stateRef.current = 'OFF';
++      setState('OFF');
++      wakeAtRef.current = 0;
++    };
++  }, [enabled, lang, handleTranscript, teardown]);
++
++  // Expire the post-wake capture window if the user says nothing.
++  useEffect(() => {
++    if (!enabled) return;
++    const timer = window.setInterval(() => {
++      if (
++        stateRef.current === 'COMMAND_LISTENING' &&
++        !isWithinCaptureWindow(Date.now(), wakeAtRef.current)
++      ) {
++        wakeAtRef.current = 0;
++        stateRef.current = nextWakeLoopState(stateRef.current, 'EXECUTION_DONE');
++        setState(stateRef.current);
++      }
++    }, 1000);
++    return () => window.clearInterval(timer);
++  }, [enabled]);
++
++  const setEnabled = useCallback((next: boolean) => {
++    saveAlwaysWakeEnabled(next);
++    setEnabledState(next);
++    window.dispatchEvent(new CustomEvent('jarvis-wake-word-changed', { detail: { enabled: next } }));
++  }, []);
++
++  const toggle = useCallback(() => setEnabled(!enabled), [enabled, setEnabled]);
++
++  return {
++    enabled,
++    state,
++    statusLabel: getWakeLoopStatusLabel(state),
++    supported,
++    notice,
++    setEnabled,
++    toggle,
++    ingestTranscript,
++  };
++}
+diff --git a/src/types/jarvis.ts b/src/types/jarvis.ts
+index 794596e..e30d41a 100644
+--- a/src/types/jarvis.ts
++++ b/src/types/jarvis.ts
+@@ -451,6 +451,8 @@ export type JarvisActionType =
+   | 'ADD_NOTE'
+   | 'READ_NOTES'
+   | 'SET_ALARM'
++  | 'READ_ALARMS'
++  | 'REMOVE_ALARM'
+   | 'SET_TIMER'
+   | 'ADD_EVENT'
+   | 'OPEN_APP'
+@@ -515,6 +517,10 @@ export interface JarvisActionPlan {
+     preferenceValue?: string;
+     memoryCategory?: MemoryCategory;
+     forgetTarget?: string;
++    /** Spoken alarm identifier used by REMOVE_ALARM ("delete the gym alarm"). */
++    alarmLabelQuery?: string;
++    /** Direct alarm id when the workspace already resolved a unique match. */
++    alarmId?: string;
+     deviceControlTarget?:
+       | 'flashlight'
+       | 'volume'
+diff --git a/src/utils/commandCoverage.test.ts b/src/utils/commandCoverage.test.ts
+new file mode 100644
+index 0000000..37f890b
+--- /dev/null
++++ b/src/utils/commandCoverage.test.ts
+@@ -0,0 +1,190 @@
++/**
++ * Voice command coverage guard.
++ *
++ * Pins the measured offline-intent coverage of parseLocalCommand() so a regex
++ * edit can never silently drop support for a spoken command category, and so the
++ * confirmation gate on side-effecting actions can never be loosened by accident.
++ *
++ * Run locally:  npx tsx --test src/utils/commandCoverage.test.ts
++ */
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { parseLocalCommand } from './jarvisCommands';
++import type { JarvisActionPlan } from '../types/jarvis';
++
++const ctx = {
++  tasks: [
++    { id: 't1', text: 'buy milk', completed: false, priority: 'high', createdAt: '', dueDate: null },
++    { id: 't2', text: 'send report', completed: false, priority: 'medium', createdAt: '', dueDate: null },
++  ],
++  notes: [{ id: 'n1', title: 'Meeting', text: 'with vendor', createdAt: '', updatedAt: '' }],
++  alarms: [{ id: 'a1', label: 'Gym', hour: 6, minute: 30, enabled: true, daysLabel: 'Daily', createdAt: '' }],
++  timers: [],
++  preferences: [],
++  notifications: [
++    { id: 'x1', appName: 'WhatsApp', title: 'Rahul', text: 'hello', timestamp: '', isRead: false },
++  ],
++  now: new Date('2027-01-01T10:30:00'),
++} as any;
++
++/** Utterances that must resolve to a concrete device/workspace action offline. */
++const ACTIONABLE: Array<[string, string]> = [
++  // time & date
++  ['what time is it', 'TELL_TIME'],
++  ['kya time hua', 'TELL_TIME'],
++  ["what's today's date", 'TELL_DATE'],
++  ['aaj ki date kya hai', 'TELL_DATE'],
++  // alarms
++  ['set an alarm for 7:30 am', 'SET_ALARM'],
++  ['kal subah 7 baje alarm lagao', 'SET_ALARM'],
++  ['show my alarms', 'READ_ALARMS'],
++  ['delete the gym alarm', 'REMOVE_ALARM'],
++  // timers
++  ['set a timer for 10 minutes', 'SET_TIMER'],
++  // tasks
++  ['add a task to buy milk', 'ADD_TASK'],
++  ['mera ek task add karo office jaana hai', 'ADD_TASK'],
++  ['mujhe paani peena yaad dilao', 'ADD_TASK'],
++  ['show my tasks', 'READ_TASKS'],
++  ['complete task 1', 'COMPLETE_TASK'],
++  // notes
++  ['add note buy vegetables', 'ADD_NOTE'],
++  ['read my notes', 'READ_NOTES'],
++  // comms
++  ['call Rahul', 'CALL_CONTACT'],
++  ['call Rahul on whatsapp', 'WHATSAPP_CALL'],
++  ['video call Priya on whatsapp', 'WHATSAPP_VIDEO_CALL'],
++  ['whatsapp pe Rahul ko video call karo', 'WHATSAPP_VIDEO_CALL'],
++  ['send a message to Rahul saying I am on my way', 'DRAFT_MESSAGE'],
++  ['Rahul ko whatsapp bhejo meeting 5 min me', 'DRAFT_MESSAGE'],
++  ['answer the call', 'CALL_CONTROL'],
++  ['mute the call', 'CALL_CONTROL'],
++  ['unmute the call', 'CALL_CONTROL'],
++  ['silence the call', 'CALL_CONTROL'],
++  ['hang up', 'CALL_CONTROL'],
++  // device
++  ['turn on the flashlight', 'DEVICE_CONTROL'],
++  ['torch off', 'DEVICE_CONTROL'],
++  ['set volume to 50 percent', 'DEVICE_CONTROL'],
++  ['increase volume', 'DEVICE_CONTROL'],
++  ['turn on wifi', 'DEVICE_CONTROL'],
++  ['connect to wifi home_5g', 'DEVICE_CONTROL'],
++  ['enable bluetooth', 'DEVICE_CONTROL'],
++  ['turn on hotspot', 'DEVICE_CONTROL'],
++  ['reduce brightness', 'DEVICE_CONTROL'],
++  ['turn off mobile data', 'DEVICE_CONTROL'],
++  ['enable dnd', 'DEVICE_CONTROL'],
++  ['turn on do not disturb', 'DEVICE_CONTROL'],
++  // hardware
++  ['how much battery is left', 'HARDWARE_STATUS'],
++  ['ram usage', 'HARDWARE_STATUS'],
++  ['how many devices are connected to hotspot', 'HARDWARE_STATUS'],
++  // apps / web / nav
++  ['open youtube', 'OPEN_APP'],
++  ['whatsapp kholo', 'OPEN_APP'],
++  ['close youtube', 'CLOSE_APP'],
++  ['search for best wireless earbuds', 'SEARCH_WEB'],
++  ['go to memory center', 'NAVIGATE_TAB'],
++  // modes / memory
++  ['start coding mode', 'START_CODING_MODE'],
++  ['activate study mode', 'START_STUDY_MODE'],
++  ['start work mode', 'START_WORK_MODE'],
++  ['remember that my favourite colour is blue', 'SAVE_PREFERENCE'],
++  ['mera birthday 5 august hai', 'SAVE_PREFERENCE'],
++  ['forget that preference', 'FORGET_MEMORY'],
++  // music / notifications
++  ['play workout playlist', 'PLAY_MUSIC'],
++  ['read my notifications', 'READ_NOTIFICATIONS'],
++  ['any new messages?', 'READ_NOTIFICATIONS'],
++];
++
++/** Ambiguous / multi-step utterances that must delegate to the cloud model. */
++const MUST_DELEGATE = [
++  "what's the weather in Patna tomorrow",
++  'translate "thank you" into French',
++  'summarize this article',
++  'book me a table at 8pm',
++  'if battery is below 20 percent turn on battery saver and tell me',
++  'add milk and eggs to my grocery list and set a reminder for tonight',
++  'who won the last world cup',
++  'write me a python script to rename all files in a folder',
++];
++
++/** Actions that mutate the real world and therefore must always be gated. */
++const MUST_REQUIRE_CONFIRMATION = [
++  'CALL_CONTACT',
++  'WHATSAPP_CALL',
++  'WHATSAPP_VIDEO_CALL',
++  'DRAFT_MESSAGE',
++  'CONFIRM_SHUTDOWN',
++  'CONFIRM_CLEAR_TASKS',
++  'CONFIRM_CLEAR_NOTES',
++  'CONFIRM_DANGEROUS_ACTION',
++];
++
++test(`${ACTIONABLE.length} spoken commands resolve to a concrete offline action`, () => {
++  const failures: string[] = [];
++  for (const [utterance, expected] of ACTIONABLE) {
++    const plan: JarvisActionPlan | null = parseLocalCommand(utterance, ctx);
++    if (!plan) {
++      failures.push(`MISS  "${utterance}" (expected ${expected})`);
++    } else if (plan.actionType !== expected) {
++      failures.push(`WRONG "${utterance}" -> ${plan.actionType} (expected ${expected})`);
++    }
++  }
++  assert.deepEqual(failures, [], failures.join('\n'));
++});
++
++test('ambiguous and multi-step commands are delegated to Gemini (return null)', () => {
++  const failures: string[] = [];
++  for (const utterance of MUST_DELEGATE) {
++    const plan = parseLocalCommand(utterance, ctx);
++    if (plan && plan.actionType !== 'SPEAK_ONLY') {
++      failures.push(`OVERMATCH "${utterance}" -> ${plan.actionType}`);
++    }
++  }
++  assert.deepEqual(failures, [], failures.join('\n'));
++});
++
++test('offline action coverage stays at or above 80%', () => {
++  let actions = 0;
++  let speechOnly = 0;
++  for (const [utterance] of ACTIONABLE) {
++    const plan = parseLocalCommand(utterance, ctx);
++    if (plan && plan.actionType !== 'SPEAK_ONLY') actions += 1;
++    else if (plan) speechOnly += 1;
++  }
++  const pct = (actions / ACTIONABLE.length) * 100;
++  assert.ok(
++    pct >= 80,
++    `coverage dropped to ${pct.toFixed(1)}% (actions=${actions}, speakOnly=${speechOnly}, total=${ACTIONABLE.length})`,
++  );
++});
++
++test('every side-effecting action keeps requiresConfirmation=true', () => {
++  const violations: string[] = [];
++  for (const [utterance] of ACTIONABLE) {
++    const plan = parseLocalCommand(utterance, ctx);
++    if (plan && MUST_REQUIRE_CONFIRMATION.includes(plan.actionType) && !plan.requiresConfirmation) {
++      violations.push(`UNCONFIRMED "${utterance}" -> ${plan.actionType}`);
++    }
++  }
++  assert.deepEqual(violations, [], violations.join('\n'));
++});
++
++test('wake-word prefix never changes the parsed action', () => {
++  for (const utterance of ['open youtube', 'turn on the flashlight', 'call Rahul']) {
++    const bare = parseLocalCommand(utterance, ctx);
++    const addressed = parseLocalCommand(`Jarvis, ${utterance}`, ctx);
++    assert.ok(bare && addressed);
++    assert.equal(addressed!.actionType, bare!.actionType, `"${utterance}" parsed differently with prefix`);
++  }
++});
++
++test('locally parsed recipients never absorb connector phrases (anti-misdelivery)', () => {
++  const plan = parseLocalCommand('Rahul ko whatsapp bhejo I am late', ctx);
++  assert.ok(plan);
++  assert.equal(plan!.actionType, 'DRAFT_MESSAGE');
++  assert.equal(plan!.payload?.recipient, 'Rahul');
++  assert.equal(plan!.payload?.messageBody, 'I am late');
++});
+diff --git a/src/utils/jarvisCommands.ts b/src/utils/jarvisCommands.ts
+index 5982097..e82e49d 100644
+--- a/src/utils/jarvisCommands.ts
++++ b/src/utils/jarvisCommands.ts
+@@ -434,6 +434,87 @@ export function parseVoiceConfirmationCommand(rawInput: string): 'confirm' | 'ca
+   return null;
+ }
+ 
++/**
++ * Anti-misdelivery guard for locally parsed recipients. A spoken body connector
++ * ("… Rahul ko bolo ki …") can otherwise be swallowed into the recipient slot and
++ * the message delivered to the wrong chat, so anything that looks like a phrase
++ * rather than a name is refused and delegated to the cloud model instead.
++ */
++const RECIPIENT_STOPWORDS = new Set([
++  'to',
++  'the',
++  'a',
++  'an',
++  'this',
++  'that',
++  'my',
++  'your',
++  'his',
++  'her',
++  'now',
++  'please',
++  'message',
++  'messages',
++  'msg',
++  'text',
++  'whatsapp',
++  'telegram',
++  'email',
++  'sms',
++  'and',
++  'with',
++  'for',
++  'about',
++  'from',
++  'again',
++  'later',
++  'today',
++  'tomorrow',
++  'ko',
++  'ki',
++  'ka',
++  'ke',
++  'se',
++  'me',
++  'mein',
++  'paro',
++  'bolo',
++  'bol',
++  'bhejo',
++  'bhej',
++  'bhejna',
++  'karo',
++  'kar',
++  'do',
++  'de',
++  'dijiye',
++  'main',
++  'tum',
++  'aap',
++  'ye',
++  'wo',
++  'woh',
++  'sab',
++  'kuch',
++  'baat',
++  'reply',
++  'say',
++  'saying',
++  'that',
++]);
++
++export function isPlausibleRecipient(raw: string): boolean {
++  const clean = String(raw ?? '').trim();
++  if (clean.length < 2 || clean.length > 40) return false;
++  const tokens = clean
++    .toLowerCase()
++    .replace(/[^a-z0-9+\s]/g, ' ')
++    .split(/\s+/)
++    .filter(Boolean);
++  if (tokens.length === 0 || tokens.length > 3) return false;
++  return !tokens.some((token) => RECIPIENT_STOPWORDS.has(token));
++}
++
+ export function getContactInitials(name: string): string {
+   const clean = name.trim();
+   if (!clean) return '?';
+@@ -765,6 +846,38 @@ export function parseLocalCommand(
+     };
+   }
+ 
++  // Natural statements of fact are stored without needing "remember that …":
++  //   "my birthday is 5 august"  /  "mera birthday 5 august hai"
++  // Action verbs and question words are rejected so this can never hijack a
++  // task/alarm/device command.
++  const MEMORY_GUARD =
++    /\b(add|karo|kar|karna|banao|set|call|dial|message|msg|bhejo|bhej|send|open|kholo|chalao|close|delete|remove|cancel|show|read|list|suno|sunao|dikhao|play|timer|alarm|task|kaam|reminder|note|battery|wifi|hotspot|bluetooth|torch|flashlight)\b|^(?:.*\b)?(kya|kab|kaise|kitna|kitne|kaun|kyun|why|what|when|where|who|how|many|much)\b/i;
++  const implicitPrefMatch =
++    command.match(/^(?:my|mera|meri|mere)\s+([a-zA-Zऀ-ॿ]{3,20})\s+(?:is\s+(.+)|(.+?)\s+hai)$/i);
++  if (implicitPrefMatch && !MEMORY_GUARD.test(lower)) {
++    const prefKey = implicitPrefMatch[1].trim();
++    const prefValue = (implicitPrefMatch[2] ?? implicitPrefMatch[3] ?? '').trim();
++    if (prefKey && prefValue) {
++      const key = prefKey.charAt(0).toUpperCase() + prefKey.slice(1);
++      const sensitivity = containsSensitiveMemoryContent(key, prefValue);
++      return {
++        acknowledgement: 'Noted.',
++        intendedAction: `Storing "${key}" in long-term memory.`,
++        resultText: `Saved ${key}: ${prefValue}.`,
++        actionType: 'SAVE_PREFERENCE',
++        requiresConfirmation: sensitivity.sensitive,
++        confirmationPrompt: sensitivity.sensitive
++          ? `Store sensitive information "${key}"? ${sensitivity.reason || ''}`.trim()
++          : undefined,
++        payload: {
++          preferenceKey: key,
++          preferenceValue: prefValue,
++          memoryCategory: inferMemoryCategory(key, prefValue),
++        },
++      };
++    }
++  }
++
+   const forgetMatch = command.match(/^forget(?:\s+this|\s+that|\s+preference|\s+memory)?[\s:,-]*(.*)$/i);
+   if (forgetMatch && !lower.startsWith('forget network')) {
+     const target = (forgetMatch[1] ?? '').trim();
+@@ -791,7 +904,12 @@ export function parseLocalCommand(
+       payload: { callControlAction: 'answer' },
+     };
+   }
+-  if (/^(?:mute)$/i.test(lower) || /(mute call|mute mic|call mute|mic mute)/i.test(lower)) {
++  if (
++    /^(?:mute|silence)$/i.test(lower) ||
++    /\b(?:mute|silence)\s+(?:the\s+|my\s+)?(?:call|mic|microphone|phone)\b/i.test(lower) ||
++    /\b(?:call|mic)\s+(?:mute|muted|silent)\b/i.test(lower) ||
++    /\bcall\s+chup\s+(?:karo|kar)\b/i.test(lower)
++  ) {
+     return {
+       acknowledgement: 'Right away.',
+       intendedAction: 'Muting call microphone.',
+@@ -801,7 +919,12 @@ export function parseLocalCommand(
+       payload: { callControlAction: 'mute' },
+     };
+   }
+-  if (/^(?:unmute)$/i.test(lower) || /(unmute call|unmute mic|call unmute|mic unmute)/i.test(lower)) {
++  if (
++    /^(?:unmute)$/i.test(lower) ||
++    /\bunmute\s+(?:the\s+|my\s+)?(?:call|mic|microphone|phone)\b/i.test(lower) ||
++    /\b(?:call|mic)\s+unmute\b/i.test(lower) ||
++    /\bcancel\s+mute\b/i.test(lower)
++  ) {
+     return {
+       acknowledgement: 'Right away.',
+       intendedAction: 'Unmuting call microphone.',
+@@ -918,12 +1041,31 @@ export function parseLocalCommand(
+   }
+ 
+   // Messaging (WhatsApp / SMS / Telegram / Email) — ALWAYS require confirmation
+-  const sendMsgMatch = command.match(
+-    /^(?:whatsapp(?:\s+message)?(?:\s+to)?|message|send(?:\s+whatsapp)?(?:\s+message)?(?:\s+to)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i,
+-  );
+-  if (sendMsgMatch) {
+-    const recipient = sendMsgMatch[1].trim();
+-    const body = sendMsgMatch[2].trim();
++  const sendBodyMatch =
++    command.match(
++      /^(?:whatsapp(?:\s+message)?(?:\s+to)?|message|send(?:\s+whatsapp)?(?:\s+message)?(?:\s+to)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i,
++    ) ??
++    // Natural phrasing: "send a message to Rahul saying I am late".
++    command.match(
++      /^send\s+(?:a\s+|the\s+)?(?:whatsapp\s+|text\s+)?(?:message|msg|text)?\s+to\s+([a-zA-Z0-9 ]+?)\s+(?:saying(?:\s+that)?|that)\s+(.+)$/i,
++    ) ??
++    // Hinglish with connector: "message Rahul ki main late hoon".
++    command.match(
++      /^message\s+([a-zA-Z0-9 ]+?)\s+(?:bolo\s+ki|bol\s+ki|ki)\s+(.+)$/i,
++    ) ??
++    // Hinglish verb-final: "Rahul ko whatsapp bhejo meeting 5 minute me".
++    command.match(
++      /^(.+?)\s+ko\s+(?:whatsapp\s+|msg\s+|message\s+|sms\s+)?(?:bhejo|bhej\s+(?:do|de)|bhej)\s+(.+)$/i,
++    );
++  const resolvedSend = sendBodyMatch
++    ? {
++        recipient: sendBodyMatch[1].replace(/^whatsapp\s+(?:pe|par|on)\s+/i, '').trim(),
++        body: sendBodyMatch[2].trim(),
++      }
++    : null;
++  if (resolvedSend && isPlausibleRecipient(resolvedSend.recipient)) {
++    const recipient = resolvedSend.recipient;
++    const body = resolvedSend.body;
+     return {
+       acknowledgement: 'Certainly.',
+       intendedAction: `Preparing WhatsApp message to ${recipient}.`,
+@@ -1042,8 +1184,13 @@ export function parseLocalCommand(
+     }
+   }
+ 
+-  // Device Control: Notifications
+-  if (/(disable notifications|mute notifications|notifications off|dnd on)/i.test(lower)) {
++  // Device Control: Notifications / Do Not Disturb
++  if (
++    /(disable notifications|mute notifications|notifications off|dnd on|dnd mode|do not disturb|enable dnd|turn on dnd|start dnd|silence notifications|pause notifications|stop notifications)/i.test(
++      lower,
++    ) &&
++    !/(?:dnd|disturb)\s+(?:off|disable|band|stop|cancel)/i.test(lower)
++  ) {
+     return {
+       acknowledgement: 'Certainly.',
+       intendedAction: 'Silencing non-critical notifications.',
+@@ -1053,7 +1200,11 @@ export function parseLocalCommand(
+       payload: { deviceControlTarget: 'notifications', deviceControlAction: 'off' },
+     };
+   }
+-  if (/(enable notifications|unmute notifications|notifications on)/i.test(lower)) {
++  if (
++    /(enable notifications|unmute notifications|notifications on|dnd off|do not disturb off|disable dnd|turn off dnd|turn off do not disturb|allow notifications|resume notifications)/i.test(
++      lower,
++    )
++  ) {
+     return {
+       acknowledgement: 'Certainly.',
+       intendedAction: 'Re-enabling incoming notifications.',
+@@ -1401,7 +1552,33 @@ export function parseLocalCommand(
+     }
+   }
+ 
+-  if (/(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks|today'?s agenda|show agenda)/i.test(lower)) {
++  // Hinglish task phrasing: "mera ek task add karo office jaana hai",
++  // "office jaana ka reminder de do", "mujhe paani peena yaad dilao".
++  const hinglishTaskMatch =
++    command.match(
++      /^(?:mera|meri|mere|mujhe)?\s*(?:ek|ak)?\s*(?:task|kaam|kam|reminder|yaadni)\s+(?:add|daal|dalo|daalo|banao|dale)\s+(?:karo|do|de|dijiye)\s+(.+)$/i,
++    ) ??
++    command.match(
++      /^(.+?)\s+(?:ka|ki|ke)\s+(?:task|kaam|reminder)\s+(?:add\s+)?(?:karo|do|banao)$/i,
++    ) ??
++    command.match(/^mujhe\s+(.+?)\s+yaad\s+(?:dilao|dila\s*do|karao|karva\s*do)$/i);
++  if (hinglishTaskMatch && hinglishTaskMatch[1].trim()) {
++    const taskText = hinglishTaskMatch[1].trim();
++    return {
++      acknowledgement: 'Certainly.',
++      intendedAction: `Adding "${taskText}" to your productivity list.`,
++      resultText: 'Task saved and prioritized.',
++      actionType: 'ADD_TASK',
++      requiresConfirmation: false,
++      payload: { taskText },
++    };
++  }
++
++  if (
++    /(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks|today'?s agenda|show agenda|task list|list (?:of )?tasks|mere task kya)/i.test(
++      lower,
++    )
++  ) {
+     const pending = ctx.tasks.filter((t) => !t.completed);
+     if (pending.length === 0) {
+       return {
+@@ -1472,6 +1649,54 @@ export function parseLocalCommand(
+ 
+   // Alarm (English + Hinglish "alarm laga do", "kal subah 7 baje alarm laga do")
+   if (lower.includes('alarm')) {
++    // List alarms: "show my alarms", "what alarms do I have", "alarm list dekho".
++    if (
++      /(show|list|read|what are|which|dekh|batao|check|mere|my)\s*(my)?\s*(active)?\s*alarms?/i.test(
++        lower,
++      ) &&
++      !/(delete|remove|cancel|turn off|off|band|silence|snooze)/i.test(lower)
++    ) {
++      const active = ctx.alarms.filter((a) => a.enabled);
++      const summary = active.length
++        ? active
++            .slice(0, 5)
++            .map((a, i) => `${i + 1}. ${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
++            .join(' ')
++        : 'No active alarms are scheduled.';
++      return {
++        acknowledgement: 'Here is your briefing.',
++        intendedAction: 'Reading scheduled alarms.',
++        resultText:
++          active.length === 0
++            ? 'No active alarms are scheduled.'
++            : `You have ${active.length} active ${active.length === 1 ? 'alarm' : 'alarms'}. ${summary}`,
++        actionType: 'READ_ALARMS',
++        requiresConfirmation: false,
++      };
++    }
++
++    // Delete/cancel: "delete the gym alarm", "cancel my 6 am alarm", "alarm band karo".
++    if (/(delete|remove|cancel|turn off|disable|band|hatao|delete\s+kar)/i.test(lower)) {
++      const parsedTarget = parseAlarmTime(command);
++      const labelGuess = command
++        .replace(/(delete|remove|cancel|turn off|disable|band|hatao|alarm|kar(?:o|do)?|meri|mera|the|my|please)/gi, '')
++        .replace(/[^a-zA-Z0-9 ]/g, ' ')
++        .replace(/\s+/g, ' ')
++        .trim();
++      return {
++        acknowledgement: 'Right away.',
++        intendedAction: 'Removing the requested alarm.',
++        resultText: 'Alarm cancelled.',
++        actionType: 'REMOVE_ALARM',
++        requiresConfirmation: false,
++        payload: {
++          alarmLabelQuery: labelGuess || undefined,
++          alarmHour: parsedTarget?.hour,
++          alarmMinute: parsedTarget?.minute,
++        },
++      };
++    }
++
+     const parsed = parseAlarmTime(command);
+     if (!parsed) {
+       return {
+@@ -1523,7 +1748,11 @@ export function parseLocalCommand(
+   }
+ 
+   // Notifications
+-  if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|read unread notifications|read latest messages|notifications)/i.test(lower)) {
++  if (
++    /(read notifications|any notifications|check notifications|show notifications|read my notifications|read unread notifications|read latest messages|notifications|any new messages|new messages|unread messages|latest messages|check (?:my )?messages|whatsapp messages|koi naya message|naye messages)/i.test(
++      lower,
++    )
++  ) {
+     const unread = ctx.notifications.filter((n) => n.unread);
+     if (unread.length === 0) {
+       return {
+diff --git a/src/utils/wakeWordEngine.test.ts b/src/utils/wakeWordEngine.test.ts
+index 5d98bb4..432ab89 100644
+--- a/src/utils/wakeWordEngine.test.ts
++++ b/src/utils/wakeWordEngine.test.ts
+@@ -2,11 +2,15 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import {
+   ALWAYS_WAKE_RESTART_THROTTLE_MS,
++  COMMAND_CAPTURE_WINDOW_MS,
+   RESTART_MIN_DELAY_MS,
+   computeRestartDelayMs,
++  detectWakeWord,
+   getWakeLoopStatusLabel,
++  isWithinCaptureWindow,
+   nextWakeLoopState,
+   shouldPauseForEchoGuard,
++  tokenMatchesWakeWord,
+ } from './wakeWordEngine';
+ 
+ test('wake-word state machine loops IDLE_LISTENING -> WAKE_WORD_DETECTED -> COMMAND_LISTENING -> EXECUTING -> IDLE_LISTENING', () => {
+@@ -46,3 +50,44 @@ test('restart throttle enforces >= 500ms min delay and >= 2000ms for Always Wake
+   assert.equal(shouldPauseForEchoGuard(true), true);
+   assert.equal(shouldPauseForEchoGuard(false), false);
+ });
++
++test('detectWakeWord finds "jarvis" anywhere and returns the spoken command', () => {
++  assert.deepEqual(detectWakeWord('Jarvis, open YouTube'), {
++    hasWakeWord: true,
++    command: 'open youtube',
++    wakeTokenIndex: 0,
++  });
++  assert.equal(detectWakeWord('hey jarris turn on the torch').hasWakeWord, true);
++  assert.equal(detectWakeWord('turn on wifi jarvis').command, 'turn on wifi');
++  assert.equal(detectWakeWord('open the notes app').hasWakeWord, false);
++  assert.equal(detectWakeWord('open the notes app').command, '');
++  assert.equal(detectWakeWord('this service is great').hasWakeWord, false);
++});
++
++test('bare wake word yields an empty command so the app enters COMMAND_LISTENING', () => {
++  assert.deepEqual(
++    { has: detectWakeWord('Jarvis').hasWakeWord, cmd: detectWakeWord('Jarvis').command },
++    { has: true, cmd: '' },
++  );
++  assert.deepEqual(
++    { has: detectWakeWord('hey Jarvis!').hasWakeWord, cmd: detectWakeWord('hey Jarvis!').command },
++    { has: true, cmd: '' },
++  );
++});
++
++test('tokenMatchesWakeWord tolerates common STT mis-hearings but not unrelated words', () => {
++  assert.equal(tokenMatchesWakeWord('jarvis'), true);
++  assert.equal(tokenMatchesWakeWord('jervis'), true);
++  assert.equal(tokenMatchesWakeWord('jarvi'), true);
++  assert.equal(tokenMatchesWakeWord('survive'), false);
++  assert.equal(tokenMatchesWakeWord('service'), false);
++  assert.equal(tokenMatchesWakeWord('gen'), false);
++});
++
++test('post-wake command capture window expires after COMMAND_CAPTURE_WINDOW_MS', () => {
++  const wakeAt = 100_000;
++  assert.equal(isWithinCaptureWindow(wakeAt + 100, wakeAt), true);
++  assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS, wakeAt), true);
++  assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS + 1, wakeAt), false);
++  assert.equal(isWithinCaptureWindow(50, 0), false);
++});
+diff --git a/src/utils/wakeWordEngine.ts b/src/utils/wakeWordEngine.ts
+index ccb23dc..8c28434 100644
+--- a/src/utils/wakeWordEngine.ts
++++ b/src/utils/wakeWordEngine.ts
+@@ -16,6 +16,108 @@ export interface QueuedVoiceCommand {
+   capturedAtIso: string;
+ }
+ 
++/**
++ * How long (ms) the assistant stays in COMMAND_LISTENING after hearing the wake
++ * word before it drops back to IDLE_LISTENING without executing anything.
++ */
++export const COMMAND_CAPTURE_WINDOW_MS = 6000;
++
++/**
++ * Accepted wake tokens. STT frequently mis-hears "Jarvis", so the matcher below
++ * also allows a single-character edit distance for tokens of length >= 5.
++ */
++export const WAKE_WORD_VARIANTS: string[] = [
++  'jarvis',
++  'jervis',
++  'jarvi',
++  'jervish',
++  'jervais',
++  'jarbis',
++  'charvis',
++];
++
++/**
++ * Lead-in particles that may precede the wake word and are not part of the
++ * spoken command ("hey jarvis", "ok jarvis", "yes jarvis").
++ */
++const WAKE_LEAD_PARTICLES = new Set(['hey', 'hi', 'ok', 'o', 'yes', 'hello', 'are']);
++
++/** Lowercase and strip punctuation so token matching is punctuation-agnostic. */
++export function normalizeWakeText(text: string): string {
++  return String(text ?? '')
++    .toLowerCase()
++    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
++    .replace(/\s+/g, ' ')
++    .trim();
++}
++
++/** Iterative Levenshtein distance (O(m*n) time, O(n) space). */
++export function wakeEditDistance(a: string, b: string): number {
++  if (a === b) return 0;
++  if (!a.length) return b.length;
++  if (!b.length) return a.length;
++  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
++  for (let i = 1; i <= a.length; i += 1) {
++    const curr = [i];
++    for (let j = 1; j <= b.length; j += 1) {
++      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
++      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
++    }
++    prev = curr;
++  }
++  return prev[b.length];
++}
++
++/** True when a single transcript token is close enough to be the wake word. */
++export function tokenMatchesWakeWord(token: string): boolean {
++  const clean = token.trim().toLowerCase();
++  if (!clean) return false;
++  if (WAKE_WORD_VARIANTS.includes(clean)) return true;
++  if (clean.length < 5) return false;
++  return WAKE_WORD_VARIANTS.some((variant) => wakeEditDistance(clean, variant) <= 1);
++}
++
++export interface WakeDetection {
++  /** True when the transcript contains the wake word somewhere. */
++  hasWakeWord: boolean;
++  /** Spoken command left after the wake token (may be empty for bare "Jarvis"). */
++  command: string;
++  /** Normalized token index of the wake word, or -1. */
++  wakeTokenIndex: number;
++}
++
++/**
++ * Detects the wake word anywhere in a transcript (not only at position 0, which
++ * is what stripWakeWord() does for typed input) and returns the remainder.
++ */
++export function detectWakeWord(rawText: string): WakeDetection {
++  const normalized = normalizeWakeText(rawText);
++  if (!normalized) return { hasWakeWord: false, command: '', wakeTokenIndex: -1 };
++  const tokens = normalized.split(' ');
++  for (let i = 0; i < tokens.length; i += 1) {
++    if (!tokenMatchesWakeWord(tokens[i])) continue;
++    const before = tokens.slice(0, i).join(' ').trim();
++    const after = tokens.slice(i + 1).join(' ').trim();
++    // "hey jarvis open wifi" / "jarvis open wifi" -> command follows the wake word.
++    if (!before || WAKE_LEAD_PARTICLES.has(before) || after) {
++      return { hasWakeWord: true, command: after, wakeTokenIndex: i };
++    }
++    // "turn on wifi, jarvis" -> wake trails the command.
++    return { hasWakeWord: true, command: before, wakeTokenIndex: i };
++  }
++  return { hasWakeWord: false, command: '', wakeTokenIndex: -1 };
++}
++
++/** True when `nowMs` is still inside the post-wake command capture window. */
++export function isWithinCaptureWindow(
++  nowMs: number,
++  wakeAtMs: number,
++  windowMs: number = COMMAND_CAPTURE_WINDOW_MS,
++): boolean {
++  if (!wakeAtMs) return false;
++  return nowMs - wakeAtMs >= 0 && nowMs - wakeAtMs <= windowMs;
++}
++
+ export function getWakeLoopStatusLabel(state: WakeWordLoopState, queuedText?: string | null): string {
+   if (queuedText) {
+     return `Queued: ${queuedText}`;
+diff --git a/vite.config.ts b/vite.config.ts
+index 8f86cd0..e146fdb 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -39,6 +39,10 @@ export default defineConfig(() => {
+       hmr: process.env.DISABLE_HMR !== 'true',
+       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
+       watch: process.env.DISABLE_HMR === 'true' ? null : {},
++      // Sandbox/preview hosts (e.g. 3000-xxxx.e2b.app) are not localhost, so Vite's
++      // default host check returns 403. The leading-dot entry allows any subdomain of
++      // that domain only; localhost/127.0.0.1 remain allowed automatically.
++      allowedHosts: ['.e2b.app'],
+     },
+   };
+ });

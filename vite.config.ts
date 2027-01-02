@@ -39,6 +39,10 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Sandbox/preview hosts (e.g. 3000-xxxx.e2b.app) are not localhost, so Vite's
+      // default host check returns 403. The leading-dot entry allows any subdomain of
+      // that domain only; localhost/127.0.0.1 remain allowed automatically.
+      allowedHosts: ['.e2b.app'],
     },
   };
 });

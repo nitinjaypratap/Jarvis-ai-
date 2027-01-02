@@ -451,6 +451,8 @@ export type JarvisActionType =
   | 'ADD_NOTE'
   | 'READ_NOTES'
   | 'SET_ALARM'
+  | 'READ_ALARMS'
+  | 'REMOVE_ALARM'
   | 'SET_TIMER'
   | 'ADD_EVENT'
   | 'OPEN_APP'
@@ -515,6 +517,10 @@ export interface JarvisActionPlan {
     preferenceValue?: string;
     memoryCategory?: MemoryCategory;
     forgetTarget?: string;
+    /** Spoken alarm identifier used by REMOVE_ALARM ("delete the gym alarm"). */
+    alarmLabelQuery?: string;
+    /** Direct alarm id when the workspace already resolved a unique match. */
+    alarmId?: string;
     deviceControlTarget?:
       | 'flashlight'
       | 'volume'
