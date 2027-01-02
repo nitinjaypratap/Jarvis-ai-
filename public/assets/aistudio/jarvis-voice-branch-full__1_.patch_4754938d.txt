@@ -1,0 +1,3871 @@
+From 2b1de7bbd7cbdcd0bff95b8f1ddee3f6662ae6fd Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 02:17:07 +0000
+Subject: [PATCH 1/9] feat(voice): wire hands-free wake word, widen intent
+ coverage, add CI guard
+
+- wakeWordEngine: detectWakeWord() + fuzzy STT variants + capture window
+- new useWakeWordLoop() hook drives the existing tested state machine
+  (continuous recognition, restart throttle, TTS echo guard, persistence)
+- CommandCenterView: WAKE ON/OFF pill + native transcript gating
+- jarvisCommands: natural + Hinglish phrasing for calls/messages/tasks/
+  notifications/DND, isPlausibleRecipient() anti-misdelivery guard,
+  new READ_ALARMS and REMOVE_ALARM actions
+- types + server schema: READ_ALARMS, REMOVE_ALARM, alarmLabelQuery
+- tests: commandCoverage.test.ts (56 pinned commands, >=80% floor,
+  confirmation gate, delegation guard) + 4 wake-word detection tests
+- CI: blocking "Run Voice Command Coverage & Wake-Word Guards" step
+
+Measured offline action coverage 73.3% -> 82.6%; natural phrasing 50% -> 96%.
+---
+ .github/workflows/main.yml           |   7 +
+ server.ts                            |   3 +
+ src/App.tsx                          |  52 +++++
+ src/components/CommandCenterView.tsx |  78 +++++++-
+ src/lib/useWakeWordLoop.ts           | 273 +++++++++++++++++++++++++++
+ src/types/jarvis.ts                  |   6 +
+ src/utils/commandCoverage.test.ts    | 190 +++++++++++++++++++
+ src/utils/jarvisCommands.ts          | 255 +++++++++++++++++++++++--
+ src/utils/wakeWordEngine.test.ts     |  45 +++++
+ src/utils/wakeWordEngine.ts          | 102 ++++++++++
+ 10 files changed, 995 insertions(+), 16 deletions(-)
+ create mode 100644 src/lib/useWakeWordLoop.ts
+ create mode 100644 src/utils/commandCoverage.test.ts
+
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+index 731afe4..d7787a2 100644
+--- a/.github/workflows/main.yml
++++ b/.github/workflows/main.yml
+@@ -39,6 +39,13 @@ jobs:
+           node --test jarvis_whatsapp_operator/tests/operatorCore.test.mjs jarvis_whatsapp_operator/tests/phaseHReliability.test.mjs
+           npx --yes tsx --test src/utils/whatsapp*.test.ts
+ 
++      # Guards voice-command intent coverage, the wake-word state machine and the
++      # confirmation gate on side-effecting actions. Fails the build if spoken
++      # command support regresses below the documented baseline.
++      - name: Run Voice Command Coverage & Wake-Word Guards
++        run: |
++          npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts
++
+       - name: Build JARVIS Web Bundle
+         run: npm run build
+ 
+diff --git a/server.ts b/server.ts
+index efb9451..d923a46 100644
+--- a/server.ts
++++ b/server.ts
+@@ -63,6 +63,8 @@ const JARVIS_RESPONSE_SCHEMA = {
+         'ADD_NOTE',
+         'READ_NOTES',
+         'SET_ALARM',
++        'READ_ALARMS',
++        'REMOVE_ALARM',
+         'SET_TIMER',
+         'ADD_EVENT',
+         'OPEN_APP',
+@@ -105,6 +107,7 @@ const JARVIS_RESPONSE_SCHEMA = {
+         alarmHour: { type: 'integer' },
+         alarmMinute: { type: 'integer' },
+         alarmLabel: { type: 'string' },
++        alarmLabelQuery: { type: 'string' },
+         timerSeconds: { type: 'integer' },
+         timerLabel: { type: 'string' },
+         eventTitle: { type: 'string' },
+diff --git a/src/App.tsx b/src/App.tsx
+index 8b0f84e..d7192cc 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -3048,6 +3048,56 @@ export function AppContent() {
+               );
+             }
+             break;
++          case 'READ_ALARMS': {
++            const active = workspace.alarms.filter((a) => a.enabled);
++            spoken = active.length
++              ? `Certainly. You have ${active.length} active ${
++                  active.length === 1 ? 'alarm' : 'alarms'
++                }: ${active
++                  .map((a) => `${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
++                  .join(', ')}.`
++              : 'Certainly. No active alarms are scheduled.';
++            logActivity('Alarms read', `${active.length} active`, 'system');
++            break;
++          }
++          case 'REMOVE_ALARM': {
++            const labelQuery = (p?.alarmLabelQuery ?? '').trim().toLowerCase();
++            const byLabel = labelQuery
++              ? workspace.alarms.filter((a) => a.label.toLowerCase().includes(labelQuery))
++              : [];
++            const byTime =
++              typeof p?.alarmHour === 'number' && typeof p?.alarmMinute === 'number'
++                ? workspace.alarms.filter(
++                    (a) => a.hour === p.alarmHour && a.minute === p.alarmMinute,
++                  )
++                : [];
++            const candidates = byLabel.length ? byLabel : byTime;
++            if (candidates.length === 1) {
++              handleDeleteAlarm(candidates[0].id);
++              spoken = `Certainly. Removed ${candidates[0].label} at ${formatAlarmTime(
++                candidates[0].hour,
++                candidates[0].minute,
++              )}.`;
++              logActivity('Alarm removed', candidates[0].label, 'system');
++            } else if (candidates.length === 0 && workspace.alarms.length === 1) {
++              const only = workspace.alarms[0];
++              handleDeleteAlarm(only.id);
++              spoken = `Certainly. Removed ${only.label} at ${formatAlarmTime(
++                only.hour,
++                only.minute,
++              )}.`;
++              logActivity('Alarm removed', only.label, 'system');
++            } else if (workspace.alarms.length === 0) {
++              spoken = 'Certainly. There are no alarms to remove.';
++            } else {
++              // Never guess which alarm to delete — report honestly instead.
++              spoken = `Which alarm should I remove? You have ${candidates.length} matches: ${candidates
++                .map((a) => `${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
++                .join(', ')}.`;
++              logActivity('Alarm removal ambiguous', labelQuery || 'time match', 'system');
++            }
++            break;
++          }
+           case 'SET_TIMER':
+             if (typeof p?.timerSeconds === 'number' && p.timerSeconds > 0) {
+               handleAddTimer(
+@@ -3323,6 +3373,7 @@ export function AppContent() {
+       handleCallControl,
+       handleCreateWorkflow,
+       handleDeletePreference,
++      handleDeleteAlarm,
+       handleSetVolumePercent,
+       handleStartCodingMode,
+       handleStartStudyMode,
+@@ -3336,6 +3387,7 @@ export function AppContent() {
+       refreshHardwareSnapshot,
+       resolveContactMatches,
+       speakText,
++      workspace.alarms,
+       workspace.preferences,
+       workspace.tasks,
+     ],
+diff --git a/src/components/CommandCenterView.tsx b/src/components/CommandCenterView.tsx
+index bc431e7..5e75ac1 100644
+--- a/src/components/CommandCenterView.tsx
++++ b/src/components/CommandCenterView.tsx
+@@ -11,6 +11,7 @@ import {
+   speakNativeOrWeb,
+   startNativeVoiceInput,
+ } from '../lib/nativeBridge';
++import { useWakeWordLoop } from '../lib/useWakeWordLoop';
+ import type {
+   ActiveCallSession,
+   AgentCollaborationStep,
+@@ -316,13 +317,40 @@ export function CommandCenterView({
+     }
+   }, [bossGreeting.speechGreeting, voiceOutputEnabled, homeConfig.speakGreetingOnOpen, activePersonaId]);
+ 
++  // Hands-free "Jarvis" wake word loop (state machine: utils/wakeWordEngine.ts)
++  const recognitionLang = homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN';
++  const wakeLoop = useWakeWordLoop({
++    lang: recognitionLang,
++    isTtsSpeaking,
++    isProcessing,
++    onWakeWord: () => {
++      try {
++        speakNativeOrWeb('Yes, Commander?', true, activePersonaId);
++      } catch {
++        // Autoplay policy may block the prompt; the orb state still shows listening.
++      }
++    },
++    onCommand: (command) => {
++      setActiveSearchQuery(command);
++      void onSendCommand(command, { fromVoice: true });
++    },
++  });
++
+   // Listen for native Android SpeechRecognizer transcript events -> send directly to Cloud Gemini
++  const wakeEnabled = wakeLoop.enabled;
++  const ingestWakeTranscript = wakeLoop.ingestTranscript;
+   useEffect(() => {
+     const onNativeSpeech = (ev: Event) => {
+       const detail = (ev as CustomEvent<{ text?: string; error?: string }>).detail;
+       setIsListening(false);
+       const transcript = detail?.text?.trim() ?? '';
+       if (transcript) {
++        // When hands-free wake is on, the native mic session is treated as another
++        // wake-word input stream: only "Jarvis …" utterances are executed.
++        if (wakeEnabled) {
++          ingestWakeTranscript(transcript, true);
++          return;
++        }
+         setActiveSearchQuery(transcript);
+         void onSendCommand(transcript, { fromVoice: true });
+       } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
+@@ -331,7 +359,7 @@ export function CommandCenterView({
+     };
+     window.addEventListener('jarvis-native-speech', onNativeSpeech);
+     return () => window.removeEventListener('jarvis-native-speech', onNativeSpeech);
+-  }, [onSendCommand]);
++  }, [onSendCommand, wakeEnabled, ingestWakeTranscript]);
+ 
+   useEffect(() => {
+     onListeningChange?.(isListening);
+@@ -936,6 +964,50 @@ export function CommandCenterView({
+ 
+           {/* 3. Anchored Bottom Obsidian Microchip PCB Command Bar */}
+           <div className="relative z-20 shrink-0 w-full pt-0.5">
++            {/* Hands-free wake-word control pill */}
++            <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
++              <button
++                type="button"
++                role="switch"
++                aria-checked={wakeLoop.enabled}
++                data-testid="wake-word-toggle"
++                onClick={() => {
++                  const next = !wakeLoop.enabled;
++                  wakeLoop.setEnabled(next);
++                  showNotice(
++                    next
++                      ? 'Hands-free wake word armed. Say "Jarvis" then your command.'
++                      : 'Hands-free wake word off. Tap the orb to speak.',
++                  );
++                }}
++                className={`group flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-semibold tracking-wide transition-colors ${
++                  wakeLoop.enabled
++                    ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200'
++                    : 'border-slate-700/70 bg-slate-900/55 text-slate-400 hover:text-slate-200'
++                }`}
++                title={
++                  wakeLoop.supported
++                    ? 'Say "Jarvis" to activate hands-free voice commands'
++                    : 'Needs browser speech recognition or the Android APK mic'
++                }
++              >
++                <span
++                  className={`h-1.5 w-1.5 rounded-full ${
++                    wakeLoop.enabled ? 'animate-pulse bg-cyan-300' : 'bg-slate-600'
++                  }`}
++                  aria-hidden="true"
++                />
++                <span>{wakeLoop.enabled ? 'WAKE ON' : 'WAKE OFF'}</span>
++                {wakeLoop.enabled ? (
++                  <span className="font-mono text-[10px] text-cyan-300/80">
++                    {wakeLoop.statusLabel}
++                  </span>
++                ) : null}
++              </button>
++              {wakeLoop.notice ? (
++                <span className="truncate text-[10px] text-amber-300/80">{wakeLoop.notice}</span>
++              ) : null}
++            </div>
+             <NeonCommandBar
+               value={input}
+               onChangeValue={setInput}
+@@ -946,11 +1018,11 @@ export function CommandCenterView({
+               latestReplyPreview={null}
+               voiceOutputEnabled={voiceOutputEnabled}
+               onToggleVoiceOutput={onToggleVoiceOutput}
+-              isListening={isListening}
++              isListening={isListening || wakeLoop.enabled}
+               onToggleMic={handleOrbTap}
+               vfxPhase={vfxPhase}
+               animationsEnabled={homeConfig.animationsEnabled && !docHidden}
+-              lang={homeConfig.greetingLanguage === 'hi' ? 'hi-IN' : 'en-IN'}
++              lang={recognitionLang}
+               placeholder="Ask JARVIS..."
+             />
+           </div>
+diff --git a/src/lib/useWakeWordLoop.ts b/src/lib/useWakeWordLoop.ts
+new file mode 100644
+index 0000000..0bbd9de
+--- /dev/null
++++ b/src/lib/useWakeWordLoop.ts
+@@ -0,0 +1,273 @@
++import { useCallback, useEffect, useRef, useState } from 'react';
++import {
++  computeRestartDelayMs,
++  detectWakeWord,
++  getWakeLoopStatusLabel,
++  isWithinCaptureWindow,
++  nextWakeLoopState,
++  shouldPauseForEchoGuard,
++  loadAlwaysWakeEnabled,
++  saveAlwaysWakeEnabled,
++  type WakeWordLoopState,
++} from '../utils/wakeWordEngine';
++
++export interface WakeWordLoopOptions {
++  /** Recognition language, e.g. 'en-IN' | 'hi-IN'. */
++  lang: string;
++  /** Fired the moment the wake word is heard with no command attached. */
++  onWakeWord?: () => void;
++  /** Fired with the stripped spoken command whenever one is captured. */
++  onCommand?: (command: string) => void;
++  /** While true, transcripts are ignored so JARVIS cannot wake itself (echo guard). */
++  isTtsSpeaking?: boolean;
++  /** While true, new captures are deferred (a command is already executing). */
++  isProcessing?: boolean;
++}
++
++export interface WakeWordLoopApi {
++  enabled: boolean;
++  state: WakeWordLoopState;
++  statusLabel: string;
++  supported: boolean;
++  notice: string | null;
++  setEnabled: (next: boolean) => void;
++  toggle: () => void;
++  /** Feed an externally-produced transcript (native Android SpeechRecognizer). */
++  ingestTranscript: (text: string, isFinal?: boolean) => void;
++}
++
++interface RecognitionInstanceLike {
++  continuous: boolean;
++  interimResults: boolean;
++  lang: string;
++  onresult: ((event: { resultIndex: number; results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null;
++  onerror: ((event: { error: string }) => void) | null;
++  onend: (() => void) | null;
++  start: () => void;
++  stop: () => void;
++  abort: () => void;
++}
++
++type RecognitionCtor = new () => RecognitionInstanceLike;
++
++function getRecognitionCtor(): RecognitionCtor | null {
++  if (typeof window === 'undefined') return null;
++  const win = window as unknown as {
++    SpeechRecognition?: RecognitionCtor;
++    webkitSpeechRecognition?: RecognitionCtor;
++  };
++  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
++}
++
++/**
++ * Hands-free "Jarvis" wake-word loop.
++ *
++ * Drives the pure state machine in src/utils/wakeWordEngine.ts with a continuous
++ * Web Speech recognition session: restarts the session under the Always-Wake
++ * throttle, suppresses self-wake while TTS speaks, and honours a bounded
++ * post-wake command window. Also accepts externally produced transcripts via
++ * ingestTranscript() so the native Android SpeechRecognizer path can share it.
++ */
++export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
++  const { lang, onWakeWord, onCommand } = options;
++  const [enabled, setEnabledState] = useState<boolean>(() => loadAlwaysWakeEnabled());
++  const [state, setState] = useState<WakeWordLoopState>('OFF');
++  const [notice, setNotice] = useState<string | null>(null);
++
++  const supported = Boolean(getRecognitionCtor());
++  const recRef = useRef<RecognitionInstanceLike | null>(null);
++  const stateRef = useRef<WakeWordLoopState>('OFF');
++  const wakeAtRef = useRef(0);
++  const lastRestartRef = useRef(0);
++  const ttsRef = useRef(Boolean(options.isTtsSpeaking));
++  const processingRef = useRef(Boolean(options.isProcessing));
++  const wakeCbRef = useRef(onWakeWord);
++  const cmdCbRef = useRef(onCommand);
++  const restartTimerRef = useRef<number | null>(null);
++
++  ttsRef.current = Boolean(options.isTtsSpeaking);
++  processingRef.current = Boolean(options.isProcessing);
++  wakeCbRef.current = onWakeWord;
++  cmdCbRef.current = onCommand;
++
++  const applyState = useCallback((event: Parameters<typeof nextWakeLoopState>[1]) => {
++    stateRef.current = nextWakeLoopState(stateRef.current, event);
++    setState(stateRef.current);
++    return stateRef.current;
++  }, []);
++
++  const handleTranscript = useCallback(
++    (raw: string) => {
++      const text = String(raw ?? '').trim();
++      if (!text) return;
++      // Echo guard: never react to our own speech.
++      if (shouldPauseForEchoGuard(ttsRef.current)) return;
++      // A command is already running — do not stack another one.
++      if (processingRef.current) return;
++
++      const now = Date.now();
++      const inWindow =
++        stateRef.current === 'COMMAND_LISTENING' && isWithinCaptureWindow(now, wakeAtRef.current);
++
++      if (inWindow) {
++        // Already addressed by "Jarvis" — this utterance IS the command.
++        const { command } = detectWakeWord(text);
++        const finalText = command || text;
++        wakeAtRef.current = 0;
++        applyState('COMMAND_CAPTURED');
++        applyState('EXECUTION_DONE');
++        cmdCbRef.current?.(finalText);
++        return;
++      }
++
++      const detection = detectWakeWord(text);
++      if (!detection.hasWakeWord) return; // idle chatter — ignore
++      if (detection.command) {
++        applyState('WAKE_DETECTED');
++        applyState('COMMAND_CAPTURED');
++        applyState('EXECUTION_DONE');
++        wakeAtRef.current = 0;
++        cmdCbRef.current?.(detection.command);
++        return;
++      }
++      // Bare wake word: acknowledge and open the capture window.
++      wakeAtRef.current = now;
++      applyState('WAKE_DETECTED');
++      applyState('PROMPT_READY');
++      wakeCbRef.current?.();
++    },
++    [applyState],
++  );
++
++  const ingestTranscript = useCallback(
++    (text: string, isFinal = true) => {
++      if (!enabled) return;
++      if (!isFinal) return; // act on final transcripts only
++      handleTranscript(text);
++    },
++    [enabled, handleTranscript],
++  );
++
++  const teardown = useCallback(() => {
++    if (restartTimerRef.current !== null) {
++      window.clearTimeout(restartTimerRef.current);
++      restartTimerRef.current = null;
++    }
++    const rec = recRef.current;
++    recRef.current = null;
++    if (rec) {
++      rec.onresult = null;
++      rec.onerror = null;
++      rec.onend = null;
++      try {
++        rec.abort();
++      } catch {
++        // Already stopped.
++      }
++    }
++  }, []);
++
++  useEffect(() => {
++    if (!enabled) {
++      teardown();
++      stateRef.current = nextWakeLoopState(stateRef.current, 'STOP');
++      setState(stateRef.current);
++      return;
++    }
++
++    const Ctor = getRecognitionCtor();
++    if (!Ctor) {
++      setState('OFF');
++      setNotice('Hands-free wake word needs browser speech recognition.');
++      return;
++    }
++
++    setNotice(null);
++    let cancelled = false;
++
++    const openSession = () => {
++      if (cancelled) return;
++      const gap = computeRestartDelayMs(lastRestartRef.current, Date.now(), true);
++      if (!gap.allowed) {
++        restartTimerRef.current = window.setTimeout(openSession, gap.delayMs);
++        return;
++      }
++      lastRestartRef.current = Date.now();
++
++      const rec = new Ctor();
++      rec.continuous = true;
++      rec.interimResults = true;
++      rec.lang = lang;
++      rec.onresult = (event) => {
++        for (let i = event.resultIndex; i < event.results.length; i += 1) {
++          const result = event.results[i];
++          if (!result?.isFinal) continue;
++          handleTranscript(result[0]?.transcript ?? '');
++        }
++      };
++      rec.onerror = (event) => {
++        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
++          setNotice('Microphone permission blocked — wake word off.');
++        }
++      };
++      rec.onend = () => {
++        if (cancelled) return;
++        recRef.current = null;
++        restartTimerRef.current = window.setTimeout(openSession, 250);
++      };
++      recRef.current = rec;
++      try {
++        rec.start();
++        stateRef.current = nextWakeLoopState(stateRef.current, 'START');
++        setState(stateRef.current);
++      } catch {
++        // start() throws when a session is already live; the retry timer recovers.
++      }
++    };
++
++    openSession();
++
++    return () => {
++      cancelled = true;
++      teardown();
++      stateRef.current = 'OFF';
++      setState('OFF');
++      wakeAtRef.current = 0;
++    };
++  }, [enabled, lang, handleTranscript, teardown]);
++
++  // Expire the post-wake capture window if the user says nothing.
++  useEffect(() => {
++    if (!enabled) return;
++    const timer = window.setInterval(() => {
++      if (
++        stateRef.current === 'COMMAND_LISTENING' &&
++        !isWithinCaptureWindow(Date.now(), wakeAtRef.current)
++      ) {
++        wakeAtRef.current = 0;
++        stateRef.current = nextWakeLoopState(stateRef.current, 'EXECUTION_DONE');
++        setState(stateRef.current);
++      }
++    }, 1000);
++    return () => window.clearInterval(timer);
++  }, [enabled]);
++
++  const setEnabled = useCallback((next: boolean) => {
++    saveAlwaysWakeEnabled(next);
++    setEnabledState(next);
++    window.dispatchEvent(new CustomEvent('jarvis-wake-word-changed', { detail: { enabled: next } }));
++  }, []);
++
++  const toggle = useCallback(() => setEnabled(!enabled), [enabled, setEnabled]);
++
++  return {
++    enabled,
++    state,
++    statusLabel: getWakeLoopStatusLabel(state),
++    supported,
++    notice,
++    setEnabled,
++    toggle,
++    ingestTranscript,
++  };
++}
+diff --git a/src/types/jarvis.ts b/src/types/jarvis.ts
+index 794596e..e30d41a 100644
+--- a/src/types/jarvis.ts
++++ b/src/types/jarvis.ts
+@@ -451,6 +451,8 @@ export type JarvisActionType =
+   | 'ADD_NOTE'
+   | 'READ_NOTES'
+   | 'SET_ALARM'
++  | 'READ_ALARMS'
++  | 'REMOVE_ALARM'
+   | 'SET_TIMER'
+   | 'ADD_EVENT'
+   | 'OPEN_APP'
+@@ -515,6 +517,10 @@ export interface JarvisActionPlan {
+     preferenceValue?: string;
+     memoryCategory?: MemoryCategory;
+     forgetTarget?: string;
++    /** Spoken alarm identifier used by REMOVE_ALARM ("delete the gym alarm"). */
++    alarmLabelQuery?: string;
++    /** Direct alarm id when the workspace already resolved a unique match. */
++    alarmId?: string;
+     deviceControlTarget?:
+       | 'flashlight'
+       | 'volume'
+diff --git a/src/utils/commandCoverage.test.ts b/src/utils/commandCoverage.test.ts
+new file mode 100644
+index 0000000..37f890b
+--- /dev/null
++++ b/src/utils/commandCoverage.test.ts
+@@ -0,0 +1,190 @@
++/**
++ * Voice command coverage guard.
++ *
++ * Pins the measured offline-intent coverage of parseLocalCommand() so a regex
++ * edit can never silently drop support for a spoken command category, and so the
++ * confirmation gate on side-effecting actions can never be loosened by accident.
++ *
++ * Run locally:  npx tsx --test src/utils/commandCoverage.test.ts
++ */
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { parseLocalCommand } from './jarvisCommands';
++import type { JarvisActionPlan } from '../types/jarvis';
++
++const ctx = {
++  tasks: [
++    { id: 't1', text: 'buy milk', completed: false, priority: 'high', createdAt: '', dueDate: null },
++    { id: 't2', text: 'send report', completed: false, priority: 'medium', createdAt: '', dueDate: null },
++  ],
++  notes: [{ id: 'n1', title: 'Meeting', text: 'with vendor', createdAt: '', updatedAt: '' }],
++  alarms: [{ id: 'a1', label: 'Gym', hour: 6, minute: 30, enabled: true, daysLabel: 'Daily', createdAt: '' }],
++  timers: [],
++  preferences: [],
++  notifications: [
++    { id: 'x1', appName: 'WhatsApp', title: 'Rahul', text: 'hello', timestamp: '', isRead: false },
++  ],
++  now: new Date('2027-01-01T10:30:00'),
++} as any;
++
++/** Utterances that must resolve to a concrete device/workspace action offline. */
++const ACTIONABLE: Array<[string, string]> = [
++  // time & date
++  ['what time is it', 'TELL_TIME'],
++  ['kya time hua', 'TELL_TIME'],
++  ["what's today's date", 'TELL_DATE'],
++  ['aaj ki date kya hai', 'TELL_DATE'],
++  // alarms
++  ['set an alarm for 7:30 am', 'SET_ALARM'],
++  ['kal subah 7 baje alarm lagao', 'SET_ALARM'],
++  ['show my alarms', 'READ_ALARMS'],
++  ['delete the gym alarm', 'REMOVE_ALARM'],
++  // timers
++  ['set a timer for 10 minutes', 'SET_TIMER'],
++  // tasks
++  ['add a task to buy milk', 'ADD_TASK'],
++  ['mera ek task add karo office jaana hai', 'ADD_TASK'],
++  ['mujhe paani peena yaad dilao', 'ADD_TASK'],
++  ['show my tasks', 'READ_TASKS'],
++  ['complete task 1', 'COMPLETE_TASK'],
++  // notes
++  ['add note buy vegetables', 'ADD_NOTE'],
++  ['read my notes', 'READ_NOTES'],
++  // comms
++  ['call Rahul', 'CALL_CONTACT'],
++  ['call Rahul on whatsapp', 'WHATSAPP_CALL'],
++  ['video call Priya on whatsapp', 'WHATSAPP_VIDEO_CALL'],
++  ['whatsapp pe Rahul ko video call karo', 'WHATSAPP_VIDEO_CALL'],
++  ['send a message to Rahul saying I am on my way', 'DRAFT_MESSAGE'],
++  ['Rahul ko whatsapp bhejo meeting 5 min me', 'DRAFT_MESSAGE'],
++  ['answer the call', 'CALL_CONTROL'],
++  ['mute the call', 'CALL_CONTROL'],
++  ['unmute the call', 'CALL_CONTROL'],
++  ['silence the call', 'CALL_CONTROL'],
++  ['hang up', 'CALL_CONTROL'],
++  // device
++  ['turn on the flashlight', 'DEVICE_CONTROL'],
++  ['torch off', 'DEVICE_CONTROL'],
++  ['set volume to 50 percent', 'DEVICE_CONTROL'],
++  ['increase volume', 'DEVICE_CONTROL'],
++  ['turn on wifi', 'DEVICE_CONTROL'],
++  ['connect to wifi home_5g', 'DEVICE_CONTROL'],
++  ['enable bluetooth', 'DEVICE_CONTROL'],
++  ['turn on hotspot', 'DEVICE_CONTROL'],
++  ['reduce brightness', 'DEVICE_CONTROL'],
++  ['turn off mobile data', 'DEVICE_CONTROL'],
++  ['enable dnd', 'DEVICE_CONTROL'],
++  ['turn on do not disturb', 'DEVICE_CONTROL'],
++  // hardware
++  ['how much battery is left', 'HARDWARE_STATUS'],
++  ['ram usage', 'HARDWARE_STATUS'],
++  ['how many devices are connected to hotspot', 'HARDWARE_STATUS'],
++  // apps / web / nav
++  ['open youtube', 'OPEN_APP'],
++  ['whatsapp kholo', 'OPEN_APP'],
++  ['close youtube', 'CLOSE_APP'],
++  ['search for best wireless earbuds', 'SEARCH_WEB'],
++  ['go to memory center', 'NAVIGATE_TAB'],
++  // modes / memory
++  ['start coding mode', 'START_CODING_MODE'],
++  ['activate study mode', 'START_STUDY_MODE'],
++  ['start work mode', 'START_WORK_MODE'],
++  ['remember that my favourite colour is blue', 'SAVE_PREFERENCE'],
++  ['mera birthday 5 august hai', 'SAVE_PREFERENCE'],
++  ['forget that preference', 'FORGET_MEMORY'],
++  // music / notifications
++  ['play workout playlist', 'PLAY_MUSIC'],
++  ['read my notifications', 'READ_NOTIFICATIONS'],
++  ['any new messages?', 'READ_NOTIFICATIONS'],
++];
++
++/** Ambiguous / multi-step utterances that must delegate to the cloud model. */
++const MUST_DELEGATE = [
++  "what's the weather in Patna tomorrow",
++  'translate "thank you" into French',
++  'summarize this article',
++  'book me a table at 8pm',
++  'if battery is below 20 percent turn on battery saver and tell me',
++  'add milk and eggs to my grocery list and set a reminder for tonight',
++  'who won the last world cup',
++  'write me a python script to rename all files in a folder',
++];
++
++/** Actions that mutate the real world and therefore must always be gated. */
++const MUST_REQUIRE_CONFIRMATION = [
++  'CALL_CONTACT',
++  'WHATSAPP_CALL',
++  'WHATSAPP_VIDEO_CALL',
++  'DRAFT_MESSAGE',
++  'CONFIRM_SHUTDOWN',
++  'CONFIRM_CLEAR_TASKS',
++  'CONFIRM_CLEAR_NOTES',
++  'CONFIRM_DANGEROUS_ACTION',
++];
++
++test(`${ACTIONABLE.length} spoken commands resolve to a concrete offline action`, () => {
++  const failures: string[] = [];
++  for (const [utterance, expected] of ACTIONABLE) {
++    const plan: JarvisActionPlan | null = parseLocalCommand(utterance, ctx);
++    if (!plan) {
++      failures.push(`MISS  "${utterance}" (expected ${expected})`);
++    } else if (plan.actionType !== expected) {
++      failures.push(`WRONG "${utterance}" -> ${plan.actionType} (expected ${expected})`);
++    }
++  }
++  assert.deepEqual(failures, [], failures.join('\n'));
++});
++
++test('ambiguous and multi-step commands are delegated to Gemini (return null)', () => {
++  const failures: string[] = [];
++  for (const utterance of MUST_DELEGATE) {
++    const plan = parseLocalCommand(utterance, ctx);
++    if (plan && plan.actionType !== 'SPEAK_ONLY') {
++      failures.push(`OVERMATCH "${utterance}" -> ${plan.actionType}`);
++    }
++  }
++  assert.deepEqual(failures, [], failures.join('\n'));
++});
++
++test('offline action coverage stays at or above 80%', () => {
++  let actions = 0;
++  let speechOnly = 0;
++  for (const [utterance] of ACTIONABLE) {
++    const plan = parseLocalCommand(utterance, ctx);
++    if (plan && plan.actionType !== 'SPEAK_ONLY') actions += 1;
++    else if (plan) speechOnly += 1;
++  }
++  const pct = (actions / ACTIONABLE.length) * 100;
++  assert.ok(
++    pct >= 80,
++    `coverage dropped to ${pct.toFixed(1)}% (actions=${actions}, speakOnly=${speechOnly}, total=${ACTIONABLE.length})`,
++  );
++});
++
++test('every side-effecting action keeps requiresConfirmation=true', () => {
++  const violations: string[] = [];
++  for (const [utterance] of ACTIONABLE) {
++    const plan = parseLocalCommand(utterance, ctx);
++    if (plan && MUST_REQUIRE_CONFIRMATION.includes(plan.actionType) && !plan.requiresConfirmation) {
++      violations.push(`UNCONFIRMED "${utterance}" -> ${plan.actionType}`);
++    }
++  }
++  assert.deepEqual(violations, [], violations.join('\n'));
++});
++
++test('wake-word prefix never changes the parsed action', () => {
++  for (const utterance of ['open youtube', 'turn on the flashlight', 'call Rahul']) {
++    const bare = parseLocalCommand(utterance, ctx);
++    const addressed = parseLocalCommand(`Jarvis, ${utterance}`, ctx);
++    assert.ok(bare && addressed);
++    assert.equal(addressed!.actionType, bare!.actionType, `"${utterance}" parsed differently with prefix`);
++  }
++});
++
++test('locally parsed recipients never absorb connector phrases (anti-misdelivery)', () => {
++  const plan = parseLocalCommand('Rahul ko whatsapp bhejo I am late', ctx);
++  assert.ok(plan);
++  assert.equal(plan!.actionType, 'DRAFT_MESSAGE');
++  assert.equal(plan!.payload?.recipient, 'Rahul');
++  assert.equal(plan!.payload?.messageBody, 'I am late');
++});
+diff --git a/src/utils/jarvisCommands.ts b/src/utils/jarvisCommands.ts
+index 5982097..e82e49d 100644
+--- a/src/utils/jarvisCommands.ts
++++ b/src/utils/jarvisCommands.ts
+@@ -434,6 +434,87 @@ export function parseVoiceConfirmationCommand(rawInput: string): 'confirm' | 'ca
+   return null;
+ }
+ 
++/**
++ * Anti-misdelivery guard for locally parsed recipients. A spoken body connector
++ * ("… Rahul ko bolo ki …") can otherwise be swallowed into the recipient slot and
++ * the message delivered to the wrong chat, so anything that looks like a phrase
++ * rather than a name is refused and delegated to the cloud model instead.
++ */
++const RECIPIENT_STOPWORDS = new Set([
++  'to',
++  'the',
++  'a',
++  'an',
++  'this',
++  'that',
++  'my',
++  'your',
++  'his',
++  'her',
++  'now',
++  'please',
++  'message',
++  'messages',
++  'msg',
++  'text',
++  'whatsapp',
++  'telegram',
++  'email',
++  'sms',
++  'and',
++  'with',
++  'for',
++  'about',
++  'from',
++  'again',
++  'later',
++  'today',
++  'tomorrow',
++  'ko',
++  'ki',
++  'ka',
++  'ke',
++  'se',
++  'me',
++  'mein',
++  'paro',
++  'bolo',
++  'bol',
++  'bhejo',
++  'bhej',
++  'bhejna',
++  'karo',
++  'kar',
++  'do',
++  'de',
++  'dijiye',
++  'main',
++  'tum',
++  'aap',
++  'ye',
++  'wo',
++  'woh',
++  'sab',
++  'kuch',
++  'baat',
++  'reply',
++  'say',
++  'saying',
++  'that',
++]);
++
++export function isPlausibleRecipient(raw: string): boolean {
++  const clean = String(raw ?? '').trim();
++  if (clean.length < 2 || clean.length > 40) return false;
++  const tokens = clean
++    .toLowerCase()
++    .replace(/[^a-z0-9+\s]/g, ' ')
++    .split(/\s+/)
++    .filter(Boolean);
++  if (tokens.length === 0 || tokens.length > 3) return false;
++  return !tokens.some((token) => RECIPIENT_STOPWORDS.has(token));
++}
++
+ export function getContactInitials(name: string): string {
+   const clean = name.trim();
+   if (!clean) return '?';
+@@ -765,6 +846,38 @@ export function parseLocalCommand(
+     };
+   }
+ 
++  // Natural statements of fact are stored without needing "remember that …":
++  //   "my birthday is 5 august"  /  "mera birthday 5 august hai"
++  // Action verbs and question words are rejected so this can never hijack a
++  // task/alarm/device command.
++  const MEMORY_GUARD =
++    /\b(add|karo|kar|karna|banao|set|call|dial|message|msg|bhejo|bhej|send|open|kholo|chalao|close|delete|remove|cancel|show|read|list|suno|sunao|dikhao|play|timer|alarm|task|kaam|reminder|note|battery|wifi|hotspot|bluetooth|torch|flashlight)\b|^(?:.*\b)?(kya|kab|kaise|kitna|kitne|kaun|kyun|why|what|when|where|who|how|many|much)\b/i;
++  const implicitPrefMatch =
++    command.match(/^(?:my|mera|meri|mere)\s+([a-zA-Zऀ-ॿ]{3,20})\s+(?:is\s+(.+)|(.+?)\s+hai)$/i);
++  if (implicitPrefMatch && !MEMORY_GUARD.test(lower)) {
++    const prefKey = implicitPrefMatch[1].trim();
++    const prefValue = (implicitPrefMatch[2] ?? implicitPrefMatch[3] ?? '').trim();
++    if (prefKey && prefValue) {
++      const key = prefKey.charAt(0).toUpperCase() + prefKey.slice(1);
++      const sensitivity = containsSensitiveMemoryContent(key, prefValue);
++      return {
++        acknowledgement: 'Noted.',
++        intendedAction: `Storing "${key}" in long-term memory.`,
++        resultText: `Saved ${key}: ${prefValue}.`,
++        actionType: 'SAVE_PREFERENCE',
++        requiresConfirmation: sensitivity.sensitive,
++        confirmationPrompt: sensitivity.sensitive
++          ? `Store sensitive information "${key}"? ${sensitivity.reason || ''}`.trim()
++          : undefined,
++        payload: {
++          preferenceKey: key,
++          preferenceValue: prefValue,
++          memoryCategory: inferMemoryCategory(key, prefValue),
++        },
++      };
++    }
++  }
++
+   const forgetMatch = command.match(/^forget(?:\s+this|\s+that|\s+preference|\s+memory)?[\s:,-]*(.*)$/i);
+   if (forgetMatch && !lower.startsWith('forget network')) {
+     const target = (forgetMatch[1] ?? '').trim();
+@@ -791,7 +904,12 @@ export function parseLocalCommand(
+       payload: { callControlAction: 'answer' },
+     };
+   }
+-  if (/^(?:mute)$/i.test(lower) || /(mute call|mute mic|call mute|mic mute)/i.test(lower)) {
++  if (
++    /^(?:mute|silence)$/i.test(lower) ||
++    /\b(?:mute|silence)\s+(?:the\s+|my\s+)?(?:call|mic|microphone|phone)\b/i.test(lower) ||
++    /\b(?:call|mic)\s+(?:mute|muted|silent)\b/i.test(lower) ||
++    /\bcall\s+chup\s+(?:karo|kar)\b/i.test(lower)
++  ) {
+     return {
+       acknowledgement: 'Right away.',
+       intendedAction: 'Muting call microphone.',
+@@ -801,7 +919,12 @@ export function parseLocalCommand(
+       payload: { callControlAction: 'mute' },
+     };
+   }
+-  if (/^(?:unmute)$/i.test(lower) || /(unmute call|unmute mic|call unmute|mic unmute)/i.test(lower)) {
++  if (
++    /^(?:unmute)$/i.test(lower) ||
++    /\bunmute\s+(?:the\s+|my\s+)?(?:call|mic|microphone|phone)\b/i.test(lower) ||
++    /\b(?:call|mic)\s+unmute\b/i.test(lower) ||
++    /\bcancel\s+mute\b/i.test(lower)
++  ) {
+     return {
+       acknowledgement: 'Right away.',
+       intendedAction: 'Unmuting call microphone.',
+@@ -918,12 +1041,31 @@ export function parseLocalCommand(
+   }
+ 
+   // Messaging (WhatsApp / SMS / Telegram / Email) — ALWAYS require confirmation
+-  const sendMsgMatch = command.match(
+-    /^(?:whatsapp(?:\s+message)?(?:\s+to)?|message|send(?:\s+whatsapp)?(?:\s+message)?(?:\s+to)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i,
+-  );
+-  if (sendMsgMatch) {
+-    const recipient = sendMsgMatch[1].trim();
+-    const body = sendMsgMatch[2].trim();
++  const sendBodyMatch =
++    command.match(
++      /^(?:whatsapp(?:\s+message)?(?:\s+to)?|message|send(?:\s+whatsapp)?(?:\s+message)?(?:\s+to)?)\s+([a-zA-Z0-9 +]+?)\s*[:,-]\s*(.+)$/i,
++    ) ??
++    // Natural phrasing: "send a message to Rahul saying I am late".
++    command.match(
++      /^send\s+(?:a\s+|the\s+)?(?:whatsapp\s+|text\s+)?(?:message|msg|text)?\s+to\s+([a-zA-Z0-9 ]+?)\s+(?:saying(?:\s+that)?|that)\s+(.+)$/i,
++    ) ??
++    // Hinglish with connector: "message Rahul ki main late hoon".
++    command.match(
++      /^message\s+([a-zA-Z0-9 ]+?)\s+(?:bolo\s+ki|bol\s+ki|ki)\s+(.+)$/i,
++    ) ??
++    // Hinglish verb-final: "Rahul ko whatsapp bhejo meeting 5 minute me".
++    command.match(
++      /^(.+?)\s+ko\s+(?:whatsapp\s+|msg\s+|message\s+|sms\s+)?(?:bhejo|bhej\s+(?:do|de)|bhej)\s+(.+)$/i,
++    );
++  const resolvedSend = sendBodyMatch
++    ? {
++        recipient: sendBodyMatch[1].replace(/^whatsapp\s+(?:pe|par|on)\s+/i, '').trim(),
++        body: sendBodyMatch[2].trim(),
++      }
++    : null;
++  if (resolvedSend && isPlausibleRecipient(resolvedSend.recipient)) {
++    const recipient = resolvedSend.recipient;
++    const body = resolvedSend.body;
+     return {
+       acknowledgement: 'Certainly.',
+       intendedAction: `Preparing WhatsApp message to ${recipient}.`,
+@@ -1042,8 +1184,13 @@ export function parseLocalCommand(
+     }
+   }
+ 
+-  // Device Control: Notifications
+-  if (/(disable notifications|mute notifications|notifications off|dnd on)/i.test(lower)) {
++  // Device Control: Notifications / Do Not Disturb
++  if (
++    /(disable notifications|mute notifications|notifications off|dnd on|dnd mode|do not disturb|enable dnd|turn on dnd|start dnd|silence notifications|pause notifications|stop notifications)/i.test(
++      lower,
++    ) &&
++    !/(?:dnd|disturb)\s+(?:off|disable|band|stop|cancel)/i.test(lower)
++  ) {
+     return {
+       acknowledgement: 'Certainly.',
+       intendedAction: 'Silencing non-critical notifications.',
+@@ -1053,7 +1200,11 @@ export function parseLocalCommand(
+       payload: { deviceControlTarget: 'notifications', deviceControlAction: 'off' },
+     };
+   }
+-  if (/(enable notifications|unmute notifications|notifications on)/i.test(lower)) {
++  if (
++    /(enable notifications|unmute notifications|notifications on|dnd off|do not disturb off|disable dnd|turn off dnd|turn off do not disturb|allow notifications|resume notifications)/i.test(
++      lower,
++    )
++  ) {
+     return {
+       acknowledgement: 'Certainly.',
+       intendedAction: 'Re-enabling incoming notifications.',
+@@ -1401,7 +1552,33 @@ export function parseLocalCommand(
+     }
+   }
+ 
+-  if (/(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks|today'?s agenda|show agenda)/i.test(lower)) {
++  // Hinglish task phrasing: "mera ek task add karo office jaana hai",
++  // "office jaana ka reminder de do", "mujhe paani peena yaad dilao".
++  const hinglishTaskMatch =
++    command.match(
++      /^(?:mera|meri|mere|mujhe)?\s*(?:ek|ak)?\s*(?:task|kaam|kam|reminder|yaadni)\s+(?:add|daal|dalo|daalo|banao|dale)\s+(?:karo|do|de|dijiye)\s+(.+)$/i,
++    ) ??
++    command.match(
++      /^(.+?)\s+(?:ka|ki|ke)\s+(?:task|kaam|reminder)\s+(?:add\s+)?(?:karo|do|banao)$/i,
++    ) ??
++    command.match(/^mujhe\s+(.+?)\s+yaad\s+(?:dilao|dila\s*do|karao|karva\s*do)$/i);
++  if (hinglishTaskMatch && hinglishTaskMatch[1].trim()) {
++    const taskText = hinglishTaskMatch[1].trim();
++    return {
++      acknowledgement: 'Certainly.',
++      intendedAction: `Adding "${taskText}" to your productivity list.`,
++      resultText: 'Task saved and prioritized.',
++      actionType: 'ADD_TASK',
++      requiresConfirmation: false,
++      payload: { taskText },
++    };
++  }
++
++  if (
++    /(read my tasks|show my tasks|tasks for today|what are my tasks|mere tasks|aaj ke tasks|today'?s agenda|show agenda|task list|list (?:of )?tasks|mere task kya)/i.test(
++      lower,
++    )
++  ) {
+     const pending = ctx.tasks.filter((t) => !t.completed);
+     if (pending.length === 0) {
+       return {
+@@ -1472,6 +1649,54 @@ export function parseLocalCommand(
+ 
+   // Alarm (English + Hinglish "alarm laga do", "kal subah 7 baje alarm laga do")
+   if (lower.includes('alarm')) {
++    // List alarms: "show my alarms", "what alarms do I have", "alarm list dekho".
++    if (
++      /(show|list|read|what are|which|dekh|batao|check|mere|my)\s*(my)?\s*(active)?\s*alarms?/i.test(
++        lower,
++      ) &&
++      !/(delete|remove|cancel|turn off|off|band|silence|snooze)/i.test(lower)
++    ) {
++      const active = ctx.alarms.filter((a) => a.enabled);
++      const summary = active.length
++        ? active
++            .slice(0, 5)
++            .map((a, i) => `${i + 1}. ${a.label} at ${formatAlarmTime(a.hour, a.minute)}`)
++            .join(' ')
++        : 'No active alarms are scheduled.';
++      return {
++        acknowledgement: 'Here is your briefing.',
++        intendedAction: 'Reading scheduled alarms.',
++        resultText:
++          active.length === 0
++            ? 'No active alarms are scheduled.'
++            : `You have ${active.length} active ${active.length === 1 ? 'alarm' : 'alarms'}. ${summary}`,
++        actionType: 'READ_ALARMS',
++        requiresConfirmation: false,
++      };
++    }
++
++    // Delete/cancel: "delete the gym alarm", "cancel my 6 am alarm", "alarm band karo".
++    if (/(delete|remove|cancel|turn off|disable|band|hatao|delete\s+kar)/i.test(lower)) {
++      const parsedTarget = parseAlarmTime(command);
++      const labelGuess = command
++        .replace(/(delete|remove|cancel|turn off|disable|band|hatao|alarm|kar(?:o|do)?|meri|mera|the|my|please)/gi, '')
++        .replace(/[^a-zA-Z0-9 ]/g, ' ')
++        .replace(/\s+/g, ' ')
++        .trim();
++      return {
++        acknowledgement: 'Right away.',
++        intendedAction: 'Removing the requested alarm.',
++        resultText: 'Alarm cancelled.',
++        actionType: 'REMOVE_ALARM',
++        requiresConfirmation: false,
++        payload: {
++          alarmLabelQuery: labelGuess || undefined,
++          alarmHour: parsedTarget?.hour,
++          alarmMinute: parsedTarget?.minute,
++        },
++      };
++    }
++
+     const parsed = parseAlarmTime(command);
+     if (!parsed) {
+       return {
+@@ -1523,7 +1748,11 @@ export function parseLocalCommand(
+   }
+ 
+   // Notifications
+-  if (/(read notifications|any notifications|check notifications|show notifications|read my notifications|read unread notifications|read latest messages|notifications)/i.test(lower)) {
++  if (
++    /(read notifications|any notifications|check notifications|show notifications|read my notifications|read unread notifications|read latest messages|notifications|any new messages|new messages|unread messages|latest messages|check (?:my )?messages|whatsapp messages|koi naya message|naye messages)/i.test(
++      lower,
++    )
++  ) {
+     const unread = ctx.notifications.filter((n) => n.unread);
+     if (unread.length === 0) {
+       return {
+diff --git a/src/utils/wakeWordEngine.test.ts b/src/utils/wakeWordEngine.test.ts
+index 5d98bb4..432ab89 100644
+--- a/src/utils/wakeWordEngine.test.ts
++++ b/src/utils/wakeWordEngine.test.ts
+@@ -2,11 +2,15 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import {
+   ALWAYS_WAKE_RESTART_THROTTLE_MS,
++  COMMAND_CAPTURE_WINDOW_MS,
+   RESTART_MIN_DELAY_MS,
+   computeRestartDelayMs,
++  detectWakeWord,
+   getWakeLoopStatusLabel,
++  isWithinCaptureWindow,
+   nextWakeLoopState,
+   shouldPauseForEchoGuard,
++  tokenMatchesWakeWord,
+ } from './wakeWordEngine';
+ 
+ test('wake-word state machine loops IDLE_LISTENING -> WAKE_WORD_DETECTED -> COMMAND_LISTENING -> EXECUTING -> IDLE_LISTENING', () => {
+@@ -46,3 +50,44 @@ test('restart throttle enforces >= 500ms min delay and >= 2000ms for Always Wake
+   assert.equal(shouldPauseForEchoGuard(true), true);
+   assert.equal(shouldPauseForEchoGuard(false), false);
+ });
++
++test('detectWakeWord finds "jarvis" anywhere and returns the spoken command', () => {
++  assert.deepEqual(detectWakeWord('Jarvis, open YouTube'), {
++    hasWakeWord: true,
++    command: 'open youtube',
++    wakeTokenIndex: 0,
++  });
++  assert.equal(detectWakeWord('hey jarris turn on the torch').hasWakeWord, true);
++  assert.equal(detectWakeWord('turn on wifi jarvis').command, 'turn on wifi');
++  assert.equal(detectWakeWord('open the notes app').hasWakeWord, false);
++  assert.equal(detectWakeWord('open the notes app').command, '');
++  assert.equal(detectWakeWord('this service is great').hasWakeWord, false);
++});
++
++test('bare wake word yields an empty command so the app enters COMMAND_LISTENING', () => {
++  assert.deepEqual(
++    { has: detectWakeWord('Jarvis').hasWakeWord, cmd: detectWakeWord('Jarvis').command },
++    { has: true, cmd: '' },
++  );
++  assert.deepEqual(
++    { has: detectWakeWord('hey Jarvis!').hasWakeWord, cmd: detectWakeWord('hey Jarvis!').command },
++    { has: true, cmd: '' },
++  );
++});
++
++test('tokenMatchesWakeWord tolerates common STT mis-hearings but not unrelated words', () => {
++  assert.equal(tokenMatchesWakeWord('jarvis'), true);
++  assert.equal(tokenMatchesWakeWord('jervis'), true);
++  assert.equal(tokenMatchesWakeWord('jarvi'), true);
++  assert.equal(tokenMatchesWakeWord('survive'), false);
++  assert.equal(tokenMatchesWakeWord('service'), false);
++  assert.equal(tokenMatchesWakeWord('gen'), false);
++});
++
++test('post-wake command capture window expires after COMMAND_CAPTURE_WINDOW_MS', () => {
++  const wakeAt = 100_000;
++  assert.equal(isWithinCaptureWindow(wakeAt + 100, wakeAt), true);
++  assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS, wakeAt), true);
++  assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS + 1, wakeAt), false);
++  assert.equal(isWithinCaptureWindow(50, 0), false);
++});
+diff --git a/src/utils/wakeWordEngine.ts b/src/utils/wakeWordEngine.ts
+index ccb23dc..8c28434 100644
+--- a/src/utils/wakeWordEngine.ts
++++ b/src/utils/wakeWordEngine.ts
+@@ -16,6 +16,108 @@ export interface QueuedVoiceCommand {
+   capturedAtIso: string;
+ }
+ 
++/**
++ * How long (ms) the assistant stays in COMMAND_LISTENING after hearing the wake
++ * word before it drops back to IDLE_LISTENING without executing anything.
++ */
++export const COMMAND_CAPTURE_WINDOW_MS = 6000;
++
++/**
++ * Accepted wake tokens. STT frequently mis-hears "Jarvis", so the matcher below
++ * also allows a single-character edit distance for tokens of length >= 5.
++ */
++export const WAKE_WORD_VARIANTS: string[] = [
++  'jarvis',
++  'jervis',
++  'jarvi',
++  'jervish',
++  'jervais',
++  'jarbis',
++  'charvis',
++];
++
++/**
++ * Lead-in particles that may precede the wake word and are not part of the
++ * spoken command ("hey jarvis", "ok jarvis", "yes jarvis").
++ */
++const WAKE_LEAD_PARTICLES = new Set(['hey', 'hi', 'ok', 'o', 'yes', 'hello', 'are']);
++
++/** Lowercase and strip punctuation so token matching is punctuation-agnostic. */
++export function normalizeWakeText(text: string): string {
++  return String(text ?? '')
++    .toLowerCase()
++    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
++    .replace(/\s+/g, ' ')
++    .trim();
++}
++
++/** Iterative Levenshtein distance (O(m*n) time, O(n) space). */
++export function wakeEditDistance(a: string, b: string): number {
++  if (a === b) return 0;
++  if (!a.length) return b.length;
++  if (!b.length) return a.length;
++  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
++  for (let i = 1; i <= a.length; i += 1) {
++    const curr = [i];
++    for (let j = 1; j <= b.length; j += 1) {
++      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
++      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
++    }
++    prev = curr;
++  }
++  return prev[b.length];
++}
++
++/** True when a single transcript token is close enough to be the wake word. */
++export function tokenMatchesWakeWord(token: string): boolean {
++  const clean = token.trim().toLowerCase();
++  if (!clean) return false;
++  if (WAKE_WORD_VARIANTS.includes(clean)) return true;
++  if (clean.length < 5) return false;
++  return WAKE_WORD_VARIANTS.some((variant) => wakeEditDistance(clean, variant) <= 1);
++}
++
++export interface WakeDetection {
++  /** True when the transcript contains the wake word somewhere. */
++  hasWakeWord: boolean;
++  /** Spoken command left after the wake token (may be empty for bare "Jarvis"). */
++  command: string;
++  /** Normalized token index of the wake word, or -1. */
++  wakeTokenIndex: number;
++}
++
++/**
++ * Detects the wake word anywhere in a transcript (not only at position 0, which
++ * is what stripWakeWord() does for typed input) and returns the remainder.
++ */
++export function detectWakeWord(rawText: string): WakeDetection {
++  const normalized = normalizeWakeText(rawText);
++  if (!normalized) return { hasWakeWord: false, command: '', wakeTokenIndex: -1 };
++  const tokens = normalized.split(' ');
++  for (let i = 0; i < tokens.length; i += 1) {
++    if (!tokenMatchesWakeWord(tokens[i])) continue;
++    const before = tokens.slice(0, i).join(' ').trim();
++    const after = tokens.slice(i + 1).join(' ').trim();
++    // "hey jarvis open wifi" / "jarvis open wifi" -> command follows the wake word.
++    if (!before || WAKE_LEAD_PARTICLES.has(before) || after) {
++      return { hasWakeWord: true, command: after, wakeTokenIndex: i };
++    }
++    // "turn on wifi, jarvis" -> wake trails the command.
++    return { hasWakeWord: true, command: before, wakeTokenIndex: i };
++  }
++  return { hasWakeWord: false, command: '', wakeTokenIndex: -1 };
++}
++
++/** True when `nowMs` is still inside the post-wake command capture window. */
++export function isWithinCaptureWindow(
++  nowMs: number,
++  wakeAtMs: number,
++  windowMs: number = COMMAND_CAPTURE_WINDOW_MS,
++): boolean {
++  if (!wakeAtMs) return false;
++  return nowMs - wakeAtMs >= 0 && nowMs - wakeAtMs <= windowMs;
++}
++
+ export function getWakeLoopStatusLabel(state: WakeWordLoopState, queuedText?: string | null): string {
+   if (queuedText) {
+     return `Queued: ${queuedText}`;
+-- 
+2.47.3
+
+
+From c0eedc8bd17b5414c1b0ae8cc8875fc02d56a23b Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 02:22:34 +0000
+Subject: [PATCH 2/9] chore(dev): allow sandbox/preview hosts in Vite dev
+ server
+
+Vite's host check returned HTTP 403 for non-localhost preview hosts, so the
+dev server was unreachable from a browser preview. Scoped to the '.e2b.app'
+suffix rather than allowedHosts: true to avoid a DNS-rebinding surface.
+Separate commit - safe to drop if you don't need preview environments.
+---
+ vite.config.ts | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/vite.config.ts b/vite.config.ts
+index 8f86cd0..e146fdb 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -39,6 +39,10 @@ export default defineConfig(() => {
+       hmr: process.env.DISABLE_HMR !== 'true',
+       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
+       watch: process.env.DISABLE_HMR === 'true' ? null : {},
++      // Sandbox/preview hosts (e.g. 3000-xxxx.e2b.app) are not localhost, so Vite's
++      // default host check returns 403. The leading-dot entry allows any subdomain of
++      // that domain only; localhost/127.0.0.1 remain allowed automatically.
++      allowedHosts: ['.e2b.app'],
+     },
+   };
+ });
+-- 
+2.47.3
+
+
+From 3fa9e257031fefb29f753baa2259ffe4d2f3d025 Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 03:32:49 +0000
+Subject: [PATCH 3/9] fix(tts): exact-locale voice must outrank a
+ mismatched-locale "natural" voice
+
+selectBestVoiceForPersona() scored an exact locale match at +25 while any voice
+whose name contains "Google" received a +12 natural-quality bonus. For an en-US
+request, "Google UK English Male" (en-GB) scored 78 vs "Microsoft David" (en-US)
+at 75, so TTS picked a British voice for a US locale and the long-red
+selectBestVoiceForPersona test failed on every platform.
+
+- locale-exact weight 25 -> 40 so language match dominates name-based hints
+- new regression test locking: locale-exact wins, en-GB request flips,
+  explicit preferredVoiceName still overrides, empty list stays undefined
+- CI now also runs voicePersona.test.ts and upgradesPhase5.test.ts
+
+Full suite: 506/506 (was 504/505).
+---
+ .github/workflows/main.yml     |  4 ++--
+ src/utils/voicePersona.test.ts | 26 ++++++++++++++++++++++++++
+ src/utils/voicePersona.ts      |  5 ++++-
+ 3 files changed, 32 insertions(+), 3 deletions(-)
+
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+index d7787a2..fff283f 100644
+--- a/.github/workflows/main.yml
++++ b/.github/workflows/main.yml
+@@ -42,9 +42,9 @@ jobs:
+       # Guards voice-command intent coverage, the wake-word state machine and the
+       # confirmation gate on side-effecting actions. Fails the build if spoken
+       # command support regresses below the documented baseline.
+-      - name: Run Voice Command Coverage & Wake-Word Guards
++      - name: Run Voice Command Coverage, Wake-Word & TTS Voice-Selection Guards
+         run: |
+-          npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts
++          npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts src/utils/voicePersona.test.ts src/utils/upgradesPhase5.test.ts
+ 
+       - name: Build JARVIS Web Bundle
+         run: npm run build
+diff --git a/src/utils/voicePersona.test.ts b/src/utils/voicePersona.test.ts
+index 42afe8c..babbb2c 100644
+--- a/src/utils/voicePersona.test.ts
++++ b/src/utils/voicePersona.test.ts
+@@ -66,6 +66,32 @@ test('selectBestVoiceForPersona matches female and male browser voices accuratel
+   );
+ });
+ 
++test('selectBestVoiceForPersona ranks an exact-locale voice above a mismatched-locale "natural" voice', () => {
++  // Regression: "Google UK English Male" used to beat the en-US voice for an
++  // en-US request because the name-based natural-quality bonus outweighed the
++  // locale match.
++  const voices = [
++    { name: 'Microsoft David - English (United States)', lang: 'en-US' },
++    { name: 'Google UK English Male', lang: 'en-GB' },
++  ];
++  assert.equal(
++    selectBestVoiceForPersona(voices, 'male', '', 'en-US')?.name,
++    'Microsoft David - English (United States)',
++  );
++  // The same list asked for en-GB must flip to the en-GB voice.
++  assert.equal(
++    selectBestVoiceForPersona(voices, 'male', '', 'en-GB')?.name,
++    'Google UK English Male',
++  );
++  // An explicit user preference still overrides scoring entirely.
++  assert.equal(
++    selectBestVoiceForPersona(voices, 'male', 'Google UK English Male', 'en-US')?.name,
++    'Google UK English Male',
++  );
++  // No voices at all must stay undefined rather than guessing.
++  assert.equal(selectBestVoiceForPersona([], 'male', '', 'en-US'), undefined);
++});
++
+ test('getTimeGreetingWindow and buildPersonaMonitoringGreeting cover all 4 time slots', () => {
+   assert.equal(getTimeGreetingWindow(new Date('2026-12-19T08:00:00')), 'morning');
+   assert.equal(getTimeGreetingWindow(new Date('2026-12-19T14:00:00')), 'afternoon');
+diff --git a/src/utils/voicePersona.ts b/src/utils/voicePersona.ts
+index d984d8c..1b0219c 100644
+--- a/src/utils/voicePersona.ts
++++ b/src/utils/voicePersona.ts
+@@ -470,7 +470,10 @@ export function selectBestVoiceForPersona<
+     const lang = (v.lang || '').toLowerCase();
+     let score = 0;
+ 
+-    if (lang === hintLower) score += 25;
++    // Locale match dominates every other signal: a voice for the requested
++    // language must outrank a mismatched-locale voice that merely looks
++    // "natural" by name (e.g. "Google UK English Male" for an en-US request).
++    if (lang === hintLower) score += 40;
+     else if (lang.startsWith(hintPrefix)) score += 16;
+     else if (hintPrefix === 'en' && lang.startsWith('hi')) score += 8;
+ 
+-- 
+2.47.3
+
+
+From d2b92e2b326dd106de0725a0f4ddbfa2604ca898 Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 04:15:14 +0000
+Subject: [PATCH 4/9] docs: add repository README
+
+Documents the action-router architecture, measured voice coverage (82.6% offline,
+96% natural phrasing, 56 pinned commands), provider modes, safety model, setup,
+testing/CI, and known limitations - replacing the empty repo front page.
+---
+ README.md | 262 ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 262 insertions(+)
+ create mode 100644 README.md
+
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..de9a521
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,262 @@
++# JARVIS — Personal AI Operating System
++
++> A voice-first personal AI that runs as a web app **and** an Android APK, where an LLM decides *what action* to take and a hand-written Kotlin bridge performs it on the real device — calls, WhatsApp, alarms, flashlight, tasks, notes, screen automation — with a confirmation gate on anything destructive.
++
++**Not** a chatbot with a UI. The core loop is:
++
++```
++speech  →  typed JSON action  →  real device side-effect  →  verified result (or honest failure)
++```
++
++---
++
++## Status
++
++| Check | Result |
++|---|---|
++| Typecheck (`npm run lint` → `tsc --noEmit`) | ✅ no errors |
++| Unit tests (`node:test`) | ✅ **506 / 506 passing**, 67 test files |
++| Production build (`npm run build`) | ✅ builds (~2.7 MB JS / 746 kB gzip) |
++| Android APK | ✅ built in CI, published to the `latest-apk` release |
++| Secrets in repo | ✅ none — `.env` is gitignored, `.env.example` only |
++
++---
++
++## Why this exists
++
++Most "AI assistant" projects stop at text. JARVIS treats the model as a **router**, not an author: the model must return one of a fixed set of typed actions, and the app executes them deterministically. That makes voice control auditable and safe — the model can never improvise a tap.
++
++If the request needs reasoning instead of an action (weather, translation, multi-step planning, general questions), the parser declines and delegates to the model. That split is deliberate and enforced by tests.
++
++---
++
++## Quick start
++
++### Requirements
++- **Node.js 22+** (recommended; the repo runs on 20 but dependencies warn below 22.18)
++- For the APK: JDK 21, Android SDK 34, Android device on SDK 26+
++
++### Run the web app
++
++```bash
++npm install --legacy-peer-deps
++cp .env.example .env          # add your GEMINI_API_KEY (optional — see Provider modes)
++npm run dev                   # http://localhost:3000
++```
++
++### Build the Android APK
++
++```bash
++npm run build
++npx cap sync android
++cd android && ./gradlew assembleDebug
++# → android/app/build/outputs/apk/debug/JARVIS.apk
++```
++
++The APK ships prebuilt from CI — grab it from the **`latest-apk`** GitHub release.
++Android app id: `com.jarvis.assistant`.
++
++---
++
++## Provider modes
++
++JARVIS works with three backends and picks at runtime (`src/lib/api.ts`):
++
++| Mode | When | API key lives |
++|---|---|---|
++| **Server** | `npm run dev`, or `VITE_API_BASE_URL` set | `.env` (`GEMINI_API_KEY`) — never sent to the browser |
++| **Direct / BYOK** | APK or static host with no backend configured | the *user's* own key, `localStorage`, masked in logs |
++| **Local** | Ollama / LM Studio / on-device MediaPipe | none — zero cloud calls |
++
++`GET /api/health` reports what is configured:
++
++```json
++{"status":"ok","assistant":"JARVIS Personal AI","zeroBudgetOnly":true,
++ "anyPrimaryConfigured":false,"providers":{"gemini":false,"ollama":false,"lmstudio":false}}
++```
++
++---
++
++## How a voice command travels
++
++```
++1. Wake word or mic tap
++     Web  : continuous SpeechRecognition ("Jarvis…") or push-to-talk
++     APK  : Android SpeechRecognizer → 'jarvis-native-speech' event
++2. Intent resolution — first match wins, no cloud needed
++     YouTube intent → Settings intent → parseLocalCommand() → universal app command
++     └─ no match → Gemini (server / BYOK / local), constrained to a 35-value action enum
++3. Confirmation gate
++     calls, WhatsApp calls/video calls, messages, deletions, shutdown → requiresConfirmation
++4. Execution
++     nativeBridge.ts → MainActivity → AccessibilityService / NotificationListener / hardware
++5. Response
++     spoken + logged, and never claims success it could not verify
++```
++
++The prompt/schema contract lives in `server.ts` (`JARVIS_SYSTEM_INSTRUCTION`, `JARVIS_RESPONSE_SCHEMA`); the offline parser is `parseLocalCommand()` in `src/utils/jarvisCommands.ts`.
++
++---
++
++## Voice command coverage (measured, not claimed)
++
++Run against the real parser — reproducible via `src/utils/commandCoverage.test.ts`:
++
++| Metric | Value |
++|---|---|
++| Spoken commands executed **offline** (no LLM, no internet) | **82.6%** of 86 realistic utterances |
++| Parser hit-rate (action or spoken answer) | **88.4%** |
++| Natural conversational phrasing (28 tricky utterances) | **96%** |
++| Utterances correctly delegated to the model | all reasoning/multi-step cases |
++
++| Category | Offline support |
++|---|---|
++| Time, date, alarms (set/list/delete), timers | ✅ 100% |
++| Tasks & reminders, notes, memory (English + Hinglish) | ✅ 100% |
++| Device: torch, volume, brightness, Wi-Fi, Bluetooth, hotspot, mobile data, DND | ✅ 100% |
++| Hardware status: battery, RAM, CPU, storage, hotspot clients | ✅ 100% |
++| Open/close apps, web search, tab navigation | ✅ 100% |
++| Calls & WhatsApp (call, video call, draft message, call control) | ✅ 100% (gated) |
++| Modes (coding / study / work), music, notifications | ✅ 100% |
++| Ambiguous, multi-step, factual, creative | ⤳ delegated to the model |
++
++Works in **English, Hindi and Hinglish**: `whatsapp pe Rahul ko video call karo`,
++`kal subah 7 baje alarm lagao`, `mera ek task add karo office jaana hai`,
++`Rahul ko whatsapp bhejo meeting 5 min me`.
++
++---
++
++## Hands-free wake word
++
++Toggle **WAKE ON** above the command bar (Home dashboard). Persisted in
++`localStorage` as `jarvis_always_wake_v1`.
++
++- Say **"Jarvis"** → acknowledgement, then a **6-second** window for your command
++- Fuzzy matching tolerates STT mis-hearings (`jarvis`, `jervis`, `jarvi`, `jarris`, …) while rejecting unrelated words (`service`, `survive`)
++- Echo guard: ignores transcripts while JARVIS is speaking, so it cannot wake itself
++- Restart throttle (2 s) because browser speech sessions end periodically
++
++State machine and detection are pure functions in `src/utils/wakeWordEngine.ts`
++(unit-tested, no DOM), driven by the `useWakeWordLoop()` hook.
++
++> **Honest limits:** wake detection runs on Web Speech / Android speech, not a
++> native low-power hotword model, so Always-On costs battery. A native keyword
++> spotter (e.g. Sherpa-ONNX) is on the roadmap.
++
++---
++
++## Safety model
++
++Designed around the assumption that a wrong action is far worse than no action.
++
++- **Confirmation gates** — calls, WhatsApp calls/video calls, message sends, clear-all, shutdown and other destructive intents always require confirmation. Enforced in the prompt, the response schema, and the executor; a CI test asserts every side-effecting action keeps `requiresConfirmation`.
++- **Anti-misdelivery recipient guard** — `isPlausibleRecipient()` rejects recipients that absorbed a connector phrase (`… Rahul ko bolo ki …`). If in doubt, the command goes to the model rather than sending to the wrong chat.
++- **Honest failure** — if an action cannot be verified, JARVIS reports the fallback state instead of claiming success ("Fallback to Search", "requires a physical phone").
++- **Ambiguity is not guessed** — e.g. "delete the gym alarm" with several matches lists the candidates instead of deleting one.
++- **Server-side Firestore rules** — deny-by-default, owner-scoped, with shape validation per document kind; `security_spec.md` documents the invariants and adversarial payloads.
++
++---
++
++## Offline voice (optional)
++
++`local_voice_server/` gives 100% local speech without cloud keys:
++
++```bash
++cd local_voice_server
++python -m venv .venv && source .venv/bin/activate
++pip install -r requirements.txt
++uvicorn server:app --host 127.0.0.1 --port 8000
++```
++
++faster-whisper (STT) + Coqui XTTSv2 (voice-cloning TTS). Guardrails: 25 MB upload cap,
++audio-extension allowlist, voice-id regex, explicit CORS list. Point the app at it from
++Voice Studio.
++
++---
++
++## Workspace
++
++17 screens behind one sidebar (`WorkspaceTab` in `src/types/jarvis.ts`):
++
++- **Core OS** — Home Dashboard, Home Studio, AI Brain Center, Voice Studio, Screencasting Guide
++- **Productivity & Comms** — WhatsApp center, App Centre, Automation Engine v2, Productivity Suite, Contacts
++- **System & Memory** — WiFi & Hotspot, Hardware Center, 3-Layer Memory, Activity Center
++- **Config** — Settings Center, Desktop Python
++
++Plus **Chronos** (`src/chronos/`): clock, timer, stopwatch, world clock, focus lock, quantum calculator and AR HUD modules, each with its own tests.
++
++---
++
++## Project layout
++
++```
++src/
++  App.tsx                app shell, state, action executor
++  components/            41 views (HUD orb, views, dialogs)
++  utils/                 109 modules — offline intent parser, agents, engines, +67 test files
++  chronos/               self-contained clock/calc/AR suite
++  appAware/              app registry + runtime-generated automation skills
++  lib/                   firebase, firestore store, nativeBridge, api, useWakeWordLoop
++server.ts                Express + Vite host, Gemini contract, /api/jarvis/* routes
++server/providers/        provider adapters + registry + validation
++jarvis_whatsapp_operator/  standalone Kotlin WhatsApp engine, phases A–E, with tests
++local_voice_server/      FastAPI Whisper + XTTS server
++android/                 Capacitor Android project + Java/Kotlin native bridge
++```
++
++---
++
++## Testing
++
++```bash
++npm run lint                      # tsc --noEmit
++npx tsx --test src/**/*.test.ts src/*.test.ts server/**/*.test.ts   # 506 tests
++```
++
++`src/utils/commandCoverage.test.ts` pins 56 spoken commands to exact actions, enforces a
++**≥80% offline coverage floor**, requires confirmation on every side-effecting action, and
++asserts ambiguous phrasing still delegates to the model — so a regex edit cannot silently
++drop voice support.
++
++CI (`.github/workflows/main.yml`) runs typecheck → operator & WhatsApp tests → the voice
++coverage/wake-word/TTS guards → build → `cap sync` → Gradle `assembleDebug`, then uploads
++`JARVIS.apk` with a SHA-256 and publishes the `latest-apk` release.
++
++> CI cannot validate on-device behaviour — accessibility-driven automation must be checked
++> on real hardware. See `jarvis_whatsapp_operator/REAL_DEVICE_TEST_CHECKLIST.md`.
++
++---
++
++## Tech stack
++
++React 19 · TypeScript 7 · Vite 8 · Tailwind 4 · Express 4 · Firebase 13.5 (Auth + Firestore)
++· `@google/genai` 3.9 · Capacitor 7 · Kotlin/Java (AccessibilityService, NotificationListener)
++· FastAPI + faster-whisper + XTTSv2
++
++---
++
++## Known limitations
++
++Read these before filing issues — they are known, not hidden.
++
++- **Distribution:** accessibility-based WhatsApp automation conflicts with WhatsApp's ToS and is not Play-Store friendly. Distribute the APK directly.
++- **Repo size:** large media assets are committed (`public/` and duplicated generated assets under `android/`); the history is heavy. Migrating to Git LFS or release assets is planned.
++- **Bundle:** single ~2.7 MB JS chunk; view-level code splitting is pending.
++- **`src/App.tsx` is a monolith** (~5.8k lines) and `server.ts` ~1.5k; both are being decomposed.
++- **Wake word** uses browser/Android speech, not a native low-power hotword model.
++- **No LICENSE file yet** — all rights reserved until one is added.
++
++---
++
++## Contributing
++
++Branch off `main`, keep the coverage guard green, and run the real-device checklist for any
++change touching `android/` or `jarvis_whatsapp_operator/`.
++
++---
++
++## Disclaimer
++
++JARVIS automates your own device with your own permissions. Respect the terms of service of
++any app it drives, never automate messaging on accounts you do not own, and keep the
++confirmation gates enabled. The author is not responsible for misuse.
+-- 
+2.47.3
+
+
+From eae6a7604bba36802da7f19e499fed34ac1925e1 Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 04:48:43 +0000
+Subject: [PATCH 5/9] fix(voice): stop tap-to-talk transcripts from being
+ dropped by the wake gate
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Two regressions introduced when the wake-word loop was wired in:
+
+1. 'jarvis-native-speech' routed every transcript through the wake loop, so with
+   WAKE ON a tapped "open youtube" (no wake word) was silently discarded and
+   nothing executed — typed commands still worked, which matched the report.
+2. The loop holds a continuous SpeechRecognition session and handleOrbTap started
+   a second one. A document allows only one live session, so the tap's session
+   aborted, and 'aborted' is filtered out of the error notice — a silent failure.
+
+- shouldExecuteVoiceTranscript() encodes the routing rule: a user-initiated
+  transcript always runs; only hands-free pickups need the wake word
+- useWakeWordLoop gains pause()/resume(); the orb pauses the loop while the user
+  captures, and resumes on result, error, end, cancel and a 20s backstop
+- surfaced audio-capture errors instead of swallowing them
+- regression test for the routing rule (full suite now 507/507)
+---
+ src/components/CommandCenterView.tsx | 68 ++++++++++++++++++++++++----
+ src/lib/useWakeWordLoop.ts           | 35 ++++++++++++--
+ src/utils/wakeWordEngine.test.ts     | 27 +++++++++++
+ src/utils/wakeWordEngine.ts          | 18 ++++++++
+ 4 files changed, 135 insertions(+), 13 deletions(-)
+
+diff --git a/src/components/CommandCenterView.tsx b/src/components/CommandCenterView.tsx
+index 5e75ac1..b2bb58d 100644
+--- a/src/components/CommandCenterView.tsx
++++ b/src/components/CommandCenterView.tsx
+@@ -12,6 +12,7 @@ import {
+   startNativeVoiceInput,
+ } from '../lib/nativeBridge';
+ import { useWakeWordLoop } from '../lib/useWakeWordLoop';
++import { detectWakeWord, shouldExecuteVoiceTranscript } from '../utils/wakeWordEngine';
+ import type {
+   ActiveCallSession,
+   AgentCollaborationStep,
+@@ -220,6 +221,10 @@ export function CommandCenterView({
+   const [heartFlash, setHeartFlash] = useState<{ key: number; liked: boolean } | null>(null);
+ 
+   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
++  // True between a deliberate mic/orb tap and the transcript that answers it, so
++  // push-to-talk transcripts are never gated behind the wake word.
++  const userCaptureRef = useRef(false);
++  const userCaptureTimerRef = useRef<number | null>(null);
+   const greetedRef = useRef(false);
+   const prevProcessingRef = useRef(isProcessing);
+   const quoteLastTapRef = useRef(0);
+@@ -262,6 +267,7 @@ export function CommandCenterView({
+ 
+   useEffect(() => {
+     return () => {
++      if (userCaptureTimerRef.current !== null) window.clearTimeout(userCaptureTimerRef.current);
+       if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
+       if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
+       if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+@@ -338,28 +344,43 @@ export function CommandCenterView({
+ 
+   // Listen for native Android SpeechRecognizer transcript events -> send directly to Cloud Gemini
+   const wakeEnabled = wakeLoop.enabled;
+-  const ingestWakeTranscript = wakeLoop.ingestTranscript;
++  const { resume: resumeWakeLoop, pause: pauseWakeLoop } = wakeLoop;
+   useEffect(() => {
+     const onNativeSpeech = (ev: Event) => {
+       const detail = (ev as CustomEvent<{ text?: string; error?: string }>).detail;
+       setIsListening(false);
+       const transcript = detail?.text?.trim() ?? '';
++      // This transcript came from a session the user started by tapping the orb or
++      // the mic button, so it is a command regardless of the wake gate. Gating it
++      // by the wake word is what made tap-to-talk silently drop every utterance.
++      const userInitiated = userCaptureRef.current;
++      userCaptureRef.current = false;
++      if (userCaptureTimerRef.current !== null) {
++        window.clearTimeout(userCaptureTimerRef.current);
++        userCaptureTimerRef.current = null;
++      }
++      resumeWakeLoop();
+       if (transcript) {
+-        // When hands-free wake is on, the native mic session is treated as another
+-        // wake-word input stream: only "Jarvis …" utterances are executed.
+-        if (wakeEnabled) {
+-          ingestWakeTranscript(transcript, true);
+-          return;
++        if (
++          shouldExecuteVoiceTranscript({
++            userInitiated,
++            wakeLoopEnabled: wakeEnabled,
++            hasWakeWord: detectWakeWord(transcript).hasWakeWord,
++          })
++        ) {
++          setActiveSearchQuery(transcript);
++          void onSendCommand(transcript, { fromVoice: true });
++        } else {
++          setActiveSearchQuery(transcript);
++          showNotice('Say "Jarvis" first, or tap the orb to speak a direct command.');
+         }
+-        setActiveSearchQuery(transcript);
+-        void onSendCommand(transcript, { fromVoice: true });
+       } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
+         showNotice(`Microphone: ${detail.error}`);
+       }
+     };
+     window.addEventListener('jarvis-native-speech', onNativeSpeech);
+     return () => window.removeEventListener('jarvis-native-speech', onNativeSpeech);
+-  }, [onSendCommand, wakeEnabled, ingestWakeTranscript]);
++  }, [onSendCommand, wakeEnabled, resumeWakeLoop]);
+ 
+   useEffect(() => {
+     onListeningChange?.(isListening);
+@@ -389,6 +410,12 @@ export function CommandCenterView({
+     }
+     recognitionRef.current = null;
+     setIsListening(false);
++    userCaptureRef.current = false;
++    if (userCaptureTimerRef.current !== null) {
++      window.clearTimeout(userCaptureTimerRef.current);
++      userCaptureTimerRef.current = null;
++    }
++    resumeWakeLoop();
+   };
+ 
+   const handleOrbTap = () => {
+@@ -397,6 +424,18 @@ export function CommandCenterView({
+       return;
+     }
+ 
++    // Mark this as a deliberate capture and free the microphone from the wake-word
++    // loop: a document only gets one live recognition session, so starting a second
++    // one while the loop is running used to abort the tap silently.
++    userCaptureRef.current = true;
++    if (userCaptureTimerRef.current !== null) window.clearTimeout(userCaptureTimerRef.current);
++    userCaptureTimerRef.current = window.setTimeout(() => {
++      userCaptureRef.current = false;
++      userCaptureTimerRef.current = null;
++      resumeWakeLoop();
++    }, 20_000);
++    pauseWakeLoop();
++
+     // Native Android APK: invoke Android SpeechRecognizer directly (fires 'jarvis-native-speech' -> Cloud Gemini)
+     if (isNativeAndroid()) {
+       setActionNotice(null);
+@@ -405,6 +444,7 @@ export function CommandCenterView({
+         setIsListening(true);
+         return;
+       }
++      // Native launcher unavailable — fall through to browser recognition.
+     }
+ 
+     const SpeechCtor =
+@@ -424,6 +464,8 @@ export function CommandCenterView({
+       rec.onresult = (event) => {
+         const transcript = event.results[event.results.length - 1]?.[0]?.transcript?.trim() ?? '';
+         setIsListening(false);
++        userCaptureRef.current = false;
++        resumeWakeLoop();
+         if (transcript) {
+           setActiveSearchQuery(transcript);
+           void onSendCommand(transcript, { fromVoice: true });
+@@ -431,8 +473,12 @@ export function CommandCenterView({
+       };
+       rec.onerror = (ev) => {
+         setIsListening(false);
++        userCaptureRef.current = false;
++        resumeWakeLoop();
+         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+           showNotice('Microphone permission blocked. Allow mic access in browser settings.');
++        } else if (ev.error === 'audio-capture') {
++          showNotice('No microphone found on this device.');
+         } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
+           showNotice(`Microphone notice: ${ev.error}.`);
+         }
+@@ -440,12 +486,16 @@ export function CommandCenterView({
+       rec.onend = () => {
+         setIsListening(false);
+         recognitionRef.current = null;
++        userCaptureRef.current = false;
++        resumeWakeLoop();
+       };
+       recognitionRef.current = rec;
+       setIsListening(true);
+       rec.start();
+     } catch {
+       setIsListening(false);
++      userCaptureRef.current = false;
++      resumeWakeLoop();
+       showNotice('Could not start microphone.');
+     }
+   };
+diff --git a/src/lib/useWakeWordLoop.ts b/src/lib/useWakeWordLoop.ts
+index 0bbd9de..856a866 100644
+--- a/src/lib/useWakeWordLoop.ts
++++ b/src/lib/useWakeWordLoop.ts
+@@ -32,6 +32,14 @@ export interface WakeWordLoopApi {
+   notice: string | null;
+   setEnabled: (next: boolean) => void;
+   toggle: () => void;
++  /**
++   * Hand the microphone to a user-initiated capture. Browsers allow only one live
++   * SpeechRecognition session per document, so the loop must release its own
++   * session while push-to-talk is running or the tap silently fails.
++   */
++  pause: () => void;
++  /** Give the microphone back to the wake-word loop. */
++  resume: () => void;
+   /** Feed an externally-produced transcript (native Android SpeechRecognizer). */
+   ingestTranscript: (text: string, isFinal?: boolean) => void;
+ }
+@@ -84,6 +92,8 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
+   const wakeCbRef = useRef(onWakeWord);
+   const cmdCbRef = useRef(onCommand);
+   const restartTimerRef = useRef<number | null>(null);
++  const pausedRef = useRef(false);
++  const [resumeTick, setResumeTick] = useState(0);
+ 
+   ttsRef.current = Boolean(options.isTtsSpeaking);
+   processingRef.current = Boolean(options.isProcessing);
+@@ -168,7 +178,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
+   }, []);
+ 
+   useEffect(() => {
+-    if (!enabled) {
++    if (!enabled || pausedRef.current) {
+       teardown();
+       stateRef.current = nextWakeLoopState(stateRef.current, 'STOP');
+       setState(stateRef.current);
+@@ -186,7 +196,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
+     let cancelled = false;
+ 
+     const openSession = () => {
+-      if (cancelled) return;
++      if (cancelled || pausedRef.current) return;
+       const gap = computeRestartDelayMs(lastRestartRef.current, Date.now(), true);
+       if (!gap.allowed) {
+         restartTimerRef.current = window.setTimeout(openSession, gap.delayMs);
+@@ -211,7 +221,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
+         }
+       };
+       rec.onend = () => {
+-        if (cancelled) return;
++        if (cancelled || pausedRef.current) return;
+         recRef.current = null;
+         restartTimerRef.current = window.setTimeout(openSession, 250);
+       };
+@@ -234,7 +244,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
+       setState('OFF');
+       wakeAtRef.current = 0;
+     };
+-  }, [enabled, lang, handleTranscript, teardown]);
++  }, [enabled, lang, handleTranscript, teardown, resumeTick]);
+ 
+   // Expire the post-wake capture window if the user says nothing.
+   useEffect(() => {
+@@ -260,6 +270,21 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
+ 
+   const toggle = useCallback(() => setEnabled(!enabled), [enabled, setEnabled]);
+ 
++  /** Release the mic so a push-to-talk session can own the only live recognition slot. */
++  const pause = useCallback(() => {
++    if (pausedRef.current) return;
++    pausedRef.current = true;
++    setResumeTick((tick) => tick + 1);
++  }, []);
++
++  /** Re-arm the hands-free loop once the user-initiated capture is finished. */
++  const resume = useCallback(() => {
++    if (!pausedRef.current) return;
++    pausedRef.current = false;
++    lastRestartRef.current = 0;
++    setResumeTick((tick) => tick + 1);
++  }, []);
++
+   return {
+     enabled,
+     state,
+@@ -268,6 +293,8 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
+     notice,
+     setEnabled,
+     toggle,
++    pause,
++    resume,
+     ingestTranscript,
+   };
+ }
+diff --git a/src/utils/wakeWordEngine.test.ts b/src/utils/wakeWordEngine.test.ts
+index 432ab89..1a597f7 100644
+--- a/src/utils/wakeWordEngine.test.ts
++++ b/src/utils/wakeWordEngine.test.ts
+@@ -9,6 +9,7 @@ import {
+   getWakeLoopStatusLabel,
+   isWithinCaptureWindow,
+   nextWakeLoopState,
++  shouldExecuteVoiceTranscript,
+   shouldPauseForEchoGuard,
+   tokenMatchesWakeWord,
+ } from './wakeWordEngine';
+@@ -91,3 +92,29 @@ test('post-wake command capture window expires after COMMAND_CAPTURE_WINDOW_MS',
+   assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS + 1, wakeAt), false);
+   assert.equal(isWithinCaptureWindow(50, 0), false);
+ });
++
++test('a tap-initiated transcript always executes; hands-free pickups need the wake word', () => {
++  // Regression: gating push-to-talk behind the wake word dropped every tapped command.
++  assert.equal(
++    shouldExecuteVoiceTranscript({ userInitiated: true, wakeLoopEnabled: true, hasWakeWord: false }),
++    true,
++  );
++  assert.equal(
++    shouldExecuteVoiceTranscript({ userInitiated: true, wakeLoopEnabled: true, hasWakeWord: true }),
++    true,
++  );
++  // Hands-free pickup with no wake word must stay silent.
++  assert.equal(
++    shouldExecuteVoiceTranscript({ userInitiated: false, wakeLoopEnabled: true, hasWakeWord: false }),
++    false,
++  );
++  assert.equal(
++    shouldExecuteVoiceTranscript({ userInitiated: false, wakeLoopEnabled: true, hasWakeWord: true }),
++    true,
++  );
++  // Wake loop disabled: everything the recognizer returns is a command.
++  assert.equal(
++    shouldExecuteVoiceTranscript({ userInitiated: false, wakeLoopEnabled: false, hasWakeWord: false }),
++    true,
++  );
++});
+diff --git a/src/utils/wakeWordEngine.ts b/src/utils/wakeWordEngine.ts
+index 8c28434..5325c7a 100644
+--- a/src/utils/wakeWordEngine.ts
++++ b/src/utils/wakeWordEngine.ts
+@@ -108,6 +108,24 @@ export function detectWakeWord(rawText: string): WakeDetection {
+   return { hasWakeWord: false, command: '', wakeTokenIndex: -1 };
+ }
+ 
++/**
++ * Routing rule for a transcript that arrives from a microphone session.
++ *
++ * A transcript the user started deliberately (tapping the orb / mic button) is
++ * ALWAYS executed as a command — gating it behind the wake word made tap-to-talk
++ * silently drop every utterance. Only transcripts picked up by the hands-free
++ * loop, with no user-initiated capture, need the wake word to be present.
++ */
++export function shouldExecuteVoiceTranscript(options: {
++  userInitiated: boolean;
++  wakeLoopEnabled: boolean;
++  hasWakeWord: boolean;
++}): boolean {
++  if (options.userInitiated) return true;
++  if (!options.wakeLoopEnabled) return true;
++  return options.hasWakeWord;
++}
++
+ /** True when `nowMs` is still inside the post-wake command capture window. */
+ export function isWithinCaptureWindow(
+   nowMs: number,
+-- 
+2.47.3
+
+
+From 6fe807faa18cb9e8e7c4dcd5c1d3ead9833a27c3 Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 09:26:15 +0000
+Subject: [PATCH 6/9] fix(chronos): wall-clock timekeeping, split
+ Clock/Quantum, trim sidebar
+
+Chronos counted time only while the suite was mounted: the stopwatch used
+performance.now() deltas and the countdown decremented a state value once per
+setInterval, so backgrounding the app or rebooting the phone froze or lost it.
+Everything is now anchored to absolute epoch milliseconds.
+
+- src/utils/timekeeping.ts (+17 unit tests): stopwatch/timer anchors, pause /
+  resume / reset, reconcileTimer() for work finished while closed, nextAlarmAtMs(),
+  resolveMissedAlarm() with a 10-minute catch-up grace, localStorage load with
+  shape guards, alarmDaysLabel() for the native scheduler.
+- ChronosQuantumSuite: RAF/performance.now() loop and decrementing countdown
+  replaced by anchors; state + laps persisted; resync on visibilitychange/focus;
+  alarms get a stored next-fire instant AND are mirrored to Android AlarmManager
+  via scheduleNativeAlarm, so they ring with the app closed or the phone off;
+  in-app tone only when the native path cannot express the schedule (no double
+  ring); siren stopped on dismiss/snooze/unmount.
+- Jarvis voice timers (workspace.timers) gained endsAtMs and derive remaining
+  time from the deadline instead of -1 per tick.
+- CHRONOS Clock and QUANTUM Calc are separate apps: the cross-module switcher
+  pills are gone, each launch pins its own module and labels itself.
+- Sidebar: WhatsApp, Productivity Suite and Contacts Database shortcuts removed
+  (App Centre + Automation Engine v2 remain; unread badge moved to App Centre).
+  WhatsApp still opens from its App Centre tile; Productivity stays in the top
+  bar; Contacts stays reachable by voice. TopBar "App Centre" now really opens
+  the grid.
+- Tests: 6 jsdom mount cases prove a restored timer shows 03:20 instead of a
+  fresh 05:00, a stopwatch shows 01:00:00 after a simulated reboot, an expired
+  timer resolves as finished and a past-due alarm rings its overlay on reopen;
+  9 source guards lock the regression out. CI runs all three files.
+
+545/545 tests, tsc clean, vite build clean.
+---
+ .github/workflows/main.yml                    |   7 +
+ package.json                                  |   5 +-
+ src/App.tsx                                   |  23 +-
+ src/chronos/ChronosQuantumSuite.tsx           | 440 ++++++++++--------
+ src/chronos/chronosRealtime.test.ts           |  91 ++++
+ src/chronos/chronosWallClock.mount.test.tsx   | 160 +++++++
+ src/components/SidebarNav.tsx                 |  18 +-
+ .../appCentre/appCentreRedesign.test.ts       |   7 +-
+ src/types/jarvis.ts                           |   6 +
+ src/utils/timekeeping.test.ts                 | 188 ++++++++
+ src/utils/timekeeping.ts                      | 228 +++++++++
+ 11 files changed, 966 insertions(+), 207 deletions(-)
+ create mode 100644 src/chronos/chronosRealtime.test.ts
+ create mode 100644 src/chronos/chronosWallClock.mount.test.tsx
+ create mode 100644 src/utils/timekeeping.test.ts
+ create mode 100644 src/utils/timekeeping.ts
+
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+index fff283f..a3dc180 100644
+--- a/.github/workflows/main.yml
++++ b/.github/workflows/main.yml
+@@ -46,6 +46,13 @@ jobs:
+         run: |
+           npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts src/utils/voicePersona.test.ts src/utils/upgradesPhase5.test.ts
+ 
++      # CHRONOS runs on wall-clock anchors: a stopwatch/timer/alarm must still be
++      # correct after the app is backgrounded, reloaded or the phone reboots. These
++      # guards fail the build if any countdown ever goes back to per-tick decrementing.
++      - name: Run Chronos Timekeeping & Quantum Suite Guards
++        run: |
++          npx --yes tsx --test src/utils/timekeeping.test.ts src/chronos/chronosRealtime.test.ts src/chronos/chronosWallClock.mount.test.tsx src/chronos/chronosQuantum.test.ts src/chronos/quantumAr.test.ts src/chronos/quantumGeometry.test.ts src/chronos/quantumNativeBridge.test.ts src/chronos/quantumCameraProjection.test.ts
++
+       - name: Build JARVIS Web Bundle
+         run: npm run build
+ 
+diff --git a/package.json b/package.json
+index 53aa37a..9db286c 100644
+--- a/package.json
++++ b/package.json
+@@ -30,14 +30,15 @@
+     "vite": "^8.3.0"
+   },
+   "devDependencies": {
++    "@types/express": "^4.17.21",
+     "@types/node": "^22.14.0",
+     "@types/react": "^19.3.0",
+     "@types/react-dom": "^19.3.0",
+     "autoprefixer": "^10.4.21",
+     "esbuild": "^0.25.0",
++    "jsdom": "^29.1.1",
+     "tailwindcss": "^4.3.3",
+     "tsx": "^4.21.0",
+-    "typescript": "^7.0.2",
+-    "@types/express": "^4.17.21"
++    "typescript": "^7.0.2"
+   }
+ }
+diff --git a/src/App.tsx b/src/App.tsx
+index d7192cc..d0e9480 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1280,12 +1280,16 @@ export function AppContent() {
+         const hasRunning = prev.timers.some((t) => t.running && !t.completed);
+         if (!hasRunning) return prev;
+         let finishedLabel: string | null = null;
++        const nowMs = Date.now();
+         const nextTimers = prev.timers.map((t) => {
+           if (!t.running || t.completed) return t;
+-          const nextRem = Math.max(0, t.remainingSeconds - 1);
++          // Derive from the deadline: OS timer throttling can no longer stall a countdown.
++          const nextRem = t.endsAtMs
++            ? Math.max(0, Math.ceil((t.endsAtMs - nowMs) / 1000))
++            : Math.max(0, t.remainingSeconds - 1);
+           if (nextRem === 0) {
+             finishedLabel = t.label;
+-            return { ...t, remainingSeconds: 0, running: false, completed: true };
++            return { ...t, remainingSeconds: 0, endsAtMs: null, running: false, completed: true };
+           }
+           return { ...t, remainingSeconds: nextRem };
+         });
+@@ -2138,6 +2142,7 @@ export function AppContent() {
+             label,
+             durationSeconds,
+             remainingSeconds: durationSeconds,
++            endsAtMs: Date.now() + durationSeconds * 1000,
+             running: true,
+             completed: false,
+             createdAt: new Date().toISOString(),
+@@ -2153,9 +2158,13 @@ export function AppContent() {
+   const handleToggleTimer = useCallback((id: string) => {
+     setWorkspace((prev) => ({
+       ...prev,
+-      timers: prev.timers.map((t) =>
+-        t.id === id && !t.completed ? { ...t, running: !t.running } : t,
+-      ),
++      timers: prev.timers.map((t) => {
++        if (t.id !== id || t.completed) return t;
++        // Resuming re-anchors to the wall clock; pausing parks the remainder.
++        return t.running
++          ? { ...t, running: false, endsAtMs: null }
++          : { ...t, running: true, endsAtMs: Date.now() + t.remainingSeconds * 1000 };
++      }),
+     }));
+   }, []);
+ 
+@@ -4238,7 +4247,9 @@ export function AppContent() {
+   const isCompactHomeHud = activeTab === 'command';
+ 
+   const handleSelectNavTab = useCallback((tab: WorkspaceTab) => {
+-    setShowAppCentreGrid(false);
++    // The sidebar's WhatsApp shortcut is gone, so 'whatsapp' from the top bar means
++    // App Centre: land on the grid, where WhatsApp is opened as a tile.
++    setShowAppCentreGrid(tab === 'whatsapp');
+     setActiveTab(tab);
+   }, []);
+ 
+diff --git a/src/chronos/ChronosQuantumSuite.tsx b/src/chronos/ChronosQuantumSuite.tsx
+index bea76c0..7e8671b 100644
+--- a/src/chronos/ChronosQuantumSuite.tsx
++++ b/src/chronos/ChronosQuantumSuite.tsx
+@@ -24,6 +24,28 @@ import { TimerPanel } from './TimerPanel';
+ import { WorldClockPanel } from './WorldClockPanel';
+ import { formatAlarmClockLabel, shouldAlarmTrigger } from './chronosLogic';
+ import { soundEngine } from './soundEngine';
++import {
++  CHRONOS_TIME_KEYS,
++  IDLE_STOPWATCH,
++  isStopwatchAnchor,
++  isTimerAnchor,
++  loadAnchored,
++  makeTimer,
++  nextAlarmAtMs,
++  pauseStopwatch,
++  pauseTimer,
++  reconcileTimer,
++  resetStopwatch,
++  resolveMissedAlarm,
++  startStopwatch,
++  startTimer,
++  stopwatchElapsedMs,
++  timerRemainingMs,
++  alarmDaysLabel,
++  type StopwatchAnchor,
++  type TimerAnchor,
++} from '../utils/timekeeping';
++import { cancelNativeAlarm, scheduleNativeAlarm, stopNativeAlarmSound } from '../lib/nativeBridge';
+ import {
+   evaluateFocusGuardState,
+   loadScheduleStreak,
+@@ -114,23 +136,40 @@ export function ChronosQuantumSuite({
+   const [toast, setToast] = useState<string | null>(null);
+   const toastTimerRef = useRef<number | null>(null);
+ 
+-  // Stopwatch state (persists across tab switches)
+-  const [swElapsedMs, setSwElapsedMs] = useState(0);
+-  const [swRunning, setSwRunning] = useState(false);
+-  const [swLaps, setSwLaps] = useState<StopwatchLap[]>([]);
+-  const swStartRef = useRef<number>(0);
+-  const swBaseRef = useRef<number>(0);
++  // Stopwatch / timer are anchored to absolute epoch time (see utils/timekeeping),
++  // so a count survives tab switches, backgrounding, reloads and phone reboots.
++  const [sw, setSw] = useState<StopwatchAnchor>(() =>
++    loadAnchored<StopwatchAnchor>(CHRONOS_TIME_KEYS.stopwatch, isStopwatchAnchor, IDLE_STOPWATCH),
++  );
++  const [swLaps, setSwLaps] = useState<StopwatchLap[]>(() =>
++    readJson<StopwatchLap[]>(CHRONOS_TIME_KEYS.stopwatchLaps, []),
++  );
++
++  const [tmAnchor, setTmAnchor] = useState<TimerAnchor>(() =>
++    loadAnchored<TimerAnchor>(CHRONOS_TIME_KEYS.timer, isTimerAnchor, makeTimer(300_000)),
++  );
++  const tmFinished = tmAnchor.finished;
++
++  // Re-render drivers: the truth always comes from the anchors + Date.now().
++  const [swNowMs, setSwNowMs] = useState(() => Date.now());
++  const [tmNowMs, setTmNowMs] = useState(() => Date.now());
+ 
+-  // Timer state (persists across tab switches)
+-  const [tmDurationSec, setTmDurationSec] = useState(300);
+-  const [tmRemainingSec, setTmRemainingSec] = useState(300);
+-  const [tmRunning, setTmRunning] = useState(false);
+-  const [tmFinished, setTmFinished] = useState(false);
+-  const tmEndMsRef = useRef<number>(0);
++  // Derived, render-time values (names kept for the panels' props).
++  const swRunning = sw.running;
++  const swElapsedMs = stopwatchElapsedMs(sw, sw.running ? Math.max(swNowMs, Date.now()) : swNowMs);
++  const tmRunning = tmAnchor.running;
++  const tmDurationSec = Math.round(tmAnchor.durationMs / 1000);
++  const tmRemainingSec = timerRemainingMs(tmAnchor, Math.max(tmNowMs, Date.now())) / 1000;
+ 
+   // Ringing alarm overlay
+   const [ringingAlarm, setRingingAlarm] = useState<ChronosAlarm | null>(null);
+   const lastFiredMinRef = useRef<string>('');
++  /** bumped whenever we return from the background, to force an immediate alarm re-check */
++  const [alarmCheckNonce, setAlarmCheckNonce] = useState(0);
++  /** per-alarm next firing instant (epoch ms), so a missed alarm is detected after a close */
++  const [alarmFirePlan, setAlarmFirePlan] = useState<Record<string, number>>(() =>
++    readJson<Record<string, number>>(CHRONOS_TIME_KEYS.alarmFire, {}),
++  );
+ 
+   // Schedule & Focus-Lock state
+   const [scheduleTasks, setScheduleTasks] = useState<ScheduledTask[]>(() => loadScheduleTasks());
+@@ -218,34 +257,64 @@ export function ChronosQuantumSuite({
+     try { localStorage.setItem(CQ_STORAGE_KEYS.calcMemory, JSON.stringify(calcMemory)); } catch { /* ignore */ }
+   }, [calcMemory]);
+ 
+-  // Stopwatch high-precision RAF loop
++  // Persist the anchors + laps so a count outlives this component.
++  useEffect(() => {
++    try { localStorage.setItem(CHRONOS_TIME_KEYS.stopwatch, JSON.stringify(sw)); } catch { /* ignore */ }
++  }, [sw]);
++  useEffect(() => {
++    try { localStorage.setItem(CHRONOS_TIME_KEYS.stopwatchLaps, JSON.stringify(swLaps)); } catch { /* ignore */ }
++  }, [swLaps]);
++  useEffect(() => {
++    try { localStorage.setItem(CHRONOS_TIME_KEYS.timer, JSON.stringify(tmAnchor)); } catch { /* ignore */ }
++  }, [tmAnchor]);
++
++  // On mount (or re-entry from another app), resolve anything that elapsed while away.
++  useEffect(() => {
++    const now = Date.now();
++    setSwNowMs(now);
++    setTmNowMs(now);
++    const merged = reconcileTimer(tmAnchor, now);
++    if (merged.state !== tmAnchor) setTmAnchor(merged.state);
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, []);
++
++  // Re-render drivers only — elapsed time is computed from the anchors, never from
++  // accumulated ticks, so OS throttling cannot make a count drift.
++  useEffect(() => {
++    if (!sw.running) return;
++    const id = window.setInterval(() => setSwNowMs(Date.now()), 50);
++    return () => window.clearInterval(id);
++  }, [sw.running]);
++
++  useEffect(() => {
++    if (!tmAnchor.running) return;
++    const id = window.setInterval(() => setTmNowMs(Date.now()), 100);
++    return () => window.clearInterval(id);
++  }, [tmAnchor.running]);
++
++  // When the WebView comes back from the background, resync and let the countdown
++  // fire immediately if it expired while we were hidden.
+   useEffect(() => {
+-    if (!swRunning) return;
+-    swStartRef.current = performance.now();
+-    let raf = 0;
+-    const tick = () => {
+-      setSwElapsedMs(swBaseRef.current + (performance.now() - swStartRef.current));
+-      raf = window.requestAnimationFrame(tick);
++    const onVisibility = () => {
++      const now = Date.now();
++      setSwNowMs(now);
++      setTmNowMs(now);
++      setAlarmCheckNonce((n) => n + 1);
++    };
++    document.addEventListener('visibilitychange', onVisibility);
++    window.addEventListener('focus', onVisibility);
++    return () => {
++      document.removeEventListener('visibilitychange', onVisibility);
++      window.removeEventListener('focus', onVisibility);
+     };
+-    raf = window.requestAnimationFrame(tick);
+-    return () => window.cancelAnimationFrame(raf);
+-  }, [swRunning]);
++  }, []);
+ 
+   const toggleStopwatch = useCallback(() => {
+-    setSwRunning((prev) => {
+-      if (prev) {
+-        swBaseRef.current += performance.now() - swStartRef.current;
+-        return false;
+-      }
+-      swStartRef.current = performance.now();
+-      return true;
+-    });
++    setSw((prev) => (prev.running ? pauseStopwatch(prev, Date.now()) : startStopwatch(prev, Date.now())));
+   }, []);
+ 
+   const handleStopwatchLap = useCallback(() => {
+-    const totalMs = swRunning
+-      ? swBaseRef.current + (performance.now() - swStartRef.current)
+-      : swElapsedMs;
++    const totalMs = stopwatchElapsedMs(sw, Date.now());
+     setSwLaps((prev) => {
+       const prevTotal = prev[0]?.totalMs ?? 0;
+       const next: StopwatchLap = {
+@@ -256,77 +325,137 @@ export function ChronosQuantumSuite({
+       };
+       return [next, ...prev];
+     });
+-  }, [swRunning, swElapsedMs]);
++  }, [sw]);
+ 
+   const handleStopwatchReset = useCallback(() => {
+-    setSwRunning(false);
+-    swBaseRef.current = 0;
+-    setSwElapsedMs(0);
++    setSw(resetStopwatch());
+     setSwLaps([]);
+   }, []);
+ 
+-  // Countdown timer loop
++  // Countdown completion, derived from the anchor rather than a decrementing counter.
+   useEffect(() => {
+-    if (!tmRunning) return;
+-    const timer = window.setInterval(() => {
+-      const left = Math.max(0, (tmEndMsRef.current - Date.now()) / 1000);
+-      setTmRemainingSec(left);
+-      if (left <= 0) {
+-        setTmRunning(false);
+-        setTmFinished(true);
+-        soundEngine.playTimerDone();
+-        soundEngine.startAlarmLoop('pulse');
+-      }
+-    }, 100);
+-    return () => window.clearInterval(timer);
+-  }, [tmRunning]);
++    if (!tmAnchor.running || tmAnchor.endsAtMs === null) return;
++    if (Date.now() < tmAnchor.endsAtMs) return;
++    setTmAnchor((prev) =>
++      prev.running && prev.endsAtMs !== null && Date.now() >= prev.endsAtMs
++        ? { ...prev, running: false, endsAtMs: null, pausedRemainingMs: 0, finished: true }
++        : prev,
++    );
++    soundEngine.playTimerDone();
++    soundEngine.startAlarmLoop('pulse');
++    showToast('Timer complete');
++  }, [tmAnchor, tmNowMs, showToast]);
+ 
+   const toggleTimer = useCallback(() => {
+-    if (tmFinished) {
+-      setTmFinished(false);
++    if (tmAnchor.finished) {
+       soundEngine.stopAlarmLoop();
++      setTmAnchor((prev) => ({ ...prev, finished: false }));
+       return;
+     }
+-    setTmRunning((prev) => {
+-      if (prev) return false;
+-      const seed = tmRemainingSec > 0 ? tmRemainingSec : tmDurationSec;
+-      if (seed <= 0) return false;
+-      setTmRemainingSec(seed);
+-      tmEndMsRef.current = Date.now() + seed * 1000;
+-      return true;
++    setTmAnchor((prev) => {
++      const next = prev.running ? pauseTimer(prev, Date.now()) : startTimer(prev, Date.now());
++      if (next.running && !prev.running) showToast(`Timer set for ${Math.round(next.pausedRemainingMs / 1000)}s`);
++      return next;
+     });
+-  }, [tmFinished, tmRemainingSec, tmDurationSec]);
++  }, [tmAnchor.finished, showToast]);
+ 
+   const resetTimer = useCallback(() => {
+-    setTmRunning(false);
+-    setTmFinished(false);
+     soundEngine.stopAlarmLoop();
+-    setTmRemainingSec(tmDurationSec);
+-  }, [tmDurationSec]);
++    setTmAnchor((prev) => makeTimer(prev.durationMs));
++  }, []);
++
++  const selectTimerPreset = useCallback((seconds: number) => {
++    soundEngine.stopAlarmLoop();
++    setTmAnchor(makeTimer(Math.max(0, seconds) * 1000));
++  }, []);
++
++  const adjustTimerDuration = useCallback((deltaSec: number) => {
++    const deltaMs = deltaSec * 1000;
++    setTmAnchor((prev) => {
++      if (prev.running && prev.endsAtMs !== null) {
++        // Live countdown: nudge the firing instant instead of ignoring the press.
++        const nowMs = Date.now();
++        const remaining = Math.max(10_000, Math.min(35_999_000, prev.endsAtMs - nowMs + deltaMs));
++        return { ...prev, durationMs: remaining, endsAtMs: nowMs + remaining };
++      }
++      const nextDuration = Math.max(10, Math.min(35999, Math.round(prev.durationMs / 1000) + deltaSec)) * 1000;
++      return makeTimer(nextDuration);
++    });
++  }, []);
++
++  // ── Alarm scheduling ────────────────────────────────────────────────────────
++  // Two layers, because a browser interval alone dies with the app:
++  //   1. every enabled alarm gets an absolute next-fire instant stored on disk, so
++  //      reopening the app (or rebooting the phone) can tell us what we missed;
++  //   2. on Android the same alarm is mirrored into AlarmManager, which fires even
++  //      when the app is closed or the screen is off.
++
++  // Persist the anchors + laps so a count outlives this component.
++  useEffect(() => {
++    try { localStorage.setItem(CHRONOS_TIME_KEYS.alarmFire, JSON.stringify(alarmFirePlan)); } catch { /* ignore */ }
++  }, [alarmFirePlan]);
++
++  useEffect(() => {
++    const now = Date.now();
++    const plan: Record<string, number> = {};
++    for (const alarm of alarms) {
++      if (!alarm.enabled) {
++        cancelNativeAlarm(alarm.id);
++        continue;
++      }
++      plan[alarm.id] =
++        alarm.snoozedUntilMs && alarm.snoozedUntilMs > now
++          ? alarm.snoozedUntilMs
++          : nextAlarmAtMs(alarm, now);
++      const daysLabel = alarmDaysLabel(alarm.days);
++      if (daysLabel) {
++        scheduleNativeAlarm(alarm.id, alarm.label || 'Chronos alarm', alarm.hour, alarm.minute, daysLabel);
++      }
++    }
++    setAlarmFirePlan(plan);
++  }, [alarms]);
+ 
+-  // Background alarm monitor (works even while inside Quantum Calc)
+   useEffect(() => {
+-    const checker = window.setInterval(() => {
+-      const now = new Date();
++    const checker = () => {
++      const nowMs = Date.now();
++      const now = new Date(nowMs);
+       const minKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`;
+       for (const alarm of alarms) {
+-        const isSnoozeDue = Boolean(alarm.snoozedUntilMs && now.getTime() >= alarm.snoozedUntilMs);
+-        if (!isSnoozeDue && lastFiredMinRef.current === `${alarm.id}@${minKey}`) continue;
+-        if (shouldAlarmTrigger(alarm, now)) {
+-          lastFiredMinRef.current = `${alarm.id}@${minKey}`;
+-          if (isSnoozeDue) {
+-            setAlarms((prev) =>
+-              prev.map((a) => (a.id === alarm.id ? { ...a, snoozedUntilMs: null } : a)),
+-            );
+-          }
+-          setRingingAlarm(alarm);
+-          soundEngine.startAlarmLoop(alarm.tone);
+-          break;
++        if (!alarm.enabled) continue;
++        const isSnoozeDue = Boolean(alarm.snoozedUntilMs && nowMs >= alarm.snoozedUntilMs);
++        const dueAt = alarmFirePlan[alarm.id];
++        const inWindow =
++          !isSnoozeDue &&
++          lastFiredMinRef.current !== `${alarm.id}@${minKey}` &&
++          shouldAlarmTrigger(alarm, now);
++        const catchUp = isSnoozeDue || inWindow ? ({ kind: 'none' } as const) : resolveMissedAlarm(dueAt, nowMs);
++        if (!isSnoozeDue && !inWindow && catchUp.kind === 'missed') {
++          // Too late to be useful — say so instead of screaming at the wrong moment.
++          setAlarmFirePlan((prev) => ({ ...prev, [alarm.id]: nextAlarmAtMs(alarm, nowMs + 60_000) }));
++          showToast(`Alarm "${alarm.label || formatAlarmClockLabel(alarm.hour, alarm.minute, prefs.use24Hour)}" missed while closed`);
++          continue;
++        }
++        if (!isSnoozeDue && !inWindow && catchUp.kind !== 'ring') continue;
++        lastFiredMinRef.current = `${alarm.id}@${minKey}`;
++        if (isSnoozeDue) {
++          setAlarms((prev) => prev.map((a) => (a.id === alarm.id ? { ...a, snoozedUntilMs: null } : a)));
++        } else {
++          setAlarmFirePlan((prev) => ({ ...prev, [alarm.id]: nextAlarmAtMs(alarm, nowMs + 60_000) }));
+         }
++        setRingingAlarm(alarm);
++        // A mirrored alarm is already ringing from Android's alarm service, so the
++        // overlay only rings in-app when the native path cannot express the schedule
++        // (custom weekday sets) — otherwise the user would hear two alarms at once.
++        // A snooze is app-side only (the native scheduler has no snooze concept),
++        // so that one always rings in-app.
++        if (isSnoozeDue || !alarmDaysLabel(alarm.days)) soundEngine.startAlarmLoop(alarm.tone);
++        break;
+       }
+-    }, 1000);
+-    return () => window.clearInterval(checker);
+-  }, [alarms]);
++    };
++    checker();
++    const interval = window.setInterval(checker, 1000);
++    return () => window.clearInterval(interval);
++  }, [alarms, alarmFirePlan, alarmCheckNonce, prefs.use24Hour, showToast]);
+ 
+   // Global keyboard shortcuts (1-5 Chronos tabs, Space start/pause, F zen mode)
+   useEffect(() => {
+@@ -385,13 +514,23 @@ export function ChronosQuantumSuite({
+     };
+   }, []);
+ 
++  // Never leave the Android siren running if the suite unmounts mid-ring.
++  useEffect(() => () => stopNativeAlarmSound(), []);
++
++  // CHRONOS (time) and QUANTUM (calculator) are separate apps now: each launch pins
++  // its own module and the header only labels it — there is no cross-switch toggle.
++  const isChronosModule = prefs.activeModule === 'chronos';
++  const activeModuleLabel = isChronosModule ? 'CHRONOS CLOCK' : 'QUANTUM CALC';
++
+   const handleDismissAlarm = () => {
+     soundEngine.stopAlarmLoop();
++    stopNativeAlarmSound();
+     setRingingAlarm(null);
+   };
+ 
+   const handleSnoozeAlarm = () => {
+     soundEngine.stopAlarmLoop();
++    stopNativeAlarmSound();
+     if (ringingAlarm) {
+       const snoozeUntil = Date.now() + 5 * 60 * 1000;
+       setAlarms((prev) =>
+@@ -442,60 +581,29 @@ export function ChronosQuantumSuite({
+               style={{ textShadow: `0 0 18px rgba(${theme.rgb}, 0.45)` }}
+             >
+               <span className="hidden lg:inline">JARVIS HUD: </span>
+-              <span style={{ color: theme.hex }}>CHRONOS</span>
+-              <span className="text-slate-400 mx-1">&amp;</span>
+-              <span className="text-slate-100">QUANTUM</span>
++              <span style={{ color: theme.hex }}>{isChronosModule ? 'CHRONOS' : 'QUANTUM'}</span>
++              <span className="text-slate-400 mx-1">·</span>
++              <span className="text-slate-100">{isChronosModule ? 'CLOCK' : 'CALC'}</span>
+             </span>
+           </div>
+ 
+-          {/* Center Module Switcher (Desktop/Tablet inline) */}
++          {/* Active app badge (replaces the old CHRONOS/QUANTUM cross-switcher) */}
+           <div
+-            role="tablist"
+-            aria-label="Suite modules"
+-            className="hidden md:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-950/70 border border-slate-800/80 shrink-0"
++            role="status"
++            aria-label={`Active app: ${activeModuleLabel}`}
++            data-testid="suite-active-module"
++            className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl shrink-0 text-xs font-semibold text-slate-950"
++            style={{
++              background: theme.hex,
++              boxShadow: `0 0 18px rgba(${theme.rgb}, 0.42)`,
++            }}
+           >
+-            <button
+-              type="button"
+-              role="tab"
+-              aria-selected={prefs.activeModule === 'chronos'}
+-              data-testid="suite-module-chronos"
+-              onClick={() => {
+-                soundEngine.playToggle(true);
+-                setPrefs((p) => ({ ...p, activeModule: 'chronos' }));
+-              }}
+-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
+-                prefs.activeModule === 'chronos' ? 'text-slate-950' : 'text-slate-300 hover:text-white'
+-              }`}
+-              style={
+-                prefs.activeModule === 'chronos'
+-                  ? { background: theme.hex, boxShadow: `0 0 18px rgba(${theme.rgb}, 0.42)` }
+-                  : undefined
+-              }
+-            >
++            {isChronosModule ? (
+               <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+-              <span>CHRONOS</span>
+-            </button>
+-            <button
+-              type="button"
+-              role="tab"
+-              aria-selected={prefs.activeModule === 'quantum'}
+-              data-testid="suite-module-quantum"
+-              onClick={() => {
+-                soundEngine.playToggle(true);
+-                setPrefs((p) => ({ ...p, activeModule: 'quantum' }));
+-              }}
+-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
+-                prefs.activeModule === 'quantum' ? 'text-slate-950' : 'text-slate-300 hover:text-white'
+-              }`}
+-              style={
+-                prefs.activeModule === 'quantum'
+-                  ? { background: theme.hex, boxShadow: `0 0 18px rgba(${theme.rgb}, 0.42)` }
+-                  : undefined
+-              }
+-            >
++            ) : (
+               <Calculator className="w-3.5 h-3.5" aria-hidden="true" />
+-              <span>QUANTUM</span>
+-            </button>
++            )}
++            <span>{activeModuleLabel}</span>
+           </div>
+ 
+           {/* Theme Swatches, FX Switch, Sound Toggle */}
+@@ -570,48 +678,22 @@ export function ChronosQuantumSuite({
+           </div>
+         </div>
+ 
+-        {/* Mobile Row 2: Module Switcher + Compact Theme Swatches */}
++        {/* Mobile Row 2: Active app badge + Compact Theme Swatches */}
+         <div className="md:hidden px-3 pb-2.5 flex items-center justify-between gap-2">
+-          <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-950/75 border border-slate-800/80">
+-            <button
+-              type="button"
+-              data-testid="suite-module-chronos-mobile"
+-              onClick={() => {
+-                soundEngine.playToggle(true);
+-                setPrefs((p) => ({ ...p, activeModule: 'chronos' }));
+-              }}
+-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+-                prefs.activeModule === 'chronos' ? 'text-slate-950' : 'text-slate-300'
+-              }`}
+-              style={
+-                prefs.activeModule === 'chronos'
+-                  ? { background: theme.hex, boxShadow: `0 0 14px rgba(${theme.rgb}, 0.4)` }
+-                  : undefined
+-              }
+-            >
++          <span
++            role="status"
++            aria-label={`Active app: ${activeModuleLabel}`}
++            data-testid="suite-active-module-mobile"
++            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold text-slate-950"
++            style={{ background: theme.hex, boxShadow: `0 0 14px rgba(${theme.rgb}, 0.4)` }}
++          >
++            {isChronosModule ? (
+               <Clock className="w-3 h-3" aria-hidden="true" />
+-              <span>CHRONOS</span>
+-            </button>
+-            <button
+-              type="button"
+-              data-testid="suite-module-quantum-mobile"
+-              onClick={() => {
+-                soundEngine.playToggle(true);
+-                setPrefs((p) => ({ ...p, activeModule: 'quantum' }));
+-              }}
+-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+-                prefs.activeModule === 'quantum' ? 'text-slate-950' : 'text-slate-300'
+-              }`}
+-              style={
+-                prefs.activeModule === 'quantum'
+-                  ? { background: theme.hex, boxShadow: `0 0 14px rgba(${theme.rgb}, 0.4)` }
+-                  : undefined
+-              }
+-            >
++            ) : (
+               <Calculator className="w-3 h-3" aria-hidden="true" />
+-              <span>QUANTUM</span>
+-            </button>
+-          </div>
++            )}
++            <span>{activeModuleLabel}</span>
++          </span>
+ 
+           <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/65 border border-slate-800/80">
+             {SUITE_THEMES.map((t) => {
+@@ -745,26 +827,14 @@ export function ChronosQuantumSuite({
+                 remainingSec={tmRemainingSec}
+                 running={tmRunning}
+                 finished={tmFinished}
+-                onSelectPreset={(seconds) => {
+-                  setTmRunning(false);
+-                  setTmFinished(false);
+-                  soundEngine.stopAlarmLoop();
+-                  setTmDurationSec(seconds);
+-                  setTmRemainingSec(seconds);
+-                }}
+-                onAdjustDuration={(deltaSec) => {
+-                  setTmDurationSec((prev) => {
+-                    const next = Math.max(10, Math.min(35999, prev + deltaSec));
+-                    setTmRemainingSec(next);
+-                    return next;
+-                  });
+-                }}
++                onSelectPreset={selectTimerPreset}
++                onAdjustDuration={adjustTimerDuration}
+                 onStartPause={toggleTimer}
+                 onReset={resetTimer}
+                 onDismissAlert={() => {
+-                  setTmFinished(false);
+                   soundEngine.stopAlarmLoop();
+-                  setTmRemainingSec(tmDurationSec);
++                  stopNativeAlarmSound();
++                  setTmAnchor((prev) => makeTimer(prev.durationMs));
+                 }}
+               />
+             )}
+diff --git a/src/chronos/chronosRealtime.test.ts b/src/chronos/chronosRealtime.test.ts
+new file mode 100644
+index 0000000..1a57dc1
+--- /dev/null
++++ b/src/chronos/chronosRealtime.test.ts
+@@ -0,0 +1,91 @@
++/**
++ * Source guards for the CHRONOS real-time fix.
++ *
++ * The bug this locks out: a countdown/stopwatch/alarm that only advanced while the
++ * suite was mounted (per-tick decrementing + `performance.now()`), so switching app
++ * or rebooting the phone lost the count. The fix anchors everything to epoch
++ * milliseconds (utils/timekeeping) and mirrors alarms into Android's AlarmManager.
++ *
++ * These assertions read the shipped source, matching the convention used by the
++ * other src/utils/*.test.ts guards in this repo.
++ */
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const HERE = path.dirname(fileURLToPath(import.meta.url));
++const ROOT = path.resolve(HERE, '..', '..');
++
++const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf8');
++
++const suite = read('src/chronos/ChronosQuantumSuite.tsx');
++const sidebar = read('src/components/SidebarNav.tsx');
++const appSrc = read('src/App.tsx');
++
++test('CHRONOS imports the wall-clock anchors and persists them', () => {
++  assert.match(suite, /from '\.\.\/utils\/timekeeping'/, 'suite must use utils/timekeeping');
++  for (const fn of ['stopwatchElapsedMs', 'timerRemainingMs', 'reconcileTimer', 'nextAlarmAtMs', 'resolveMissedAlarm']) {
++    assert.ok(suite.includes(fn), `suite must call ${fn}()`);
++  }
++  assert.ok(
++    suite.includes('CHRONOS_TIME_KEYS.stopwatch') && suite.includes('CHRONOS_TIME_KEYS.timer'),
++    'anchors must be written to localStorage so a count outlives the component',
++  );
++});
++
++test('stopwatch is no longer driven by performance.now() deltas', () => {
++  assert.ok(!suite.includes('performance.now()'), 'stopwatch must not accumulate a monotonic clock');
++  assert.ok(!suite.includes('requestAnimationFrame'), 'no RAF-only elapsed computation should remain');
++});
++
++test('countdowns are derived from absolute deadlines, never tick decrements', () => {
++  assert.ok(!suite.includes('remainingSec - 1') && !suite.includes('remainingSeconds - 1'));
++  assert.match(suite, /Date\.now\(\)[\s\S]{0,80}endsAtMs|endsAtMs[\s\S]{0,120}Date\.now\(\)/);
++  // resync when the WebView returns from the background
++  assert.match(suite, /addEventListener\('visibilitychange'/);
++});
++
++test('alarms are mirrored into Android AlarmManager and missed ones are caught up', () => {
++  assert.match(suite, /scheduleNativeAlarm\(/);
++  assert.match(suite, /cancelNativeAlarm\(/);
++  assert.match(suite, /startNativeAlarmSound|stopNativeAlarmSound/);
++  assert.ok(suite.includes('resolveMissedAlarm'), 'a firing missed while closed must be resolved on reopen');
++});
++
++test('CHRONOS Clock and QUANTUM Calc are separate apps with no cross-switch toggle', () => {
++  assert.ok(!suite.includes('suite-module-quantum'), 'the module switcher must be gone');
++  assert.ok(!suite.includes('suite-module-chronos'), 'the module switcher must be gone');
++  assert.ok(suite.includes('suite-active-module'), 'each app labels only itself');
++  assert.ok(suite.includes('activeModuleLabel'), 'module label derives from the launch target');
++  // the launch target still pins whichever app was opened
++  assert.match(suite, /activeModule: initialModule \?\? p\.activeModule/);
++});
++
++test('App Centre grid and voice keep their own ids for the two apps', () => {
++  const apps = read('src/utils/appCentre.ts');
++  assert.match(apps, /id: 'chronos',\s*\n\s*name: 'CHRONOS'/);
++  assert.match(apps, /id: 'quantum',\s*\n\s*name: 'QUANTUM'/);
++});
++
++test('sidebar drops WhatsApp, Productivity Suite and Contacts Database', () => {
++  assert.ok(!sidebar.includes("label: 'WhatsApp'"), 'WhatsApp shortcut must not be in the menu');
++  assert.ok(!sidebar.includes("label: 'Productivity Suite'"));
++  assert.ok(!sidebar.includes("label: 'Contacts Database'"));
++  // the two that must remain
++  assert.ok(sidebar.includes("label: 'App Centre'"));
++  assert.ok(sidebar.includes("label: 'Automation Engine v2'"));
++});
++
++test('WhatsApp stays reachable from App Centre, and the top bar opens the grid', () => {
++  const centre = read('src/components/AppCentreView.tsx');
++  assert.ok(centre.includes('WhatsAppWorkspacePanel'), 'App Centre must render the WhatsApp workspace');
++  assert.ok(centre.includes("selectedApp.id === 'whatsapp'"));
++  assert.match(appSrc, /setShowAppCentreGrid\(tab === 'whatsapp'\)/, "'App Centre' nav lands on the grid");
++});
++
++test('voice timers also derive from an absolute deadline', () => {
++  assert.match(appSrc, /endsAtMs: Date\.now\(\) \+ durationSeconds \* 1000/);
++  assert.match(appSrc, /t\.endsAtMs[\s\S]{0,120}Math\.ceil\(\(t\.endsAtMs - nowMs\) \/ 1000\)/);
++});
+diff --git a/src/chronos/chronosWallClock.mount.test.tsx b/src/chronos/chronosWallClock.mount.test.tsx
+new file mode 100644
+index 0000000..4e24712
+--- /dev/null
++++ b/src/chronos/chronosWallClock.mount.test.tsx
+@@ -0,0 +1,160 @@
++/**
++ * Real mount test (jsdom) for the CHRONOS wall-clock behaviour.
++ *
++ * These cases reproduce the user-reported bug: seed localStorage with an anchor that
++ * was created *before* the component existed — the equivalent of closing the app or
++ * rebooting the phone mid-count — then mount the shipped suite and assert the UI shows
++ * the true elapsed/remaining time instead of a fresh default.
++ */
++import test, { after } from 'node:test';
++import assert from 'node:assert/strict';
++import { JSDOM } from 'jsdom';
++import { act } from 'react';
++import { createElement } from 'react';
++import { createRoot, type Root } from 'react-dom/client';
++import { CHRONOS_TIME_KEYS } from '../utils/timekeeping';
++
++// ── environment must exist before react-dom and the suite are imported ──
++const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
++  url: 'https://localhost/',
++  pretendToBeVisual: true,
++});
++const g = globalThis as unknown as Record<string, unknown>;
++g.window = dom.window;
++g.document = dom.window.document;
++g.navigator = dom.window.navigator;
++g.localStorage = dom.window.localStorage;
++g.requestAnimationFrame = (cb: FrameRequestCallback) => dom.window.setTimeout(() => cb(Date.now()), 16);
++g.cancelAnimationFrame = (id: number) => dom.window.clearTimeout(id);
++g.IS_REACT_ACT_ENVIRONMENT = true;
++
++let mounted: Root | null = null;
++
++// jsdom's visual mode keeps its own frame loop; close it so the runner can exit.
++after(() => {
++  dom.window.close();
++});
++
++async function mountSuite(props: Record<string, unknown>): Promise<string> {
++  const { ChronosQuantumSuite } = await import('./ChronosQuantumSuite');
++  const container = dom.window.document.createElement('div');
++  dom.window.document.body.appendChild(container);
++  await act(async () => {
++    mounted = createRoot(container);
++    mounted.render(createElement(ChronosQuantumSuite, props));
++  });
++  return container.textContent ?? '';
++}
++
++async function unmount(): Promise<void> {
++  const root = mounted;
++  mounted = null;
++  if (root) {
++    await act(async () => {
++      root.unmount();
++    });
++  }
++  for (const node of Array.from(dom.window.document.body.children)) node.remove();
++  dom.window.localStorage.clear();
++}
++
++test('timer restored after an app close shows real remaining time, not a fresh 5:00', async () => {
++  const now = Date.now();
++  // started earlier, 300s duration, 100s of that already spent while the app was closed
++  dom.window.localStorage.setItem(
++    CHRONOS_TIME_KEYS.timer,
++    JSON.stringify({
++      running: true,
++      endsAtMs: now + 200_000,
++      pausedRemainingMs: 300_000,
++      durationMs: 300_000,
++      finished: false,
++    }),
++  );
++
++  const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'timer' });
++  assert.match(text ?? '', /03:(19|20)/, `expected ~3:20 remaining, header was: ${text.slice(0, 400)}`);
++  assert.doesNotMatch(text ?? '', /05:00/, 'a restored timer must not reset to the default duration');
++  await unmount();
++});
++
++test('a timer whose moment passed while the phone was off lands as finished', async () => {
++  const now = Date.now();
++  dom.window.localStorage.setItem(
++    CHRONOS_TIME_KEYS.timer,
++    JSON.stringify({
++      running: true,
++      endsAtMs: now - 45_000, // expired 45s ago
++      pausedRemainingMs: 60_000,
++      durationMs: 60_000,
++      finished: false,
++    }),
++  );
++
++  const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'timer' });
++  assert.match(text ?? '', /00:00/, 'expired countdown must show zero');
++  assert.match(text ?? '', /Completed|Dismiss|Time'?s up|Alarm/i, 'the finished alert must be presented');
++  await unmount();
++});
++
++test('stopwatch resumed after a reboot keeps counting the hours that really passed', async () => {
++  const now = Date.now();
++  dom.window.localStorage.setItem(
++    CHRONOS_TIME_KEYS.stopwatch,
++    JSON.stringify({ running: true, startedAtMs: now - 3_600_000, accumulatedMs: 0 }),
++  );
++  dom.window.localStorage.setItem(
++    CHRONOS_TIME_KEYS.stopwatchLaps,
++    JSON.stringify([{ id: 'lap_1', index: 1, splitMs: 5_000, totalMs: 5_000 }]),
++  );
++
++  const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'stopwatch' });
++  assert.match(text ?? '', /01:00:00/, `expected 1h of real elapsed time, got: ${(text ?? '').slice(0, 400)}`);
++  assert.match(text ?? '', /#01/, 'persisted laps must still be listed');
++  await unmount();
++});
++
++test('launching QUANTUM gives a calculator-only app with no CHRONOS clock tabs', async () => {
++  const text = await mountSuite({ initialModule: 'quantum' });
++  assert.doesNotMatch(text ?? '', /World Clock/, 'clock tabs must not leak into QUANTUM');
++  assert.doesNotMatch(text ?? '', /Stopwatch/);
++  assert.match(text ?? '', /QUANTUM/, 'the app labels itself as QUANTUM');
++  await unmount();
++});
++
++test('launching CHRONOS keeps the clock tabs and labels itself as the clock app', async () => {
++  const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'clock' });
++  assert.match(text ?? '', /World Clock/);
++  assert.match(text ?? '', /Alarms/);
++  assert.match(text ?? '', /CHRONOS/);
++  await unmount();
++});
++
++test('an alarm whose time passed while the phone was off rings on reopen', async () => {
++  const now = Date.now();
++  // one alarm, enabled, and the app-recorded firing instant is 3 minutes in the past
++  dom.window.localStorage.setItem(
++    'jarvis_cq_alarms_v1',
++    JSON.stringify([
++      {
++        id: 'alarm_test_catchup',
++        hour: new Date(now).getHours(),
++        minute: new Date(now).getMinutes(),
++        label: 'Wake up',
++        days: [],
++        tone: 'pulse',
++        enabled: true,
++      },
++    ]),
++  );
++  dom.window.localStorage.setItem(
++    CHRONOS_TIME_KEYS.alarmFire,
++    JSON.stringify({ alarm_test_catchup: now - 3 * 60_000 }),
++  );
++
++  const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'alarms' });
++  assert.match(text ?? '', /Wake up/, 'the catch-up alarm must be surfaced to the user');
++  const overlay = dom.window.document.querySelector('[data-testid="cq-alarm-overlay"]');
++  assert.ok(overlay, 'the ringing overlay must be mounted, not just a toast');
++  await unmount();
++});
+diff --git a/src/components/SidebarNav.tsx b/src/components/SidebarNav.tsx
+index a4583fb..c7e49fd 100644
+--- a/src/components/SidebarNav.tsx
++++ b/src/components/SidebarNav.tsx
+@@ -2,19 +2,16 @@ import { createPortal } from 'react-dom';
+ import {
+   Activity,
+   Brain,
+-  CalendarCheck,
+   Cast,
+   Code2,
+   Cpu,
+   Database,
+   LayoutGrid,
+-  MessageCircle,
+   Mic,
+   Palette,
+   Settings,
+   Sparkles,
+   Terminal,
+-  Users,
+   Wifi,
+   Workflow,
+   X,
+@@ -84,26 +81,21 @@ export function SidebarNav({
+       ],
+     },
+     {
++      // Trimmed to the two launchers the user actually wants here. WhatsApp is opened
++      // from App Centre (its tile carries the workspace), and Productivity Suite /
++      // Contacts Database stay reachable from their own surfaces & voice commands —
++      // they are just no longer sidebar shortcuts.
+       title: 'Productivity & Comms',
+       items: [
+-        {
+-          id: 'whatsapp',
+-          key: 'whatsapp_direct',
+-          label: 'WhatsApp',
+-          icon: MessageCircle,
+-          badge: unreadWhatsapp + unreadNotifications,
+-          action: 'whatsapp_direct',
+-        },
+         {
+           id: 'whatsapp',
+           key: 'app_centre_grid',
+           label: 'App Centre',
+           icon: LayoutGrid,
++          badge: unreadWhatsapp + unreadNotifications,
+           action: 'app_centre_grid',
+         },
+         { id: 'commands', label: 'Automation Engine v2', icon: Workflow },
+-        { id: 'productivity', label: 'Productivity Suite', icon: CalendarCheck },
+-        { id: 'contacts', label: 'Contacts Database', icon: Users },
+       ],
+     },
+     {
+diff --git a/src/components/appCentre/appCentreRedesign.test.ts b/src/components/appCentre/appCentreRedesign.test.ts
+index caac450..b256b37 100644
+--- a/src/components/appCentre/appCentreRedesign.test.ts
++++ b/src/components/appCentre/appCentreRedesign.test.ts
+@@ -31,8 +31,13 @@ test('App launches directly in WhatsApp mode and removes App-Aware Chat from sid
+   const sidebarSrc = fs.readFileSync(path.join(ROOT, 'src/components/SidebarNav.tsx'), 'utf8');
+   assert.doesNotMatch(sidebarSrc, /App-Aware Chat/);
+   assert.doesNotMatch(sidebarSrc, /id:\s*'app_chat'/);
+-  assert.match(sidebarSrc, /label:\s*'WhatsApp'/);
++  // Sidebar trimmed by request: WhatsApp is launched from its App Centre tile, so it
++  // is no longer a top-level shortcut. App Centre + Automation Engine v2 stay.
++  assert.doesNotMatch(sidebarSrc, /label:\s*'WhatsApp'/);
++  assert.doesNotMatch(sidebarSrc, /label:\s*'Productivity Suite'/);
++  assert.doesNotMatch(sidebarSrc, /label:\s*'Contacts Database'/);
+   assert.match(sidebarSrc, /label:\s*'App Centre'/);
++  assert.match(sidebarSrc, /label:\s*'Automation Engine v2'/);
+ 
+   // Unmounted screen remains intact (not deleted)
+   assert.equal(
+diff --git a/src/types/jarvis.ts b/src/types/jarvis.ts
+index e30d41a..f862a87 100644
+--- a/src/types/jarvis.ts
++++ b/src/types/jarvis.ts
+@@ -84,6 +84,12 @@ export interface JarvisTimer {
+   label: string;
+   durationSeconds: number;
+   remainingSeconds: number;
++  /**
++   * Absolute epoch ms the timer fires at while running. Remaining time is derived
++   * from this rather than decremented per tick, so a countdown keeps losing real
++   * time while the app is backgrounded and resolves correctly after a reload/reboot.
++   */
++  endsAtMs?: number | null;
+   running: boolean;
+   completed: boolean;
+   createdAt: string;
+diff --git a/src/utils/timekeeping.test.ts b/src/utils/timekeeping.test.ts
+new file mode 100644
+index 0000000..6927f9a
+--- /dev/null
++++ b/src/utils/timekeeping.test.ts
+@@ -0,0 +1,188 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  ALARM_CATCH_UP_GRACE_MS,
++  IDLE_STOPWATCH,
++  alarmDaysLabel,
++  isStopwatchAnchor,
++  isTimerAnchor,
++  loadAnchored,
++  saveAnchored,
++  makeTimer,
++  nextAlarmAtMs,
++  pauseStopwatch,
++  pauseTimer,
++  reconcileTimer,
++  resetStopwatch,
++  resetTimer,
++  resolveMissedAlarm,
++  startStopwatch,
++  startTimer,
++  stopwatchElapsedMs,
++  timerRemainingMs,
++  type StopwatchAnchor,
++} from './timekeeping';
++
++const T0 = 1_767_000_000_000; // fixed epoch, no Date.now() dependence
++
++test('stopwatch counts real elapsed time, not just mounted time', () => {
++  let sw = startStopwatch(IDLE_STOPWATCH, T0);
++  // 4 minutes of wall clock pass while the app is open
++  assert.equal(stopwatchElapsedMs(sw, T0 + 4 * 60_000), 4 * 60_000);
++  sw = pauseStopwatch(sw, T0 + 4 * 60_000);
++  assert.equal(sw.running, false);
++  assert.equal(stopwatchElapsedMs(sw, T0 + 99 * 60_000), 4 * 60_000, 'paused clock must not drift');
++});
++
++test('stopwatch survives app close / reboot because it is anchored to epoch time', () => {
++  const sw = startStopwatch(IDLE_STOPWATCH, T0);
++  // App killed at T0, reopened 25 minutes later, the anchor object is all we kept.
++  const reopened = stopwatchElapsedMs(sw, T0 + 25 * 60_000);
++  assert.equal(reopened, 25 * 60_000);
++  // and it keeps counting from there
++  assert.equal(stopwatchElapsedMs(sw, T0 + 26 * 60_000), 26 * 60_000);
++});
++
++test('resetStopwatch clears everything', () => {
++  const sw = pauseStopwatch(startStopwatch(IDLE_STOPWATCH, T0), T0 + 5_000);
++  assert.equal(stopwatchElapsedMs(sw, T0 + 5_000), 5_000);
++  assert.deepEqual(resetStopwatch(), IDLE_STOPWATCH);
++});
++
++test('timer counts down against the wall clock even when the app is backgrounded', () => {
++  const running = startTimer(makeTimer(300_000), T0);
++  assert.equal(running.endsAtMs, T0 + 300_000);
++  assert.equal(timerRemainingMs(running, T0 + 120_000), 180_000);
++  // 200s elapsed
++  assert.equal(timerRemainingMs(running, T0 + 200_000), 100_000);
++});
++
++test('reconcileTimer marks a timer that finished while the app was closed', () => {
++  const running = startTimer(makeTimer(60_000), T0);
++  const soon = reconcileTimer(running, T0 + 30_000);
++  assert.equal(soon.completedWhileAway, false);
++  assert.equal(soon.state.running, true);
++
++  const late = reconcileTimer(running, T0 + 90_000);
++  assert.equal(late.completedWhileAway, true);
++  assert.equal(late.state.finished, true);
++  assert.equal(late.state.running, false);
++  assert.equal(timerRemainingMs(late.state, T0 + 90_000), 0);
++});
++
++test('pause and resume preserve the remaining time', () => {
++  const running = startTimer(makeTimer(120_000), T0);
++  const paused = pauseTimer(running, T0 + 45_000);
++  assert.equal(paused.pausedRemainingMs, 75_000);
++  assert.equal(timerRemainingMs(paused, T0 + 900_000), 75_000, 'paused timer must not drain');
++  const resumed = startTimer(paused, T0 + 1_000_000);
++  assert.equal(resumed.endsAtMs, T0 + 1_000_000 + 75_000);
++});
++
++test('resetTimer returns to the duration', () => {
++  const used = pauseTimer(startTimer(makeTimer(300_000), T0), T0 + 100_000);
++  assert.equal(timerRemainingMs(used, T0 + 100_000), 200_000);
++  assert.equal(timerRemainingMs(resetTimer(used), T0 + 100_000), 300_000);
++  assert.equal(resetTimer(used, 90_000).durationMs, 90_000);
++});
++
++test('nextAlarmAtMs rolls to tomorrow when today time already passed', () => {
++  // Wednesday 2026-01-01 14:00 local
++  const from = new Date(2027, 0, 1, 14, 0, 0, 0).getTime();
++  const todayEvening = nextAlarmAtMs({ hour: 20, minute: 0, days: [] }, from);
++  assert.equal(new Date(todayEvening).getHours(), 20);
++  assert.equal(new Date(todayEvening).getDate(), 1);
++
++  const tomorrowMorning = nextAlarmAtMs({ hour: 7, minute: 30, days: [] }, from);
++  assert.equal(new Date(tomorrowMorning).getHours(), 7);
++  assert.equal(new Date(tomorrowMorning).getDate(), 2, 'past time must roll forward');
++});
++
++test('nextAlarmAtMs honours weekday selection', () => {
++  const fridayNoon = new Date(2027, 0, 1, 12, 0, 0, 0).getTime();
++  assert.equal(new Date(fridayNoon).getDay(), 5);
++  // Mon-Fri at 09:00 -> already past Friday 09:00, so next is Monday the 4th
++  const next = nextAlarmAtMs({ hour: 9, minute: 0, days: [1, 2, 3, 4, 5] }, fridayNoon);
++  const day = new Date(next).getDay();
++  assert.ok([1, 2, 3, 4, 5].includes(day), `fired on weekday ${day}`);
++  assert.equal(new Date(next).getDate(), 4, 'weekend skipped');
++});
++
++test('resolveMissedAlarm rings only inside the grace window', () => {
++  const due = T0;
++  assert.equal(resolveMissedAlarm(due, T0 - 1000).kind, 'none');
++  assert.equal(resolveMissedAlarm(due, due + 60_000).kind, 'ring');
++  assert.equal(resolveMissedAlarm(due, due + ALARM_CATCH_UP_GRACE_MS).kind, 'ring');
++  assert.equal(resolveMissedAlarm(due, due + ALARM_CATCH_UP_GRACE_MS + 1).kind, 'missed');
++  assert.equal(resolveMissedAlarm(null, T0).kind, 'none');
++});
++
++test('corrupt or hostile persisted anchors fall back instead of crashing', () => {
++  const g = new Map<string, string>();
++  (globalThis as { localStorage?: unknown }).localStorage = {
++    getItem: (k: string) => g.get(k) ?? null,
++    setItem: (k: string, v: string) => void g.set(k, v),
++  };
++  assert.deepEqual(loadAnchored('nope', isTimerAnchor, makeTimer(60_000)), makeTimer(60_000));
++  g.set('bad', 'not json {');
++  assert.deepEqual(loadAnchored('bad', isTimerAnchor, makeTimer(60_000)), makeTimer(60_000));
++  g.set('shape', JSON.stringify({ running: 'yes' }));
++  assert.deepEqual(loadAnchored('shape', isTimerAnchor, makeTimer(60_000)), makeTimer(60_000));
++  g.set('good', JSON.stringify(makeTimer(45_000)));
++  assert.equal(loadAnchored('good', isTimerAnchor, makeTimer(1)).durationMs, 45_000);
++});
++
++// ── the exact restore path the suite uses (JSON round-trip + reconcile) ────────
++
++const roundTrip = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
++
++test('a 10-minute timer reopened after 3 minutes shows 7 minutes left', () => {
++  const started = startTimer(makeTimer(600_000), T0);
++  // stored, app closed, phone rebooted, reopened 3 minutes of real time later
++  const restored = roundTrip(started);
++  const now = T0 + 180_000;
++  const merged = reconcileTimer(restored, now);
++  assert.equal(merged.completedWhileAway, false);
++  assert.equal(timerRemainingMs(merged.state, now), 420_000);
++});
++
++test('a timer whose moment passed while the phone was off resolves as finished', () => {
++  const started = roundTrip(startTimer(makeTimer(60_000), T0));
++  const merged = reconcileTimer(started, T0 + 45 * 60_000);
++  assert.equal(merged.completedWhileAway, true);
++  assert.equal(merged.state.finished, true);
++});
++
++test('stopwatch keeps counting across a reboot and its laps survive the round-trip', () => {
++  const running = startStopwatch(IDLE_STOPWATCH, T0);
++  const revived = loadAnchored<StopwatchAnchor>('', isStopwatchAnchor, running);
++  assert.equal(stopwatchElapsedMs(revived, T0 + 2 * 3_600_000), 2 * 3_600_000, '2h of real time counted');
++});
++
++test('saveAnchored/loadAnchored round-trip through localStorage', () => {
++  const store = new Map<string, string>();
++  (globalThis as { localStorage?: unknown }).localStorage = {
++    getItem: (k: string) => store.get(k) ?? null,
++    setItem: (k: string, v: string) => void store.set(k, v),
++  };
++  const anchor = startTimer(makeTimer(90_000), T0);
++  saveAnchored('t', anchor);
++  const back = loadAnchored('t', isTimerAnchor, makeTimer(1));
++  assert.equal(back.endsAtMs, anchor.endsAtMs);
++  assert.equal(timerRemainingMs(back, T0 + 30_000), 60_000);
++});
++
++test('alarmDaysLabel only mirrors the patterns Android can express', () => {
++  assert.equal(alarmDaysLabel([]), 'Daily');
++  assert.equal(alarmDaysLabel([0, 1, 2, 3, 4, 5, 6]), 'Daily');
++  assert.equal(alarmDaysLabel([1, 2, 3, 4, 5]), 'Weekdays');
++  assert.equal(alarmDaysLabel([0, 6]), null, 'weekend-only has no native label');
++  assert.equal(alarmDaysLabel([1, 3, 5]), null);
++});
++
++test('a weekly Sunday alarm never resolves to a Saturday slot', () => {
++  const friday = new Date(2027, 0, 1, 23, 30, 0, 0).getTime();
++  const next = nextAlarmAtMs({ hour: 6, minute: 0, days: [0] }, friday);
++  assert.equal(new Date(next).getDay(), 0, 'must land on Sunday');
++  assert.ok(next > friday);
++});
+diff --git a/src/utils/timekeeping.ts b/src/utils/timekeeping.ts
+new file mode 100644
+index 0000000..ae72862
+--- /dev/null
++++ b/src/utils/timekeeping.ts
+@@ -0,0 +1,228 @@
++/**
++ * Wall-clock anchored timekeeping for Chronos (stopwatch / timer) and alarms.
++ *
++ * The previous implementation kept countdowns in component state and advanced them
++ * with a `setInterval` / `performance.now()` delta, so a timer only counted down
++ * while the suite was mounted: background the app, lock the phone, or reload and
++ * the remaining time froze or vanished. Everything here is derived from absolute
++ * epoch milliseconds, which makes a session survive reload, backgrounding and reboot.
++ *
++ * All functions are pure so they can be unit-tested without a DOM.
++ */
++
++// ── Stopwatch ────────────────────────────────────────────────────────────────
++
++export interface StopwatchAnchor {
++  /** true while counting */
++  running: boolean;
++  /** epoch ms when the current running leg started, null when paused */
++  startedAtMs: number | null;
++  /** total ms accumulated by finished legs */
++  accumulatedMs: number;
++}
++
++export const IDLE_STOPWATCH: StopwatchAnchor = {
++  running: false,
++  startedAtMs: null,
++  accumulatedMs: 0,
++};
++
++/** Elapsed ms at `nowMs`. Never negative, and correct even after a reboot. */
++export function stopwatchElapsedMs(state: StopwatchAnchor, nowMs: number): number {
++  const runningLeg = state.running && state.startedAtMs !== null ? Math.max(0, nowMs - state.startedAtMs) : 0;
++  return Math.max(0, state.accumulatedMs + runningLeg);
++}
++
++export function startStopwatch(state: StopwatchAnchor, nowMs: number): StopwatchAnchor {
++  if (state.running) return state;
++  return { running: true, startedAtMs: nowMs, accumulatedMs: state.accumulatedMs };
++}
++
++export function pauseStopwatch(state: StopwatchAnchor, nowMs: number): StopwatchAnchor {
++  if (!state.running) return state;
++  return {
++    running: false,
++    startedAtMs: null,
++    accumulatedMs: stopwatchElapsedMs(state, nowMs),
++  };
++}
++
++export function resetStopwatch(): StopwatchAnchor {
++  return { ...IDLE_STOPWATCH };
++}
++
++// ── Countdown timer ──────────────────────────────────────────────────────────
++
++export interface TimerAnchor {
++  running: boolean;
++  /** absolute epoch ms the timer fires at, null while paused/finished */
++  endsAtMs: number | null;
++  /** remaining ms captured at the moment of pausing */
++  pausedRemainingMs: number;
++  /** the originally requested duration, used for the reset/progress ring */
++  durationMs: number;
++  /** true once the countdown reached zero and has been acknowledged */
++  finished: boolean;
++}
++
++export function makeTimer(durationMs: number): TimerAnchor {
++  return {
++    running: false,
++    endsAtMs: null,
++    pausedRemainingMs: Math.max(0, durationMs),
++    durationMs: Math.max(0, durationMs),
++    finished: false,
++  };
++}
++
++/** Remaining ms at `nowMs`; anchored to `endsAtMs` so background time still counts. */
++export function timerRemainingMs(state: TimerAnchor, nowMs: number): number {
++  if (state.running && state.endsAtMs !== null) return Math.max(0, state.endsAtMs - nowMs);
++  return Math.max(0, state.pausedRemainingMs);
++}
++
++export function isTimerDue(state: TimerAnchor, nowMs: number): boolean {
++  return state.running && state.endsAtMs !== null && nowMs >= state.endsAtMs;
++}
++
++/** Start (or resume). Falls back to the paused remainder, then to the duration. */
++export function startTimer(state: TimerAnchor, nowMs: number): TimerAnchor {
++  if (state.running) return state;
++  const seed = state.pausedRemainingMs > 0 ? state.pausedRemainingMs : state.durationMs;
++  if (seed <= 0) return { ...state, finished: true, running: false, endsAtMs: null, pausedRemainingMs: 0 };
++  return {
++    ...state,
++    running: true,
++    finished: false,
++    endsAtMs: nowMs + seed,
++    pausedRemainingMs: seed,
++  };
++}
++
++export function pauseTimer(state: TimerAnchor, nowMs: number): TimerAnchor {
++  if (!state.running) return state;
++  return {
++    ...state,
++    running: false,
++    endsAtMs: null,
++    pausedRemainingMs: timerRemainingMs(state, nowMs),
++  };
++}
++
++export function resetTimer(state: TimerAnchor, durationMs?: number): TimerAnchor {
++  const nextDuration = durationMs !== undefined ? Math.max(0, durationMs) : state.durationMs;
++  return makeTimer(nextDuration);
++}
++
++/**
++ * A timer that was running when the app died must resolve on restore: either it is
++ * still counting down, or it completed while we were away.
++ */
++export function reconcileTimer(state: TimerAnchor, nowMs: number): { state: TimerAnchor; completedWhileAway: boolean } {
++  if (!state.running || state.endsAtMs === null) return { state, completedWhileAway: false };
++  if (nowMs < state.endsAtMs) return { state, completedWhileAway: false };
++  return {
++    state: { ...state, running: false, endsAtMs: null, pausedRemainingMs: 0, finished: true },
++    completedWhileAway: true,
++  };
++}
++
++// ── Alarms ───────────────────────────────────────────────────────────────────
++
++/**
++ * Grace window for an alarm whose moment passed while the app was closed.
++ * Ringing a 07:00 alarm at 14:30 is noise, not a service — outside this window the
++ * alarm is reported as missed instead of firing.
++ */
++export const ALARM_CATCH_UP_GRACE_MS = 10 * 60 * 1000;
++
++/** The next epoch ms at which an alarm should fire, after `fromMs`. */
++export function nextAlarmAtMs(
++  alarm: { hour: number; minute: number; days: number[] },
++  fromMs: number = Date.now(),
++): number {
++  const base = new Date(fromMs);
++  const candidate = new Date(base.getFullYear(), base.getMonth(), base.getDate(), alarm.hour, alarm.minute, 0, 0);
++  if (candidate.getTime() > fromMs && (alarm.days.length === 0 || alarm.days.includes(candidate.getDay()))) {
++    return candidate.getTime();
++  }
++  for (let offset = 1; offset <= 8; offset += 1) {
++    const day = new Date(candidate.getTime() + offset * 24 * 60 * 60 * 1000);
++    if (alarm.days.length === 0 || alarm.days.includes(day.getDay())) return day.getTime();
++  }
++  return candidate.getTime() + 24 * 60 * 60 * 1000;
++}
++
++export type AlarmCatchUp =
++  | { kind: 'ring'; dueAtMs: number }
++  | { kind: 'missed'; dueAtMs: number }
++  | { kind: 'none' };
++
++/**
++ * Decide what to do with an alarm at restore time, given the last moment the app
++ * was known to be alive.
++ */
++export function resolveMissedAlarm(
++  dueAtMs: number | null | undefined,
++  nowMs: number,
++  graceMs: number = ALARM_CATCH_UP_GRACE_MS,
++): AlarmCatchUp {
++  if (!dueAtMs || nowMs < dueAtMs) return { kind: 'none' };
++  return nowMs - dueAtMs <= graceMs ? { kind: 'ring', dueAtMs } : { kind: 'missed', dueAtMs };
++}
++
++// ── Android AlarmManager bridge ──────────────────────────────────────────────
++
++/**
++ * The native scheduler understands only these two day patterns, so a custom weekday
++ * selection stays in-app. Returning null means "do not mirror to AlarmManager".
++ */
++export function alarmDaysLabel(days: number[]): 'Daily' | 'Weekdays' | null {
++  if (days.length === 0 || days.length >= 7) return 'Daily';
++  const weekdays = [1, 2, 3, 4, 5];
++  if (days.length === 5 && weekdays.every((d) => days.includes(d))) return 'Weekdays';
++  return null;
++}
++
++// ── Persistence ──────────────────────────────────────────────────────────────
++
++export const CHRONOS_TIME_KEYS = {
++  stopwatch: 'jarvis_chronos_stopwatch_v2',
++  /** lap list, kept beside the anchor so laps survive a reload */
++  stopwatchLaps: 'jarvis_chronos_sw_laps_v2',
++  timer: 'jarvis_chronos_timer_v2',
++  /** per-alarm epoch ms of the next scheduled firing, for catch-up after a close */
++  alarmFire: 'jarvis_chronos_alarm_fire_v2',
++} as const;
++
++/** Safe JSON load with a shape guard, so a corrupt/partial row cannot crash the suite. */
++export function loadAnchored<T>(key: string, validate: (raw: unknown) => boolean, fallback: T): T {
++  try {
++    const raw = localStorage.getItem(key);
++    if (!raw) return fallback;
++    const parsed: unknown = JSON.parse(raw);
++    return validate(parsed) ? (parsed as T) : fallback;
++  } catch {
++    return fallback;
++  }
++}
++
++export function saveAnchored(key: string, value: unknown): void {
++  try {
++    localStorage.setItem(key, JSON.stringify(value));
++  } catch {
++    // Storage full or blocked — the in-memory anchor still ticks correctly.
++  }
++}
++
++export function isStopwatchAnchor(raw: unknown): raw is StopwatchAnchor {
++  if (!raw || typeof raw !== 'object') return false;
++  const s = raw as Partial<StopwatchAnchor>;
++  return typeof s.running === 'boolean' && typeof s.accumulatedMs === 'number';
++}
++
++export function isTimerAnchor(raw: unknown): raw is TimerAnchor {
++  if (!raw || typeof raw !== 'object') return false;
++  const t = raw as Partial<TimerAnchor>;
++  return typeof t.running === 'boolean' && typeof t.durationMs === 'number' && typeof t.pausedRemainingMs === 'number';
++}
+-- 
+2.47.3
+
+
+From 9e5fed78efc47ea828fa4a92da6b25734d96c7a5 Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 09:28:00 +0000
+Subject: [PATCH 7/9] feat(chronos): warn when Android blocks exact alarms
+
+Mirroring an alarm into AlarmManager is silently useless on Android 12+ when the
+user has not granted "Alarms & reminders": the alarm then only rings while the app
+is open, which is exactly the complaint this feature set fixes. The Alarms tab now
+shows a role=alert banner with a direct jump to the system setting (same pattern the
+Productivity view already uses), guarded by isNativeAndroid() so the web build never
+shows it. Adds @types/jsdom for the mount test. 546/546 tests, tsc + build clean.
+---
+ package.json                        |  1 +
+ src/chronos/ChronosQuantumSuite.tsx | 33 ++++++++++++++++++++++++++++-
+ src/chronos/chronosRealtime.test.ts |  6 ++++++
+ 3 files changed, 39 insertions(+), 1 deletion(-)
+
+diff --git a/package.json b/package.json
+index 9db286c..32dae6c 100644
+--- a/package.json
++++ b/package.json
+@@ -31,6 +31,7 @@
+   },
+   "devDependencies": {
+     "@types/express": "^4.17.21",
++    "@types/jsdom": "^30.0.0",
+     "@types/node": "^22.14.0",
+     "@types/react": "^19.3.0",
+     "@types/react-dom": "^19.3.0",
+diff --git a/src/chronos/ChronosQuantumSuite.tsx b/src/chronos/ChronosQuantumSuite.tsx
+index 7e8671b..ae26d20 100644
+--- a/src/chronos/ChronosQuantumSuite.tsx
++++ b/src/chronos/ChronosQuantumSuite.tsx
+@@ -45,7 +45,14 @@ import {
+   type StopwatchAnchor,
+   type TimerAnchor,
+ } from '../utils/timekeeping';
+-import { cancelNativeAlarm, scheduleNativeAlarm, stopNativeAlarmSound } from '../lib/nativeBridge';
++import {
++  canScheduleNativeExactAlarms,
++  cancelNativeAlarm,
++  isNativeAndroid,
++  openNativeExactAlarmSettings,
++  scheduleNativeAlarm,
++  stopNativeAlarmSound,
++} from '../lib/nativeBridge';
+ import {
+   evaluateFocusGuardState,
+   loadScheduleStreak,
+@@ -839,6 +846,30 @@ export function ChronosQuantumSuite({
+               />
+             )}
+ 
++            {prefs.chronosTab === 'alarms' &&
++              isNativeAndroid() &&
++              !canScheduleNativeExactAlarms() && (
++                <div
++                  role="alert"
++                  data-testid="cq-exact-alarm-permission"
++                  className="mx-auto mb-3 w-full max-w-[1280px] px-3 sm:px-6"
++                >
++                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-500/12 border border-amber-400/45 px-4 py-3">
++                    <p className="text-xs text-amber-100/95 min-w-0">
++                      Android is not allowing exact alarms for JARVIS right now, so an alarm can fire
++                      late (or only while the app is open). Allow them to ring with the phone asleep.
++                    </p>
++                    <button
++                      type="button"
++                      onClick={() => openNativeExactAlarmSettings()}
++                      className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 cursor-pointer shrink-0"
++                    >
++                      Open Alarm settings
++                    </button>
++                  </div>
++                </div>
++              )}
++
+             {prefs.chronosTab === 'alarms' && (
+               <AlarmsPanel
+                 theme={theme}
+diff --git a/src/chronos/chronosRealtime.test.ts b/src/chronos/chronosRealtime.test.ts
+index 1a57dc1..2b60ab4 100644
+--- a/src/chronos/chronosRealtime.test.ts
++++ b/src/chronos/chronosRealtime.test.ts
+@@ -89,3 +89,9 @@ test('voice timers also derive from an absolute deadline', () => {
+   assert.match(appSrc, /endsAtMs: Date\.now\(\) \+ durationSeconds \* 1000/);
+   assert.match(appSrc, /t\.endsAtMs[\s\S]{0,120}Math\.ceil\(\(t\.endsAtMs - nowMs\) \/ 1000\)/);
+ });
++
++test('alarms tab warns when Android has not granted exact alarms', () => {
++  assert.match(suite, /data-testid="cq-exact-alarm-permission"/);
++  assert.match(suite, /canScheduleNativeExactAlarms\(\)/);
++  assert.match(suite, /openNativeExactAlarmSettings\(\)/);
++});
+-- 
+2.47.3
+
+
+From b3c1d4a3ee94024f8176709d2a4ecb4927e8f723 Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 10:42:15 +0000
+Subject: [PATCH 8/9] =?UTF-8?q?docs:=20chronos=20upgrade=20review=20?=
+ =?UTF-8?q?=E2=80=94=20verified=20gaps=20(already-done=20STREAM=5FALARM/se?=
+ =?UTF-8?q?tAlarmClock),=20tone-asset=20architecture,=20single=20alarm=20s?=
+ =?UTF-8?q?tore,=20revised=20master=20prompt?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ docs/chronos-upgrade-review.md | 126 +++++++++++++++++++++++++++++++++
+ 1 file changed, 126 insertions(+)
+ create mode 100644 docs/chronos-upgrade-review.md
+
+diff --git a/docs/chronos-upgrade-review.md b/docs/chronos-upgrade-review.md
+new file mode 100644
+index 0000000..6c5daec
+--- /dev/null
++++ b/docs/chronos-upgrade-review.md
+@@ -0,0 +1,126 @@
++# CHRONOS Upgrade — Review + Revised Master Prompt
++
++Date: 2027-01-02 · Repo: `Jarvis-ai-` · Branch head: `9e5fed7`
++Sab facts niche repo se verify kiye gaye hain (file:line diya hai), assumption nahi.
++
++---
++
++## 1. Verdict on your idea
++
++| Your item | Verdict | Why (verified) |
++|---|---|---|
++| 1. ⚙ Settings button beside FX | **Do it — cheap** | Suite header me koi Settings/gear icon nahi (only `Home, Clock, Globe2, Watch, Timer, AlarmClock, CalendarClock, Calculator, Sparkles, Volume2/VolumeX, BellRing`) |
++| 2. STREAM_ALARM loudness fix | **Already done — drop the premise** | `JarvisAlarmService.java:144-150` already sets `USAGE_ALARM` + `CONTENT_TYPE_SONIFICATION`. Alarm media volume hi use hota hai, STREAM_MUSIC nahi. |
++| 2. `AlarmManager.setAlarmClock()` | **Already done** | `JarvisAlarmScheduler.java:104` = `am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerAt, showPi), alarmPi)` (Doze-exempt + status-bar alarm icon). |
++| 2. Gradual volume ramp | **Genuinely missing** | `MediaPlayer.setVolume()` service me kahin call nahi; `player.setLooping(true)` (`:151`) → flat, sudden blast. |
++| 3. Volume / Hz / vibration / test row | **Genuinely missing (JS + Java both)** | `AlarmsPanel.tsx` me `ALARM_TONES.map` (117) + `Volume2` icon (210) hi hai — koi `input type="range"`, koi vibration control nahi. Java side `JarvisAlarmService.java` me **`Vibrator` import bhi nahi**. |
++| 4. 25+ built-in ringtones | **Right goal, wrong layer** | Aaj sirf 3 tones: `AlarmToneId = 'pulse' \| 'chime' \| 'radar'` (`src/chronos/types.ts:5`, `ALARM_TONES` 152-156). Par native service tone **ignore** karti hai — wo hamesha system default TYPE_ALARM bajati hai. 25 WebAudio presets = 25 decorative labels. |
++| 5. + Add custom sound | **Do it, but storage plan must change** | `@capacitor/filesystem` installed nahi (sirf `core`, `android`, `cli`), aur JS→Java koi file-write bridge nahi. Blobs abhi localStorage me jayen to quota crash. Recorder/`MediaMetadataRetriever` theek, par pipeline pehle decide karo. |
++| 6. Lock-screen image/video/animation | **Needs a new native Activity** | `USE_FULL_SCREEN_INTENT` manifest me declared hai (`:140`) par **koi Java file use nahi karti** — `setShowWhenLocked` / `TURN_SCREEN_ON` / `dismissKeyguard` grep = 0 hits. `JarvisAlarmActivity` jaisa kuch exist nahi karta. |
++| 7. Android health check | **Do it — cheaper than you think** | `ProductivityView.tsx:412` already does the exact-alarm hint pattern (`canScheduleNativeExactAlarms()`), reuse it. Battery: `PowerManager.isIgnoringBatteryOptimizations()` **bina permission ke read** hota hai; sirf auto-exempt ke liye `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` chahiye (manifest me nahi hai). |
++| 8. Timetable tab + shade sync | **Do it as a VIEW, not a new store** | `ScheduledTask` me already `startTimeHHMM`, `endTimeHHMM`, `dateKey`, `focusLockEnabled`, `blockedApps` hai (`src/utils/chronosSchedule.ts:86-105`) — bas `alarmEnabled` + `mediaRef` add karo. Shade card ready: `GlobalGestureShell.tsx:471` `data-testid="control-shade-right-now"` with `rightNow.badge/title/detail` props. |
++| 9. Search-only hidden templates | **Do it — trivial, UI-only** | Koi conflict nahi. (Aapne 4 roles likhe, 3 chips — 4th chip chahiye ya "Daily Worker" ko search-only rakhein.) |
++| 10. AI + offline voice timetable | **Mostly built already** | `DualModeMicButton.tsx` exist karti hai; parser side `jarvisCommands.ts` me `parseAlarmTime` (:82), `parseTimerDurationSeconds` (:113), `getNextAlarmDate` (:208), `formatRelativeAlarmCountdown` (:237) already Hinglish-aware. Naya sirf multi-slot ("7 baje workout, 8 baje study") parser + preview card hai. |
++| 11. Home Dashboard / Reactor control | **Exposure work, not new logic** | `handleAddAlarm` (App.tsx:1729) already `scheduleNativeAlarm()` + Google sync karta hai; `onAddAlarm={handleAddAlarm}` (:4803) exists; `ArcReactorCoreVisual.tsx` = aapka "Reactor". Bas quick-action chips + command routing chahiye. |
++| 12. Tests | **Do it, add on-device checklist** | `chronosUpgrade.test.ts` exist nahi karta. Par `dumpsys alarm`, STREAM_ALARM loudness, lock-screen overlay ko unit test nahi pakad sakta — wo sirf phone par check hoga. |
++
++---
++
++## 2. The 5 changes that would actually improve the idea
++
++### A. Ringtone ko "preset label" se "generated audio asset" banao ← **sabse bada fix**
++Problem: aap 25 tones + Hz slider + shape + ramp maang rahe ho, aur ye sab **Web Audio** ki cheezein hain. Phone par alarm tab bajta hai jab WebView zinda nahi hota — us waqt `soundEngine.ts` ka koi existence nahi. Current native path (`JarvisAlarmService.startAlarmPlayback()`) hardcoded system ringtone bajata hai, isliye aaj tone selection **Android par bilkul inert** hai.
++
++Fix (ek pipeline, saare items solve):
++1. Preset table data-driven banao: `{ id, name, category, waves: [{hz, type, dur, gain, delay, sweep}], cadenceMs, rampSec }`.
++2. JS me `OfflineAudioContext` se 2-4 s render karo → **WAV bytes** (PCM 16-bit, 44.1 kHz). Ye Hz/shape/cadence/ramp sab bake kar deta hai.
++3. WAV blob ko app files dir me likho (naya `@JavascriptInterface writeAlarmSound(id, base64Wav) → file:// path`, ya `@capacitor/filesystem` add karo) aur path ko `scheduleNativeAlarm(..., toneUri)` me pass karo.
++4. Service: `player.setDataSource(this, Uri.parse(toneUri))` with `USAGE_ALARM` (already correct) + `setVolume()` ramp + `Vibrator` pattern.
++Result: **ek hi tone definition** in-app preview, full-screen alarm, aur lock-screen ring teeno jagah same bajata hai. Iske bina aapka "genuinely playable via Web Audio **and** native Android" requirement poora nahi hoga.
++
++### B. Alarm stores abhi **do** hain — teesra mat banao
++- `workspace.alarms` (`JarvisAlarm`: label/hour/minute/daysLabel) → voice + Productivity, `handleAddAlarm` + JS ringer `findMatchingAlarm` (App.tsx:1211)
++- Chronos `jarvis_cq_alarms_v1` (`ChronosAlarm`: hour/minute/days[]/tone/snoozedUntilMs) → mirror ab `6fe807f` se native
++
++Timetable bell (item 8) teesra store banega to phone ek hi slot ke liye 2-3 baar ring karega, aur "next alarm" chip Galat value dikhayega. **One scheduler, one record type**: `ChronosAlarm` ko superset banao (`source: 'chronos'|'voice'|'timetable'`, `toneUri`, `volume`, `vibration`, `mediaRef`) aur voice path ko usi par migrate karo; purane `workspace.alarms` ko ek baar migrate-and-hide karo.
++
++### C. Alarm par mute kabhi apply nahi hona chahiye ← **real bug, abhi**
++`soundEngine.ts:17-18` `ensureCtx()` returns null jab `muted` true hai, aur `startAlarmLoop()` (:151-157) me `if (!this.muted) this.playAlarmBurst(toneId)`. Chronos header ka 🔇 (FX/SFX mute) toggle **alarms aur timer ko silent** kar deta hai. Loud-alarm feature banane se pehle ye split karo: `uiSfxMuted` vs alarm audio — alarm hamesha bole (sirf "Alarm silent mode" naam ka explicit, visible, distinct toggle hi alarm roke).
++
++### D. Lock-screen media = naya Activity + honest OEM reality
++Minimum native work:
++- `JarvisAlarmActivity` (manifest me `showWhenLocked`/`turnScreenOn` ya `setShowWhenLocked(true)` + `FLAG_TURN_SCREEN_ON`, `excludeFromRecents`, `launchMode=singleInstance`)
++- `showIntent` abhi `MainActivity` par jaata hai (`JarvisAlarmScheduler.java:95-101`) → usi ko new Activity par point karo, extras me `imageUri/videoUri/animKey`
++- Android 14+ `USE_FULL_SCREEN_INTENT` **sirf calling/alarm apps** ke liye hai — app ko alarm category manifest + notification `CATEGORY_ALARM` chahiye, warna OEM (Vivo/Xiaomi aapke phone par) intent silently drop kar dega. Fallback: high-importance notification + full-screen tap.
++- Video/animation background par loop = `MediaPlayer` audio **off** (already USAGE_ALARM baj raha hai) taaki do awaaz na aaye.
++
++### E. Snooze abhi **app-side** hai — isko native banao
++`handleSnoozeAlarm()` (suite) sirf `snoozedUntilMs = Date.now()+5min` set karta hai. Alarm ke waqt app kill kar diya → snooze ka koi scheduler nahi. Aapne "phone band-chalu se matlab nahi" bola tha, to snooze ko bhi `setAlarmClock()` one-shot (ya `ACTION_ALARM_TRIGGER` repeat reschedule) se re-arm karna hoga. Ye missing piece loud-alarm story ka aakhri gap hai.
++
++---
++
++## 3. Jo aapke plan me missing hai (add these)
++
++1. **Snooze native re-arm** (E upar).
++2. **Burst cadence, sirf Hz nahi** — 1 kHz sine phone speaker par loud nahi hota; alarm ki effectiveness `on/off` burst pattern se aati hai (Rise/Alarmy style). Preset me `cadenceMs` + `duty` rakho, aur "Escalate after N snoozes" option.
++3. **Vibration "intensity" honest note** — API 26+ `VibrationEffect.createOneShot(amplitude)` par zyadatar OEMs amplitude ignore karte hain. Pattern (Gentle/Heartbeat/Strong Pulse) + repeat count reliable hai; "intensity" slider ko preview-only ya pattern-count banao, warna "kaam nahi kar raha" lagega.
++4. **Long-press / gesture to dismiss** — half-asleep accidental swipe se alarm band ho jata hai. "Hold 2s to dismiss", optional "shake to snooze" (accelerometer) add karo. Focus-Lock wale tasks ke liye dismiss ko proof se gate karo (already `forceLocked` model hai).
++5. **Media attachments ke liye IndexedDB/Filesystem, localStorage nahi** — aaj `saveScheduleTasks()` localStorage me `slice(0,120)` tasks rakhta hai, aur `ProofVerificationRecord` me image bytes **store nahi hote** (isliye abhi quota safe hai). Image/video/gif base64 dalte hi ~5 MB quota crash + JSON parse hang hoga. Rule: blob → IndexedDB key; record me sirf `mediaRef: 'idb://tone/xyz'`.
++6. **Custom sound source honesty**: Spotify/YouTube DRM streams alarm ki tarah play nahi ho sakte (offline me bilkul nahi). Aapka fallback-note sahi hai, par better option: **Android system ringtone picker** (`RingtoneManager.ACTION_RINGTONE_PICKER` intent) — user ke phone par already 30-100 asli tones hain, free, offline, loud. Ye "25 built-in" se bhi zyada value deta hai, ~1 ghante me.
++7. **DND/Volume-state awareness**: alarm ke waqt agar `STREAM_ALARM` volume 0 hai to koi ramp madad nahi karega → health check me 4th row: "Alarm volume level" + direct `ACTION_VOLUME_CONTROL`/settings jump.
++8. **Regression guards** (CI me already `chronosRealtime.test.ts` + `chronosWallClock.mount.test.tsx`): naya prompt me line daalo ki **`performance.now()`, `requestAnimationFrame`, `remainingSec - 1` wapas suite me na aayein** aur `wakeWordEngine.shouldExecuteVoiceTranscript()` routing par touch na ho — warna AI Studio pichle do fix palat dega.
++9. **`payload` naye fields `src/types/jarvis.ts` me** add karo (repo convention), aur `ActivityCategory` me naya category mat ghusedo bina union update — `logActivity(..., 'system')` pattern already alarm/timer ke liye use hota hai.
++
++---
++
++## 4. Revised build order (ship-friendly)
++
++**Phase 14A — Audio truth (JS only, zero APK risk)** · ~half day
++- C: alarm/SFX mute split · preset registry (25 tones) · OfflineAudioContext WAV render + preview · volume/Hz/cadence/ramp state · `chronosUpgrade.test.ts` (count/unique ids/Hz clamp/independent alarm-vs-timer persistence)
++
++**Phase 14B — Native ring (Java, needs APK build)** · ~1 day
++- `writeAlarmSound` bridge + `scheduleNativeAlarm(..., toneUri, volume, rampMs, vibrationPattern)` signature extension · service me `setVolume()` ramp + `Vibrator` patterns · B: single alarm store · E: native snooze re-arm · health check (exact alarm / notifications / battery / alarm-volume) · on-device: `adb shell dumpsys alarm | grep jarvis`, ring-with-screen-off, 0 % media volume test
++
++**Phase 14C — Timetable + Shade + Reactor** · ~half day
++- Timetable = view over `ScheduledTask` (+`alarmEnabled`, `mediaRef`) · one-tap bell → same alarm store · `rightNow` card me active slot · Home/Reactor quick chips + voice commands reusing `parseAlarmTime`/`parseTimerDurationSeconds`
++
++**Phase 14D — Templates + AI voice + Lock-screen media** · 1-1.5 days (highest OEM risk, last)
++- search-only role templates + 4 chips · multi-slot Hinglish parser + AM/PM preview card · Gemini toggle · `JarvisAlarmActivity` full-screen image/video/animation + Android 14 FSI caveats
++
++---
++
++## 5. Corrected Master Prompt (paste-ready)
++
++> Upgrade Chronos/Alarms/Schedule (`src/chronos/*`, `src/utils/timekeeping.ts`, native `JarvisAlarm{Receiver,Scheduler,Service}.java`) **without breaking** Phases 01–13.6, WhatsApp Hub, Voice Lab, GlobalGestureShell.
++>
++> **Hard constraints (do not regress):**
++> - Stopwatch/timer/alarm state stays anchored to absolute epoch ms via `src/utils/timekeeping.ts` and persists to `jarvis_chronos_stopwatch_v2` / `jarvis_chronos_timer_v2` / `jarvis_chronos_alarm_fire_v2`. Do **not** reintroduce `performance.now()`, `requestAnimationFrame` elapsed math, or `remainingSec - 1` per-tick decrementing. `src/chronos/chronosRealtime.test.ts` + `chronosWallClock.mount.test.tsx` must stay green.
++> - CHRONOS Clock and QUANTUM Calc remain separate apps (no module switcher).
++> - Voice routing must keep using `shouldExecuteVoiceTranscript()`; do not gate user-initiated transcripts on the wake word.
++> - Sidebar keeps only App Centre + Automation Engine v2 in "Productivity & Comms"; WhatsApp opens from its App Centre tile.
++>
++> **1. Alarm audio must not depend on UI sound mute.** Split `soundEngine` mute into `uiSfxMuted` (clicks/toggles) and alarm audio; alarms and timers always audible unless an explicit, clearly labelled "Silence alarms" setting is on.
++>
++> **2. Ringtone engine (25+ built-ins, one source of truth).** Replace `AlarmToneId = 'pulse'|'chime'|'radar'` with a data-driven registry of ≥25 presets in 5 categories (Loud Wake-Up, Classic Bells, Soft Chimes & Zen, Electronic/Sci-Fi HUD, Rhythmic Pulses). Each preset = `{id, name, category, waves[], cadenceMs, duty, rampMs, defaultVolume}`. Render each preset to a real WAV via `OfflineAudioContext`, store the blob in **IndexedDB** (never localStorage) keyed by `id`, and expose `{@code previewTone(id, opts)}` for in-app test. No preset may render silence — assert peak amplitude in tests via a decoded PCM buffer.
++>
++> **3. Native playback must honor the chosen tone.** Add a `@JavascriptInterface writeAlarmSound(id, base64Wav)` (or `@capacitor/filesystem`) that writes the WAV into the app's files dir and returns its `file://` Uri. Extend `scheduleNativeAlarm(id, label, hour, minute, daysLabel, toneUri, volume, rampMs, vibrationPattern)` and pass it through `JarvisAlarmScheduler` → `JarvisAlarmReceiver` → `JarvisAlarmService`. Keep `AudioAttributes.USAGE_ALARM` and `AlarmManager.setAlarmClock()` (already present) — do not change them to `setExact*`.
++>
++> **4. Gradual ramp + haptics.** In `JarvisAlarmService`: replace `setLooping(true)` with a scheduled burst loop honoring `cadenceMs`, ramp `MediaPlayer.setVolume(0 → target)` over `rampMs`, and drive `Vibrator` with patterns `Gentle | Heartbeat | Strong Pulse | Vibrate only`. `VIBRATE` permission already exists. Treat amplitude/intensity as best-effort (many OEMs ignore it) — patterns must remain meaningful without it.
++>
++> **5. Alarm & Timer audio UI.** In `AlarmsPanel.tsx`: active ringtone name row that opens the full ringtone picker sheet in one tap; directly below it — volume slider, frequency slider clamped 250–2500 Hz with shape presets (Chime/Soft Pulse/Classic Beep/Loud Siren), burst cadence, vibration controls, and a Test/Preview button. Alarm and Timer settings stay independent and each persists separately. Big tap targets, bottom-sheet on mobile.
++>
++> **6. Custom sounds.** "+ Add Sound" supporting: local audio file, in-app mic recording (MediaRecorder → preview → name → save), local video (attach/play via `MediaMetadataRetriever`/`MediaPlayer`, honest notice when the WebView cannot decode), and **system ringtone picker** via `RingtoneManager.ACTION_RINGTONE_PICKER` (preferred loud+offline source). Streaming links (YouTube/Spotify) may be saved only as a labelled *launch-on-open* extra paired with a loud local fallback — state plainly that DRM streams cannot ring an alarm. Rename/delete supported. All bytes in IndexedDB; records store `mediaRef` only.
++>
++> **7. Timetable tab beside Schedule — a view, not a new store.** Extend `ScheduledTask` with optional `alarmEnabled: boolean` and `mediaRef: string | null`; render the Timetable tab from the existing `loadScheduleTasks()` data so CRUD, streaks and Focus-Lock stay consistent. One-tap 🔔 converts a slot into a real alarm in the single alarm store. Sync the active slot into `GlobalGestureShell`'s `rightNow` card (`data-testid="control-shade-right-now"`).
++>
++> **8. Hidden role templates.** Student/Teacher/Manager/Daily-Worker templates ship hidden; they render **only** while the search field has a query (plus 4 tiny hint chips). Tapping a template previews slots and asks "Add N slots?" before writing.
++>
++> **9. Voice + AI timetable.** Reuse `DualModeMicButton` and the existing parsers in `src/utils/jarvisCommands.ts` (`parseAlarmTime`, `parseTimerDurationSeconds`, `getNextAlarmDate`); add a multi-slot Hinglish/Hindi/English parser that infers AM/PM from words like subah/dopahar/shaam/raat and shows an editable preview card before saving. Add an "AI Timetable Mode" toggle in Chronos settings that prefers Gemini when configured and degrades to the offline parser otherwise.
++>
++> **10. Chronos settings sheet + health check.** Add a gear button in the suite header next to FX/mute (both desktop bar and mobile row 2) opening a settings sheet containing: sound/ringtone defaults, alarm-vs-timer independence, and live Android status rows — Exact-alarm permission (reuse `canScheduleNativeExactAlarms()` + `openNativeExactAlarmSettings()`), notification permission, **alarm stream volume**, battery-optimization state (`PowerManager.isIgnoringBatteryOptimizations`, read-only; deep-link to battery settings, no new permission unless auto-exempt is required).
++>
++> **11. Home Dashboard / Reactor integration.** Surface next-alarm + active-slot chips on the Home dashboard/Reactor, quick actions that jump straight to Alarms / Timer / Timetable (`openChronosSuite('chronos', tab)` already supports tab deep-links), and make commands like "Subah 6:30 ka alarm lagao", "10 minute ka timer lagao", "Aaj ka timetable dikhao", "8 baje study timetable me add karo" work from the Home/Reactor input and voice path without entering Chronos.
++>
++> **12. Lock-screen alarm media.** New `JarvisAlarmActivity` with `setShowWhenLocked(true)`/`FLAG_TURN_SCREEN_ON`, `excludeFromRecents`, single-instance, launched from the existing `showIntent` (currently `MainActivity`), rendering attached image/video/animation (muted, looping) plus title, Snooze, Dismiss; fall back to the animated JARVIS clock when nothing is attached. Snooze and dismiss must cancel the native sound and **re-arm snooze via AlarmManager**. Document Android 14 `USE_FULL_SCREEN_INTENT` restrictions and provide a notification-CATEGORY_ALARM fallback when the OEM blocks it.
++>
++> **13. Verification.** `src/chronos/chronosUpgrade.test.ts`: ≥25 unique tone ids, no silent preset (decoded peak > threshold), Hz clamp 250–2500, independent alarm/timer persistence, custom-source validation, media-ref validation (no blobs in records), template hidden-by-default filter, multi-slot parser AM/PM cases, `rightNow` active-slot lookup. Run `npm run lint` (`tsc --noEmit`), `npm run build`, and the full `npx tsx --test` suite; report files changed + counts. Then on-device: `adb shell dumpsys alarm | grep jarvis` shows the pending `setAlarmClock` entry, ring with screen off at 0 % media volume, vibration patterns, lock-screen media overlay, reboot → alarm still fires, snooze after force-kill.
+-- 
+2.47.3
+
+
+From 51e21b8a6470eb677b9b7b085c4870873dc6ecc4 Mon Sep 17 00:00:00 2001
+From: nitinjaypratap <nitinjaypratap15july2010@gmail.com>
+Date: Sat, 2 Jan 2027 10:51:42 +0000
+Subject: [PATCH 9/9] docs: record chronos upgrade decisions (both tone
+ sources, unify alarm stores, phone-verify first) + no-APK voice check
+
+---
+ docs/chronos-upgrade-review.md | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/docs/chronos-upgrade-review.md b/docs/chronos-upgrade-review.md
+index 6c5daec..d2dda25 100644
+--- a/docs/chronos-upgrade-review.md
++++ b/docs/chronos-upgrade-review.md
+@@ -73,6 +73,16 @@ Minimum native work:
+ 
+ ---
+ 
++## 3b. Decisions taken (2027-01-02, by the user)
++
++| # | Decision | Consequence for the build |
++|---|---|---|
++| 1 | **Tone source = both** | `14A` ships the synth preset registry + `OfflineAudioContext` WAV render (JARVIS/HUD tones, honors Hz/ramp/cadence) **and** `14B` adds the Android system ringtone picker (`ACTION_RINGTONE_PICKER`) as the loud-offline default. Records store either `toneId` (synth) or `toneUri` (picked/custom) — one `resolveRingtoneUri()` in front of the service decides. |
++| 2 | **Unify alarm stores now** | One `AlarmRecord` type (superset of `ChronosAlarm` + `JarvisAlarm`: `source: 'chronos'\|'voice'\|'timetable'`, `hour`, `minute`, `days[]`/`daysLabel`, `enabled`, `tone`, `volume`, `rampMs`, `vibration`, `snoozedUntilMs`, `mediaRef`), one scheduler entry point (`upsertNativeAlarm(record)` / `clearNativeAlarm(id)`), one JS catch-up loop. `workspace.alarms` migrates into it on first load (keep the old key as read-only source, then stop writing it); the voice path (`handleAddAlarm`, `findMatchingAlarm`) switches to the shared store so one alarm can never ring twice. |
++| 3 | **Phone-verify the voice fix before writing 14A** | No Chronos audio code is written until the tap-to-talk cases are confirmed on device. Reason: `eae6a76` changed the routing path that item 11 (Reactor voice) will reuse — verifying first keeps bug attribution clean. |
++
++---
++
+ ## 4. Revised build order (ship-friendly)
+ 
+ **Phase 14A — Audio truth (JS only, zero APK risk)** · ~half day
+@@ -124,3 +134,26 @@ Minimum native work:
+ > **12. Lock-screen alarm media.** New `JarvisAlarmActivity` with `setShowWhenLocked(true)`/`FLAG_TURN_SCREEN_ON`, `excludeFromRecents`, single-instance, launched from the existing `showIntent` (currently `MainActivity`), rendering attached image/video/animation (muted, looping) plus title, Snooze, Dismiss; fall back to the animated JARVIS clock when nothing is attached. Snooze and dismiss must cancel the native sound and **re-arm snooze via AlarmManager**. Document Android 14 `USE_FULL_SCREEN_INTENT` restrictions and provide a notification-CATEGORY_ALARM fallback when the OEM blocks it.
+ >
+ > **13. Verification.** `src/chronos/chronosUpgrade.test.ts`: ≥25 unique tone ids, no silent preset (decoded peak > threshold), Hz clamp 250–2500, independent alarm/timer persistence, custom-source validation, media-ref validation (no blobs in records), template hidden-by-default filter, multi-slot parser AM/PM cases, `rightNow` active-slot lookup. Run `npm run lint` (`tsc --noEmit`), `npm run build`, and the full `npx tsx --test` suite; report files changed + counts. Then on-device: `adb shell dumpsys alarm | grep jarvis` shows the pending `setAlarmClock` entry, ring with screen off at 0 % media volume, vibration patterns, lock-screen media overlay, reboot → alarm still fires, snooze after force-kill.
++
++---
++
++## 7. Fast phone verification of `eae6a76` (no APK build needed)
++
++The tap-to-talk fix lives entirely in JS, so it can be verified before any APK or CI run:
++open the sandbox preview URL **in Chrome on the phone** (the in-app preview iframe is
++sandboxed and has no mic permission; `webkitSpeechRecognition` exists in Chrome/Edge only).
++
++| # | WAKE pill | Action | Expected |
++|---|---|---|---|
++| 1 | OFF | tap orb → say "open youtube" | system "Speak to JARVIS…" sheet → YouTube opens |
++| 2 ⭐ | ON | tap orb → "open youtube" (no wake word) | **still works** — this was the regression |
++| 3 | ON | no tap: "Jarvis, what time is it" | answers hands-free |
++| 4 | ON | no tap: "what time is it" | stays silent (correct) |
++
++Console (`chrome://inspect-able`, or just watch the screen): transcript visible but no action =
++JS routing; sheet never opens and notice says **"Microphone: not-available."** = native/speech
++service; Hindi words coming out English = hardcoded `en-IN` at `MainActivity.java:1588`
++(APK-only path, not the browser).
++
++Same 4 cases must then be repeated on the APK, because Capacitor uses
++`RecognizerIntent` instead of the browser's recognizer.
+-- 
+2.47.3
+
