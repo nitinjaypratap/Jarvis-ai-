@@ -42,9 +42,9 @@ jobs:
       # Guards voice-command intent coverage, the wake-word state machine and the
       # confirmation gate on side-effecting actions. Fails the build if spoken
       # command support regresses below the documented baseline.
-      - name: Run Voice Command Coverage & Wake-Word Guards
+      - name: Run Voice Command Coverage, Wake-Word & TTS Voice-Selection Guards
         run: |
-          npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts
+          npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts src/utils/voicePersona.test.ts src/utils/upgradesPhase5.test.ts
 
       - name: Build JARVIS Web Bundle
         run: npm run build

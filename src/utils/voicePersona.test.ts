@@ -66,6 +66,32 @@ test('selectBestVoiceForPersona matches female and male browser voices accuratel
   );
 });
 
+test('selectBestVoiceForPersona ranks an exact-locale voice above a mismatched-locale "natural" voice', () => {
+  // Regression: "Google UK English Male" used to beat the en-US voice for an
+  // en-US request because the name-based natural-quality bonus outweighed the
+  // locale match.
+  const voices = [
+    { name: 'Microsoft David - English (United States)', lang: 'en-US' },
+    { name: 'Google UK English Male', lang: 'en-GB' },
+  ];
+  assert.equal(
+    selectBestVoiceForPersona(voices, 'male', '', 'en-US')?.name,
+    'Microsoft David - English (United States)',
+  );
+  // The same list asked for en-GB must flip to the en-GB voice.
+  assert.equal(
+    selectBestVoiceForPersona(voices, 'male', '', 'en-GB')?.name,
+    'Google UK English Male',
+  );
+  // An explicit user preference still overrides scoring entirely.
+  assert.equal(
+    selectBestVoiceForPersona(voices, 'male', 'Google UK English Male', 'en-US')?.name,
+    'Google UK English Male',
+  );
+  // No voices at all must stay undefined rather than guessing.
+  assert.equal(selectBestVoiceForPersona([], 'male', '', 'en-US'), undefined);
+});
+
 test('getTimeGreetingWindow and buildPersonaMonitoringGreeting cover all 4 time slots', () => {
   assert.equal(getTimeGreetingWindow(new Date('2026-12-19T08:00:00')), 'morning');
   assert.equal(getTimeGreetingWindow(new Date('2026-12-19T14:00:00')), 'afternoon');

@@ -470,7 +470,10 @@ export function selectBestVoiceForPersona<
     const lang = (v.lang || '').toLowerCase();
     let score = 0;
 
-    if (lang === hintLower) score += 25;
+    // Locale match dominates every other signal: a voice for the requested
+    // language must outrank a mismatched-locale voice that merely looks
+    // "natural" by name (e.g. "Google UK English Male" for an en-US request).
+    if (lang === hintLower) score += 40;
     else if (lang.startsWith(hintPrefix)) score += 16;
     else if (hintPrefix === 'en' && lang.startsWith('hi')) score += 8;
 
