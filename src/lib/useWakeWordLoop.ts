@@ -274,8 +274,14 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
   const pause = useCallback(() => {
     if (pausedRef.current) return;
     pausedRef.current = true;
+    // Tear down synchronously: browsers allow only one live SpeechRecognition session per
+    // document, and callers like handleOrbTap() call rec.start() in the very same turn
+    // without waiting for React to flush a state-triggered effect cleanup.
+    teardown();
+    stateRef.current = nextWakeLoopState(stateRef.current, 'STOP');
+    setState(stateRef.current);
     setResumeTick((tick) => tick + 1);
-  }, []);
+  }, [teardown]);
 
   /** Re-arm the hands-free loop once the user-initiated capture is finished. */
   const resume = useCallback(() => {

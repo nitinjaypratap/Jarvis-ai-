@@ -359,6 +359,14 @@ export function CommandCenterView({
         window.clearTimeout(userCaptureTimerRef.current);
         userCaptureTimerRef.current = null;
       }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+        recognitionRef.current = null;
+      }
       resumeWakeLoop();
       if (transcript) {
         if (

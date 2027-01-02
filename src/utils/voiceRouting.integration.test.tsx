@@ -222,15 +222,17 @@ test('1c. shouldExecuteVoiceTranscript: userInitiated=false, wakeLoopEnabled=tru
   );
 });
 
-test('1d. shouldExecuteVoiceTranscript: userInitiated=false, wakeLoopEnabled=false, hasWakeWord=false => false (per STEP 2a prompt)', () => {
+test('1d. shouldExecuteVoiceTranscript: userInitiated=false, wakeLoopEnabled=false, hasWakeWord=false => true (wake loop off executes all transcripts)', () => {
+  // Matches src/utils/wakeWordEngine.ts and wakeWordEngine.test.ts: when the hands-free
+  // wake loop is disabled, everything returned by the recognizer is treated as a command.
   assert.equal(
     shouldExecuteVoiceTranscript({ userInitiated: false, wakeLoopEnabled: false, hasWakeWord: false }),
-    false,
+    true,
   );
 });
 
 // ── 2. CommandCenterView headless mount + synthetic 'jarvis-native-speech' ──
-test('2a. CommandCenterView: bare jarvis-native-speech {text:"open youtube"} with wake loop ON (no orb tap)', async () => {
+test('2a. CommandCenterView: bare jarvis-native-speech with wake loop ON gates non-wake chatter and executes wake-worded commands', async () => {
   dom.window.localStorage.setItem(ALWAYS_WAKE_STORAGE_KEY, 'true');
   const sent: Array<{ cmd: string; opts?: { fromVoice?: boolean } }> = [];
   const { CommandCenterView } = await import('../components/CommandCenterView');
@@ -249,20 +251,25 @@ test('2a. CommandCenterView: bare jarvis-native-speech {text:"open youtube"} wit
     );
   });
 
+  // Without a prior tap or wake word, the hands-free wake gate must block background chatter.
   await act(async () => {
     dom.window.dispatchEvent(
       new dom.window.CustomEvent('jarvis-native-speech', { detail: { text: 'open youtube' } }),
     );
   });
-
   const noticeText = container.textContent ?? '';
+  assert.deepEqual(sent, [], 'Untapped non-wake speech while wake loop is ON must not execute');
+  assert.ok(noticeText.includes('Say "Jarvis" first'), 'Expected wake-word guidance notice');
+
+  // With the wake word present, the app-level handler executes immediately.
+  await act(async () => {
+    dom.window.dispatchEvent(
+      new dom.window.CustomEvent('jarvis-native-speech', { detail: { text: 'jarvis open youtube' } }),
+    );
+  });
   await unmount();
 
-  assert.deepEqual(
-    sent,
-    [{ cmd: 'open youtube', opts: { fromVoice: true } }],
-    `Expected onSendCommand to receive "open youtube", got ${JSON.stringify(sent)}; notice/DOM contained wake prompt: ${noticeText.includes('Say "Jarvis" first')}`,
-  );
+  assert.deepEqual(sent, [{ cmd: 'jarvis open youtube', opts: { fromVoice: true } }]);
 });
 
 test('2b. CommandCenterView: user taps mic then jarvis-native-speech {text:"open youtube"} executes directly with wake loop ON', async () => {
