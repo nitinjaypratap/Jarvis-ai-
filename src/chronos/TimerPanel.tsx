@@ -14,6 +14,8 @@ interface TimerPanelProps {
   onStartPause: () => void;
   onReset: () => void;
   onDismissAlert: () => void;
+  /** timer-side ringtone/volume/vibration controls (independent from alarms) */
+  audioSlot?: React.ReactNode;
 }
 
 const PRESETS: readonly { label: string; seconds: number }[] = [
@@ -36,6 +38,7 @@ export function TimerPanel({
   onStartPause,
   onReset,
   onDismissAlert,
+  audioSlot,
 }: TimerPanelProps) {
   const safeDuration = Math.max(1, durationSec);
   const ratio = Math.min(1, Math.max(0, remainingSec / safeDuration));
@@ -231,6 +234,13 @@ export function TimerPanel({
             ))}
           </div>
         </div>
+
+        {audioSlot && (
+          <div className="cq-glass rounded-2xl p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-slate-100">Timer Sound &amp; Vibration</h3>
+            {audioSlot}
+          </div>
+        )}
       </div>
     </div>
   );

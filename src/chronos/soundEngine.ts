@@ -1,21 +1,59 @@
+import { buildShapePreset, clampHz, getRingtone, rampGainAt, type ToneShapeId } from './ringtones';
+import { VIBRATION_PATTERNS, type VibrationPatternId } from './audioSettings';
 import type { AlarmToneId } from './types';
+
+export interface AlarmSoundOptions {
+  /** 0..1 */
+  volume?: number;
+  /** burst repeat period in ms; defaults to the preset's own cadence */
+  cadenceMs?: number;
+  /** fade-up window in ms; 0 = instant full volume */
+  rampMs?: number;
+  /** skip the tone entirely and only buzz */
+  vibrateOnly?: boolean;
+  vibration?: VibrationPatternId;
+  /** generate from the Hz slider + shape instead of a library preset */
+  shape?: ToneShapeId;
+  hz?: number;
+}
 
 class SciFiSoundEngine {
   private ctx: AudioContext | null = null;
-  private muted = false;
+  /** UI clicks/toggles only. Must never affect whether an alarm can be heard. */
+  private uiSfxMuted = false;
+  /** the explicit, visible "Silence alarms" switch — the only thing that mutes alarms */
+  private alarmSilenced = false;
   private alarmLoopTimer: number | null = null;
+  private alarmBurstIndex = 0;
+  private alarmLoopSource: string | null = null;
+  private alarmLoopOpts: AlarmSoundOptions | null = null;
+  private customEl: HTMLAudioElement | null = null;
 
+  /** Kept for call-site compatibility: this is now UI-SFX mute, alarms stay audible. */
   public setMuted(next: boolean): void {
-    this.muted = next;
-    if (next) this.stopAlarmLoop();
+    this.setUiMuted(next);
+  }
+
+  public setUiMuted(next: boolean): void {
+    this.uiSfxMuted = next;
   }
 
   public isMuted(): boolean {
-    return this.muted;
+    return this.uiSfxMuted;
   }
 
-  private ensureCtx(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+  public setAlarmSilenced(next: boolean): void {
+    this.alarmSilenced = next;
+    if (next) this.stopAlarmLoop();
+  }
+
+  public isAlarmSilenced(): boolean {
+    return this.alarmSilenced;
+  }
+
+  private ensureCtx(forAlarm = false): AudioContext | null {
+    if (forAlarm ? this.alarmSilenced : this.uiSfxMuted) return null;
+    if (typeof window === 'undefined') return null;
     try {
       const AudioCtor =
         window.AudioContext ||
@@ -40,8 +78,9 @@ class SciFiSoundEngine {
     gainLevel = 0.08,
     delaySec = 0,
     endFreq?: number,
+    forAlarm = false,
   ): void {
-    const ctx = this.ensureCtx();
+    const ctx = this.ensureCtx(forAlarm);
     if (!ctx) return;
     try {
       const t0 = ctx.currentTime + delaySec;
@@ -132,32 +171,106 @@ class SciFiSoundEngine {
     this.tone(190, 0.22, 'sawtooth', 0.05, 0.18, 130);
   }
 
-  public playAlarmBurst(toneId: AlarmToneId): void {
-    if (toneId === 'pulse') {
-      this.tone(660, 0.13, 'square', 0.045, 0, 880);
-      this.tone(660, 0.13, 'square', 0.045, 0.18, 880);
-      this.tone(880, 0.2, 'sine', 0.085, 0.36, 660);
-    } else if (toneId === 'chime') {
-      this.tone(523.25, 0.34, 'sine', 0.09, 0);
-      this.tone(659.25, 0.34, 'sine', 0.08, 0.16);
-      this.tone(783.99, 0.48, 'triangle', 0.075, 0.32);
-    } else {
-      // radar
-      this.tone(1120, 0.24, 'sine', 0.085, 0, 1480);
-      this.tone(1480, 0.12, 'sine', 0.06, 0.28, 980);
+  /**
+   * Play one burst of a ringtone. Accepts any library id, `shape-*` generator id or
+   * legacy 'pulse' | 'chime' | 'radar' — unknown ids degrade to the default preset
+   * rather than going silent.
+   */
+  public playAlarmBurst(toneId: AlarmToneId, opts: AlarmSoundOptions = {}): void {
+    if (this.alarmSilenced) return;
+    const source = opts.shape && toneId.startsWith('shape-')
+      ? buildShapePreset(opts.shape, clampHz(opts.hz ?? 880), toneId)
+      : getRingtone(toneId);
+    const volume = Math.min(1, Math.max(0, opts.volume ?? 0.85));
+    const ramp = Math.min(1, Math.max(0, opts.rampMs ?? source.rampMs));
+    const gain = rampGainAt(this.alarmBurstIndex, ramp, opts.cadenceMs ?? source.cadenceMs);
+    // WebAudio sums oscillators, so scale the per-partial gain instead of 1.0 to avoid clipping
+    const scale = Math.min(1, volume * gain) * 0.9;
+    for (const wave of source.waves) {
+      this.tone(
+        wave.hz,
+        wave.durMs / 1000,
+        wave.type,
+        Math.min(0.24, wave.gain * scale * 0.28),
+        wave.startMs / 1000,
+        wave.endHz,
+        true,
+      );
+    }
+    if (opts.vibration && opts.vibration !== 'off') this.vibrate(opts.vibration);
+  }
+
+  public vibrate(patternId: VibrationPatternId): void {
+    const def = VIBRATION_PATTERNS.find((v) => v.id === patternId);
+    if (!def || def.pattern.length === 0) return;
+    try {
+      navigator.vibrate?.(def.pattern);
+    } catch {
+      // unsupported outside Android/Chrome
     }
   }
 
-  public startAlarmLoop(toneId: AlarmToneId): void {
+  public startAlarmLoop(toneId: AlarmToneId, opts: AlarmSoundOptions = {}): void {
     this.stopAlarmLoop();
-    this.playAlarmBurst(toneId);
+    if (this.alarmSilenced) return;
+    const source = getRingtone(toneId);
+    const cadence = Math.max(250, Math.min(8000, opts.cadenceMs ?? source.cadenceMs));
+    this.alarmBurstIndex = 0;
+    this.alarmLoopSource = toneId;
+    this.alarmLoopOpts = opts;
+    if (opts.vibrateOnly) this.vibrate(opts.vibration ?? 'only');
+    else this.playAlarmBurst(toneId, opts);
     if (typeof window === 'undefined') return;
     this.alarmLoopTimer = window.setInterval(() => {
-      if (!this.muted) this.playAlarmBurst(toneId);
-    }, 1250);
+      if (this.alarmSilenced) return;
+      this.alarmBurstIndex += 1;
+      if (!opts.vibrateOnly) this.playAlarmBurst(toneId, opts);
+      if (opts.vibration && opts.vibration !== 'off') this.vibrate(opts.vibration);
+    }, cadence);
+  }
+
+  /**
+   * Ring a user's own sound file/recording while the app is open. Phase 14B hands the
+   * same blob to the Android service so it also rings with the app closed.
+   */
+  public startMediaLoop(url: string, opts: { volume?: number; cadenceMs?: number; rampMs?: number } = {}): void {
+    this.stopAlarmLoop();
+    this.stopMediaLoop();
+    if (this.alarmSilenced || typeof window === 'undefined') return;
+    try {
+      const el = new window.Audio(url);
+      el.loop = true;
+      el.volume = Math.min(1, Math.max(0, opts.volume ?? 0.9));
+      void el.play().catch(() => undefined);
+      this.customEl = el;
+      this.alarmLoopSource = 'custom-media';
+    } catch {
+      this.customEl = null;
+    }
+  }
+
+  public stopMediaLoop(): void {
+    if (this.customEl) {
+      try {
+        this.customEl.pause();
+        this.customEl.src = '';
+      } catch {
+        // ignore teardown errors
+      }
+      this.customEl = null;
+    }
+    if (this.alarmLoopSource === 'custom-media') this.alarmLoopSource = null;
+  }
+
+  public getAlarmLoopSource(): string | null {
+    return this.alarmLoopSource;
   }
 
   public stopAlarmLoop(): void {
+    this.stopMediaLoop();
+    this.alarmLoopSource = null;
+    this.alarmLoopOpts = null;
+    this.alarmBurstIndex = 0;
     if (this.alarmLoopTimer !== null && typeof window !== 'undefined') {
       window.clearInterval(this.alarmLoopTimer);
       this.alarmLoopTimer = null;

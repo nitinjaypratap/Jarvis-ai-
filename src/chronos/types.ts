@@ -1,8 +1,15 @@
+import { RINGTONE_PRESETS } from './ringtones';
 export type SuiteThemeId = 'cyan' | 'amber' | 'violet' | 'emerald';
 export type SuiteModuleId = 'chronos' | 'quantum';
 export type ChronosTabId = 'clock' | 'world' | 'stopwatch' | 'timer' | 'alarms' | 'schedule';
 export type ClockFaceStyle = 'orbital' | 'flip';
-export type AlarmToneId = 'pulse' | 'chime' | 'radar';
+
+/**
+ * A ringtone id from the CHRONOS library (27+ presets, see ringtones.ts). Kept as a
+ * plain string so custom/shape ids round-trip; legacy values 'pulse' | 'chime' |
+ * 'radar' are still valid preset ids, so alarms saved before the upgrade work.
+ */
+export type AlarmToneId = string;
 export type CalcModeId = 'standard' | 'scientific' | 'converter' | 'ar';
 export type ArToolId = 'distance' | 'speed' | 'ocr';
 export type DistanceUnitId = 'cm' | 'm' | 'in' | 'ft';
@@ -149,8 +156,7 @@ export const DAY_LABELS: readonly { dayIndex: number; short: string }[] = [
   { dayIndex: 0, short: 'Sun' },
 ] as const;
 
-export const ALARM_TONES: readonly { id: AlarmToneId; label: string; desc: string }[] = [
-  { id: 'pulse', label: 'Pulse', desc: 'Rhythmic synth beacon' },
-  { id: 'chime', label: 'Chime', desc: 'Harmonic orbital bell' },
-  { id: 'radar', label: 'Radar', desc: 'Crisp sonar sweep' },
-] as const;
+/** Registry-backed list: the picker gets every built-in for free. */
+export const ALARM_TONES: readonly { id: AlarmToneId; label: string; desc: string }[] = RINGTONE_PRESETS.map(
+  (p) => ({ id: p.id, label: p.name, desc: p.desc }),
+);

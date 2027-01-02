@@ -78,6 +78,11 @@ test('timer restored after an app close shows real remaining time, not a fresh 5
 
   const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'timer' });
   assert.match(text ?? '', /03:(19|20)/, `expected ~3:20 remaining, header was: ${text.slice(0, 400)}`);
+  assert.ok(
+    dom.window.document.querySelector('[data-testid="audio-row-timer"]'),
+    'the Timer tab must expose its own independent ringtone controls',
+  );
+  assert.ok(dom.window.document.querySelector('[data-testid="audio-volume-timer"]'));
   assert.doesNotMatch(text ?? '', /05:00/, 'a restored timer must not reset to the default duration');
   await unmount();
 });
@@ -160,5 +165,41 @@ test('an alarm whose time passed while the phone was off rings on reopen', async
   assert.match(text ?? '', /Wake up/, 'the catch-up alarm must be surfaced to the user');
   const overlay = dom.window.document.querySelector('[data-testid="cq-alarm-overlay"]');
   assert.ok(overlay, 'the ringing overlay must be mounted, not just a toast');
+  await unmount();
+});
+
+test('the gear opens the Chronos settings sheet with the new audio controls', async () => {
+  const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'clock' });
+  assert.match(text ?? '', /⚙|Settings/, 'a settings affordance must be in the header');
+  const btn = dom.window.document.querySelector('[data-testid="cq-settings-btn"]');
+  assert.ok(btn, 'gear button must exist next to FX');
+  await act(async () => {
+    (btn as unknown as { click(): void }).click();
+  });
+  const sheet = dom.window.document.querySelector('[data-testid="cq-settings-sheet"]');
+  assert.ok(sheet, 'settings sheet must open');
+  assert.ok(dom.window.document.querySelector('[data-testid="audio-row-alarm"]'), 'alarm ringtone row inside the sheet');
+  assert.ok(dom.window.document.querySelector('[data-testid="audio-row-timer"]'), 'timer ringtone row inside the sheet');
+  assert.ok(dom.window.document.querySelector('[data-testid="cq-silence-alarms"]'), 'explicit silence-alarms switch');
+  await unmount();
+});
+
+test('FX mute no longer silences a firing alarm', async () => {
+  // legacy pref: the old 🔇 gate muted everything, alarms included
+  dom.window.localStorage.setItem('jarvis_cq_prefs_v1', JSON.stringify({ soundMuted: true }));
+  const now = Date.now();
+  dom.window.localStorage.setItem(
+    'jarvis_cq_alarms_v1',
+    JSON.stringify([
+      { id: 'alarm_mute_check', hour: new Date(now).getHours(), minute: new Date(now).getMinutes(), label: 'Fajr', days: [], tone: 'chime', enabled: true },
+    ]),
+  );
+  dom.window.localStorage.setItem(CHRONOS_TIME_KEYS.alarmFire, JSON.stringify({ alarm_mute_check: now - 90_000 }));
+
+  const { soundEngine } = await import('./soundEngine');
+  const text = await mountSuite({ initialModule: 'chronos', initialChronosTab: 'alarms' });
+  assert.equal(soundEngine.isAlarmSilenced(), false, 'UI FX mute must not silence alarms');
+  assert.match(text ?? '', /Fajr/, 'the alarm must still fire with FX muted');
+  assert.ok(dom.window.document.querySelector('[data-testid="cq-alarm-overlay"]'));
   await unmount();
 });

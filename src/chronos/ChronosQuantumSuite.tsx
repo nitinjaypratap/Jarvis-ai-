@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
+  Settings,
   BellRing,
   Calculator,
   CalendarClock,
@@ -14,6 +15,14 @@ import {
   Watch,
 } from 'lucide-react';
 import { AlarmsPanel } from './AlarmsPanel';
+import { AudioControls } from './AudioControls';
+import {
+  DEFAULT_AUDIO_SETTINGS,
+  channelSourceId,
+  loadAudioSettings,
+  saveAudioSettings,
+  type ChronosAudioSettings,
+} from './audioSettings';
 import { ClockPanel } from './ClockPanel';
 import { FocusLockOverlay } from './FocusLockOverlay';
 import { HolographicBackdrop } from './HolographicBackdrop';
@@ -49,6 +58,8 @@ import {
   canScheduleNativeExactAlarms,
   cancelNativeAlarm,
   isNativeAndroid,
+  isNativeNotificationAccessEnabled,
+  openAndroidAppInfoSettings,
   openNativeExactAlarmSettings,
   scheduleNativeAlarm,
   stopNativeAlarmSound,
@@ -78,6 +89,18 @@ import {
   type SuitePreferences,
   type WorldClockCity,
 } from './types';
+
+function alarmSoundOptions(ch: ChronosAudioSettings['alarm']) {
+  return {
+    volume: ch.volume,
+    cadenceMs: ch.cadenceMs,
+    rampMs: ch.rampMs,
+    vibrateOnly: ch.vibrateOnly,
+    vibration: ch.vibration,
+    shape: ch.shape,
+    hz: ch.hz,
+  };
+}
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -167,6 +190,45 @@ export function ChronosQuantumSuite({
   const tmRunning = tmAnchor.running;
   const tmDurationSec = Math.round(tmAnchor.durationMs / 1000);
   const tmRemainingSec = timerRemainingMs(tmAnchor, Math.max(tmNowMs, Date.now())) / 1000;
+
+  // Alarm/timer audio settings are independent of each other and of the UI FX mute.
+  const [audio, setAudio] = useState<ChronosAudioSettings>(() => loadAudioSettings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    saveAudioSettings(audio);
+  }, [audio]);
+  useEffect(() => {
+    soundEngine.setUiMuted(audio.uiSfxMuted);
+  }, [audio.uiSfxMuted]);
+  useEffect(() => {
+    soundEngine.setAlarmSilenced(audio.silenceAlarms);
+  }, [audio.silenceAlarms]);
+
+  const patchAudio = useCallback(
+    (scope: 'alarm' | 'timer', patch: Partial<ChronosAudioSettings['alarm']>) => {
+      setAudio((prev) => ({ ...prev, [scope]: { ...prev[scope], ...patch } }));
+    },
+    [],
+  );
+
+  /** ring a channel (custom media first, otherwise the synth/shape preset) */
+  const ringChannel = useCallback(
+    (scope: 'alarm' | 'timer', toneOverride?: string) => {
+      const ch = audio[scope];
+      const toneId = toneOverride ?? ch.toneId;
+      if (toneId.startsWith('custom:')) {
+        void import('./customSoundStore')
+          .then(({ getCustomSoundUrl }) => getCustomSoundUrl(toneId.slice('custom:'.length)))
+          .then((url) => {
+            if (url) soundEngine.startMediaLoop(url, { volume: ch.volume, cadenceMs: ch.cadenceMs });
+            else soundEngine.startAlarmLoop(channelSourceId(ch), alarmSoundOptions(ch));
+          });
+        return;
+      }
+      soundEngine.startAlarmLoop(toneId === ch.toneId ? channelSourceId(ch) : toneId, alarmSoundOptions(ch));
+    },
+    [audio],
+  );
 
   // Ringing alarm overlay
   const [ringingAlarm, setRingingAlarm] = useState<ChronosAlarm | null>(null);
@@ -349,9 +411,9 @@ export function ChronosQuantumSuite({
         : prev,
     );
     soundEngine.playTimerDone();
-    soundEngine.startAlarmLoop('pulse');
+    ringChannel('timer');
     showToast('Timer complete');
-  }, [tmAnchor, tmNowMs, showToast]);
+  }, [tmAnchor, tmNowMs, showToast, ringChannel]);
 
   const toggleTimer = useCallback(() => {
     if (tmAnchor.finished) {
@@ -455,14 +517,14 @@ export function ChronosQuantumSuite({
         // (custom weekday sets) — otherwise the user would hear two alarms at once.
         // A snooze is app-side only (the native scheduler has no snooze concept),
         // so that one always rings in-app.
-        if (isSnoozeDue || !alarmDaysLabel(alarm.days)) soundEngine.startAlarmLoop(alarm.tone);
+        if (isSnoozeDue || !alarmDaysLabel(alarm.days)) ringChannel('alarm', alarm.tone);
         break;
       }
     };
     checker();
     const interval = window.setInterval(checker, 1000);
     return () => window.clearInterval(interval);
-  }, [alarms, alarmFirePlan, alarmCheckNonce, prefs.use24Hour, showToast]);
+  }, [alarms, alarmFirePlan, alarmCheckNonce, prefs.use24Hour, showToast, ringChannel]);
 
   // Global keyboard shortcuts (1-5 Chronos tabs, Space start/pause, F zen mode)
   useEffect(() => {
@@ -640,6 +702,21 @@ export function ChronosQuantumSuite({
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              data-testid="cq-settings-btn"
+              aria-label="Open Chronos settings"
+              title="Chronos Settings (sounds, vibration, alarm health)"
+              onClick={() => {
+                soundEngine.playClick();
+                setSettingsOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-semibold bg-slate-950/65 text-slate-400 border border-slate-800 hover:text-white cursor-pointer transition-all"
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>⚙</span>
+            </button>
 
             <button
               type="button"
@@ -836,6 +913,14 @@ export function ChronosQuantumSuite({
                 finished={tmFinished}
                 onSelectPreset={selectTimerPreset}
                 onAdjustDuration={adjustTimerDuration}
+                audioSlot={
+                  <AudioControls
+                    scope="timer"
+                    theme={theme}
+                    channel={audio.timer}
+                    onChange={(patch) => patchAudio('timer', patch)}
+                  />
+                }
                 onStartPause={toggleTimer}
                 onReset={resetTimer}
                 onDismissAlert={() => {
@@ -875,6 +960,15 @@ export function ChronosQuantumSuite({
                 theme={theme}
                 use24Hour={prefs.use24Hour}
                 alarms={alarms}
+                activeToneId={audio.alarm.toneId}
+                audioSlot={
+                  <AudioControls
+                    scope="alarm"
+                    theme={theme}
+                    channel={audio.alarm}
+                    onChange={(patch) => patchAudio('alarm', patch)}
+                  />
+                }
                 onCreateAlarm={(draft) =>
                   setAlarms((prev) => [
                     ...prev,
@@ -889,7 +983,7 @@ export function ChronosQuantumSuite({
                 onDeleteAlarm={(id) => setAlarms((prev) => prev.filter((a) => a.id !== id))}
                 onTestAlarm={(alarm) => {
                   setRingingAlarm(alarm);
-                  soundEngine.startAlarmLoop(alarm.tone);
+                  ringChannel('alarm', alarm.tone);
                 }}
               />
             )}
@@ -1031,6 +1125,116 @@ export function ChronosQuantumSuite({
       )}
 
       {/* Full-Screen Pulsing Alarm Overlay */}
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chronos settings"
+          data-testid="cq-settings-sheet"
+          className="jarvis-modal-backdrop z-[75] bg-[#02050c]/92 backdrop-blur-xl"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <div className="jarvis-modal-card cq-glass rounded-2xl p-5 max-h-[86dvh] overflow-y-auto space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-semibold text-slate-100">Chronos Settings</h2>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Close Chronos settings"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900/80 text-slate-300 hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <section className="space-y-2.5">
+              <h3 className="text-sm font-semibold text-slate-100">Alarm audio</h3>
+              <div className="flex items-center justify-between gap-3 rounded-xl cq-glass px-4 py-3">
+                <span className="min-w-0">
+                  <span className="block text-xs text-slate-200">Silence all alarms</span>
+                  <span className="block text-[11px] text-slate-400">
+                    The FX mute in the header never silences an alarm — only this switch does.
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={audio.silenceAlarms}
+                  aria-label="Silence all alarms"
+                  data-testid="cq-silence-alarms"
+                  onClick={() => {
+                    soundEngine.playToggle(!audio.silenceAlarms);
+                    setAudio((prev) => ({ ...prev, silenceAlarms: !prev.silenceAlarms }));
+                  }}
+                  className="relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0"
+                  style={{ background: audio.silenceAlarms ? 'rgba(244,63,94,0.9)' : `rgba(${theme.rgb}, 0.85)` }}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white shadow transition-transform duration-150 ${
+                      audio.silenceAlarms ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+              <AudioControls scope="alarm" theme={theme} channel={audio.alarm} onChange={(patch) => patchAudio('alarm', patch)} />
+            </section>
+
+            <section className="space-y-2.5">
+              <h3 className="text-sm font-semibold text-slate-100">Timer audio</h3>
+              <AudioControls scope="timer" theme={theme} channel={audio.timer} onChange={(patch) => patchAudio('timer', patch)} />
+            </section>
+
+            <section className="space-y-2.5">
+              <h3 className="text-sm font-semibold text-slate-100">Android alarm health</h3>
+              {!isNativeAndroid() ? (
+                <p className="text-[11px] text-slate-400 rounded-xl cq-glass px-4 py-3">
+                  Browser preview: exact-alarm and battery status only apply to the installed APK.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  <li className="flex items-center justify-between gap-3 rounded-xl cq-glass px-4 py-2.5">
+                    <span className="text-xs text-slate-200">Exact alarm permission</span>
+                    {canScheduleNativeExactAlarms() ? (
+                      <span className="text-[11px] font-semibold text-emerald-300">OK</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openNativeExactAlarmSettings()}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-950 cursor-pointer"
+                        style={{ background: theme.hex }}
+                      >
+                        Allow
+                      </button>
+                    )}
+                  </li>
+                  <li className="flex items-center justify-between gap-3 rounded-xl cq-glass px-4 py-2.5">
+                    <span className="text-xs text-slate-200">Notifications</span>
+                    <span className={`text-[11px] font-semibold ${isNativeNotificationAccessEnabled() ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {isNativeNotificationAccessEnabled() ? 'Enabled' : 'Needed for missed alerts'}
+                    </span>
+                  </li>
+                  <li className="flex items-center justify-between gap-3 rounded-xl cq-glass px-4 py-2.5">
+                    <span className="text-xs text-slate-200">Battery optimization</span>
+                    <button
+                      type="button"
+                      onClick={() => openAndroidAppInfoSettings()}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-100 hover:bg-slate-700 cursor-pointer"
+                    >
+                      Set Unrestricted
+                    </button>
+                  </li>
+                  <li className="text-[10px] text-slate-500">
+                    Vivo/Xiaomi/Realme kill background apps: keep JARVIS Unrestricted, otherwise alarms can fire late.
+                  </li>
+                </ul>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
       {ringingAlarm && (
         <div
           role="alertdialog"

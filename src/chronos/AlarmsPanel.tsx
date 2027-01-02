@@ -13,6 +13,10 @@ import {
 interface AlarmsPanelProps {
   theme: SuiteThemeDef;
   use24Hour: boolean;
+  /** ringtone + volume/ramp/Hz/vibration controls, rendered by the suite */
+  audioSlot?: React.ReactNode;
+  /** tone the suite's audio controls currently have selected for alarms */
+  activeToneId?: AlarmToneId;
   alarms: ChronosAlarm[];
   onCreateAlarm: (alarm: Omit<ChronosAlarm, 'id'>) => void;
   onToggleAlarm: (id: string) => void;
@@ -23,6 +27,8 @@ interface AlarmsPanelProps {
 export function AlarmsPanel({
   theme,
   use24Hour,
+  audioSlot,
+  activeToneId,
   alarms,
   onCreateAlarm,
   onToggleAlarm,
@@ -52,7 +58,7 @@ export function AlarmsPanel({
       minute,
       label: label.trim() || 'Alarm',
       days,
-      tone,
+      tone: activeToneId ?? tone,
       enabled: true,
     });
     setLabel('');
@@ -111,12 +117,11 @@ export function AlarmsPanel({
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <span className="text-xs text-slate-400">Alert Tone</span>
-          <div className="grid grid-cols-3 gap-2">
-            {ALARM_TONES.map((t) => {
-              const active = tone === t.id;
-              return (
+        {audioSlot ?? (
+          <div className="space-y-1.5">
+            <span className="text-xs text-slate-400">Alert Tone</span>
+            <div className="grid grid-cols-3 gap-2">
+              {ALARM_TONES.slice(0, 3).map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -125,16 +130,16 @@ export function AlarmsPanel({
                     soundEngine.playAlarmBurst(t.id);
                   }}
                   className={`px-3 py-2 rounded-xl text-xs font-medium cursor-pointer transition-all border ${
-                    active ? 'text-slate-950 font-semibold' : 'bg-slate-900/70 text-slate-200 border-slate-800 hover:border-slate-600'
+                    tone === t.id ? 'text-slate-950 font-semibold' : 'bg-slate-900/70 text-slate-200 border-slate-800 hover:border-slate-600'
                   }`}
-                  style={active ? { background: theme.hex, borderColor: theme.hex } : undefined}
+                  style={tone === t.id ? { background: theme.hex, borderColor: theme.hex } : undefined}
                 >
                   {t.label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         <button
           type="submit"
