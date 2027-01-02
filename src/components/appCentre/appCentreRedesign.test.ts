@@ -31,8 +31,13 @@ test('App launches directly in WhatsApp mode and removes App-Aware Chat from sid
   const sidebarSrc = fs.readFileSync(path.join(ROOT, 'src/components/SidebarNav.tsx'), 'utf8');
   assert.doesNotMatch(sidebarSrc, /App-Aware Chat/);
   assert.doesNotMatch(sidebarSrc, /id:\s*'app_chat'/);
-  assert.match(sidebarSrc, /label:\s*'WhatsApp'/);
+  // Sidebar trimmed by request: WhatsApp is launched from its App Centre tile, so it
+  // is no longer a top-level shortcut. App Centre + Automation Engine v2 stay.
+  assert.doesNotMatch(sidebarSrc, /label:\s*'WhatsApp'/);
+  assert.doesNotMatch(sidebarSrc, /label:\s*'Productivity Suite'/);
+  assert.doesNotMatch(sidebarSrc, /label:\s*'Contacts Database'/);
   assert.match(sidebarSrc, /label:\s*'App Centre'/);
+  assert.match(sidebarSrc, /label:\s*'Automation Engine v2'/);
 
   // Unmounted screen remains intact (not deleted)
   assert.equal(

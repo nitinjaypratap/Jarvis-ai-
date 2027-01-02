@@ -9,6 +9,7 @@ import {
   getWakeLoopStatusLabel,
   isWithinCaptureWindow,
   nextWakeLoopState,
+  shouldExecuteVoiceTranscript,
   shouldPauseForEchoGuard,
   tokenMatchesWakeWord,
 } from './wakeWordEngine';
@@ -90,4 +91,30 @@ test('post-wake command capture window expires after COMMAND_CAPTURE_WINDOW_MS',
   assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS, wakeAt), true);
   assert.equal(isWithinCaptureWindow(wakeAt + COMMAND_CAPTURE_WINDOW_MS + 1, wakeAt), false);
   assert.equal(isWithinCaptureWindow(50, 0), false);
+});
+
+test('a tap-initiated transcript always executes; hands-free pickups need the wake word', () => {
+  // Regression: gating push-to-talk behind the wake word dropped every tapped command.
+  assert.equal(
+    shouldExecuteVoiceTranscript({ userInitiated: true, wakeLoopEnabled: true, hasWakeWord: false }),
+    true,
+  );
+  assert.equal(
+    shouldExecuteVoiceTranscript({ userInitiated: true, wakeLoopEnabled: true, hasWakeWord: true }),
+    true,
+  );
+  // Hands-free pickup with no wake word must stay silent.
+  assert.equal(
+    shouldExecuteVoiceTranscript({ userInitiated: false, wakeLoopEnabled: true, hasWakeWord: false }),
+    false,
+  );
+  assert.equal(
+    shouldExecuteVoiceTranscript({ userInitiated: false, wakeLoopEnabled: true, hasWakeWord: true }),
+    true,
+  );
+  // Wake loop disabled: everything the recognizer returns is a command.
+  assert.equal(
+    shouldExecuteVoiceTranscript({ userInitiated: false, wakeLoopEnabled: false, hasWakeWord: false }),
+    true,
+  );
 });

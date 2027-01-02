@@ -32,6 +32,14 @@ export interface WakeWordLoopApi {
   notice: string | null;
   setEnabled: (next: boolean) => void;
   toggle: () => void;
+  /**
+   * Hand the microphone to a user-initiated capture. Browsers allow only one live
+   * SpeechRecognition session per document, so the loop must release its own
+   * session while push-to-talk is running or the tap silently fails.
+   */
+  pause: () => void;
+  /** Give the microphone back to the wake-word loop. */
+  resume: () => void;
   /** Feed an externally-produced transcript (native Android SpeechRecognizer). */
   ingestTranscript: (text: string, isFinal?: boolean) => void;
 }
@@ -84,6 +92,8 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
   const wakeCbRef = useRef(onWakeWord);
   const cmdCbRef = useRef(onCommand);
   const restartTimerRef = useRef<number | null>(null);
+  const pausedRef = useRef(false);
+  const [resumeTick, setResumeTick] = useState(0);
 
   ttsRef.current = Boolean(options.isTtsSpeaking);
   processingRef.current = Boolean(options.isProcessing);
@@ -168,7 +178,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
   }, []);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || pausedRef.current) {
       teardown();
       stateRef.current = nextWakeLoopState(stateRef.current, 'STOP');
       setState(stateRef.current);
@@ -186,7 +196,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
     let cancelled = false;
 
     const openSession = () => {
-      if (cancelled) return;
+      if (cancelled || pausedRef.current) return;
       const gap = computeRestartDelayMs(lastRestartRef.current, Date.now(), true);
       if (!gap.allowed) {
         restartTimerRef.current = window.setTimeout(openSession, gap.delayMs);
@@ -211,7 +221,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
         }
       };
       rec.onend = () => {
-        if (cancelled) return;
+        if (cancelled || pausedRef.current) return;
         recRef.current = null;
         restartTimerRef.current = window.setTimeout(openSession, 250);
       };
@@ -234,7 +244,7 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
       setState('OFF');
       wakeAtRef.current = 0;
     };
-  }, [enabled, lang, handleTranscript, teardown]);
+  }, [enabled, lang, handleTranscript, teardown, resumeTick]);
 
   // Expire the post-wake capture window if the user says nothing.
   useEffect(() => {
@@ -260,6 +270,21 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
 
   const toggle = useCallback(() => setEnabled(!enabled), [enabled, setEnabled]);
 
+  /** Release the mic so a push-to-talk session can own the only live recognition slot. */
+  const pause = useCallback(() => {
+    if (pausedRef.current) return;
+    pausedRef.current = true;
+    setResumeTick((tick) => tick + 1);
+  }, []);
+
+  /** Re-arm the hands-free loop once the user-initiated capture is finished. */
+  const resume = useCallback(() => {
+    if (!pausedRef.current) return;
+    pausedRef.current = false;
+    lastRestartRef.current = 0;
+    setResumeTick((tick) => tick + 1);
+  }, []);
+
   return {
     enabled,
     state,
@@ -268,6 +293,8 @@ export function useWakeWordLoop(options: WakeWordLoopOptions): WakeWordLoopApi {
     notice,
     setEnabled,
     toggle,
+    pause,
+    resume,
     ingestTranscript,
   };
 }

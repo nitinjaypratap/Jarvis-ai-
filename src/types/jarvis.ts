@@ -84,6 +84,12 @@ export interface JarvisTimer {
   label: string;
   durationSeconds: number;
   remainingSeconds: number;
+  /**
+   * Absolute epoch ms the timer fires at while running. Remaining time is derived
+   * from this rather than decremented per tick, so a countdown keeps losing real
+   * time while the app is backgrounded and resolves correctly after a reload/reboot.
+   */
+  endsAtMs?: number | null;
   running: boolean;
   completed: boolean;
   createdAt: string;

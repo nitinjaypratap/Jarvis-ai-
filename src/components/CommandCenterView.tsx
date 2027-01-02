@@ -12,6 +12,7 @@ import {
   startNativeVoiceInput,
 } from '../lib/nativeBridge';
 import { useWakeWordLoop } from '../lib/useWakeWordLoop';
+import { detectWakeWord, shouldExecuteVoiceTranscript } from '../utils/wakeWordEngine';
 import type {
   ActiveCallSession,
   AgentCollaborationStep,
@@ -220,6 +221,10 @@ export function CommandCenterView({
   const [heartFlash, setHeartFlash] = useState<{ key: number; liked: boolean } | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  // True between a deliberate mic/orb tap and the transcript that answers it, so
+  // push-to-talk transcripts are never gated behind the wake word.
+  const userCaptureRef = useRef(false);
+  const userCaptureTimerRef = useRef<number | null>(null);
   const greetedRef = useRef(false);
   const prevProcessingRef = useRef(isProcessing);
   const quoteLastTapRef = useRef(0);
@@ -262,6 +267,7 @@ export function CommandCenterView({
 
   useEffect(() => {
     return () => {
+      if (userCaptureTimerRef.current !== null) window.clearTimeout(userCaptureTimerRef.current);
       if (heartTimerRef.current !== null) window.clearTimeout(heartTimerRef.current);
       if (completedTimerRef.current !== null) window.clearTimeout(completedTimerRef.current);
       if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
@@ -338,28 +344,43 @@ export function CommandCenterView({
 
   // Listen for native Android SpeechRecognizer transcript events -> send directly to Cloud Gemini
   const wakeEnabled = wakeLoop.enabled;
-  const ingestWakeTranscript = wakeLoop.ingestTranscript;
+  const { resume: resumeWakeLoop, pause: pauseWakeLoop } = wakeLoop;
   useEffect(() => {
     const onNativeSpeech = (ev: Event) => {
       const detail = (ev as CustomEvent<{ text?: string; error?: string }>).detail;
       setIsListening(false);
       const transcript = detail?.text?.trim() ?? '';
+      // This transcript came from a session the user started by tapping the orb or
+      // the mic button, so it is a command regardless of the wake gate. Gating it
+      // by the wake word is what made tap-to-talk silently drop every utterance.
+      const userInitiated = userCaptureRef.current;
+      userCaptureRef.current = false;
+      if (userCaptureTimerRef.current !== null) {
+        window.clearTimeout(userCaptureTimerRef.current);
+        userCaptureTimerRef.current = null;
+      }
+      resumeWakeLoop();
       if (transcript) {
-        // When hands-free wake is on, the native mic session is treated as another
-        // wake-word input stream: only "Jarvis …" utterances are executed.
-        if (wakeEnabled) {
-          ingestWakeTranscript(transcript, true);
-          return;
+        if (
+          shouldExecuteVoiceTranscript({
+            userInitiated,
+            wakeLoopEnabled: wakeEnabled,
+            hasWakeWord: detectWakeWord(transcript).hasWakeWord,
+          })
+        ) {
+          setActiveSearchQuery(transcript);
+          void onSendCommand(transcript, { fromVoice: true });
+        } else {
+          setActiveSearchQuery(transcript);
+          showNotice('Say "Jarvis" first, or tap the orb to speak a direct command.');
         }
-        setActiveSearchQuery(transcript);
-        void onSendCommand(transcript, { fromVoice: true });
       } else if (detail?.error && !/no match|cancelled|aborted/i.test(detail.error)) {
         showNotice(`Microphone: ${detail.error}`);
       }
     };
     window.addEventListener('jarvis-native-speech', onNativeSpeech);
     return () => window.removeEventListener('jarvis-native-speech', onNativeSpeech);
-  }, [onSendCommand, wakeEnabled, ingestWakeTranscript]);
+  }, [onSendCommand, wakeEnabled, resumeWakeLoop]);
 
   useEffect(() => {
     onListeningChange?.(isListening);
@@ -389,6 +410,12 @@ export function CommandCenterView({
     }
     recognitionRef.current = null;
     setIsListening(false);
+    userCaptureRef.current = false;
+    if (userCaptureTimerRef.current !== null) {
+      window.clearTimeout(userCaptureTimerRef.current);
+      userCaptureTimerRef.current = null;
+    }
+    resumeWakeLoop();
   };
 
   const handleOrbTap = () => {
@@ -396,6 +423,18 @@ export function CommandCenterView({
       stopListening();
       return;
     }
+
+    // Mark this as a deliberate capture and free the microphone from the wake-word
+    // loop: a document only gets one live recognition session, so starting a second
+    // one while the loop is running used to abort the tap silently.
+    userCaptureRef.current = true;
+    if (userCaptureTimerRef.current !== null) window.clearTimeout(userCaptureTimerRef.current);
+    userCaptureTimerRef.current = window.setTimeout(() => {
+      userCaptureRef.current = false;
+      userCaptureTimerRef.current = null;
+      resumeWakeLoop();
+    }, 20_000);
+    pauseWakeLoop();
 
     // Native Android APK: invoke Android SpeechRecognizer directly (fires 'jarvis-native-speech' -> Cloud Gemini)
     if (isNativeAndroid()) {
@@ -405,6 +444,7 @@ export function CommandCenterView({
         setIsListening(true);
         return;
       }
+      // Native launcher unavailable — fall through to browser recognition.
     }
 
     const SpeechCtor =
@@ -424,6 +464,8 @@ export function CommandCenterView({
       rec.onresult = (event) => {
         const transcript = event.results[event.results.length - 1]?.[0]?.transcript?.trim() ?? '';
         setIsListening(false);
+        userCaptureRef.current = false;
+        resumeWakeLoop();
         if (transcript) {
           setActiveSearchQuery(transcript);
           void onSendCommand(transcript, { fromVoice: true });
@@ -431,8 +473,12 @@ export function CommandCenterView({
       };
       rec.onerror = (ev) => {
         setIsListening(false);
+        userCaptureRef.current = false;
+        resumeWakeLoop();
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
           showNotice('Microphone permission blocked. Allow mic access in browser settings.');
+        } else if (ev.error === 'audio-capture') {
+          showNotice('No microphone found on this device.');
         } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
           showNotice(`Microphone notice: ${ev.error}.`);
         }
@@ -440,12 +486,16 @@ export function CommandCenterView({
       rec.onend = () => {
         setIsListening(false);
         recognitionRef.current = null;
+        userCaptureRef.current = false;
+        resumeWakeLoop();
       };
       recognitionRef.current = rec;
       setIsListening(true);
       rec.start();
     } catch {
       setIsListening(false);
+      userCaptureRef.current = false;
+      resumeWakeLoop();
       showNotice('Could not start microphone.');
     }
   };

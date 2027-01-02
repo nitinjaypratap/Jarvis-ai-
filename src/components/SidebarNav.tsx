@@ -2,19 +2,16 @@ import { createPortal } from 'react-dom';
 import {
   Activity,
   Brain,
-  CalendarCheck,
   Cast,
   Code2,
   Cpu,
   Database,
   LayoutGrid,
-  MessageCircle,
   Mic,
   Palette,
   Settings,
   Sparkles,
   Terminal,
-  Users,
   Wifi,
   Workflow,
   X,
@@ -84,26 +81,21 @@ export function SidebarNav({
       ],
     },
     {
+      // Trimmed to the two launchers the user actually wants here. WhatsApp is opened
+      // from App Centre (its tile carries the workspace), and Productivity Suite /
+      // Contacts Database stay reachable from their own surfaces & voice commands —
+      // they are just no longer sidebar shortcuts.
       title: 'Productivity & Comms',
       items: [
-        {
-          id: 'whatsapp',
-          key: 'whatsapp_direct',
-          label: 'WhatsApp',
-          icon: MessageCircle,
-          badge: unreadWhatsapp + unreadNotifications,
-          action: 'whatsapp_direct',
-        },
         {
           id: 'whatsapp',
           key: 'app_centre_grid',
           label: 'App Centre',
           icon: LayoutGrid,
+          badge: unreadWhatsapp + unreadNotifications,
           action: 'app_centre_grid',
         },
         { id: 'commands', label: 'Automation Engine v2', icon: Workflow },
-        { id: 'productivity', label: 'Productivity Suite', icon: CalendarCheck },
-        { id: 'contacts', label: 'Contacts Database', icon: Users },
       ],
     },
     {

@@ -25,6 +25,35 @@ import { WorldClockPanel } from './WorldClockPanel';
 import { formatAlarmClockLabel, shouldAlarmTrigger } from './chronosLogic';
 import { soundEngine } from './soundEngine';
 import {
+  CHRONOS_TIME_KEYS,
+  IDLE_STOPWATCH,
+  isStopwatchAnchor,
+  isTimerAnchor,
+  loadAnchored,
+  makeTimer,
+  nextAlarmAtMs,
+  pauseStopwatch,
+  pauseTimer,
+  reconcileTimer,
+  resetStopwatch,
+  resolveMissedAlarm,
+  startStopwatch,
+  startTimer,
+  stopwatchElapsedMs,
+  timerRemainingMs,
+  alarmDaysLabel,
+  type StopwatchAnchor,
+  type TimerAnchor,
+} from '../utils/timekeeping';
+import {
+  canScheduleNativeExactAlarms,
+  cancelNativeAlarm,
+  isNativeAndroid,
+  openNativeExactAlarmSettings,
+  scheduleNativeAlarm,
+  stopNativeAlarmSound,
+} from '../lib/nativeBridge';
+import {
   evaluateFocusGuardState,
   loadScheduleStreak,
   loadScheduleTasks,
@@ -114,23 +143,40 @@ export function ChronosQuantumSuite({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Stopwatch state (persists across tab switches)
-  const [swElapsedMs, setSwElapsedMs] = useState(0);
-  const [swRunning, setSwRunning] = useState(false);
-  const [swLaps, setSwLaps] = useState<StopwatchLap[]>([]);
-  const swStartRef = useRef<number>(0);
-  const swBaseRef = useRef<number>(0);
+  // Stopwatch / timer are anchored to absolute epoch time (see utils/timekeeping),
+  // so a count survives tab switches, backgrounding, reloads and phone reboots.
+  const [sw, setSw] = useState<StopwatchAnchor>(() =>
+    loadAnchored<StopwatchAnchor>(CHRONOS_TIME_KEYS.stopwatch, isStopwatchAnchor, IDLE_STOPWATCH),
+  );
+  const [swLaps, setSwLaps] = useState<StopwatchLap[]>(() =>
+    readJson<StopwatchLap[]>(CHRONOS_TIME_KEYS.stopwatchLaps, []),
+  );
 
-  // Timer state (persists across tab switches)
-  const [tmDurationSec, setTmDurationSec] = useState(300);
-  const [tmRemainingSec, setTmRemainingSec] = useState(300);
-  const [tmRunning, setTmRunning] = useState(false);
-  const [tmFinished, setTmFinished] = useState(false);
-  const tmEndMsRef = useRef<number>(0);
+  const [tmAnchor, setTmAnchor] = useState<TimerAnchor>(() =>
+    loadAnchored<TimerAnchor>(CHRONOS_TIME_KEYS.timer, isTimerAnchor, makeTimer(300_000)),
+  );
+  const tmFinished = tmAnchor.finished;
+
+  // Re-render drivers: the truth always comes from the anchors + Date.now().
+  const [swNowMs, setSwNowMs] = useState(() => Date.now());
+  const [tmNowMs, setTmNowMs] = useState(() => Date.now());
+
+  // Derived, render-time values (names kept for the panels' props).
+  const swRunning = sw.running;
+  const swElapsedMs = stopwatchElapsedMs(sw, sw.running ? Math.max(swNowMs, Date.now()) : swNowMs);
+  const tmRunning = tmAnchor.running;
+  const tmDurationSec = Math.round(tmAnchor.durationMs / 1000);
+  const tmRemainingSec = timerRemainingMs(tmAnchor, Math.max(tmNowMs, Date.now())) / 1000;
 
   // Ringing alarm overlay
   const [ringingAlarm, setRingingAlarm] = useState<ChronosAlarm | null>(null);
   const lastFiredMinRef = useRef<string>('');
+  /** bumped whenever we return from the background, to force an immediate alarm re-check */
+  const [alarmCheckNonce, setAlarmCheckNonce] = useState(0);
+  /** per-alarm next firing instant (epoch ms), so a missed alarm is detected after a close */
+  const [alarmFirePlan, setAlarmFirePlan] = useState<Record<string, number>>(() =>
+    readJson<Record<string, number>>(CHRONOS_TIME_KEYS.alarmFire, {}),
+  );
 
   // Schedule & Focus-Lock state
   const [scheduleTasks, setScheduleTasks] = useState<ScheduledTask[]>(() => loadScheduleTasks());
@@ -218,34 +264,64 @@ export function ChronosQuantumSuite({
     try { localStorage.setItem(CQ_STORAGE_KEYS.calcMemory, JSON.stringify(calcMemory)); } catch { /* ignore */ }
   }, [calcMemory]);
 
-  // Stopwatch high-precision RAF loop
+  // Persist the anchors + laps so a count outlives this component.
   useEffect(() => {
-    if (!swRunning) return;
-    swStartRef.current = performance.now();
-    let raf = 0;
-    const tick = () => {
-      setSwElapsedMs(swBaseRef.current + (performance.now() - swStartRef.current));
-      raf = window.requestAnimationFrame(tick);
+    try { localStorage.setItem(CHRONOS_TIME_KEYS.stopwatch, JSON.stringify(sw)); } catch { /* ignore */ }
+  }, [sw]);
+  useEffect(() => {
+    try { localStorage.setItem(CHRONOS_TIME_KEYS.stopwatchLaps, JSON.stringify(swLaps)); } catch { /* ignore */ }
+  }, [swLaps]);
+  useEffect(() => {
+    try { localStorage.setItem(CHRONOS_TIME_KEYS.timer, JSON.stringify(tmAnchor)); } catch { /* ignore */ }
+  }, [tmAnchor]);
+
+  // On mount (or re-entry from another app), resolve anything that elapsed while away.
+  useEffect(() => {
+    const now = Date.now();
+    setSwNowMs(now);
+    setTmNowMs(now);
+    const merged = reconcileTimer(tmAnchor, now);
+    if (merged.state !== tmAnchor) setTmAnchor(merged.state);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-render drivers only — elapsed time is computed from the anchors, never from
+  // accumulated ticks, so OS throttling cannot make a count drift.
+  useEffect(() => {
+    if (!sw.running) return;
+    const id = window.setInterval(() => setSwNowMs(Date.now()), 50);
+    return () => window.clearInterval(id);
+  }, [sw.running]);
+
+  useEffect(() => {
+    if (!tmAnchor.running) return;
+    const id = window.setInterval(() => setTmNowMs(Date.now()), 100);
+    return () => window.clearInterval(id);
+  }, [tmAnchor.running]);
+
+  // When the WebView comes back from the background, resync and let the countdown
+  // fire immediately if it expired while we were hidden.
+  useEffect(() => {
+    const onVisibility = () => {
+      const now = Date.now();
+      setSwNowMs(now);
+      setTmNowMs(now);
+      setAlarmCheckNonce((n) => n + 1);
     };
-    raf = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(raf);
-  }, [swRunning]);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onVisibility);
+    };
+  }, []);
 
   const toggleStopwatch = useCallback(() => {
-    setSwRunning((prev) => {
-      if (prev) {
-        swBaseRef.current += performance.now() - swStartRef.current;
-        return false;
-      }
-      swStartRef.current = performance.now();
-      return true;
-    });
+    setSw((prev) => (prev.running ? pauseStopwatch(prev, Date.now()) : startStopwatch(prev, Date.now())));
   }, []);
 
   const handleStopwatchLap = useCallback(() => {
-    const totalMs = swRunning
-      ? swBaseRef.current + (performance.now() - swStartRef.current)
-      : swElapsedMs;
+    const totalMs = stopwatchElapsedMs(sw, Date.now());
     setSwLaps((prev) => {
       const prevTotal = prev[0]?.totalMs ?? 0;
       const next: StopwatchLap = {
@@ -256,77 +332,137 @@ export function ChronosQuantumSuite({
       };
       return [next, ...prev];
     });
-  }, [swRunning, swElapsedMs]);
+  }, [sw]);
 
   const handleStopwatchReset = useCallback(() => {
-    setSwRunning(false);
-    swBaseRef.current = 0;
-    setSwElapsedMs(0);
+    setSw(resetStopwatch());
     setSwLaps([]);
   }, []);
 
-  // Countdown timer loop
+  // Countdown completion, derived from the anchor rather than a decrementing counter.
   useEffect(() => {
-    if (!tmRunning) return;
-    const timer = window.setInterval(() => {
-      const left = Math.max(0, (tmEndMsRef.current - Date.now()) / 1000);
-      setTmRemainingSec(left);
-      if (left <= 0) {
-        setTmRunning(false);
-        setTmFinished(true);
-        soundEngine.playTimerDone();
-        soundEngine.startAlarmLoop('pulse');
-      }
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [tmRunning]);
+    if (!tmAnchor.running || tmAnchor.endsAtMs === null) return;
+    if (Date.now() < tmAnchor.endsAtMs) return;
+    setTmAnchor((prev) =>
+      prev.running && prev.endsAtMs !== null && Date.now() >= prev.endsAtMs
+        ? { ...prev, running: false, endsAtMs: null, pausedRemainingMs: 0, finished: true }
+        : prev,
+    );
+    soundEngine.playTimerDone();
+    soundEngine.startAlarmLoop('pulse');
+    showToast('Timer complete');
+  }, [tmAnchor, tmNowMs, showToast]);
 
   const toggleTimer = useCallback(() => {
-    if (tmFinished) {
-      setTmFinished(false);
+    if (tmAnchor.finished) {
       soundEngine.stopAlarmLoop();
+      setTmAnchor((prev) => ({ ...prev, finished: false }));
       return;
     }
-    setTmRunning((prev) => {
-      if (prev) return false;
-      const seed = tmRemainingSec > 0 ? tmRemainingSec : tmDurationSec;
-      if (seed <= 0) return false;
-      setTmRemainingSec(seed);
-      tmEndMsRef.current = Date.now() + seed * 1000;
-      return true;
+    setTmAnchor((prev) => {
+      const next = prev.running ? pauseTimer(prev, Date.now()) : startTimer(prev, Date.now());
+      if (next.running && !prev.running) showToast(`Timer set for ${Math.round(next.pausedRemainingMs / 1000)}s`);
+      return next;
     });
-  }, [tmFinished, tmRemainingSec, tmDurationSec]);
+  }, [tmAnchor.finished, showToast]);
 
   const resetTimer = useCallback(() => {
-    setTmRunning(false);
-    setTmFinished(false);
     soundEngine.stopAlarmLoop();
-    setTmRemainingSec(tmDurationSec);
-  }, [tmDurationSec]);
+    setTmAnchor((prev) => makeTimer(prev.durationMs));
+  }, []);
 
-  // Background alarm monitor (works even while inside Quantum Calc)
+  const selectTimerPreset = useCallback((seconds: number) => {
+    soundEngine.stopAlarmLoop();
+    setTmAnchor(makeTimer(Math.max(0, seconds) * 1000));
+  }, []);
+
+  const adjustTimerDuration = useCallback((deltaSec: number) => {
+    const deltaMs = deltaSec * 1000;
+    setTmAnchor((prev) => {
+      if (prev.running && prev.endsAtMs !== null) {
+        // Live countdown: nudge the firing instant instead of ignoring the press.
+        const nowMs = Date.now();
+        const remaining = Math.max(10_000, Math.min(35_999_000, prev.endsAtMs - nowMs + deltaMs));
+        return { ...prev, durationMs: remaining, endsAtMs: nowMs + remaining };
+      }
+      const nextDuration = Math.max(10, Math.min(35999, Math.round(prev.durationMs / 1000) + deltaSec)) * 1000;
+      return makeTimer(nextDuration);
+    });
+  }, []);
+
+  // ── Alarm scheduling ────────────────────────────────────────────────────────
+  // Two layers, because a browser interval alone dies with the app:
+  //   1. every enabled alarm gets an absolute next-fire instant stored on disk, so
+  //      reopening the app (or rebooting the phone) can tell us what we missed;
+  //   2. on Android the same alarm is mirrored into AlarmManager, which fires even
+  //      when the app is closed or the screen is off.
+
+  // Persist the anchors + laps so a count outlives this component.
   useEffect(() => {
-    const checker = window.setInterval(() => {
-      const now = new Date();
+    try { localStorage.setItem(CHRONOS_TIME_KEYS.alarmFire, JSON.stringify(alarmFirePlan)); } catch { /* ignore */ }
+  }, [alarmFirePlan]);
+
+  useEffect(() => {
+    const now = Date.now();
+    const plan: Record<string, number> = {};
+    for (const alarm of alarms) {
+      if (!alarm.enabled) {
+        cancelNativeAlarm(alarm.id);
+        continue;
+      }
+      plan[alarm.id] =
+        alarm.snoozedUntilMs && alarm.snoozedUntilMs > now
+          ? alarm.snoozedUntilMs
+          : nextAlarmAtMs(alarm, now);
+      const daysLabel = alarmDaysLabel(alarm.days);
+      if (daysLabel) {
+        scheduleNativeAlarm(alarm.id, alarm.label || 'Chronos alarm', alarm.hour, alarm.minute, daysLabel);
+      }
+    }
+    setAlarmFirePlan(plan);
+  }, [alarms]);
+
+  useEffect(() => {
+    const checker = () => {
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
       const minKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`;
       for (const alarm of alarms) {
-        const isSnoozeDue = Boolean(alarm.snoozedUntilMs && now.getTime() >= alarm.snoozedUntilMs);
-        if (!isSnoozeDue && lastFiredMinRef.current === `${alarm.id}@${minKey}`) continue;
-        if (shouldAlarmTrigger(alarm, now)) {
-          lastFiredMinRef.current = `${alarm.id}@${minKey}`;
-          if (isSnoozeDue) {
-            setAlarms((prev) =>
-              prev.map((a) => (a.id === alarm.id ? { ...a, snoozedUntilMs: null } : a)),
-            );
-          }
-          setRingingAlarm(alarm);
-          soundEngine.startAlarmLoop(alarm.tone);
-          break;
+        if (!alarm.enabled) continue;
+        const isSnoozeDue = Boolean(alarm.snoozedUntilMs && nowMs >= alarm.snoozedUntilMs);
+        const dueAt = alarmFirePlan[alarm.id];
+        const inWindow =
+          !isSnoozeDue &&
+          lastFiredMinRef.current !== `${alarm.id}@${minKey}` &&
+          shouldAlarmTrigger(alarm, now);
+        const catchUp = isSnoozeDue || inWindow ? ({ kind: 'none' } as const) : resolveMissedAlarm(dueAt, nowMs);
+        if (!isSnoozeDue && !inWindow && catchUp.kind === 'missed') {
+          // Too late to be useful — say so instead of screaming at the wrong moment.
+          setAlarmFirePlan((prev) => ({ ...prev, [alarm.id]: nextAlarmAtMs(alarm, nowMs + 60_000) }));
+          showToast(`Alarm "${alarm.label || formatAlarmClockLabel(alarm.hour, alarm.minute, prefs.use24Hour)}" missed while closed`);
+          continue;
         }
+        if (!isSnoozeDue && !inWindow && catchUp.kind !== 'ring') continue;
+        lastFiredMinRef.current = `${alarm.id}@${minKey}`;
+        if (isSnoozeDue) {
+          setAlarms((prev) => prev.map((a) => (a.id === alarm.id ? { ...a, snoozedUntilMs: null } : a)));
+        } else {
+          setAlarmFirePlan((prev) => ({ ...prev, [alarm.id]: nextAlarmAtMs(alarm, nowMs + 60_000) }));
+        }
+        setRingingAlarm(alarm);
+        // A mirrored alarm is already ringing from Android's alarm service, so the
+        // overlay only rings in-app when the native path cannot express the schedule
+        // (custom weekday sets) — otherwise the user would hear two alarms at once.
+        // A snooze is app-side only (the native scheduler has no snooze concept),
+        // so that one always rings in-app.
+        if (isSnoozeDue || !alarmDaysLabel(alarm.days)) soundEngine.startAlarmLoop(alarm.tone);
+        break;
       }
-    }, 1000);
-    return () => window.clearInterval(checker);
-  }, [alarms]);
+    };
+    checker();
+    const interval = window.setInterval(checker, 1000);
+    return () => window.clearInterval(interval);
+  }, [alarms, alarmFirePlan, alarmCheckNonce, prefs.use24Hour, showToast]);
 
   // Global keyboard shortcuts (1-5 Chronos tabs, Space start/pause, F zen mode)
   useEffect(() => {
@@ -385,13 +521,23 @@ export function ChronosQuantumSuite({
     };
   }, []);
 
+  // Never leave the Android siren running if the suite unmounts mid-ring.
+  useEffect(() => () => stopNativeAlarmSound(), []);
+
+  // CHRONOS (time) and QUANTUM (calculator) are separate apps now: each launch pins
+  // its own module and the header only labels it — there is no cross-switch toggle.
+  const isChronosModule = prefs.activeModule === 'chronos';
+  const activeModuleLabel = isChronosModule ? 'CHRONOS CLOCK' : 'QUANTUM CALC';
+
   const handleDismissAlarm = () => {
     soundEngine.stopAlarmLoop();
+    stopNativeAlarmSound();
     setRingingAlarm(null);
   };
 
   const handleSnoozeAlarm = () => {
     soundEngine.stopAlarmLoop();
+    stopNativeAlarmSound();
     if (ringingAlarm) {
       const snoozeUntil = Date.now() + 5 * 60 * 1000;
       setAlarms((prev) =>
@@ -442,60 +588,29 @@ export function ChronosQuantumSuite({
               style={{ textShadow: `0 0 18px rgba(${theme.rgb}, 0.45)` }}
             >
               <span className="hidden lg:inline">JARVIS HUD: </span>
-              <span style={{ color: theme.hex }}>CHRONOS</span>
-              <span className="text-slate-400 mx-1">&amp;</span>
-              <span className="text-slate-100">QUANTUM</span>
+              <span style={{ color: theme.hex }}>{isChronosModule ? 'CHRONOS' : 'QUANTUM'}</span>
+              <span className="text-slate-400 mx-1">·</span>
+              <span className="text-slate-100">{isChronosModule ? 'CLOCK' : 'CALC'}</span>
             </span>
           </div>
 
-          {/* Center Module Switcher (Desktop/Tablet inline) */}
+          {/* Active app badge (replaces the old CHRONOS/QUANTUM cross-switcher) */}
           <div
-            role="tablist"
-            aria-label="Suite modules"
-            className="hidden md:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-950/70 border border-slate-800/80 shrink-0"
+            role="status"
+            aria-label={`Active app: ${activeModuleLabel}`}
+            data-testid="suite-active-module"
+            className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl shrink-0 text-xs font-semibold text-slate-950"
+            style={{
+              background: theme.hex,
+              boxShadow: `0 0 18px rgba(${theme.rgb}, 0.42)`,
+            }}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={prefs.activeModule === 'chronos'}
-              data-testid="suite-module-chronos"
-              onClick={() => {
-                soundEngine.playToggle(true);
-                setPrefs((p) => ({ ...p, activeModule: 'chronos' }));
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
-                prefs.activeModule === 'chronos' ? 'text-slate-950' : 'text-slate-300 hover:text-white'
-              }`}
-              style={
-                prefs.activeModule === 'chronos'
-                  ? { background: theme.hex, boxShadow: `0 0 18px rgba(${theme.rgb}, 0.42)` }
-                  : undefined
-              }
-            >
+            {isChronosModule ? (
               <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>CHRONOS</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={prefs.activeModule === 'quantum'}
-              data-testid="suite-module-quantum"
-              onClick={() => {
-                soundEngine.playToggle(true);
-                setPrefs((p) => ({ ...p, activeModule: 'quantum' }));
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
-                prefs.activeModule === 'quantum' ? 'text-slate-950' : 'text-slate-300 hover:text-white'
-              }`}
-              style={
-                prefs.activeModule === 'quantum'
-                  ? { background: theme.hex, boxShadow: `0 0 18px rgba(${theme.rgb}, 0.42)` }
-                  : undefined
-              }
-            >
+            ) : (
               <Calculator className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>QUANTUM</span>
-            </button>
+            )}
+            <span>{activeModuleLabel}</span>
           </div>
 
           {/* Theme Swatches, FX Switch, Sound Toggle */}
@@ -570,48 +685,22 @@ export function ChronosQuantumSuite({
           </div>
         </div>
 
-        {/* Mobile Row 2: Module Switcher + Compact Theme Swatches */}
+        {/* Mobile Row 2: Active app badge + Compact Theme Swatches */}
         <div className="md:hidden px-3 pb-2.5 flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-950/75 border border-slate-800/80">
-            <button
-              type="button"
-              data-testid="suite-module-chronos-mobile"
-              onClick={() => {
-                soundEngine.playToggle(true);
-                setPrefs((p) => ({ ...p, activeModule: 'chronos' }));
-              }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
-                prefs.activeModule === 'chronos' ? 'text-slate-950' : 'text-slate-300'
-              }`}
-              style={
-                prefs.activeModule === 'chronos'
-                  ? { background: theme.hex, boxShadow: `0 0 14px rgba(${theme.rgb}, 0.4)` }
-                  : undefined
-              }
-            >
+          <span
+            role="status"
+            aria-label={`Active app: ${activeModuleLabel}`}
+            data-testid="suite-active-module-mobile"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold text-slate-950"
+            style={{ background: theme.hex, boxShadow: `0 0 14px rgba(${theme.rgb}, 0.4)` }}
+          >
+            {isChronosModule ? (
               <Clock className="w-3 h-3" aria-hidden="true" />
-              <span>CHRONOS</span>
-            </button>
-            <button
-              type="button"
-              data-testid="suite-module-quantum-mobile"
-              onClick={() => {
-                soundEngine.playToggle(true);
-                setPrefs((p) => ({ ...p, activeModule: 'quantum' }));
-              }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
-                prefs.activeModule === 'quantum' ? 'text-slate-950' : 'text-slate-300'
-              }`}
-              style={
-                prefs.activeModule === 'quantum'
-                  ? { background: theme.hex, boxShadow: `0 0 14px rgba(${theme.rgb}, 0.4)` }
-                  : undefined
-              }
-            >
+            ) : (
               <Calculator className="w-3 h-3" aria-hidden="true" />
-              <span>QUANTUM</span>
-            </button>
-          </div>
+            )}
+            <span>{activeModuleLabel}</span>
+          </span>
 
           <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/65 border border-slate-800/80">
             {SUITE_THEMES.map((t) => {
@@ -745,29 +834,41 @@ export function ChronosQuantumSuite({
                 remainingSec={tmRemainingSec}
                 running={tmRunning}
                 finished={tmFinished}
-                onSelectPreset={(seconds) => {
-                  setTmRunning(false);
-                  setTmFinished(false);
-                  soundEngine.stopAlarmLoop();
-                  setTmDurationSec(seconds);
-                  setTmRemainingSec(seconds);
-                }}
-                onAdjustDuration={(deltaSec) => {
-                  setTmDurationSec((prev) => {
-                    const next = Math.max(10, Math.min(35999, prev + deltaSec));
-                    setTmRemainingSec(next);
-                    return next;
-                  });
-                }}
+                onSelectPreset={selectTimerPreset}
+                onAdjustDuration={adjustTimerDuration}
                 onStartPause={toggleTimer}
                 onReset={resetTimer}
                 onDismissAlert={() => {
-                  setTmFinished(false);
                   soundEngine.stopAlarmLoop();
-                  setTmRemainingSec(tmDurationSec);
+                  stopNativeAlarmSound();
+                  setTmAnchor((prev) => makeTimer(prev.durationMs));
                 }}
               />
             )}
+
+            {prefs.chronosTab === 'alarms' &&
+              isNativeAndroid() &&
+              !canScheduleNativeExactAlarms() && (
+                <div
+                  role="alert"
+                  data-testid="cq-exact-alarm-permission"
+                  className="mx-auto mb-3 w-full max-w-[1280px] px-3 sm:px-6"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-500/12 border border-amber-400/45 px-4 py-3">
+                    <p className="text-xs text-amber-100/95 min-w-0">
+                      Android is not allowing exact alarms for JARVIS right now, so an alarm can fire
+                      late (or only while the app is open). Allow them to ring with the phone asleep.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openNativeExactAlarmSettings()}
+                      className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 cursor-pointer shrink-0"
+                    >
+                      Open Alarm settings
+                    </button>
+                  </div>
+                </div>
+              )}
 
             {prefs.chronosTab === 'alarms' && (
               <AlarmsPanel

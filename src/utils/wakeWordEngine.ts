@@ -108,6 +108,24 @@ export function detectWakeWord(rawText: string): WakeDetection {
   return { hasWakeWord: false, command: '', wakeTokenIndex: -1 };
 }
 
+/**
+ * Routing rule for a transcript that arrives from a microphone session.
+ *
+ * A transcript the user started deliberately (tapping the orb / mic button) is
+ * ALWAYS executed as a command — gating it behind the wake word made tap-to-talk
+ * silently drop every utterance. Only transcripts picked up by the hands-free
+ * loop, with no user-initiated capture, need the wake word to be present.
+ */
+export function shouldExecuteVoiceTranscript(options: {
+  userInitiated: boolean;
+  wakeLoopEnabled: boolean;
+  hasWakeWord: boolean;
+}): boolean {
+  if (options.userInitiated) return true;
+  if (!options.wakeLoopEnabled) return true;
+  return options.hasWakeWord;
+}
+
 /** True when `nowMs` is still inside the post-wake command capture window. */
 export function isWithinCaptureWindow(
   nowMs: number,

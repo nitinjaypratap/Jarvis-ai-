@@ -46,6 +46,13 @@ jobs:
         run: |
           npx --yes tsx --test src/utils/commandCoverage.test.ts src/utils/wakeWordEngine.test.ts src/utils/jarvisCommands.test.ts src/utils/voicePersona.test.ts src/utils/upgradesPhase5.test.ts
 
+      # CHRONOS runs on wall-clock anchors: a stopwatch/timer/alarm must still be
+      # correct after the app is backgrounded, reloaded or the phone reboots. These
+      # guards fail the build if any countdown ever goes back to per-tick decrementing.
+      - name: Run Chronos Timekeeping & Quantum Suite Guards
+        run: |
+          npx --yes tsx --test src/utils/timekeeping.test.ts src/chronos/chronosRealtime.test.ts src/chronos/chronosWallClock.mount.test.tsx src/chronos/chronosQuantum.test.ts src/chronos/quantumAr.test.ts src/chronos/quantumGeometry.test.ts src/chronos/quantumNativeBridge.test.ts src/chronos/quantumCameraProjection.test.ts
+
       - name: Build JARVIS Web Bundle
         run: npm run build
 

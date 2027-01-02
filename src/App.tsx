@@ -1280,12 +1280,16 @@ export function AppContent() {
         const hasRunning = prev.timers.some((t) => t.running && !t.completed);
         if (!hasRunning) return prev;
         let finishedLabel: string | null = null;
+        const nowMs = Date.now();
         const nextTimers = prev.timers.map((t) => {
           if (!t.running || t.completed) return t;
-          const nextRem = Math.max(0, t.remainingSeconds - 1);
+          // Derive from the deadline: OS timer throttling can no longer stall a countdown.
+          const nextRem = t.endsAtMs
+            ? Math.max(0, Math.ceil((t.endsAtMs - nowMs) / 1000))
+            : Math.max(0, t.remainingSeconds - 1);
           if (nextRem === 0) {
             finishedLabel = t.label;
-            return { ...t, remainingSeconds: 0, running: false, completed: true };
+            return { ...t, remainingSeconds: 0, endsAtMs: null, running: false, completed: true };
           }
           return { ...t, remainingSeconds: nextRem };
         });
@@ -2138,6 +2142,7 @@ export function AppContent() {
             label,
             durationSeconds,
             remainingSeconds: durationSeconds,
+            endsAtMs: Date.now() + durationSeconds * 1000,
             running: true,
             completed: false,
             createdAt: new Date().toISOString(),
@@ -2153,9 +2158,13 @@ export function AppContent() {
   const handleToggleTimer = useCallback((id: string) => {
     setWorkspace((prev) => ({
       ...prev,
-      timers: prev.timers.map((t) =>
-        t.id === id && !t.completed ? { ...t, running: !t.running } : t,
-      ),
+      timers: prev.timers.map((t) => {
+        if (t.id !== id || t.completed) return t;
+        // Resuming re-anchors to the wall clock; pausing parks the remainder.
+        return t.running
+          ? { ...t, running: false, endsAtMs: null }
+          : { ...t, running: true, endsAtMs: Date.now() + t.remainingSeconds * 1000 };
+      }),
     }));
   }, []);
 
@@ -4238,7 +4247,9 @@ export function AppContent() {
   const isCompactHomeHud = activeTab === 'command';
 
   const handleSelectNavTab = useCallback((tab: WorkspaceTab) => {
-    setShowAppCentreGrid(false);
+    // The sidebar's WhatsApp shortcut is gone, so 'whatsapp' from the top bar means
+    // App Centre: land on the grid, where WhatsApp is opened as a tile.
+    setShowAppCentreGrid(tab === 'whatsapp');
     setActiveTab(tab);
   }, []);
 
